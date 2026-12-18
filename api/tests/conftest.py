@@ -2,17 +2,19 @@ import os
 import secrets
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from supermarket.app import create_app
+from supermarket.core.clock import FixedClock
 from supermarket.core.db import get_session
 from supermarket.core.settings import Settings
 
@@ -88,13 +90,30 @@ def db(app_engine: Engine) -> Iterator[Session]:
 
 
 @pytest.fixture
+def clock() -> FixedClock:
+    return FixedClock(datetime(2026, 12, 18, 10, 0, tzinfo=UTC))
+
+
+@pytest.fixture
+def owner_conn(owner_engine: Engine) -> Iterator[Connection]:
+    """Owner connection inside an outer transaction that is rolled back (DDL included)."""
+    conn = owner_engine.connect()
+    outer = conn.begin()
+    try:
+        yield conn
+    finally:
+        outer.rollback()
+        conn.close()
+
+
+@pytest.fixture
 def settings(db_urls: DbUrls) -> Settings:
     return Settings(database_url=db_urls.app, owner_database_url=db_urls.owner, cookie_secure=False)
 
 
 @pytest.fixture
-def client(settings: Settings, db: Session) -> TestClient:
-    app = create_app(settings)
+def client(settings: Settings, db: Session, clock: FixedClock) -> TestClient:
+    app = create_app(settings, clock=clock)
 
     def _override() -> Iterator[Session]:
         yield db

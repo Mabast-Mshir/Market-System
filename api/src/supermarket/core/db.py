@@ -3,7 +3,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 from sqlalchemy import Engine, create_engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import DeclarativeBase, Session
 
 
 def make_engine(url: str) -> Engine:
@@ -36,3 +36,7 @@ def libpq_url(sqlalchemy_url: str) -> str:
 
 
 SessionDep = Annotated[Session, Depends(get_session, scope="function")]
+
+
+class Base(DeclarativeBase):
+    """Declarative base for all ORM models."""
