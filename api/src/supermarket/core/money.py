@@ -1,6 +1,7 @@
 import unicodedata
 
 _SEPARATORS = frozenset(".,\u066b")
+_MAX_DIGITS = 18  # every accepted value fits a PostgreSQL bigint
 
 
 class InvalidAmount(ValueError):
@@ -11,7 +12,8 @@ def parse_amount(text: str, exponent: int) -> int:
     """Parse a user-typed amount into integer minor units.
 
     Accepts Unicode decimal digits (category Nd) and exactly one decimal
-    separator ('.', ',' or U+066B). Everything else is rejected.
+    separator ('.', ',' or U+066B) with at least one digit on each side of it,
+    at most 18 digits in all. Everything else is rejected.
     """
     s = text.strip()
     whole: list[str] = []
@@ -28,8 +30,10 @@ def parse_amount(text: str, exponent: int) -> int:
             target.append(str(unicodedata.decimal(ch)))
         else:
             raise InvalidAmount(f"invalid amount: {text!r}")
-    if not whole and not frac:
+    if not whole or (seen_sep and not frac):
         raise InvalidAmount(f"invalid amount: {text!r}")
+    if len(whole) + len(frac) > _MAX_DIGITS:
+        raise InvalidAmount(f"too many digits: {text[:40]!r}")
     kept, extra = frac[:exponent], frac[exponent:]
     if any(d != "0" for d in extra):
         raise InvalidAmount(f"too many decimal places: {text!r}")

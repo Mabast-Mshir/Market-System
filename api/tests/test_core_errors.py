@@ -75,3 +75,32 @@ def test_error_classes(cls, code, status):
 def test_clock_is_stored_on_app_state(settings):
     clock = FixedClock(datetime(2026, 1, 1, tzinfo=UTC))
     assert create_app(settings, clock=clock).state.clock is clock
+
+
+def test_unknown_route_uses_error_shape(client_with_raising_route):
+    r = client_with_raising_route.get("/api/nope")
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "not_found"
+    assert r.json()["error"]["details"] is None
+
+
+def test_wrong_method_uses_error_shape(client_with_raising_route):
+    r = client_with_raising_route.post("/api/health")
+    assert r.status_code == 405
+    assert r.json()["error"]["code"] == "method_not_allowed"
+    assert "allow" in r.headers
+
+
+def test_unhandled_exception_is_generic_500(settings):
+    app = create_app(settings)
+
+    @app.get("/api/_boom")
+    def _boom():
+        raise RuntimeError("secret")
+
+    r = TestClient(app, raise_server_exceptions=False).get("/api/_boom")
+    assert r.status_code == 500
+    assert r.json() == {
+        "error": {"code": "internal_error", "message": "Internal server error", "details": None}
+    }
+    assert "secret" not in r.text

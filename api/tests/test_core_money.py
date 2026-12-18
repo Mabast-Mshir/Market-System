@@ -16,8 +16,6 @@ from supermarket.core.money import InvalidAmount, format_amount, parse_amount
         ("1500.00", 0, 1500),
         ("1.250", 3, 1250),
         ("١٢٫٥٠", 2, 1250),
-        (".5", 2, 50),
-        ("5.", 2, 500),
     ],
 )
 def test_parse_amount_accepts(text, exp, expected):
@@ -30,6 +28,12 @@ def test_parse_amount_accepts(text, exp, expected):
         ("", 2),
         ("   ", 2),
         (".", 2),
+        (".5", 2),
+        ("5.", 2),
+        (".0", 0),
+        (".00", 0),
+        ("1" * 19, 0),
+        ("1" * 5000, 2),
         ("-1", 2),
         ("+1", 2),
         ("1,234.50", 2),
@@ -46,6 +50,10 @@ def test_parse_amount_accepts(text, exp, expected):
 def test_parse_amount_rejects(text, exp):
     with pytest.raises(InvalidAmount):
         parse_amount(text, exp)
+
+
+def test_parse_amount_accepts_18_digits():
+    assert parse_amount("9" * 18, 0) == 10**18 - 1
 
 
 @given(st.integers(min_value=0, max_value=10**15), st.sampled_from([0, 2, 3]))
