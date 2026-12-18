@@ -1,0 +1,25 @@
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SUPERMARKET_")
+
+    database_url: str  # runtime role, sm_app
+    owner_database_url: str  # migrations and maintenance, sm_owner
+    session_idle_minutes: int = 60
+    session_absolute_hours: int = 12
+    login_max_failures: int = 5
+    login_lockout_minutes: int = 15
+    cookie_secure: bool = True
+    max_upload_mb: int = 50
+    backup_dir: Path = Path("/backups")
+    wal_archive_dir: Path = Path("/wal-archive")
+    backup_recipient: str | None = None  # age X25519 public key
+    backup_identity_file: Path | None = None
+    offsite_target: str | None = None  # file:///... or s3://bucket/prefix
+    s3_endpoint_url: str | None = None
+    backup_keep_daily: int = 14
+    backup_keep_weekly: int = 4
+    pg_bin_dir: Path | None = None

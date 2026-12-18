@@ -1,0 +1,103 @@
+import os
+import secrets
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
+
+from supermarket.app import create_app
+from supermarket.core.db import get_session
+from supermarket.core.settings import Settings
+
+ADMIN_URL = os.environ.get(
+    "SUPERMARKET_TEST_ADMIN_URL", "postgresql+psycopg://postgres@127.0.0.1:54329/postgres"
+)
+API_DIR = Path(__file__).resolve().parent.parent
+
+
+@dataclass(frozen=True)
+class DbUrls:
+    owner: str
+    app: str
+    name: str
+
+
+def _ensure_roles(conn) -> None:
+    for role, attrs in (("sm_owner", "LOGIN CREATEDB REPLICATION"), ("sm_app", "LOGIN")):
+        exists = conn.execute(text("select 1 from pg_roles where rolname = :r"), {"r": role})
+        if exists.scalar() is None:
+            conn.execute(text(f"CREATE ROLE {role} {attrs}"))
+
+
+@pytest.fixture(scope="session")
+def db_urls() -> Iterator[DbUrls]:
+    name = f"sm_test_{secrets.token_hex(4)}"
+    admin_url = make_url(ADMIN_URL)
+    admin = create_engine(admin_url, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        _ensure_roles(conn)
+        conn.execute(text(f'CREATE DATABASE "{name}" OWNER sm_owner'))
+    urls = DbUrls(
+        owner=admin_url.set(username="sm_owner", database=name).render_as_string(False),
+        app=admin_url.set(username="sm_app", database=name).render_as_string(False),
+        name=name,
+    )
+    try:
+        cfg = Config(str(API_DIR / "alembic.ini"))
+        cfg.attributes["url"] = urls.owner
+        command.upgrade(cfg, "head")
+        yield urls
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()
+
+
+@pytest.fixture(scope="session")
+def owner_engine(db_urls: DbUrls) -> Iterator[Engine]:
+    engine = create_engine(db_urls.owner)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def app_engine(db_urls: DbUrls) -> Iterator[Engine]:
+    engine = create_engine(db_urls.app)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def db(app_engine: Engine) -> Iterator[Session]:
+    conn = app_engine.connect()
+    outer = conn.begin()
+    session = Session(bind=conn, join_transaction_mode="create_savepoint")
+    try:
+        yield session
+    finally:
+        session.close()
+        outer.rollback()
+        conn.close()
+
+
+@pytest.fixture
+def settings(db_urls: DbUrls) -> Settings:
+    return Settings(database_url=db_urls.app, owner_database_url=db_urls.owner, cookie_secure=False)
+
+
+@pytest.fixture
+def client(settings: Settings, db: Session) -> TestClient:
+    app = create_app(settings)
+
+    def _override() -> Iterator[Session]:
+        yield db
+
+    app.dependency_overrides[get_session] = _override
+    return TestClient(app)
