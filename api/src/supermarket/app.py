@@ -15,6 +15,7 @@ from supermarket.core.db import SessionDep, make_engine
 from supermarket.core.error_handlers import register_error_handlers
 from supermarket.core.settings import Settings
 from supermarket.core.upload_limit import UploadLimitMiddleware
+from supermarket.ops.routes import router as ops_router
 from supermarket.pricing.routes import router as prices_router
 from supermarket.pricing.tax_routes import router as tax_router
 from supermarket.stock.routes import router as stock_router
@@ -41,6 +42,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(import_router)
     app.include_router(prices_router)
     app.include_router(stock_router)
+    app.include_router(ops_router)
 
     @app.get("/api/health")
     def health(session: SessionDep) -> JSONResponse:

@@ -8,6 +8,7 @@ import typer
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from supermarket.auth.service import bootstrap, create_user
@@ -17,8 +18,10 @@ from supermarket.core.db import make_engine
 from supermarket.core.errors import DomainError
 from supermarket.core.settings import Settings
 from supermarket.ops.backup import run_backup
+from supermarket.ops.jobs import job_partitions, run_job_detail
 from supermarket.ops.restore_check import latest_backup, run_restore_check
 from supermarket.ops.retention import MANIFEST_SUFFIX
+from supermarket.ops.worker import build_scheduler, run_worker
 from supermarket.stock.ledger_check import verify_ledger
 from supermarket.stores.models import Store
 
@@ -215,3 +218,36 @@ def gen_backup_key(
         f.write(content)
     typer.echo(f"Identity written to {out} (keep it secret; it decrypts every backup).")
     typer.echo(f"Public recipient (set SUPERMARKET_BACKUP_RECIPIENT): {recipient}")
+
+
+@app.command("worker")
+def worker_command() -> None:
+    """Run the scheduled jobs (backups, partitions, checks) until stopped."""
+    settings = Settings()  # type: ignore[call-arg]
+    run_worker(build_scheduler(settings, SystemClock()))
+
+
+@app.command("ensure-partitions")
+def ensure_partitions_command() -> None:
+    """Create the monthly partitions through 3 months ahead (exit 1 on failure)."""
+    settings = Settings()  # type: ignore[call-arg]
+    engine = make_engine(settings.owner_database_url)
+    try:
+        ok, detail = run_job_detail(
+            engine,
+            SystemClock(),
+            "partitions",
+            lambda: job_partitions(engine, SystemClock()),
+            secrets=[
+                p
+                for u in (settings.database_url, settings.owner_database_url)
+                if (p := make_url(u).password)
+            ],
+        )
+    finally:
+        engine.dispose()
+    if not ok:
+        typer.echo(f"Ensure partitions failed: {detail.get('error')}", err=True)
+        raise typer.Exit(1)
+    created = [n for names in detail["created"].values() for n in names]
+    typer.echo(f"Partitions OK ({len(created)} created).")

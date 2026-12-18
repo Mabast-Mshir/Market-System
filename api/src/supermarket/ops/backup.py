@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -124,6 +125,65 @@ def _fsync_dir(directory: Path) -> None:
         os.close(fd)
 
 
+def encrypt_process_output(
+    proc: subprocess.Popen,
+    path: Path,
+    recipient: pyrage.x25519.Recipient,
+    stderr: IO[bytes],
+    *,
+    what: str,
+    reader: Callable[[IO[bytes]], IO[bytes]] | None = None,
+) -> None:
+    """Encrypt `proc.stdout` into `path`, atomically, and only if the process succeeded.
+
+    The ciphertext goes to `path.partial` (mode 0600, fsynced) and is renamed into place
+    after the process exits 0; on any failure the partial is removed and the process
+    killed. Plaintext never touches the disk. `reader` may wrap stdout (e.g. to inspect
+    the stream on its way through).
+    """
+    backup_dir = path.parent
+    partial = path.with_name(path.name + ".partial")
+    try:
+        try:
+            assert proc.stdout is not None
+            source = reader(proc.stdout) if reader else proc.stdout
+            fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as out:
+                pyrage.encrypt_io(source, out, [recipient])
+                out.flush()
+                os.fsync(out.fileno())
+        except BaseException:
+            proc.kill()
+            raise
+        finally:
+            if proc.stdout:
+                proc.stdout.close()
+            returncode = proc.wait()
+        if returncode != 0:
+            raise RuntimeError(f"{what} failed (exit {returncode}): {_stderr_tail(stderr)}")
+        partial.replace(path)
+        _fsync_dir(backup_dir)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+def encrypt_file_atomic(src: Path, path: Path, recipient: pyrage.x25519.Recipient) -> None:
+    """Encrypt the file `src` to `path` (partial + fsync + rename, mode 0600)."""
+    partial = path.with_name(path.name + ".partial")
+    try:
+        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as out, src.open("rb") as f:
+            pyrage.encrypt_io(f, out, [recipient])
+            out.flush()
+            os.fsync(out.fileno())
+        partial.replace(path)
+        _fsync_dir(path.parent)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+
+
 def create_backup(settings: Settings, *, now: datetime) -> BackupResult:
     if not settings.backup_recipient:
         raise RuntimeError("backup_recipient not configured")
@@ -132,7 +192,6 @@ def create_backup(settings: Settings, *, now: datetime) -> BackupResult:
     backup_dir = settings.backup_dir
     backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = backup_dir / name
-    partial = backup_dir / (name + ".partial")
 
     engine = create_engine(settings.owner_database_url)
     try:
@@ -148,32 +207,9 @@ def create_backup(settings: Settings, *, now: datetime) -> BackupResult:
                 "row_counts": table_row_counts(conn),
                 "ledger_mismatches": len(verify_ledger(conn)),
             }
-            try:
-                with tempfile.TemporaryFile() as stderr:
-                    proc = _spawn_pg_dump(settings, snapshot, stderr)
-                    try:
-                        assert proc.stdout is not None
-                        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                        with os.fdopen(fd, "wb") as out:
-                            pyrage.encrypt_io(proc.stdout, out, [recipient])
-                            out.flush()
-                            os.fsync(out.fileno())
-                    except BaseException:
-                        proc.kill()
-                        raise
-                    finally:
-                        if proc.stdout:
-                            proc.stdout.close()
-                        returncode = proc.wait()
-                    if returncode != 0:
-                        raise RuntimeError(
-                            f"pg_dump failed (exit {returncode}): {_stderr_tail(stderr)}"
-                        )
-                partial.replace(path)
-                _fsync_dir(backup_dir)
-            except BaseException:
-                partial.unlink(missing_ok=True)
-                raise
+            with tempfile.TemporaryFile() as stderr:
+                proc = _spawn_pg_dump(settings, snapshot, stderr)
+                encrypt_process_output(proc, path, recipient, stderr, what="pg_dump")
     finally:
         engine.dispose()
 

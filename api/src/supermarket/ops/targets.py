@@ -9,14 +9,39 @@ from urllib.parse import unquote, urlparse
 
 import boto3
 
-from supermarket.ops.retention import BACKUP_NAME_RE, MANIFEST_SUFFIX
+from supermarket.ops.retention import (
+    BACKUP_NAME_RE,
+    BASE_NAME_RE,
+    MANIFEST_SUFFIX,
+    WAL_BACKUP_LABEL_RE,
+    WAL_HISTORY_RE,
+    WAL_SEGMENT_RE,
+)
 
-_MANIFEST_RE = re.compile(BACKUP_NAME_RE.pattern + re.escape(MANIFEST_SUFFIX))
+WAL_PREFIX = "wal/"
+_MANIFEST_RE = re.compile(
+    f"(?:{BACKUP_NAME_RE.pattern}|{BASE_NAME_RE.pattern})" + re.escape(MANIFEST_SUFFIX)
+)
+# An encrypted WAL file: `wal/` plus the archive file name plus `.age`. Fixed character
+# classes only, so no name can contain `/` (beyond the one prefix) or `..`.
+_WAL_RE = re.compile(
+    f"{re.escape(WAL_PREFIX)}(?:{WAL_SEGMENT_RE.pattern}|{WAL_BACKUP_LABEL_RE.pattern}"
+    f"|{WAL_HISTORY_RE.pattern})\\.age"
+)
+
+
+def is_target_name(name: str) -> bool:
+    return bool(
+        BACKUP_NAME_RE.fullmatch(name)
+        or BASE_NAME_RE.fullmatch(name)
+        or _MANIFEST_RE.fullmatch(name)
+        or _WAL_RE.fullmatch(name)
+    )
 
 
 def check_name(name: str) -> str:
-    """Accept only a backup name or its manifest companion: no `/`, no `..`, nothing else."""
-    if not (BACKUP_NAME_RE.fullmatch(name) or _MANIFEST_RE.fullmatch(name)):
+    """Accept only a backup, base backup, manifest or `wal/` file name; nothing else."""
+    if not is_target_name(name):
         raise ValueError(f"not a backup file name: {name!r}")
     return name
 
@@ -34,8 +59,8 @@ class LocalDirectoryTarget:
 
     def put(self, local: Path, name: str) -> None:
         check_name(name)
-        self.root.mkdir(parents=True, exist_ok=True)
         final = self.root / name
+        final.parent.mkdir(parents=True, exist_ok=True)
         partial = self.root / (name + ".partial")
         try:
             fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -50,14 +75,11 @@ class LocalDirectoryTarget:
             raise
 
     def list(self, prefix: str = "") -> list[str]:
-        if not self.root.is_dir():
-            return []
-        return sorted(
-            p.name
-            for p in self.root.iterdir()
-            if p.name.startswith(prefix)
-            and (BACKUP_NAME_RE.fullmatch(p.name) or _MANIFEST_RE.fullmatch(p.name))
-        )
+        names: list[str] = []
+        for directory, base in ((self.root, ""), (self.root / "wal", WAL_PREFIX)):
+            if directory.is_dir():
+                names.extend(base + p.name for p in directory.iterdir() if p.is_file())
+        return sorted(n for n in names if n.startswith(prefix) and is_target_name(n))
 
     def get(self, name: str, dest: Path) -> None:
         check_name(name)
@@ -88,7 +110,7 @@ class S3Target:
         for page in paginator.paginate(Bucket=self.bucket, Prefix=base + prefix):
             for obj in page.get("Contents", []):
                 name = obj["Key"][len(base) :]
-                if BACKUP_NAME_RE.fullmatch(name) or _MANIFEST_RE.fullmatch(name):
+                if is_target_name(name):
                     names.append(name)
         return sorted(names)
 
