@@ -297,17 +297,17 @@ def test_concurrent_admin_removals_leave_one_admin(app_engine, owner_engine, clo
     import threading
     import time
 
-    from sqlalchemy import text
     from sqlalchemy.orm import Session
 
     from supermarket.core.context import Actor, Ctx
     from supermarket.core.errors import ValidationFailed
 
+    ids: dict = {}
     with Session(app_engine) as setup:
         store = make_store(setup, clock, code="CONC")
         a = make_user(setup, clock, store, role_code="admin", username="conc-a")
         b = make_user(setup, clock, store, role_code="admin", username="conc-b")
-        ids = {"store": store.id, "a": a.id, "b": b.id}
+        ids.update(store=store.id, a=a.id, b=b.id)
         setup.commit()
 
     def ctx_for(session, actor_id, label):
@@ -346,11 +346,10 @@ def test_concurrent_admin_removals_leave_one_admin(app_engine, owner_engine, clo
             ).scalars()
             assert list(active) == ["conc-a"]
     finally:
-        with owner_engine.begin() as conn:
-            params = {"s": ids["store"]}
-            conn.execute(text("delete from audit_log where store_id = :s"), params)
-            conn.execute(text("delete from users where store_id = :s"), params)
-            conn.execute(text("delete from stores where id = :s"), params)
+        from factories import assert_purged, purge_store
+
+        purge_store(owner_engine, ids.get("store"))
+        assert_purged(owner_engine, ids.get("store"))
 
 
 def test_validation_errors_do_not_echo_passwords(client_as):

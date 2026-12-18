@@ -593,6 +593,7 @@ def test_concurrent_patches_keep_search_text_current(app_engine, owner_engine, c
 
     from supermarket.core.context import Actor, Ctx
 
+    ids: dict = {}
     with Session(app_engine) as setup_s:
         store = make_store(setup_s, clock, code="CONCP")
         make_tax_class(setup_s, clock, code="CONCT")
@@ -603,7 +604,8 @@ def test_concurrent_patches_keep_search_text_current(app_engine, owner_engine, c
                 sku="CONC-1", name={"en": "Old Name"}, unit_type="each", tax_class_code="CONCT"
             ),
         )
-        ids = {"store": store.id, "product": prod.id}
+        ids["store"] = store.id
+        ids["product"] = prod.id
         setup_s.commit()
 
     def ctx_for(session):
@@ -640,21 +642,7 @@ def test_concurrent_patches_keep_search_text_current(app_engine, owner_engine, c
             ).all()
             assert before[-1]["name"] == {"en": "Fresh Name"}
     finally:
-        with owner_engine.begin() as conn:
-            p = {"s": ids["store"], "p": str(ids["product"])}
-            conn.execute(text("delete from audit_log where store_id = :s"), p)
-            conn.execute(
-                text(
-                    "delete from audit_log where entity_type = 'tax_class' and entity_id in "
-                    "(select id::text from tax_classes where code = 'CONCT')"
-                )
-            )
-            conn.execute(text("delete from products where sku = 'CONC-1'"))
-            conn.execute(
-                text(
-                    "delete from tax_rates where tax_class_id in "
-                    "(select id from tax_classes where code = 'CONCT')"
-                )
-            )
-            conn.execute(text("delete from tax_classes where code = 'CONCT'"))
-            conn.execute(text("delete from stores where id = :s"), p)
+        from factories import assert_purged, purge_store
+
+        purge_store(owner_engine, ids.get("store"), skus=["CONC-1"], tax_codes=["CONCT"])
+        assert_purged(owner_engine, ids.get("store"), skus=["CONC-1"], tax_codes=["CONCT"])

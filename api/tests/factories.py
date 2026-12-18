@@ -94,3 +94,88 @@ def set_price(
         effective_from=None,
         effective_to=None,
     )
+
+
+def purge_store(
+    owner_engine, store_id: UUID | None, *, skus=(), tax_codes=(), store_code: str | None = None
+) -> None:
+    """Delete, as owner, everything a committed test store owns, including its audit rows.
+
+    Safe to call from a `finally` when setup failed early (store_id None: nothing to purge
+    except what the codes name).
+    """
+    from sqlalchemy import text
+
+    with owner_engine.begin() as conn:
+        if store_id is not None:
+            p = {"s": store_id, "sid": str(store_id)}
+            conn.execute(text("delete from audit_log where store_id = :s"), p)
+            conn.execute(
+                text("delete from audit_log where entity_type = 'store' and entity_id = :sid"), p
+            )
+            conn.execute(text("delete from prices where store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from sessions where user_id in "
+                    "(select id from users where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from users where store_id = :s"), p)
+            conn.execute(text("delete from stores where id = :s"), p)
+        for sku in skus:
+            conn.execute(
+                text(
+                    "delete from prices where product_id in "
+                    "(select id from products where sku = :k)"
+                ),
+                {"k": sku},
+            )
+            conn.execute(
+                text(
+                    "delete from barcodes where product_id in "
+                    "(select id from products where sku = :k)"
+                ),
+                {"k": sku},
+            )
+            conn.execute(text("delete from products where sku = :k"), {"k": sku})
+        for code in tax_codes:
+            k = {"c": code}
+            conn.execute(
+                text(
+                    "delete from audit_log where entity_type = 'tax_class' and entity_id in "
+                    "(select id::text from tax_classes where code = :c)"
+                ),
+                k,
+            )
+            conn.execute(
+                text(
+                    "delete from tax_rates where tax_class_id in "
+                    "(select id from tax_classes where code = :c)"
+                ),
+                k,
+            )
+            conn.execute(text("delete from tax_classes where code = :c"), k)
+        if store_code is not None:
+            conn.execute(text("delete from stores where code = :c"), {"c": store_code})
+
+
+def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=()) -> None:
+    """Fail if any committed row of the purged test store, its products or tax classes remains."""
+    from sqlalchemy import text
+
+    queries = []
+    if store_id is not None:
+        p = {"s": store_id, "sid": str(store_id)}
+        queries += [
+            ("select count(*) from stores where id = :s", p),
+            ("select count(*) from audit_log where store_id = :s", p),
+            ("select count(*) from audit_log where entity_type = 'store' and entity_id = :sid", p),
+            ("select count(*) from users where store_id = :s", p),
+            ("select count(*) from prices where store_id = :s", p),
+        ]
+    queries += [("select count(*) from products where sku = :k", {"k": k}) for k in skus]
+    queries += [("select count(*) from tax_classes where code = :k", {"k": k}) for k in tax_codes]
+    with owner_engine.connect() as conn:
+        for sql, params in queries:
+            assert conn.execute(text(sql), params).scalar() == 0, sql

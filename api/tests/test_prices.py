@@ -413,22 +413,7 @@ def test_concurrent_cancels_audit_once(app_engine, owner_engine, clock):
             assert n == 1
             assert check.get(Price, ids["price"]).cancelled_at is not None
     finally:
-        with owner_engine.begin() as conn:
-            p = {"s": ids["store"]}
-            conn.execute(text("delete from audit_log where store_id = :s"), p)
-            conn.execute(text("delete from prices where store_id = :s"), p)
-            conn.execute(text("delete from products where sku = 'CONCPR-1'"))
-            conn.execute(
-                text(
-                    "delete from audit_log where entity_type = 'tax_class' and entity_id in "
-                    "(select id::text from tax_classes where code = 'CONCPRT')"
-                )
-            )
-            conn.execute(
-                text(
-                    "delete from tax_rates where tax_class_id in "
-                    "(select id from tax_classes where code = 'CONCPRT')"
-                )
-            )
-            conn.execute(text("delete from tax_classes where code = 'CONCPRT'"))
-            conn.execute(text("delete from stores where id = :s"), p)
+        from factories import assert_purged, purge_store
+
+        purge_store(owner_engine, ids.get("store"), skus=["CONCPR-1"], tax_codes=["CONCPRT"])
+        assert_purged(owner_engine, ids.get("store"), skus=["CONCPR-1"], tax_codes=["CONCPRT"])
