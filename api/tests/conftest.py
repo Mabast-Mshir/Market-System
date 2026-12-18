@@ -120,3 +120,46 @@ def client(settings: Settings, db: Session, clock: FixedClock) -> TestClient:
 
     app.dependency_overrides[get_session] = _override
     return TestClient(app)
+
+
+PASSWORD = "correct horse battery"
+
+
+def login(client: TestClient, username: str, password: str = PASSWORD) -> None:
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert response.status_code == 200, response.text
+
+
+@pytest.fixture
+def app_with_probe(client: TestClient):
+    """The app with a test-only route that needs prices.edit."""
+    from fastapi import Depends
+
+    from supermarket.auth.deps import require
+    from supermarket.auth.permissions import Permission
+
+    needs_prices_dep = Depends(require(Permission.PRICES_EDIT), scope="function")
+
+    @client.app.get("/api/_needs_prices")
+    def needs_prices(_=needs_prices_dep) -> dict:
+        return {"ok": True}
+
+    return client.app
+
+
+@pytest.fixture
+def client_as(app_with_probe, db: Session, clock: FixedClock):
+    """Factory: a logged-in TestClient for a fresh user with the given role."""
+    from factories import make_store, make_user
+    from sqlalchemy import select
+
+    from supermarket.stores.models import Store
+
+    def factory(role_code: str) -> TestClient:
+        store = db.execute(select(Store)).scalars().first() or make_store(db, clock)
+        user = make_user(db, clock, store, role_code=role_code)
+        c = TestClient(app_with_probe)
+        login(c, user.username)
+        return c
+
+    return factory

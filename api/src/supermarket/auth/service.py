@@ -1,12 +1,21 @@
-from sqlalchemy import func, select
+import hashlib
+import secrets
+from dataclasses import dataclass
+from datetime import timedelta
+from functools import cache
+from uuid import UUID
+
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
-from supermarket.auth.models import Role, RolePermission, User
-from supermarket.auth.passwords import hash_password, validate_password_policy
-from supermarket.core.context import Ctx
-from supermarket.core.errors import Conflict, ValidationFailed
+from supermarket.auth.models import Role, RolePermission, User, UserSession
+from supermarket.auth.passwords import hash_password, validate_password_policy, verify_password
+from supermarket.core.clock import Clock
+from supermarket.core.context import Actor, Ctx
+from supermarket.core.errors import Conflict, NotAuthenticated, ValidationFailed
+from supermarket.core.settings import Settings
 from supermarket.stores import service as stores
 from supermarket.stores.models import Store
 
@@ -94,3 +103,116 @@ def bootstrap(
         role_code="admin",
     )
     return new_store, admin
+
+
+@dataclass(frozen=True)
+class LoginResult:
+    ok: bool
+    token: str | None = None
+    user: User | None = None
+
+
+LAST_SEEN_GRANULARITY = timedelta(seconds=60)
+
+
+@cache
+def _dummy_hash() -> str:
+    return hash_password("dummy-password-for-timing")
+
+
+def _hash_token(token: str) -> bytes:
+    return hashlib.sha256(token.encode()).digest()
+
+
+def login(
+    session: Session, clock: Clock, settings: Settings, *, username: str, password: str
+) -> LoginResult:
+    """Check credentials. Never raises for bad ones; the caller must commit the counters."""
+    now = clock.now()
+    user = session.execute(
+        select(User).where(User.username == username.strip().lower()).with_for_update()
+    ).scalar_one_or_none()
+    if user is None:
+        verify_password(_dummy_hash(), password)  # same work as a real check
+        return LoginResult(ok=False)
+    password_ok = verify_password(user.password_hash, password)
+    if user.locked_until is not None and user.locked_until > now:
+        return LoginResult(ok=False)
+    if user.locked_until is not None:  # lockout elapsed: start counting afresh
+        user.locked_until = None
+        user.failed_login_count = 0
+    if not password_ok or not user.is_active:
+        if password_ok:
+            return LoginResult(ok=False)
+        user.failed_login_count += 1
+        if user.failed_login_count >= settings.login_max_failures:
+            user.locked_until = now + timedelta(minutes=settings.login_lockout_minutes)
+            audit.record(
+                Ctx(
+                    session=session,
+                    clock=clock,
+                    actor=Actor(user.id, user.username, "backoffice"),
+                    store_id=user.store_id,
+                ),
+                action="auth.account_locked",
+                entity_type="user",
+                entity_id=user.id,
+                after={"locked_until": user.locked_until},
+            )
+        session.flush()
+        return LoginResult(ok=False)
+    user.failed_login_count = 0
+    user.locked_until = None
+    token = secrets.token_urlsafe(32)
+    session.add(
+        UserSession(
+            token_hash=_hash_token(token),
+            user_id=user.id,
+            created_at=now,
+            last_seen_at=now,
+            expires_at=now + timedelta(hours=settings.session_absolute_hours),
+        )
+    )
+    session.flush()
+    return LoginResult(ok=True, token=token, user=user)
+
+
+def _find_session(session: Session, token: str) -> UserSession | None:
+    return session.execute(
+        select(UserSession).where(UserSession.token_hash == _hash_token(token))
+    ).scalar_one_or_none()
+
+
+def authenticate(session: Session, clock: Clock, settings: Settings, token: str) -> User:
+    now = clock.now()
+    found = _find_session(session, token)
+    if (
+        found is None
+        or found.revoked_at is not None
+        or now >= found.expires_at
+        or now - found.last_seen_at > timedelta(minutes=settings.session_idle_minutes)
+    ):
+        raise NotAuthenticated("Authentication required")
+    user = session.get(User, found.user_id)
+    if user is None or not user.is_active:
+        raise NotAuthenticated("Authentication required")
+    if now - found.last_seen_at >= LAST_SEEN_GRANULARITY:
+        found.last_seen_at = now
+        session.flush()
+    return user
+
+
+def revoke_session(session: Session, clock: Clock, token: str) -> None:
+    found = _find_session(session, token)
+    if found is not None and found.revoked_at is None:
+        found.revoked_at = clock.now()
+        session.flush()
+
+
+def revoke_user_sessions(session: Session, clock: Clock, user_id: UUID) -> int:
+    result = session.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=clock.now())
+    )
+    return result.rowcount
