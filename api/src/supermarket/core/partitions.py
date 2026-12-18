@@ -35,12 +35,16 @@ def ensure_monthly_partitions(
         following = _next_month(month)
         name = f"{table}_p{month:%Y%m}"
         if conn.scalar(text("select to_regclass(:n)"), {"n": name}) is None:
-            bounds = {"lo": month.isoformat(), "hi": following.isoformat()}
+            bounds = {
+                "lo": f"{month:%Y-%m-%d} 00:00:00+00",
+                "hi": f"{following:%Y-%m-%d} 00:00:00+00",
+            }
             conn.execute(text(f'CREATE TABLE "{name}" (LIKE "{table}" INCLUDING DEFAULTS)'))
             conn.execute(
                 text(
                     f'WITH moved AS (DELETE FROM "{table}_default" '
-                    f"WHERE occurred_at >= :lo AND occurred_at < :hi RETURNING *) "
+                    f"WHERE occurred_at >= CAST(:lo AS timestamptz) "
+                    f"AND occurred_at < CAST(:hi AS timestamptz) RETURNING *) "
                     f'INSERT INTO "{name}" SELECT * FROM moved'
                 ),
                 bounds,

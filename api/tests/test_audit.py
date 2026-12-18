@@ -76,3 +76,13 @@ def test_invalid_timezone_rejected(db, clock):
     with pytest.raises(ValidationFailed) as exc:
         make_store(db, clock, timezone="Mars/Olympus")
     assert exc.value.code == "invalid_timezone"
+
+
+def test_missing_before_is_sql_null(db, clock):
+    ctx = system_ctx(db, clock)
+    entry_id = audit.record(ctx, action="t", entity_type="t", entity_id="1", after={"a": 1})
+    row = db.execute(
+        text("select before is null as b, after is not null as a from audit_log where id = :i"),
+        {"i": entry_id},
+    ).one()
+    assert (row.b, row.a) == (True, True)
