@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
 
 from supermarket.core.db import Base
@@ -28,3 +28,24 @@ class TaxRate(Base):
     effective_from: Mapped[datetime]
     created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime]
+
+
+class Price(Base):
+    __tablename__ = "prices"
+    __table_args__ = (
+        CheckConstraint("amount_minor >= 0", name="prices_amount_nonneg"),
+        CheckConstraint(
+            "effective_to is null or effective_to > effective_from", name="prices_period"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"))
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"))
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    effective_from: Mapped[datetime]
+    effective_to: Mapped[datetime | None]
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime]
+    cancelled_at: Mapped[datetime | None]
+    cancelled_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))

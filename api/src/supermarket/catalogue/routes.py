@@ -11,6 +11,7 @@ from supermarket.catalogue.models import Category, Product
 from supermarket.catalogue.service import ProductInput, ProductPatch, Status
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound
+from supermarket.pricing.service import current_prices
 
 router = APIRouter(prefix="/api", tags=["catalogue"])
 
@@ -27,7 +28,7 @@ class CategoryBody(BaseModel):
     name: dict[str, str]
 
 
-def product_json(p: Product) -> dict:
+def product_json(p: Product, price_minor: int | None = None) -> dict:
     return {
         "id": p.id,
         "sku": p.sku,
@@ -38,7 +39,20 @@ def product_json(p: Product) -> dict:
         "tax_class_code": p.tax_class.code,
         "status": p.status,
         "barcodes": service.barcodes_for_display(p),
+        "current_price_minor": price_minor,
     }
+
+
+def products_json(ctx: Ctx, products: list[Product]) -> list[dict]:
+    """Serialise products with their current price, looked up in one query."""
+    prices = (
+        current_prices(ctx.session, ctx.store_id, [p.id for p in products], ctx.clock.now())
+        if ctx.store_id is not None
+        else {}
+    )
+    return [
+        product_json(p, prices[p.id].amount_minor if p.id in prices else None) for p in products
+    ]
 
 
 def category_json(c: Category) -> dict:
@@ -56,22 +70,22 @@ def list_products(
     page = service.search_products(
         ctx.session, search=search, status=status, after=after, limit=limit
     )
-    return {"items": [product_json(p) for p in page.items], "next_cursor": page.next_cursor}
+    return {"items": products_json(ctx, page.items), "next_cursor": page.next_cursor}
 
 
 @router.post("/products", status_code=201)
 def create_product(body: ProductInput, ctx: EditCtx) -> dict:
-    return product_json(service.create_product(ctx, body))
+    return products_json(ctx, [service.create_product(ctx, body)])[0]
 
 
 @router.get("/products/{product_id}")
 def get_product(product_id: UUID, ctx: ViewCtx) -> dict:
-    return product_json(service.get_product(ctx.session, product_id))
+    return products_json(ctx, [service.get_product(ctx.session, product_id)])[0]
 
 
 @router.patch("/products/{product_id}")
 def update_product(product_id: UUID, body: ProductPatch, ctx: EditCtx) -> dict:
-    return product_json(service.update_product(ctx, product_id, body))
+    return products_json(ctx, [service.update_product(ctx, product_id, body)])[0]
 
 
 @router.post("/products/{product_id}/barcodes", status_code=201)
@@ -91,7 +105,7 @@ def lookup_barcode(raw: str, ctx: ViewCtx) -> dict:
     product = service.find_by_barcode(ctx.session, raw)
     if product is None:
         raise NotFound("Barcode not found")
-    return product_json(product)
+    return products_json(ctx, [product])[0]
 
 
 @router.get("/categories")

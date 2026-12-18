@@ -10,8 +10,9 @@ from supermarket.catalogue.models import Product
 from supermarket.core.clock import Clock
 from supermarket.core.context import Actor, Ctx
 from supermarket.core.ids import uuid7
+from supermarket.pricing import service as pricing
 from supermarket.pricing import tax_service
-from supermarket.pricing.models import TaxClass
+from supermarket.pricing.models import Price, TaxClass
 from supermarket.stores import service as stores
 from supermarket.stores.models import Store
 
@@ -81,3 +82,15 @@ def make_product(
     for raw in barcodes:
         catalogue.add_barcode(ctx, product.id, raw)
     return product
+
+
+def set_price(
+    db: Session, clock: Clock, store: Store, product: Product, amount: str = "1.00"
+) -> Price:
+    return pricing.schedule_price(
+        system_ctx(db, clock, store.id),
+        product.id,
+        amount=amount,
+        effective_from=None,
+        effective_to=None,
+    )

@@ -85,7 +85,8 @@ def _rows(session: Session, tax_class_id: UUID) -> list[TaxRate]:
 
 def current_rate_bp(session: Session, tax_class_id: UUID, at: datetime) -> int | None:
     rows = [
-        RateRow(r.rate_bp, r.effective_from, r.created_at) for r in _rows(session, tax_class_id)
+        RateRow(r.id, r.rate_bp, r.effective_from, r.created_at)
+        for r in _rows(session, tax_class_id)
     ]
     return rate_at(rows, at)
 
@@ -94,10 +95,12 @@ def list_tax_classes(session: Session, at: datetime) -> list[dict]:
     out = []
     for tc in session.scalars(select(TaxClass).order_by(TaxClass.code)):
         rows = _rows(session, tc.id)
-        current = rate_at([RateRow(r.rate_bp, r.effective_from, r.created_at) for r in rows], at)
+        current = rate_at(
+            [RateRow(r.id, r.rate_bp, r.effective_from, r.created_at) for r in rows], at
+        )
         scheduled = sorted(
             (r for r in rows if r.effective_from > at),
-            key=lambda r: (r.effective_from, r.created_at),
+            key=lambda r: (r.effective_from, r.created_at, r.id),
         )
         out.append(
             {

@@ -169,3 +169,12 @@ def test_rate_change_audited(client_as, db, clock):
         .first()
     )
     assert sched.after["rate_bp"] == 1000 and sched.actor_label
+
+
+def test_rates_scheduled_in_same_tick_latest_inserted_wins(db, clock):
+    tc = make_tax_class(db, clock, code="TIE", rate="15")
+    ctx = system_ctx(db, clock)
+    tax_service.schedule_rate(ctx, "TIE", rate_percent="5", effective_from=None)
+    tax_service.schedule_rate(ctx, "TIE", rate_percent="9", effective_from=None)
+    assert tax_service.current_rate_bp(db, tc.id, clock.now()) == 900
+    assert tax_service.list_tax_classes(db, clock.now())[0]["current_rate_bp"] == 900
