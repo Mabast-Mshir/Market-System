@@ -1,7 +1,7 @@
 # Supermarket System — Design
 
 **Date:** 2026-12-18
-**Status:** Draft for owner review
+**Status:** Approved by owner, 2026-12-18. Open questions in §14 proceed on their defaults until answered.
 
 ---
 
