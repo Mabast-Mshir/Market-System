@@ -3,7 +3,7 @@ from datetime import date
 
 from sqlalchemy import Connection, text
 
-PARTITIONED_TABLES: tuple[str, ...] = ("audit_log",)
+PARTITIONED_TABLES: tuple[str, ...] = ("audit_log", "stock_movements")
 
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 
@@ -39,7 +39,12 @@ def ensure_monthly_partitions(
                 "lo": f"{month:%Y-%m-%d} 00:00:00+00",
                 "hi": f"{following:%Y-%m-%d} 00:00:00+00",
             }
-            conn.execute(text(f'CREATE TABLE "{name}" (LIKE "{table}" INCLUDING DEFAULTS)'))
+            conn.execute(
+                text(
+                    f'CREATE TABLE "{name}" '
+                    f'(LIKE "{table}" INCLUDING DEFAULTS INCLUDING CONSTRAINTS)'
+                )
+            )
             conn.execute(
                 text(
                     f'WITH moved AS (DELETE FROM "{table}_default" '

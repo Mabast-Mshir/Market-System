@@ -1,7 +1,7 @@
 import base64
 
 import pytest
-from factories import make_product, make_tax_class, system_ctx
+from factories import assert_purged, make_product, make_tax_class, system_ctx
 from sqlalchemy import select, text
 from sqlalchemy.exc import ProgrammingError
 
@@ -642,7 +642,7 @@ def test_concurrent_patches_keep_search_text_current(app_engine, owner_engine, c
             ).all()
             assert before[-1]["name"] == {"en": "Fresh Name"}
     finally:
-        from factories import assert_purged, purge_store
+        from factories import purge_store
 
         purge_store(owner_engine, ids.get("store"), skus=["CONC-1"], tax_codes=["CONCT"])
-        assert_purged(owner_engine, ids.get("store"), skus=["CONC-1"], tax_codes=["CONCT"])
+    assert_purged(owner_engine, ids.get("store"), skus=["CONC-1"], tax_codes=["CONCT"])

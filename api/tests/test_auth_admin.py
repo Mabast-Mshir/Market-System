@@ -1,4 +1,4 @@
-from factories import make_store, make_user
+from factories import assert_purged, make_store, make_user
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from typer.testing import CliRunner
@@ -346,10 +346,10 @@ def test_concurrent_admin_removals_leave_one_admin(app_engine, owner_engine, clo
             ).scalars()
             assert list(active) == ["conc-a"]
     finally:
-        from factories import assert_purged, purge_store
+        from factories import purge_store
 
         purge_store(owner_engine, ids.get("store"))
-        assert_purged(owner_engine, ids.get("store"))
+    assert_purged(owner_engine, ids.get("store"))
 
 
 def test_validation_errors_do_not_echo_passwords(client_as):

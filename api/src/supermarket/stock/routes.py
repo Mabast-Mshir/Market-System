@@ -1,0 +1,120 @@
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
+
+from supermarket.auth.deps import CtxDep, require
+from supermarket.auth.permissions import Permission
+from supermarket.catalogue.service import MAX_PAGE
+from supermarket.core.context import Ctx
+from supermarket.core.errors import ValidationFailed
+from supermarket.stock import service
+from supermarket.stock.models import StockMovement
+from supermarket.stock.rules import MovementType
+
+router = APIRouter(prefix="/api/stock", tags=["stock"])
+
+ViewCtx = Annotated[Ctx, Depends(require(Permission.STOCK_VIEW), scope="function")]
+
+
+class AdjustmentBody(BaseModel):
+    product_id: UUID
+    movement_type: MovementType
+    quantity_delta: int
+    reason: str
+
+
+class BalanceOut(BaseModel):
+    product_id: UUID
+    sku: str
+    name: str
+    unit_type: str
+    unit: Literal["piece", "g"]
+    quantity: int
+
+
+class MovementOut(BaseModel):
+    id: UUID
+    product_id: UUID
+    movement_type: str
+    quantity_delta: int
+    reason: str | None
+    reference_type: str | None
+    reference_id: UUID | None
+    created_by: UUID | None
+    occurred_at: datetime
+
+
+def movement_out(m: StockMovement) -> MovementOut:
+    return MovementOut(
+        id=m.id,
+        product_id=m.product_id,
+        movement_type=m.movement_type,
+        quantity_delta=m.quantity_delta,
+        reason=m.reason,
+        reference_type=m.reference_type,
+        reference_id=m.reference_id,
+        created_by=m.created_by,
+        occurred_at=m.occurred_at,
+    )
+
+
+def _store(ctx: Ctx) -> UUID:
+    if ctx.store_id is None:
+        raise ValidationFailed("A store is required", code="store_required")
+    return ctx.store_id
+
+
+@router.get("")
+def list_stock(
+    ctx: ViewCtx,
+    search: str | None = None,
+    negative_only: bool = False,
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
+) -> dict:
+    page = service.list_balances(
+        ctx.session,
+        _store(ctx),
+        search=search,
+        negative_only=negative_only,
+        after=cursor,
+        limit=limit,
+    )
+    items = [
+        BalanceOut(
+            product_id=r.product_id,
+            sku=r.sku,
+            name=r.name,
+            unit_type=r.unit_type,
+            unit="g" if r.unit_type == "weight" else "piece",
+            quantity=r.quantity,
+        )
+        for r in page.items
+    ]
+    return {"items": items, "next_cursor": page.next_cursor}
+
+
+@router.get("/{product_id}/movements")
+def list_movements(
+    product_id: UUID,
+    ctx: ViewCtx,
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
+) -> dict:
+    page = service.list_movements(ctx.session, _store(ctx), product_id, after=cursor, limit=limit)
+    return {"items": [movement_out(m) for m in page.items], "next_cursor": page.next_cursor}
+
+
+@router.post("/adjustments", status_code=201)
+def adjust(body: AdjustmentBody, ctx: CtxDep) -> MovementOut:
+    movement = service.adjust_stock(
+        ctx,
+        product_id=body.product_id,
+        movement_type=body.movement_type,
+        quantity_delta=body.quantity_delta,
+        reason=body.reason,
+    )
+    return movement_out(movement)

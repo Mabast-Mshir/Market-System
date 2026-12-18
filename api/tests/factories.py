@@ -113,32 +113,21 @@ def purge_store(
             conn.execute(
                 text("delete from audit_log where entity_type = 'store' and entity_id = :sid"), p
             )
+            conn.execute(text("delete from stock_movements where store_id = :s"), p)
+            conn.execute(text("delete from stock_balances where store_id = :s"), p)
             conn.execute(text("delete from prices where store_id = :s"), p)
-            conn.execute(
-                text(
-                    "delete from sessions where user_id in "
-                    "(select id from users where store_id = :s)"
-                ),
-                p,
-            )
-            conn.execute(text("delete from users where store_id = :s"), p)
-            conn.execute(text("delete from stores where id = :s"), p)
         for sku in skus:
-            conn.execute(
-                text(
-                    "delete from prices where product_id in "
-                    "(select id from products where sku = :k)"
-                ),
-                {"k": sku},
-            )
-            conn.execute(
-                text(
-                    "delete from barcodes where product_id in "
-                    "(select id from products where sku = :k)"
-                ),
-                {"k": sku},
-            )
-            conn.execute(text("delete from products where sku = :k"), {"k": sku})
+            k = {"k": sku}
+            for table in ("stock_movements", "stock_balances", "prices", "barcodes"):
+                conn.execute(
+                    text(
+                        f"delete from {table} where product_id in "
+                        "(select id from products where sku = :k)"
+                    ),
+                    k,
+                )
+            conn.execute(text("delete from products where sku = :k"), k)
+        # Tax codes go before users: tax_rates.created_by references users.
         for code in tax_codes:
             k = {"c": code}
             conn.execute(
@@ -156,6 +145,17 @@ def purge_store(
                 k,
             )
             conn.execute(text("delete from tax_classes where code = :c"), k)
+        if store_id is not None:
+            p = {"s": store_id}
+            conn.execute(
+                text(
+                    "delete from sessions where user_id in "
+                    "(select id from users where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from users where store_id = :s"), p)
+            conn.execute(text("delete from stores where id = :s"), p)
         if store_code is not None:
             conn.execute(text("delete from stores where code = :c"), {"c": store_code})
 
@@ -173,6 +173,8 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from audit_log where entity_type = 'store' and entity_id = :sid", p),
             ("select count(*) from users where store_id = :s", p),
             ("select count(*) from prices where store_id = :s", p),
+            ("select count(*) from stock_movements where store_id = :s", p),
+            ("select count(*) from stock_balances where store_id = :s", p),
         ]
     queries += [("select count(*) from products where sku = :k", {"k": k}) for k in skus]
     queries += [("select count(*) from tax_classes where code = :k", {"k": k}) for k in tax_codes]

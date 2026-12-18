@@ -2,7 +2,7 @@ from datetime import timedelta
 from uuid import UUID
 
 import pytest
-from factories import make_product, make_store, make_tax_class, set_price, system_ctx
+from factories import assert_purged, make_product, make_store, make_tax_class, set_price, system_ctx
 from sqlalchemy import event, func, select, text
 from sqlalchemy.exc import ProgrammingError
 
@@ -413,7 +413,7 @@ def test_concurrent_cancels_audit_once(app_engine, owner_engine, clock):
             assert n == 1
             assert check.get(Price, ids["price"]).cancelled_at is not None
     finally:
-        from factories import assert_purged, purge_store
+        from factories import purge_store
 
         purge_store(owner_engine, ids.get("store"), skus=["CONCPR-1"], tax_codes=["CONCPRT"])
-        assert_purged(owner_engine, ids.get("store"), skus=["CONCPR-1"], tax_codes=["CONCPRT"])
+    assert_purged(owner_engine, ids.get("store"), skus=["CONCPR-1"], tax_codes=["CONCPRT"])

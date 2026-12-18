@@ -13,6 +13,7 @@ from supermarket.core.context import Actor, Ctx
 from supermarket.core.db import make_engine
 from supermarket.core.errors import DomainError
 from supermarket.core.settings import Settings
+from supermarket.stock.ledger_check import verify_ledger
 from supermarket.stores.models import Store
 
 app = typer.Typer(
@@ -126,3 +127,24 @@ def create_user_command(
             typer.echo(f"Created user {user.username} ({user.role_code}).")
     finally:
         engine.dispose()
+
+
+@app.command("verify-ledger")
+def verify_ledger_command() -> None:
+    """Check every stock balance against the sum of its movements (exit 1 on mismatch)."""
+    settings = Settings()  # type: ignore[call-arg]
+    engine = make_engine(settings.database_url)
+    try:
+        with engine.connect() as conn:
+            mismatches = verify_ledger(conn)
+    finally:
+        engine.dispose()
+    if not mismatches:
+        typer.echo("Ledger OK: every balance matches its movements.")
+        return
+    for m in mismatches:
+        typer.echo(
+            f"MISMATCH store={m.store_id} product={m.product_id} "
+            f"balance={m.balance} ledger_sum={m.ledger_sum}"
+        )
+    raise typer.Exit(1)
