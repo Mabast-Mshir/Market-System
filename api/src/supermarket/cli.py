@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import typer
@@ -12,7 +13,9 @@ from supermarket.core.db import make_engine
 from supermarket.core.errors import DomainError
 from supermarket.core.settings import Settings
 
-app = typer.Typer(no_args_is_help=True, help="Supermarket management system")
+app = typer.Typer(
+    no_args_is_help=True, pretty_exceptions_show_locals=False, help="Supermarket management system"
+)
 
 API_DIR = Path(__file__).resolve().parents[2]
 
@@ -43,13 +46,11 @@ def init(
     locale: str = typer.Option("en", "--locale"),
     admin_username: str = typer.Option(..., "--admin-username"),
     admin_display_name: str = typer.Option(..., "--admin-display-name"),
-    admin_password: str | None = typer.Option(
-        None, "--admin-password", envvar="SUPERMARKET_INIT_ADMIN_PASSWORD", hidden=True
-    ),
 ) -> None:
     """Create the first store and its administrator."""
-    if admin_password is None:
-        admin_password = typer.prompt("Admin password", hide_input=True, confirmation_prompt=True)
+    admin_password = os.environ.get("SUPERMARKET_INIT_ADMIN_PASSWORD") or typer.prompt(
+        "Admin password", hide_input=True, confirmation_prompt=True
+    )
     settings = Settings()  # type: ignore[call-arg]
     engine = make_engine(settings.database_url)
     ctx_actor = Actor(None, "cli:init", "cli")

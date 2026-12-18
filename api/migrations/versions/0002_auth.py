@@ -9,12 +9,50 @@ import sqlalchemy as sa
 from alembic import op
 
 from migrations.helpers import grant_app
-from supermarket.auth.permissions import DEFAULT_ROLE_PERMISSIONS, ROLE_NAMES
 
 revision = "0002"
 down_revision = "0001"
 branch_labels = None
 depends_on = None
+
+
+# Frozen snapshot of the seed data: do not import it from the app.
+ROLES = {
+    "cashier": "Cashier",
+    "supervisor": "Supervisor",
+    "stock_clerk": "Stock clerk",
+    "manager": "Manager",
+    "admin": "Administrator",
+}
+ROLE_PERMISSIONS = {
+    "cashier": ["catalogue.view"],
+    "supervisor": ["catalogue.view", "stock.view"],
+    "stock_clerk": ["catalogue.view", "stock.view", "stock.record_waste"],
+    "manager": [
+        "catalogue.view",
+        "catalogue.edit",
+        "catalogue.import",
+        "prices.edit",
+        "stock.view",
+        "stock.record_waste",
+        "stock.adjust",
+        "audit.view",
+    ],
+    "admin": [
+        "catalogue.view",
+        "catalogue.edit",
+        "catalogue.import",
+        "prices.edit",
+        "tax.manage",
+        "stock.view",
+        "stock.record_waste",
+        "stock.adjust",
+        "users.manage",
+        "roles.manage",
+        "audit.view",
+        "settings.manage",
+    ],
+}
 
 
 def upgrade() -> None:
@@ -53,14 +91,10 @@ def upgrade() -> None:
 
     roles = sa.table("roles", sa.column("code"), sa.column("name"))
     perms = sa.table("role_permissions", sa.column("role_code"), sa.column("permission"))
-    op.bulk_insert(roles, [{"code": c, "name": ROLE_NAMES[c]} for c in DEFAULT_ROLE_PERMISSIONS])
+    op.bulk_insert(roles, [{"code": c, "name": n} for c, n in ROLES.items()])
     op.bulk_insert(
         perms,
-        [
-            {"role_code": code, "permission": p.value}
-            for code, ps in DEFAULT_ROLE_PERMISSIONS.items()
-            for p in sorted(ps)
-        ],
+        [{"role_code": c, "permission": p} for c, ps in ROLE_PERMISSIONS.items() for p in ps],
     )
 
 

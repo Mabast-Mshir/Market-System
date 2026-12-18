@@ -10,6 +10,15 @@ from supermarket.core.errors import NotFound, ValidationFailed
 from supermarket.stores.models import Store
 
 
+def validate_timezone(timezone: str) -> None:
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise ValidationFailed(
+            f"Unknown timezone: {timezone}", code="invalid_timezone", details={"timezone": timezone}
+        ) from exc
+
+
 def create_store(
     ctx: Ctx,
     *,
@@ -22,12 +31,7 @@ def create_store(
     default_locale: str = "en",
     business_day_cutoff: time = time(4),
 ) -> Store:
-    try:
-        ZoneInfo(timezone)
-    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
-        raise ValidationFailed(
-            f"Unknown timezone: {timezone}", code="invalid_timezone", details={"timezone": timezone}
-        ) from exc
+    validate_timezone(timezone)
     store = Store(
         code=code,
         name=name,

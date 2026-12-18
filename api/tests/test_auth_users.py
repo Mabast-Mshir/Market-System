@@ -97,3 +97,58 @@ def test_bootstrap_creates_store_and_admin(db, clock):
     )
     assert admin.role_code == "admin" and admin.store_id == store.id
     assert admin.username == "admin"
+
+
+EXPECTED_ROLE_PERMISSIONS = {
+    "cashier": {"catalogue.view"},
+    "supervisor": {"catalogue.view", "stock.view"},
+    "stock_clerk": {"catalogue.view", "stock.view", "stock.record_waste"},
+    "manager": {
+        "catalogue.view",
+        "catalogue.edit",
+        "catalogue.import",
+        "prices.edit",
+        "stock.view",
+        "stock.record_waste",
+        "stock.adjust",
+        "audit.view",
+    },
+    "admin": {
+        "catalogue.view",
+        "catalogue.edit",
+        "catalogue.import",
+        "prices.edit",
+        "tax.manage",
+        "stock.view",
+        "stock.record_waste",
+        "stock.adjust",
+        "users.manage",
+        "roles.manage",
+        "audit.view",
+        "settings.manage",
+    },
+}
+
+
+@pytest.mark.parametrize("role", list(EXPECTED_ROLE_PERMISSIONS))
+def test_role_permission_table_pinned(db, role):
+    from supermarket.auth.permissions import DEFAULT_ROLE_PERMISSIONS
+
+    actual = permissions_for_role(db, role)
+    assert actual == EXPECTED_ROLE_PERMISSIONS[role]
+    assert actual == {p.value for p in DEFAULT_ROLE_PERMISSIONS[role]}
+
+
+def test_bootstrap_weak_password_writes_nothing(db, clock):
+    from sqlalchemy import text
+
+    with pytest.raises(ValidationFailed) as e:
+        bootstrap(
+            system_ctx(db, clock),
+            store=STORE_ARGS,
+            admin_username="admin",
+            admin_display_name="Admin",
+            admin_password="short",
+        )
+    assert e.value.code == "weak_password"
+    assert db.execute(text("select count(*) from stores")).scalar_one() == 0

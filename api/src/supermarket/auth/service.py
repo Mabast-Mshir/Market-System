@@ -72,6 +72,12 @@ def bootstrap(
 ) -> tuple[Store, User]:
     if ctx.session.execute(select(func.count()).select_from(Store)).scalar_one() > 0:
         raise Conflict("The system is already initialised", code="already_initialised")
+    # Validate everything that can fail on input before writing anything.
+    username = admin_username.strip().lower()
+    if not username:
+        raise ValidationFailed("Username is required", code="invalid_username")
+    validate_password_policy(admin_password, username=username)
+    stores.validate_timezone(store["timezone"])
     new_store = stores.create_store(ctx, **store)
     scoped = Ctx(
         session=ctx.session,
