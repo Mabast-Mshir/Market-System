@@ -40,6 +40,9 @@ packages = ["src/supermarket"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = [
+    # starlette's TestClient is built on httpx (httpx>=0.28 is mandated), and newer Starlette
+    # warns that it prefers httpx2. Remove this filter when moving to the client package
+    # Starlette recommends. Message-specific on purpose.
     "ignore:Using `httpx` with `starlette.testclient` is deprecated",
 ]
 markers = [

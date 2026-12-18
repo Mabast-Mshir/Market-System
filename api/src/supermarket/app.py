@@ -1,14 +1,12 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
-from supermarket.core.db import get_session, make_engine
+from supermarket.core.db import SessionDep, make_engine
 from supermarket.core.settings import Settings
 
 
@@ -25,7 +23,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.engine = engine
 
     @app.get("/api/health")
-    def health(session: Annotated[Session, Depends(get_session)]) -> JSONResponse:
+    def health(session: SessionDep) -> JSONResponse:
         try:
             session.execute(text("select 1"))
         except SQLAlchemyError:

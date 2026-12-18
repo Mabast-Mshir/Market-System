@@ -21,7 +21,7 @@ uv run pytest
 uv run ruff check .
 ```
 
-Tests run against a real PostgreSQL. The admin URL comes from `SUPERMARKET_TEST_ADMIN_URL` (default `postgresql+psycopg://postgres@127.0.0.1:54329/postgres`). Each test session creates and drops a throwaway database and the `sm_owner` / `sm_app` roles.
+Tests run against a real PostgreSQL. The admin URL comes from `SUPERMARKET_TEST_ADMIN_URL` (default `postgresql+psycopg://postgres@127.0.0.1:54329/postgres`). Each test session creates and drops a throwaway database, and creates the `sm_owner` / `sm_app` roles if missing (they are never dropped).
 
 ## Configuration
 

@@ -1,6 +1,7 @@
 from collections.abc import Iterator
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Depends, Request
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
 
@@ -11,7 +12,15 @@ def make_engine(url: str) -> Engine:
 
 
 def get_session(request: Request) -> Iterator[Session]:
-    """Yield a session on the app's engine; commit on success, roll back on error."""
+    """Yield a session on the app's engine; commit on success, roll back on error.
+
+    Use it only through ``SessionDep``. The scope is "function", so the commit runs
+    when the route function returns, BEFORE the response is sent; a failed commit
+    becomes an error response instead of surfacing after a 200 went out. FastAPI
+    refuses request-scoped dependencies that depend on function-scoped ones, so
+    every dependency that itself depends on the session must also be declared with
+    ``Depends(..., scope="function")``.
+    """
     with Session(request.app.state.engine) as session:
         try:
             yield session
@@ -24,3 +33,6 @@ def get_session(request: Request) -> Iterator[Session]:
 def libpq_url(sqlalchemy_url: str) -> str:
     """Turn a SQLAlchemy URL into one libpq tools (pg_dump etc.) accept."""
     return sqlalchemy_url.replace("+psycopg", "", 1)
+
+
+SessionDep = Annotated[Session, Depends(get_session, scope="function")]
