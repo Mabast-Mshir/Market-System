@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from supermarket.auth.admin_routes import router as admin_router
 from supermarket.auth.routes import router as auth_router
+from supermarket.catalogue.routes import router as catalogue_router
 from supermarket.core.clock import Clock, SystemClock
 from supermarket.core.db import SessionDep, make_engine
 from supermarket.core.error_handlers import register_error_handlers
@@ -31,6 +32,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(tax_router)
+    app.include_router(catalogue_router)
 
     @app.get("/api/health")
     def health(session: SessionDep) -> JSONResponse:

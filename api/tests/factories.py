@@ -1,9 +1,12 @@
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from supermarket.auth import service as auth
 from supermarket.auth.models import User
+from supermarket.catalogue import service as catalogue
+from supermarket.catalogue.models import Product
 from supermarket.core.clock import Clock
 from supermarket.core.context import Actor, Ctx
 from supermarket.core.ids import uuid7
@@ -51,3 +54,30 @@ def make_tax_class(db: Session, clock: Clock, code: str = "STD", rate: str = "15
     return tax_service.create_tax_class(
         system_ctx(db, clock), code=code, name=f"{code} tax", rate_percent=rate
     )
+
+
+def make_product(
+    db: Session,
+    clock: Clock,
+    store: Store,
+    *,
+    sku: str = "P1",
+    name: dict[str, str] | None = None,
+    unit_type: str = "each",
+    barcodes=(),
+) -> Product:
+    if db.scalar(select(TaxClass.id).where(TaxClass.code == "STD")) is None:
+        make_tax_class(db, clock, code="STD")
+    ctx = system_ctx(db, clock, store.id)
+    product = catalogue.create_product(
+        ctx,
+        catalogue.ProductInput(
+            sku=sku,
+            name=name or {store.default_locale: f"Product {sku}"},
+            unit_type=unit_type,
+            tax_class_code="STD",
+        ),
+    )
+    for raw in barcodes:
+        catalogue.add_barcode(ctx, product.id, raw)
+    return product
