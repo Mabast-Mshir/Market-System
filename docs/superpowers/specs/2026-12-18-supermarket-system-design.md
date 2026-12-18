@@ -81,8 +81,8 @@ The owner wants it to hold up for a large store with a lot of data, and to be tr
 
 ### 5.1 Components
 
-- **API service** — Python 3.12+, FastAPI. All business rules live here, in a domain layer that has no knowledge of HTTP **and no knowledge of which database it runs against**. The HTTP layer is thin: validate input, check permission, call the domain, return JSON. Keeping the domain layer portable is what lets the same pricing and promotion code run on each till in phase 6 (§5.4), so those rules are written once, in Python, and never duplicated in TypeScript.
-- **Database** — PostgreSQL 16+. The single system of record.
+- **API service** — Python 3.14, FastAPI. All business rules live here, in a domain layer that has no knowledge of HTTP **and no knowledge of which database it runs against**. The HTTP layer is thin: validate input, check permission, call the domain, return JSON. Keeping the domain layer portable is what lets the same pricing and promotion code run on each till in phase 6 (§5.4), so those rules are written once, in Python, and never duplicated in TypeScript.
+- **Database** — PostgreSQL 18. The single system of record.
 - **Background worker** — same codebase, separate process. Builds report summaries, runs backups, sends scheduled purchase-order suggestions, expires stale suspended baskets.
 - **Front end** — one TypeScript + React single-page app with two areas: the **till** (keyboard- and scanner-driven, full-screen, built for speed) and the **back office** (products, stock, suppliers, reports, settings). The future customer web shop is a separate front end against the same API.
 - **Reverse proxy** — serves the front end, terminates HTTPS, forwards to the API.
@@ -98,10 +98,10 @@ These are the designer's calls, chosen for being well-understood and long-lived:
 
 | Concern | Choice |
 |---|---|
-| API | Python 3.12+, FastAPI, Pydantic |
+| API | Python 3.14, FastAPI, Pydantic |
 | Database access | SQLAlchemy 2 (core + ORM), Alembic migrations |
-| Database | PostgreSQL 16+ |
-| Front end | TypeScript, React, Vite |
+| Database | PostgreSQL 18 (chosen by the owner, 2026-12-18: supported until November 2030) |
+| Front end | TypeScript, React, Vite, built with Node.js 26 (current long-term-support release) |
 | Tests | pytest, Hypothesis (property tests), Playwright (end-to-end) |
 | Password hashing | Argon2id |
 | Packaging | Docker, Docker Compose |

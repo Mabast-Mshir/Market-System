@@ -12,17 +12,18 @@
 - **Deployment:** Docker Compose wraps the whole stack, with Caddy serving it over HTTPS.
 
 **Tech Stack:**
-- **Python 3.12+:** FastAPI, SQLAlchemy 2 (sync, psycopg 3), Alembic, pydantic-settings, argon2-cffi, Typer, APScheduler 3.x, pyrage, boto3.
+- **Python 3.14:** FastAPI, SQLAlchemy 2 (sync, psycopg 3), Alembic, pydantic-settings, argon2-cffi, Typer, APScheduler 3.x, pyrage, boto3.
 - **Python tests:** pytest, Hypothesis and moto.
-- **Database:** PostgreSQL 16 with pg_trgm.
-- **Front end:** TypeScript, React, Vite, react-router, TanStack Query and i18next. Unit tests use Vitest. End-to-end tests use Playwright.
+- **Database:** PostgreSQL 18 with pg_trgm.
+- **Front end:** Node.js 26, TypeScript, React, Vite, react-router, TanStack Query and i18next. Unit tests use Vitest. End-to-end tests use Playwright.
 - **Deployment:** Caddy and Docker Compose.
 
 **Spec:** `docs/superpowers/specs/2026-12-18-supermarket-system-design.md`. Phase 1 is in §12. This plan cites spec sections as §n.
 
 ## Global Constraints
 
-- Python `>=3.12`; PostgreSQL `16+`; client tools (`pg_dump`, `pg_restore`, `pg_basebackup`) must be major version 16.
+- Python `>=3.14` (the standard library's `uuid.uuid7()` is used); PostgreSQL `18`; Node.js `>=26`.
+- PostgreSQL client tools (`pg_dump`, `pg_restore`, `pg_basebackup`) must be major version 18. This workspace only has version 16 tools natively, so in development they run from the `postgres:18` image through the wrappers in `scripts/pg18-bin/`. In the deployed image they are native (Task 14).
 - **Money:** integers in the currency's minor unit, never floats. Columns and JSON fields that hold money end in `_minor`. Currency exponent is 0, 2 or 3 (§6.1, §14.3).
 - **IDs:** every record's primary key is a UUIDv7 from `supermarket.core.ids.uuid7()` (§6.7).
 - **Time:**
@@ -47,7 +48,7 @@
   Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
   Claude-Session: https://claude.ai/code/session_01Fx4Chj3NPAfBjzMxpdzAiv
   ```
-- **Test database:** Python tests run against a real PostgreSQL. The admin URL comes from `SUPERMARKET_TEST_ADMIN_URL`, which defaults to `postgresql+psycopg://postgres@127.0.0.1:54329/postgres` (the instance started by `scripts/dev-db.sh`).
+- **Test database:** Python tests run against a real PostgreSQL. The admin URL comes from `SUPERMARKET_TEST_ADMIN_URL`, which defaults to `postgresql+psycopg://postgres@127.0.0.1:54329/postgres` (PostgreSQL 18 in Docker, started by `scripts/dev-db.sh`).
 
 ## Review Focus
 
@@ -67,7 +68,8 @@ These are the inputs most likely to hurt a real shop that the spec implies but d
 supermarket/
   README.md                         dev setup, commands
   .gitignore  .env.example  docker-compose.yml
-  scripts/dev-db.sh                 local Postgres 16 on :54329 (no Docker needed)
+  scripts/dev-db.sh                 PostgreSQL 18 in Docker on :54329
+  scripts/pg18-bin/                 pg_dump, pg_restore, pg_basebackup run from the postgres:18 image
   scripts/e2e.sh                    phase-1 acceptance run
   deploy/Caddyfile
   deploy/postgres/init/01-roles.sh
@@ -102,7 +104,7 @@ supermarket/
 ### Task 1: Project skeleton, settings, database access, test harness
 
 **Files:**
-- Create: `README.md`, `.gitignore`, `scripts/dev-db.sh`
+- Create: `README.md`, `.gitignore`, `scripts/dev-db.sh`, `scripts/pg18-bin/{pg_dump,pg_restore,pg_basebackup}`, `api/.python-version`
 - Create: `api/pyproject.toml`, `api/alembic.ini`, `api/migrations/env.py`, `api/migrations/helpers.py`
 - Create: `api/src/supermarket/__init__.py`, `api/src/supermarket/app.py`, `api/src/supermarket/core/settings.py`, `api/src/supermarket/core/db.py`
 - Test: `api/tests/conftest.py`, `api/tests/test_health.py`
@@ -142,14 +144,19 @@ supermarket/
 
 - [ ] **Step 1: Write `scripts/dev-db.sh`**
 
-It initialises `.devdb/` with `/usr/lib/postgresql/16/bin/initdb -U postgres --auth=trust` the first time it runs, then starts the server on port 54329 with `pg_ctl`. It's idempotent: if the server is already running, it prints the URL and exits with status 0. Add `.devdb/` to `.gitignore`.
+It runs PostgreSQL 18 in Docker:
+- If `docker info` fails, it starts the daemon (`dockerd` in the background) and waits up to 20 seconds.
+- If container `sm-devdb` doesn't exist, it runs `docker run -d --name sm-devdb -p 127.0.0.1:54329:5432 -e POSTGRES_HOST_AUTH_METHOD=trust -v sm-devdb-data:/var/lib/postgresql postgres:18`. If it exists but is stopped, it starts it.
+- It waits for `pg_isready -h 127.0.0.1 -p 54329`, prints the URL, and exits with status 0. Running it again changes nothing.
 
-Run: `scripts/dev-db.sh && psql postgresql://postgres@127.0.0.1:54329/postgres -c 'select 1'`
-Expected: one row containing `1`.
+Also write the three wrappers in `scripts/pg18-bin/`. Each is `exec docker run --rm -i --network host postgres:18 <tool> "$@"`, so standard input and output pass straight through. Make them executable.
 
-- [ ] **Step 2: Create `api/pyproject.toml`**
+Run: `scripts/dev-db.sh && psql postgresql://postgres@127.0.0.1:54329/postgres -Atc 'show server_version' && scripts/pg18-bin/pg_dump --version`
+Expected: a server version starting `18.` and `pg_dump (PostgreSQL) 18.`
 
-Package `supermarket` lives under `src/`. Runtime dependencies:
+- [ ] **Step 2: Create `api/pyproject.toml` and `api/.python-version`**
+
+`.python-version` holds `3.14`, and `requires-python = ">=3.14"`. Package `supermarket` lives under `src/`. Runtime dependencies:
 - `fastapi>=0.115`
 - `uvicorn[standard]>=0.32`
 - `sqlalchemy>=2.0.36`
@@ -219,7 +226,7 @@ git commit -m "Add API skeleton, settings, database access and test harness"
 
 **Interfaces:**
 - Produces:
-  - `uuid7() -> uuid.UUID`: RFC 9562 version 7. It is monotonic within one process even when two IDs share a millisecond, using a 12-bit counter in `rand_a`.
+  - `uuid7() -> uuid.UUID`: returns the standard library's `uuid.uuid7()` (RFC 9562 version 7, monotonic within one process). It is wrapped here so the whole codebase takes IDs from one place.
   - `Clock` (Protocol) with `now() -> datetime`, which is aware and in UTC. Two implementations:
     - `SystemClock`.
     - `FixedClock(at: datetime)`, with `advance(delta: timedelta) -> None` and `set(at: datetime) -> None`.
@@ -1238,11 +1245,10 @@ git add api && git commit -m "Add product CSV import with dry run, and export"
     - `RestoreCheckResult(ok: bool, backup: str, problems: list[str])`.
     - `run_restore_check(settings: Settings, dump_path: Path, manifest: dict) -> RestoreCheckResult`:
       1. Check the sha256.
-      2. Decrypt with `settings.backup_identity_file`.
-      3. `createdb sm_restore_check_<ts>` as owner.
-      4. `pg_restore --no-owner --role=sm_owner`.
-      5. Compare the alembic revision, every row count and the ledger mismatches with the manifest.
-      6. Always drop the scratch database.
+      2. Create database `sm_restore_check_<ts>` owned by `sm_owner`, with `CREATE DATABASE` over the owner connection.
+      3. Decrypt with `settings.backup_identity_file`, streaming the plaintext straight into the standard input of `pg_restore --no-owner --role=sm_owner -d <scratch url>`. The decrypted backup never touches the disk.
+      4. Compare the alembic revision, every row count and the ledger mismatches with the manifest.
+      5. Always drop the scratch database.
       - Each difference is one entry in `problems`. Any exception becomes a problem; it is never raised.
     - `latest_backup(settings) -> tuple[Path, dict]`.
   - CLI:
@@ -1278,7 +1284,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implement**
 
-PostgreSQL binaries resolve from `settings.pg_bin_dir`, then from `PATH`.
+PostgreSQL binaries resolve from `settings.pg_bin_dir`, then from `PATH`. The conftest `settings` fixture sets `pg_bin_dir` to the repository's `scripts/pg18-bin`, unless `SUPERMARKET_TEST_PG_BIN_DIR` is set.
 
 - [ ] **Step 4: Run and confirm pass**
 
@@ -1369,10 +1375,15 @@ git add api && git commit -m "Add worker with scheduled backups and maintenance,
 **Interfaces:**
 - Consumes: the CLI commands `migrate`, `init`, `worker`, `backup` and `restore-check`.
 - Produces:
-  - `api/Dockerfile`: a `python:3.13-slim` base that installs `postgresql-client-16` from the PGDG apt repository, installs the project with `uv sync --frozen --no-dev`, and runs as a non-root user.
+  - `api/Dockerfile`, used for both `api` and `worker`:
+    - Base image `postgres:18`, so the client tools match the server exactly. The database server in this image is never started.
+    - uv 0.14.0 comes from its GitHub release with `ADD --checksum=sha256:5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz`.
+    - `uv python install 3.14` into `/opt/python`, then `uv sync --frozen --no-dev`.
+    - Steps that download use `RUN --mount=type=secret,id=extra_ca,required=false` and set `SSL_CERT_FILE=/run/secrets/extra_ca` when that file exists. This lets a build behind a TLS-inspecting proxy work without baking the proxy's certificate into the image.
+    - Runs as a non-root user.
   - Compose services:
     - `db`:
-      - Image `postgres:16`, with health check `pg_isready`.
+      - Image `postgres:18`, with health check `pg_isready`. Volume `pgdata` mounts at `/var/lib/postgresql`: the PostgreSQL 18 image keeps its data there, not under `/var/lib/postgresql/data` as earlier versions did.
       - Command flags: `-c wal_level=replica -c archive_mode=on -c archive_command='test ! -f /wal-archive/%f && cp %p /wal-archive/%f' -c archive_timeout=300 -c max_wal_senders=3`.
       - The init script creates `sm_owner` (LOGIN CREATEDB REPLICATION) and `sm_app` with passwords from the environment, and creates database `supermarket` owned by `sm_owner`. It adds a `pg_hba` replication entry for `sm_owner`.
     - `migrate`: a one-shot `supermarket migrate`.
@@ -1409,14 +1420,14 @@ Expected: exit 0 and no output.
 - [ ] **Step 3: Run the live drill with `scripts/check-deploy.sh`**
 
 The script does the following:
-1. `docker compose up -d --build`.
+1. Builds the images with `docker build`. When `HTTPS_PROXY` is set it adds `--network host`, the proxy as a build argument, and `--secret id=extra_ca,src=$SSL_CERT_FILE`. Then `docker compose up -d --no-build`.
 2. Waits for `curl -fsk https://localhost/api/health` to return `{"status":"ok","database":"ok"}`.
 3. Runs `supermarket init` with test values.
 4. `docker compose exec worker supermarket backup && … restore-check`.
 5. Runs one `job_base_backup` through `docker compose exec worker python -c …`.
 6. Checks that `wal-archive` isn't empty.
 
-If the Docker daemon isn't running, try `sudo dockerd >/tmp/dockerd.log 2>&1 &` once.
+If the Docker daemon isn't running, start it with `dockerd` in the background first, as `scripts/dev-db.sh` does.
 Expected: the script prints `DEPLOY CHECK OK`. If Docker can't run in this environment, record "live drill not run here" in the task's report; don't mark the step passed.
 
 - [ ] **Step 4: Commit**
@@ -1434,7 +1445,7 @@ git commit -m "Add Docker deployment with HTTPS, WAL archiving and operations do
 - Create: `web/package.json`, `vite.config.ts`, `tsconfig.json`, `index.html`, `src/main.tsx`, `src/app/{App,Shell,AuthProvider}.tsx`
 - Create: `web/src/api/client.ts`, `web/src/i18n/index.ts`, `web/src/i18n/locales/en.json`, `web/src/lib/format.ts`, `web/src/styles/base.css`, `web/src/features/auth/LoginPage.tsx`
 - Modify: `api/src/supermarket/cli.py` (`openapi` command)
-- Modify: `web/Dockerfile` (multi-stage: a `node:22` build, then `caddy:2` with `/srv`)
+- Modify: `web/Dockerfile` (multi-stage: a `node:26` build, then `caddy:2` with `/srv`)
 - Test: `web/src/**/*.test.ts(x)`
 
 **Interfaces:**
@@ -1467,7 +1478,8 @@ git commit -m "Add Docker deployment with HTTPS, WAL archiving and operations do
 
     After login, `applyDocumentDirection(me.store.default_locale)` and `initI18n` run.
   - The Vite dev and preview proxy sends `/api` to `http://127.0.0.1:8000`.
-  - `@playwright/test` is pinned to the version `npx playwright --version` reports on this machine. `playwright.config.ts` passes `launchOptions.executablePath` from `PW_CHROMIUM_PATH` when it is set.
+  - `package.json` declares `"engines": {"node": ">=26"}`.
+  - `@playwright/test` is pinned to exactly `1.63.0`, the version whose browser is preinstalled in this workspace (the newest release, 1.66.1, cannot find it). `playwright.config.ts` passes `launchOptions.executablePath` from `PW_CHROMIUM_PATH` when it is set.
 
 - [ ] **Step 1: Write the failing tests (Vitest, jsdom)**
 
