@@ -2,6 +2,8 @@ from datetime import date, datetime, time
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import insert
+
 from supermarket.audit.models import AuditLog
 from supermarket.core.context import Ctx
 from supermarket.core.ids import uuid7
@@ -19,6 +21,33 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
+def entry_values(
+    ctx: Ctx,
+    *,
+    action: str,
+    entity_type: str,
+    entity_id: UUID | str,
+    before: dict | None = None,
+    after: dict | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """The column values of one audit row; shared by `record` and the bulk path."""
+    return {
+        "id": uuid7(),
+        "occurred_at": ctx.clock.now(),
+        "store_id": ctx.store_id,
+        "actor_user_id": ctx.actor.user_id,
+        "actor_label": ctx.actor.label,
+        "source": ctx.actor.source,
+        "action": action,
+        "entity_type": entity_type,
+        "entity_id": str(entity_id),
+        "before": _jsonable(before),
+        "after": _jsonable(after),
+        "reason": reason,
+    }
+
+
 def record(
     ctx: Ctx,
     *,
@@ -29,20 +58,21 @@ def record(
     after: dict | None = None,
     reason: str | None = None,
 ) -> UUID:
-    entry = AuditLog(
-        id=uuid7(),
-        occurred_at=ctx.clock.now(),
-        store_id=ctx.store_id,
-        actor_user_id=ctx.actor.user_id,
-        actor_label=ctx.actor.label,
-        source=ctx.actor.source,
+    values = entry_values(
+        ctx,
         action=action,
         entity_type=entity_type,
-        entity_id=str(entity_id),
-        before=_jsonable(before),
-        after=_jsonable(after),
+        entity_id=entity_id,
+        before=before,
+        after=after,
         reason=reason,
     )
-    ctx.session.add(entry)
+    ctx.session.add(AuditLog(**values))
     ctx.session.flush()
-    return entry.id
+    return values["id"]
+
+
+def record_many(ctx: Ctx, entries: list[dict[str, Any]]) -> None:
+    """Insert rows built with `entry_values` in one batched statement."""
+    if entries:
+        ctx.session.execute(insert(AuditLog), entries)

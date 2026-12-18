@@ -157,6 +157,15 @@ def test_bad_amounts_rejected(setup, amount):
     )
 
 
+def test_amount_over_bigint_is_422_not_500(setup):
+    admin, _, product = setup
+    err(
+        admin.post(f"/api/products/{product.id}/prices", json={"amount": "9" * 18}),
+        422,
+        "invalid_amount",
+    )
+
+
 def test_largest_accepted_amount_fits_bigint(setup):
     admin, _, product = setup
     r = admin.post(f"/api/products/{product.id}/prices", json={"amount": "9" * 16 + ".99"})

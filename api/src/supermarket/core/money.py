@@ -1,7 +1,8 @@
 import unicodedata
 
 _SEPARATORS = frozenset(".,\u066b")
-_MAX_DIGITS = 18  # every accepted value fits a PostgreSQL bigint
+_MAX_DIGITS = 18
+_MAX_MINOR = 2**63 - 1  # every accepted value fits a PostgreSQL bigint
 
 
 class InvalidAmount(ValueError):
@@ -38,7 +39,10 @@ def parse_amount(text: str, exponent: int) -> int:
     if any(d != "0" for d in extra):
         raise InvalidAmount(f"too many decimal places: {text!r}")
     digits = "".join(whole) + "".join(kept) + "0" * (exponent - len(kept))
-    return int(digits)
+    value = int(digits)
+    if value > _MAX_MINOR:
+        raise InvalidAmount(f"amount too large: {text[:40]!r}")
+    return value
 
 
 def format_amount(minor: int, exponent: int) -> str:

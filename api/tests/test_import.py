@@ -3,18 +3,17 @@ import hashlib
 import subprocess
 import sys
 import time
+from datetime import timedelta
 
 import pytest
 from factories import make_product, make_tax_class, set_price, system_ctx
 from sqlalchemy import event, func, select
-from sqlalchemy.exc import IntegrityError
 
 from supermarket.audit.models import AuditLog
 from supermarket.auth.permissions import Permission
 from supermarket.catalogue import importer
 from supermarket.catalogue.importer import import_products
 from supermarket.catalogue.models import Barcode, Category, Product
-from supermarket.core.errors import Conflict
 from supermarket.pricing.models import Price
 from supermarket.stock import service as stock
 from supermarket.stock.rules import MovementType
@@ -267,29 +266,58 @@ def test_invalid_sku_is_a_row_error(env):
     assert [(e["column"], e["code"]) for e in body["details"]["errors"]] == [("sku", "invalid_sku")]
 
 
-def test_failure_during_write_rolls_the_whole_import_back(env, db, monkeypatch):
-    client, _ = env
-    text = (
-        "sku,name,unit_type,tax_class,barcodes\nW1,One,each,STD,SHELF-1\nW2,Two,each,STD,SHELF-2\n"
+def race_after_validation(monkeypatch, action):
+    """Run `action(session)` right after validation, as a concurrent commit would."""
+    real = importer._validate
+
+    def validate(ctx, *args):
+        result = real(ctx, *args)
+        action(ctx)
+        return result
+
+    monkeypatch.setattr(importer, "_validate", validate)
+
+
+TWO = "sku,name,unit_type,tax_class,barcodes\nW1,One,each,STD,SHELF-1\nW2,Two,each,STD,SHELF-2\n"
+
+
+def test_barcode_registered_meanwhile_rolls_the_whole_import_back(env, db, clock, monkeypatch):
+    client, store = env
+    other = make_product(db, clock, store, sku="OTHER")
+    race_after_validation(
+        monkeypatch,
+        lambda ctx: db.add(Barcode(code="SHELF-2", product_id=other.id, created_at=clock.now())),
     )
-    real = importer.add_barcode
-
-    def flaky(ctx, product_id, raw):
-        if raw == "SHELF-2":
-            raise IntegrityError("insert", {}, Exception("concurrent insert"))
-        return real(ctx, product_id, raw)
-
-    monkeypatch.setattr(importer, "add_barcode", flaky)
-    err(upload(client, text, dry_run=False), 409, "import_conflict")
-    assert count(db, Product) == count(db, Barcode) == 0
+    err(upload(client, TWO, dry_run=False), 409, "barcode_taken")
+    assert count(db, Product) == 1 and count(db, Barcode) == 1
     assert "catalogue.imported" not in audit_actions(db)
 
-    def taken(ctx, product_id, raw):
-        raise Conflict("taken", code="barcode_taken")
 
-    monkeypatch.setattr(importer, "add_barcode", taken)
-    err(upload(client, text, dry_run=False), 409, "barcode_taken")
-    assert count(db, Product) == 0
+def test_sku_created_meanwhile_rolls_the_whole_import_back(env, db, clock, monkeypatch):
+    client, store = env
+    race_after_validation(monkeypatch, lambda ctx: make_product(db, clock, store, sku="w2"))
+    err(upload(client, TWO, dry_run=False), 409, "sku_taken")
+    assert db.scalar(select(Product).where(Product.sku == "W1")) is None
+    assert count(db, Barcode) == 0
+
+
+def test_stock_movement_recorded_meanwhile_blocks_unit_type_change(env, db, clock, monkeypatch):
+    client, store = env
+    p = make_product(db, clock, store, sku="LK2", unit_type="each")
+    race_after_validation(
+        monkeypatch,
+        lambda ctx: stock.record_movement(
+            system_ctx(db, clock, store.id),
+            product_id=p.id,
+            movement_type=MovementType.RECEIVED,
+            quantity_delta=1,
+            reason=None,
+        ),
+    )
+    text = "sku,name,unit_type,brand\nLK2,Product LK2,weight,Acme\n"
+    err(upload(client, text, dry_run=False), 422, "unit_type_locked")
+    db.refresh(p)
+    assert p.unit_type == "each" and p.brand is None
 
 
 # ---- export -----------------------------------------------------------------------------
@@ -333,12 +361,12 @@ def test_export_of_empty_catalogue_is_just_a_header(env):
 # ---- scale ------------------------------------------------------------------------------
 
 
-def big_csv(n, existing=()):
+def big_csv(n, existing=(), prefix="N"):
     lines = ["sku,name,category,brand,unit_type,tax_class,barcodes,price,status"]
     for sku in existing:
         lines.append(f"{sku},Existing {sku} changed,Food > Dairy,Acme,each,STD,,3.00,active")
     for i in range(n):
-        lines.append(f"N{i},Item {i},Food > Dairy,Acme,each,STD,BC-{i},1.50,active")
+        lines.append(f"{prefix}{i},Item {i},Food > Dairy,Acme,each,STD,{prefix}BC-{i},1.50,active")
     return "\n".join(lines) + "\n"
 
 
@@ -405,3 +433,298 @@ def test_csv_io_imports_no_framework_modules():
         "assert not bad, bad\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+# ---- upload limit before the body is read -----------------------------------------------
+
+
+def test_oversize_content_length_rejected_before_body_is_read(client):
+    import asyncio
+
+    client.app.state.settings.max_upload_mb = 1
+    sent: list[dict] = []
+
+    async def receive():
+        raise AssertionError("the body must not be read")
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": URL,
+        "raw_path": URL.encode(),
+        "query_string": b"",
+        "headers": [
+            (b"content-type", b"multipart/form-data; boundary=x"),
+            (b"content-length", str(60 * 1024 * 1024).encode()),
+        ],
+        "app": client.app,
+        "scheme": "http",
+        "server": ("t", 80),
+        "client": ("c", 1),
+        "http_version": "1.1",
+        "root_path": "",
+    }
+    asyncio.run(client.app(scope, receive, send))
+    assert sent[0]["status"] == 413
+    assert b'"file_too_large"' in sent[1]["body"]
+
+
+def test_anonymous_chunked_oversize_is_413(client):
+    client.app.state.settings.max_upload_mb = 1
+
+    def chunks():
+        for _ in range(5):
+            yield b"x" * (512 * 1024)
+
+    r = client.post(
+        URL, content=chunks(), headers={"content-type": "multipart/form-data; boundary=x"}
+    )
+    err(r, 413, "file_too_large")
+
+
+def test_anonymous_small_upload_still_gets_401_and_normal_upload_works(env, client):
+    manager, _ = env
+    from fastapi.testclient import TestClient
+
+    anon = TestClient(manager.app)
+    err(upload(anon, BASIC, dry_run=True), 401, "not_authenticated")
+    assert upload(manager, BASIC, dry_run=True).status_code == 200
+
+
+# ---- bulk write path --------------------------------------------------------------------
+
+
+def snapshot_state(db):
+    """Everything an import writes, with ids replaced by names so two runs can be compared."""
+    from supermarket.audit.models import AuditLog
+
+    skus = {p.id: p.sku for p in db.scalars(select(Product))}
+    cats = {c.id: c.name for c in db.scalars(select(Category))}
+    price_ids = {p.id: "price" for p in db.scalars(select(Price))}
+
+    def norm(value):
+        if isinstance(value, dict):
+            return {k: norm(v) for k, v in value.items()}
+        if isinstance(value, str):
+            for table in (skus, price_ids):
+                for key, name in table.items():
+                    if value == str(key):
+                        return f"<{name}>"
+            for key, name in cats.items():
+                if value == str(key):
+                    return f"<category {name}>"
+        return value
+
+    products = sorted(
+        (
+            p.sku,
+            p.name,
+            p.brand,
+            norm({"c": str(p.category_id)})["c"],
+            p.unit_type,
+            p.tax_class.code,
+            p.status,
+            p.search_text,
+            p.created_at,
+            p.updated_at,
+        )
+        for p in db.scalars(select(Product))
+    )
+    barcodes = sorted(
+        (b.code, skus[b.product_id], b.created_at) for b in db.scalars(select(Barcode))
+    )
+    prices = sorted(
+        (
+            skus[p.product_id],
+            p.amount_minor,
+            p.effective_from,
+            p.effective_to,
+            p.created_by,
+            p.created_at,
+            p.cancelled_at,
+        )
+        for p in db.scalars(select(Price))
+    )
+    audit = sorted(
+        (
+            a.action,
+            a.entity_type,
+            norm({"e": a.entity_id})["e"],
+            str(norm(a.before)),
+            str(norm(a.after)),
+            a.store_id,
+            a.actor_label,
+            a.source,
+            a.occurred_at,
+        )
+        for a in db.scalars(select(AuditLog))
+        if a.action != "catalogue.imported"
+        and a.entity_type in ("product", "price", "category")
+        and a.action != "store.created"
+    )
+    return products, barcodes, prices, audit
+
+
+PARITY_CSV = (
+    "sku,name,name:ar,category,brand,unit_type,tax_class,barcodes,price,status\n"
+    "NEW1,Milk,حليب,Food > Dairy,Acme,each,STD,036000291452|SHELF-1,1.25,discontinued\n"
+    "NEW2,Rice,,Food,,weight,LOW,,0,\n"
+    "EX1,Renamed,,Food > Dairy,Beta,weight,LOW,SHELF-9,2.00,discontinued\n"
+    "EX2,Product EX2,,,,,,,1.00,\n"
+)
+
+
+def parity_setup(db, clock, store):
+    make_tax_class(db, clock, code="LOW", rate="5")
+    ex1 = make_product(
+        db, clock, store, sku="EX1", name={"en": "Old", "ar": "قديم"}, barcodes=["SHELF-5"]
+    )
+    set_price(db, clock, store, ex1, "1.00")
+    ex2 = make_product(db, clock, store, sku="EX2")
+    set_price(db, clock, store, ex2, "1.00")
+
+
+def via_services(ctx):
+    from supermarket.catalogue import service as cat
+    from supermarket.pricing import service as pricing
+
+    dairy = cat.get_or_create_category_path(ctx, ["Food", "Dairy"])
+    food = cat.get_or_create_category_path(ctx, ["Food"])
+    new1 = cat.create_product(
+        ctx,
+        cat.ProductInput(
+            sku="NEW1",
+            name={"en": "Milk", "ar": "حليب"},
+            brand="Acme",
+            category_id=dairy.id,
+            unit_type="each",
+            tax_class_code="STD",
+            status="discontinued",
+        ),
+    )
+    cat.add_barcode(ctx, new1.id, "036000291452")
+    cat.add_barcode(ctx, new1.id, "SHELF-1")
+    pricing.schedule_price(ctx, new1.id, amount="1.25", effective_from=None, effective_to=None)
+    new2 = cat.create_product(
+        ctx,
+        cat.ProductInput(
+            sku="NEW2",
+            name={"en": "Rice"},
+            category_id=food.id,
+            unit_type="weight",
+            tax_class_code="LOW",
+        ),
+    )
+    pricing.schedule_price(ctx, new2.id, amount="0.00", effective_from=None, effective_to=None)
+    ex1 = db_product(ctx, "EX1")
+    cat.update_product(
+        ctx,
+        ex1.id,
+        cat.ProductPatch(
+            name={"en": "Renamed", "ar": "قديم"},
+            brand="Beta",
+            category_id=dairy.id,
+            unit_type="weight",
+            tax_class_code="LOW",
+            status="discontinued",
+        ),
+    )
+    cat.add_barcode(ctx, ex1.id, "SHELF-9")
+    pricing.schedule_price(ctx, ex1.id, amount="2.00", effective_from=None, effective_to=None)
+
+
+def db_product(ctx, sku):
+    return ctx.session.scalar(select(Product).where(Product.sku == sku))
+
+
+def test_bulk_write_matches_the_services(db, clock):
+    from factories import make_store
+
+    store = make_store(db, clock)
+    make_tax_class(db, clock, code="STD")
+    parity_setup(db, clock, store)
+    base = dataclasses.replace(
+        system_ctx(db, clock, store.id), permissions=frozenset({Permission.PRICES_EDIT})
+    )
+    clock.advance(timedelta(minutes=5))
+
+    db.flush()
+    sp = db.begin_nested()
+    via_services(base)
+    expected = snapshot_state(db)
+    sp.rollback()
+
+    report = import_products(base, PARITY_CSV.encode(), dry_run=False)
+    assert report.valid, report.errors
+    assert (report.creates, report.updates, report.price_changes) == (2, 1, 3)
+    actual = snapshot_state(db)
+    assert all(len(x) >= 3 for x in expected)
+    for name, e, a in zip(
+        ("products", "barcodes", "prices", "audit"), expected, actual, strict=True
+    ):
+        assert a == e, name
+
+
+def test_commit_statement_count_does_not_scale_per_row(manager_ctx, db, clock):
+    ctx, store = manager_ctx
+    for prefix in ("E", "F"):
+        for i in range(5):
+            p = make_product(db, clock, store, sku=f"{prefix}{i}")
+            set_price(db, clock, store, p, "1.00")
+    small = big_csv(200, [f"E{i}" for i in range(5)], prefix="S").encode()
+    large = big_csv(4000, [f"F{i}" for i in range(5)], prefix="L").encode()
+    n_small, r_small = count_statements(db, lambda: import_products(ctx, small, dry_run=False))
+    n_large, r_large = count_statements(db, lambda: import_products(ctx, large, dry_run=False))
+    assert (r_small.creates, r_large.creates) == (200, 4000)
+    assert (r_small.updates, r_large.updates) == (5, 5)
+    print(f"commit statements: 200 rows={n_small}, 4000 rows={n_large}")
+    assert n_large < 80  # one write chunk of every kind, however many rows it holds
+    assert n_large - n_small <= 20  # 4000 rows span a few insert pages, 200 rows one
+
+
+@pytest.mark.slow
+def test_commit_20000_rows_under_60s(manager_ctx, db):
+    ctx, _ = manager_ctx
+    first = import_products(ctx, big_csv(2000, prefix="X").encode(), dry_run=False)
+    assert first.valid
+    # 2,000 updates (existing X rows with new names) and 20,000 creates
+    lines = [big_csv(20_000, prefix="Y").rstrip("\n")]
+    lines += [f"X{i},Changed {i},Food > Dairy,Beta,each,STD,,2.00,active" for i in range(2000)]
+    data = ("\n".join(lines) + "\n").encode()
+    started = time.perf_counter()
+    report = import_products(ctx, data, dry_run=False)
+    elapsed = time.perf_counter() - started
+    print(f"commit of 22000 rows (20000 creates, 2000 updates): {elapsed:.2f}s")
+    assert (report.valid, report.creates, report.updates) == (True, 20_000, 2000)
+    assert count(db, Product) == 22_000
+    assert elapsed < 60
+
+
+def test_price_over_bigint_is_a_row_error_in_the_dry_run(env):
+    client, _ = env
+    text = (
+        "sku,name,unit_type,tax_class,price\nOK,Fine,each,STD,1.00\n"
+        "BIG,Huge,each,STD,999999999999999999\n"
+    )
+    body = err(upload(client, text, dry_run=True), 422, "import_invalid")
+    assert [(e["line"], e["column"], e["code"]) for e in body["details"]["errors"]] == [
+        (3, "price", "invalid_price")
+    ]
+
+
+def test_category_with_separator_cannot_exist_so_round_trip_holds(env, db, clock):
+    from supermarket.catalogue import service as cat
+    from supermarket.core.errors import ValidationFailed
+
+    client, store = env
+    with pytest.raises(ValidationFailed):
+        cat.create_category(
+            system_ctx(db, clock, store.id), parent_id=None, name={"en": "Kids > 3 yrs"}
+        )
+    assert upload(client, BASIC, dry_run=False).status_code == 200
+    exported = client.get("/api/catalogue/export.csv").content
+    r = upload(client, exported, dry_run=True).json()
+    assert (r["creates"], r["updates"], r["price_changes"]) == (0, 0, 0)

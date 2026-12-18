@@ -14,6 +14,7 @@ from supermarket.core.clock import Clock, SystemClock
 from supermarket.core.db import SessionDep, make_engine
 from supermarket.core.error_handlers import register_error_handlers
 from supermarket.core.settings import Settings
+from supermarket.core.upload_limit import UploadLimitMiddleware
 from supermarket.pricing.routes import router as prices_router
 from supermarket.pricing.tax_routes import router as tax_router
 from supermarket.stock.routes import router as stock_router
@@ -32,6 +33,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.clock = clock or SystemClock()
     register_error_handlers(app)
+    app.add_middleware(UploadLimitMiddleware, path="/api/catalogue/import")
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(tax_router)

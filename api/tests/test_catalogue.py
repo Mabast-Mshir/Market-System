@@ -646,3 +646,23 @@ def test_concurrent_patches_keep_search_text_current(app_engine, owner_engine, c
 
         purge_store(owner_engine, ids.get("store"), skus=["CONC-1"], tax_codes=["CONCT"])
     assert_purged(owner_engine, ids.get("store"), skus=["CONC-1"], tax_codes=["CONCT"])
+
+
+def test_category_name_cannot_contain_path_separator(db, clock, setup):
+    admin, store = setup
+    err(
+        admin.post("/api/categories", json={"name": {"en": "Kids > 3 yrs"}}),
+        422,
+        "invalid_category",
+    )
+    err(
+        admin.post("/api/categories", json={"name": {"en": "Ok", "ar": "a>b"}}),
+        422,
+        "invalid_category",
+    )
+    ctx = system_ctx(db, clock, store.id)
+    with pytest.raises(ValidationFailed) as exc:
+        service.get_or_create_category_path(ctx, ["A>B"])
+    assert exc.value.code == "invalid_category"
+    with pytest.raises(ValidationFailed):
+        service.create_category(ctx, parent_id=None, name={"en": "x>y"})

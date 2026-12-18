@@ -24,6 +24,7 @@ SKU_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,40}")
 LOCALE_PATTERN = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")
 _CURSOR_SKU = re.compile(r"[a-z0-9._-]{1,40}")
 MAX_CATEGORY_DEPTH = 6
+CATEGORY_PATH_SEPARATOR = ">"
 MAX_PAGE = 200
 SKU_INDEX = "products_sku_lower_key"
 NIL_UUID = UUID(int=0)
@@ -99,12 +100,12 @@ def _clean_names(names: dict[str, str], locale: str) -> dict[str, str]:
     return {k: v for k, v in cleaned.items() if v}
 
 
-def _constraint(exc: IntegrityError) -> str | None:
+def constraint_name(exc: IntegrityError) -> str | None:
     diag = getattr(exc.orig, "diag", None)
     return getattr(diag, "constraint_name", None)
 
 
-def _search_text(sku: str, names: dict[str, str], brand: str | None) -> str:
+def build_search_text(sku: str, names: dict[str, str], brand: str | None) -> str:
     parts = [sku, *(names[k] for k in sorted(names)), brand or ""]
     return " ".join(p for p in parts if p).lower()
 
@@ -123,16 +124,42 @@ def _check_category(session: Session, category_id: UUID | None) -> None:
         raise ValidationFailed("Unknown category", code="unknown_category")
 
 
-def _snapshot(p: Product) -> dict[str, Any]:
+def product_snapshot(
+    *,
+    sku: str,
+    name: dict[str, str],
+    brand: str | None,
+    category_id: UUID | None,
+    unit_type: str,
+    tax_class_code: str,
+    status: str,
+) -> dict[str, Any]:
+    """The audit payload of a product; shared with the bulk import path."""
     return {
-        "sku": p.sku,
-        "name": p.name,
-        "brand": p.brand,
-        "category_id": p.category_id,
-        "unit_type": p.unit_type,
-        "tax_class_code": p.tax_class.code,
-        "status": p.status,
+        "sku": sku,
+        "name": name,
+        "brand": brand,
+        "category_id": category_id,
+        "unit_type": unit_type,
+        "tax_class_code": tax_class_code,
+        "status": status,
     }
+
+
+def _snapshot(p: Product) -> dict[str, Any]:
+    return product_snapshot(
+        sku=p.sku,
+        name=p.name,
+        brand=p.brand,
+        category_id=p.category_id,
+        unit_type=p.unit_type,
+        tax_class_code=p.tax_class.code,
+        status=p.status,
+    )
+
+
+def barcode_audit_after(code: str, sku: str) -> dict[str, str]:
+    return {"code": code, "sku": sku}
 
 
 def get_product(session: Session, product_id: UUID) -> Product:
@@ -166,7 +193,7 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
         unit_type=data.unit_type,
         tax_class_id=tax_class.id,
         status=data.status,
-        search_text=_search_text(sku, names, brand),
+        search_text=build_search_text(sku, names, brand),
         created_at=now,
         updated_at=now,
     )
@@ -174,7 +201,7 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
         with ctx.session.begin_nested():
             ctx.session.add(product)
     except IntegrityError as exc:
-        if _constraint(exc) == SKU_INDEX:
+        if constraint_name(exc) == SKU_INDEX:
             raise Conflict(f"SKU {sku} is already in use", code="sku_taken") from exc
         raise
     ctx.session.refresh(product)
@@ -219,7 +246,7 @@ def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
     if "status" in sent:
         assert patch.status is not None
         product.status = patch.status
-    product.search_text = _search_text(product.sku, product.name, product.brand)
+    product.search_text = build_search_text(product.sku, product.name, product.brand)
     product.updated_at = ctx.clock.now()
     ctx.session.flush()
     ctx.session.refresh(product)
@@ -263,7 +290,7 @@ def add_barcode(ctx: Ctx, product_id: UUID, raw: str) -> str:
         action="barcode.added",
         entity_type="product",
         entity_id=product.id,
-        after={"code": code, "sku": product.sku},
+        after=barcode_audit_after(code, product.sku),
     )
     return code
 
@@ -396,9 +423,18 @@ def _depth(session: Session, category_id: UUID | None) -> int:
     return depth
 
 
+def _check_category_names(names: list[str]) -> None:
+    # ">" separates the levels of a category path in the CSV import and export
+    if any(CATEGORY_PATH_SEPARATOR in n for n in names):
+        raise ValidationFailed(
+            f"Category names cannot contain {CATEGORY_PATH_SEPARATOR!r}", code="invalid_category"
+        )
+
+
 def _insert_category(
     ctx: Ctx, parent_id: UUID | None, names: dict[str, str], locale: str
 ) -> Category:
+    _check_category_names(list(names.values()))
     if _depth(ctx.session, parent_id) + 1 > MAX_CATEGORY_DEPTH:
         raise ValidationFailed(
             f"Categories can be at most {MAX_CATEGORY_DEPTH} levels deep", code="category_too_deep"
@@ -421,6 +457,7 @@ def _insert_category(
 def create_category(ctx: Ctx, *, parent_id: UUID | None, name: dict[str, str]) -> Category:
     locale = _default_locale(ctx)
     names = _clean_names(name, locale)
+    _check_category_names(list(names.values()))
     _lock_category_name(ctx.session, parent_id, names[locale])
     return _insert_category(ctx, parent_id, names, locale)
 
@@ -430,6 +467,7 @@ def get_or_create_category_path(ctx: Ctx, path: list[str]) -> Category:
     segments = [_clean_text(s) for s in path]
     if not segments or not all(segments):
         raise ValidationFailed("Category path needs non-empty names", code="invalid_category")
+    _check_category_names(segments)
     if len(segments) > MAX_CATEGORY_DEPTH:
         raise ValidationFailed(
             f"Categories can be at most {MAX_CATEGORY_DEPTH} levels deep", code="category_too_deep"

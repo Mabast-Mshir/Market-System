@@ -31,14 +31,32 @@ def _store_id(ctx: Ctx) -> UUID:
     return ctx.store_id
 
 
-def _snapshot(price: Price) -> dict:
+def price_snapshot(
+    *,
+    product_id: UUID,
+    amount_minor: int,
+    effective_from: datetime,
+    effective_to: datetime | None,
+    cancelled_at: datetime | None,
+) -> dict:
+    """The audit payload of a price; shared with the bulk import path."""
     return {
-        "product_id": price.product_id,
-        "amount_minor": price.amount_minor,
-        "effective_from": price.effective_from,
-        "effective_to": price.effective_to,
-        "cancelled_at": price.cancelled_at,
+        "product_id": product_id,
+        "amount_minor": amount_minor,
+        "effective_from": effective_from,
+        "effective_to": effective_to,
+        "cancelled_at": cancelled_at,
     }
+
+
+def _snapshot(price: Price) -> dict:
+    return price_snapshot(
+        product_id=price.product_id,
+        amount_minor=price.amount_minor,
+        effective_from=price.effective_from,
+        effective_to=price.effective_to,
+        cancelled_at=price.cancelled_at,
+    )
 
 
 def schedule_price(
