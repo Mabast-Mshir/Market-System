@@ -113,7 +113,20 @@ for name in sys.argv[1:]:
 
 Restore into this stack. The database is reachable only inside the compose network, so run
 `pg_restore` from the worker image, which has the PostgreSQL 18 tools. The order on a fresh
-machine is: database first, restore, then everything else.
+machine is: put the backup identity back, database, restore, then everything else.
+
+**Identity first.** A fresh machine has an empty `backup-identity` volume, and the weekly restore
+check (and every restore) needs the private key. Write the paper/USB copy back into the volume
+(through the `keytool` service, which mounts it writable; the file is created mode 600):
+
+```bash
+docker compose run --rm --no-deps -T keytool sh -c 'umask 077; cat > /identity/identity.txt' < identity.txt
+docker compose run --rm --no-deps -T worker head -c 20 /identity/identity.txt     # check it is there
+```
+
+(Or start over with `docker compose run --rm keytool`, put the new public key into
+`SUPERMARKET_BACKUP_RECIPIENT`, and keep the old identity for the old backups: it can still decrypt
+them, but only the new one will decrypt new ones.)
 
 ```bash
 docker compose up -d db                    # creates the roles and the empty database
@@ -125,6 +138,15 @@ unset PGPASSWORD
 docker compose up -d                       # migrate reports "Database is up to date."
 docker compose exec worker supermarket verify-ledger
 ```
+
+**Offsite storage after a restore into a fresh cluster.** A fresh cluster starts its WAL numbering
+again (`000000010000000000000001`), while the offsite `wal/` prefix still holds the *old* cluster's
+segments under the same names. The WAL sync skips names that already exist offsite, so the new
+cluster's segments would silently never be uploaded until it passed the old one's highest number,
+and one prefix would mix two clusters' WAL. Before starting the worker, point
+`SUPERMARKET_OFFSITE_TARGET` in `.env` at a new prefix or bucket (for example
+`s3://my-bucket/supermarket-restored-20261222`) and keep the old prefix until the backups in it
+have expired. (The application does not detect this itself; this step is the safeguard.)
 
 On a plain PostgreSQL 18 server that is not this stack (roles created as above) use
 `pg_restore --dbname "postgresql://sm_owner@host/supermarket" --exit-on-error supermarket.dump`.
@@ -219,10 +241,11 @@ asks for files that do not exist: the next segment, the new timeline's history).
 ```bash
 docker exec recovered psql -U postgres -d supermarket -c "select count(*) from products"
 set -a; . ./.env; set +a
-docker run --rm --network recovery \
-  -e "SUPERMARKET_DATABASE_URL=postgresql+psycopg://sm_app:$SM_APP_PASSWORD@recovered:5432/supermarket" \
-  -e "SUPERMARKET_OWNER_DATABASE_URL=postgresql+psycopg://sm_owner:$SM_OWNER_PASSWORD@recovered:5432/supermarket" \
-  supermarket-api:local supermarket verify-ledger
+export SUPERMARKET_DATABASE_URL="postgresql+psycopg://sm_app:$SM_APP_PASSWORD@recovered:5432/supermarket"
+export SUPERMARKET_OWNER_DATABASE_URL="postgresql+psycopg://sm_owner:$SM_OWNER_PASSWORD@recovered:5432/supermarket"
+docker run --rm --network recovery -e SUPERMARKET_DATABASE_URL -e SUPERMARKET_OWNER_DATABASE_URL \
+  supermarket-api:local supermarket verify-ledger     # passwords passed by name, not on the command line
+unset SUPERMARKET_DATABASE_URL SUPERMARKET_OWNER_DATABASE_URL
 ```
 
 Confirm that the mistake is gone and the last good transactions are present.
@@ -235,9 +258,20 @@ docker exec recovered pg_dump -U postgres -Fc supermarket > supermarket.dump
 docker rm -f recovered; docker network rm recovery
 ```
 
-Then bring up the new stack (or wipe the old data volume: `docker compose down -v` destroys the
-database, so only after you hold the dump and an offsite copy of it) and follow §3 from
-`docker compose up -d db`.
+Then bring up a fresh stack and follow §3 from the identity step (including the new offsite prefix:
+a fresh cluster restarts WAL numbering). To reuse this machine, remove *only* the database volume:
+
+```bash
+docker compose down                        # NOT "down -v"
+docker volume ls | grep pgdata             # e.g. supermarket_pgdata (<project>_pgdata)
+docker volume rm supermarket_pgdata        # use the exact name listed
+```
+
+> **Never run `docker compose down -v` on a live install.** It deletes *every* volume of the
+> project: `backup-identity` (the private key: no backup could be decrypted again), `backups` and
+> `wal-archive` (all local dumps, base backups and WAL), and `caddy-data` (the local certificate
+> authority: every till and PC would need a new root certificate). Remove `pgdata` alone, and only
+> after you hold the dump and an offsite copy of it.
 
 **If recovery fails** with `could not open file "pg_wal/..."`, `cp: cannot stat '/restore/wal/<segment>'`
 for a segment *before* the target, or `FATAL: recovery ended before configured recovery target was

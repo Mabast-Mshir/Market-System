@@ -3,7 +3,12 @@
 # It performs the documented steps against a throwaway stack (project smpitr, alternate
 # ports, everything removed at the end): base backup, rows, a target time, a "mistake",
 # archive, copy out, decrypt, replay to the target, then asserts the mistake is gone.
+#
+# Must run as root (the documented steps chown to uid 999). It works in its own uniquely
+# named directory under the repository (restore-drill.XXXXXX) and deletes only that; it never
+# touches ./restore, the documentation's directory for a real recovery.
 set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "pitr-drill.sh must run as root (try: sudo $0)" >&2; exit 1; }
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE/.."
@@ -33,7 +38,9 @@ cleanup() {
   docker network rm "$NET" >/dev/null 2>&1 || true
   "${DC[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   # pgdata/wal belong to uid 999 after the drill
-  docker run --rm -v "$ROOT:/t" --entrypoint rm postgres:18 -rf /t/restore >/dev/null 2>&1 || true
+  if [ -n "${DRILL_DIR:-}" ]; then   # only what this run created (files are owned by uid 999)
+    docker run --rm -v "$ROOT:/t" --entrypoint rm postgres:18 -rf "/t/$DRILL_DIR" >/dev/null 2>&1 || true
+  fi
   rm -rf "$TMP"
   exit "$status"
 }
@@ -73,7 +80,8 @@ done
 echo "archived $SEG"
 
 step "1. copy the base backup, the WAL archive and the identity out"
-R=restore; mkdir "$R"   # relative to the repository, as in the documentation
+R=$(mktemp -d "restore-drill.XXXXXX")   # not ./restore: that is for a real recovery
+DRILL_DIR=$R; chmod 755 "$R"   # the containers (uid 999) read it
 BASE_FILE=$("${DC[@]}" exec -T worker sh -c 'ls /backups | grep -E "^base-.*\.tar\.gz\.age$" | sort | tail -1')
 "${DC[@]}" cp "worker:/backups/$BASE_FILE" "$R/"
 "${DC[@]}" cp db:/wal-archive "$R/wal"
@@ -124,10 +132,11 @@ echo "live server still has: $(sql "select string_agg(note, ',' order by id) fro
 
 step "5b. verify-ledger against the recovered cluster"
 set -a; . "$ENV_FILE"; set +a
-docker run --rm --network "$NET" \
-  -e "SUPERMARKET_DATABASE_URL=postgresql+psycopg://sm_app:$SM_APP_PASSWORD@$REC:5432/supermarket" \
-  -e "SUPERMARKET_OWNER_DATABASE_URL=postgresql+psycopg://sm_owner:$SM_OWNER_PASSWORD@$REC:5432/supermarket" \
+export SUPERMARKET_DATABASE_URL="postgresql+psycopg://sm_app:$SM_APP_PASSWORD@$REC:5432/supermarket"
+export SUPERMARKET_OWNER_DATABASE_URL="postgresql+psycopg://sm_owner:$SM_OWNER_PASSWORD@$REC:5432/supermarket"
+docker run --rm --network "$NET" -e SUPERMARKET_DATABASE_URL -e SUPERMARKET_OWNER_DATABASE_URL \
   supermarket-api:local supermarket verify-ledger
+unset SUPERMARKET_DATABASE_URL SUPERMARKET_OWNER_DATABASE_URL
 
 step "6. put it into service: dump the recovered database, restore into a database of the stack"
 docker exec "$REC" pg_dump -U postgres -Fc supermarket >"$R/recovered.dump"

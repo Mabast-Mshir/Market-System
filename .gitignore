@@ -9,3 +9,4 @@ dist/
 .env
 .superpowers/
 /restore/
+/restore-drill.*/

@@ -153,6 +153,13 @@ step "volumes"
 "${DC[@]}" exec -T web sh -c '! test -e /identity' || fail "identity visible to web"
 ok "identity read-only on worker only"
 
+step "identity restore on a fresh machine (documented keytool command)"
+"${DC[@]}" run --rm --no-deps -T worker cat /identity/identity.txt >"$TMP/identity.txt"
+"${DC[@]}" run --rm --no-deps -T keytool sh -c 'rm /identity/identity.txt'
+"${DC[@]}" run --rm --no-deps -T keytool sh -c 'umask 077; cat > /identity/identity.txt' <"$TMP/identity.txt"
+[ "$("${DC[@]}" exec -T worker stat -c '%a %U' /identity/identity.txt)" = "600 postgres" ] || fail "identity mode/owner"
+ok "identity written back into the volume (mode 600, owner postgres)"
+
 step "backup and restore check (inside the worker)"
 "${DC[@]}" exec -T worker supermarket backup
 "${DC[@]}" exec -T worker supermarket restore-check
