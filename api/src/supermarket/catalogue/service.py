@@ -21,6 +21,7 @@ from supermarket.pricing.models import TaxClass
 from supermarket.stores.models import Store
 
 SKU_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,40}")
+LOCALE_PATTERN = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")
 _CURSOR_SKU = re.compile(r"[a-z0-9._-]{1,40}")
 MAX_CATEGORY_DEPTH = 6
 MAX_PAGE = 200
@@ -86,6 +87,9 @@ def _clean_text(value: str) -> str:
 
 
 def _clean_names(names: dict[str, str], locale: str) -> dict[str, str]:
+    for key in names:
+        if len(key) > 35 or not LOCALE_PATTERN.fullmatch(key):
+            raise ValidationFailed(f"Invalid locale code {key[:35]!r}", code="invalid_locale")
     cleaned = {k: _clean_text(v) for k, v in names.items()}
     if not cleaned.get(locale):
         raise ValidationFailed(
@@ -106,7 +110,9 @@ def _search_text(sku: str, names: dict[str, str], brand: str | None) -> str:
 
 
 def _tax_class(session: Session, code: str) -> TaxClass:
-    tax_class = session.scalar(select(TaxClass).where(TaxClass.code == code))
+    tax_class = (
+        None if "\x00" in code else session.scalar(select(TaxClass).where(TaxClass.code == code))
+    )
     if tax_class is None:
         raise ValidationFailed(f"Unknown tax class {code}", code="unknown_tax_class")
     return tax_class
@@ -183,7 +189,16 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
 
 
 def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
-    product = get_product(ctx.session, product_id)
+    # Lock the row and re-read it, so concurrent patches serialise and search_text and the
+    # audit "before" are built from the latest committed state.
+    product = ctx.session.scalar(
+        select(Product)
+        .where(Product.id == product_id)
+        .with_for_update(of=Product)
+        .execution_options(populate_existing=True)
+    )
+    if product is None:
+        raise NotFound("Product not found")
     locale = _default_locale(ctx)
     before = _snapshot(product)
     sent = patch.model_fields_set
@@ -338,10 +353,9 @@ def search_products(
         if hit is not None and (status is None or hit.status == status):
             return Page([hit], None)
         pattern = _escape_like(term.lower())
-        stmt = stmt.where(
-            func.lower(Product.sku).like(f"{pattern}%", escape="\\")
-            | Product.search_text.ilike(f"%{pattern}%", escape="\\")
-        )
+        # search_text starts with lower(sku), so one trigram-indexable ILIKE also covers SKU
+        # prefixes; a separate "lower(sku) LIKE" branch would force a sequential scan.
+        stmt = stmt.where(Product.search_text.ilike(f"%{pattern}%", escape="\\"))
     if after:
         sku, last_id = _decode_cursor(after)
         stmt = stmt.where(tuple_(func.lower(Product.sku), Product.id) > tuple_(sku, last_id))

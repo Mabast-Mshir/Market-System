@@ -533,3 +533,128 @@ def test_nul_characters_are_rejected_not_500(setup):
     err(admin.post("/api/products", json=body(brand="a\x00b")), 422, "invalid_text")
     err(admin.post("/api/categories", json={"name": {"en": "a\x00b"}}), 422, "invalid_text")
     err(admin.get("/api/barcodes/a%00b"), 404, "not_found")
+
+
+def test_nul_in_keys_and_codes_is_rejected_not_500(setup):
+    admin, _ = setup
+    err(
+        admin.post("/api/products", json=body(name={"en": "M", "a\u0000": "x"})),
+        422,
+        "invalid_locale",
+    )
+    err(admin.post("/api/products", json=body(tax_class_code="S\u0000")), 422, "unknown_tax_class")
+    p = admin.post("/api/products", json=body()).json()
+    err(
+        admin.patch(f"/api/products/{p['id']}", json={"tax_class_code": "a\u0000"}),
+        422,
+        "unknown_tax_class",
+    )
+    err(
+        admin.post("/api/categories", json={"name": {"en": "Dairy", "\u0000": "x"}}),
+        422,
+        "invalid_locale",
+    )
+    err(admin.post("/api/products", json=body(sku="a\u0000b")), 422, "invalid_sku")
+    err(
+        admin.post(f"/api/products/{p['id']}/barcodes", json={"code": "a\u0000b"}),
+        422,
+        "invalid_barcode",
+    )
+    err(admin.delete(f"/api/products/{p['id']}/barcodes/a%00b"), 404, "not_found")
+    err(admin.get("/api/products", params={"after": "AAAA\u0000"}), 422, "invalid_cursor")
+    err(
+        admin.post("/api/products", json=body(name={"en": "M", "x" * 5000: "y"})),
+        422,
+        "invalid_locale",
+    )
+
+
+def test_service_category_path_rejects_nul(db, clock, setup):
+    _, store = setup
+    with pytest.raises(ValidationFailed) as exc:
+        service.get_or_create_category_path(system_ctx(db, clock, store.id), ["Da\x00iry"])
+    assert exc.value.code == "invalid_text"
+
+
+def test_sku_prefix_search_still_finds_product(setup, db, clock):
+    admin, store = setup
+    make_product(db, clock, store, sku="ZED-100", name={"en": "Thing"})
+    make_product(db, clock, store, sku="OTHER", name={"en": "Other"})
+    r = admin.get("/api/products", params={"search": "zed-1"}).json()
+    assert [i["sku"] for i in r["items"]] == ["ZED-100"]
+
+
+def test_concurrent_patches_keep_search_text_current(app_engine, owner_engine, clock):
+    import threading
+    import time
+
+    from factories import make_store
+    from sqlalchemy.orm import Session
+
+    from supermarket.core.context import Actor, Ctx
+
+    with Session(app_engine) as setup_s:
+        store = make_store(setup_s, clock, code="CONCP")
+        make_tax_class(setup_s, clock, code="CONCT")
+        ctx0 = system_ctx(setup_s, clock, store.id)
+        prod = service.create_product(
+            ctx0,
+            service.ProductInput(
+                sku="CONC-1", name={"en": "Old Name"}, unit_type="each", tax_class_code="CONCT"
+            ),
+        )
+        ids = {"store": store.id, "product": prod.id}
+        setup_s.commit()
+
+    def ctx_for(session):
+        return Ctx(
+            session=session, clock=clock, actor=Actor(None, "t", "cli"), store_id=ids["store"]
+        )
+
+    def second(session):
+        service.update_product(ctx_for(session), ids["product"], service.ProductPatch(brand="Acme"))
+        session.commit()
+
+    try:
+        with Session(app_engine) as s1, Session(app_engine) as s2:
+            service.update_product(
+                ctx_for(s1), ids["product"], service.ProductPatch(name={"en": "Fresh Name"})
+            )
+            worker = threading.Thread(target=second, args=(s2,))
+            worker.start()
+            time.sleep(1)
+            assert worker.is_alive(), "second patch should wait on the row lock"
+            s1.commit()
+            worker.join(timeout=10)
+            assert not worker.is_alive()
+        with Session(app_engine) as check:
+            row = check.get(Product, ids["product"])
+            assert row.name == {"en": "Fresh Name"} and row.brand == "Acme"
+            assert row.search_text == "conc-1 fresh name acme"
+            before = check.scalars(
+                select(AuditLog.before)
+                .where(
+                    AuditLog.entity_id == str(ids["product"]), AuditLog.action == "product.updated"
+                )
+                .order_by(AuditLog.occurred_at, AuditLog.id)
+            ).all()
+            assert before[-1]["name"] == {"en": "Fresh Name"}
+    finally:
+        with owner_engine.begin() as conn:
+            p = {"s": ids["store"], "p": str(ids["product"])}
+            conn.execute(text("delete from audit_log where store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from audit_log where entity_type = 'tax_class' and entity_id in "
+                    "(select id::text from tax_classes where code = 'CONCT')"
+                )
+            )
+            conn.execute(text("delete from products where sku = 'CONC-1'"))
+            conn.execute(
+                text(
+                    "delete from tax_rates where tax_class_id in "
+                    "(select id from tax_classes where code = 'CONCT')"
+                )
+            )
+            conn.execute(text("delete from tax_classes where code = 'CONCT'"))
+            conn.execute(text("delete from stores where id = :s"), p)
