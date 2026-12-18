@@ -12,6 +12,7 @@ from supermarket.core.clock import Clock, SystemClock
 from supermarket.core.db import SessionDep, make_engine
 from supermarket.core.error_handlers import register_error_handlers
 from supermarket.core.settings import Settings
+from supermarket.pricing.tax_routes import router as tax_router
 
 
 def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
@@ -29,6 +30,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     register_error_handlers(app)
     app.include_router(auth_router)
     app.include_router(admin_router)
+    app.include_router(tax_router)
 
     @app.get("/api/health")
     def health(session: SessionDep) -> JSONResponse:

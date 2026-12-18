@@ -7,6 +7,8 @@ from supermarket.auth.models import User
 from supermarket.core.clock import Clock
 from supermarket.core.context import Actor, Ctx
 from supermarket.core.ids import uuid7
+from supermarket.pricing import tax_service
+from supermarket.pricing.models import TaxClass
 from supermarket.stores import service as stores
 from supermarket.stores.models import Store
 
@@ -42,4 +44,10 @@ def make_user(
         display_name="Test User",
         password=password,
         role_code=role_code,
+    )
+
+
+def make_tax_class(db: Session, clock: Clock, code: str = "STD", rate: str = "15") -> TaxClass:
+    return tax_service.create_tax_class(
+        system_ctx(db, clock), code=code, name=f"{code} tax", rate_percent=rate
     )
