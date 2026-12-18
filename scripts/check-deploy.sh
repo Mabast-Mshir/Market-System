@@ -8,7 +8,8 @@
 # arguments and mount $SSL_CERT_FILE as the `extra_ca` build secret.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+HERE=$(cd "$(dirname "$0")" && pwd)
+cd "$HERE/.."
 PROJECT=smcheck
 TMP=$(mktemp -d)
 ENV_FILE=$TMP/env
@@ -36,25 +37,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if ! docker info >/dev/null 2>&1; then
-  echo "Starting docker daemon..."
-  (dockerd >/tmp/dockerd.log 2>&1 &)
-  for _ in $(seq 1 20); do docker info >/dev/null 2>&1 && break; sleep 1; done
-  docker info >/dev/null 2>&1 || { echo "docker daemon did not start" >&2; exit 1; }
-fi
+. "$HERE/deploy-lib.sh"
+ensure_docker
 
-secret() { openssl rand -hex 24; }
-ADMIN_PW=$(secret)
-cat >"$ENV_FILE" <<ENV
-POSTGRES_PASSWORD=$(secret)
-SM_OWNER_PASSWORD=$(secret)
-SM_APP_PASSWORD=$(secret)
-SITE_ADDRESS=localhost
-HTTPS_PORT=$HTTPS_PORT
-HTTP_PORT=$HTTP_PORT
-MAX_UPLOAD_MB=50
-API_WORKERS=2
-ENV
+ADMIN_PW=$(openssl rand -hex 24)
+write_env "$ENV_FILE"
 
 step "validate compose file"
 "${DC[@]}" config -q
@@ -62,15 +49,7 @@ ok "docker compose config -q"
 "${DC[@]}" --profile tools config -q
 
 step "build images"
-build_args=()
-if [ -n "${HTTPS_PROXY:-}" ]; then
-  build_args=(--network host
-    --build-arg "HTTPS_PROXY=$HTTPS_PROXY" --build-arg "HTTP_PROXY=${HTTP_PROXY:-$HTTPS_PROXY}"
-    --build-arg "NO_PROXY=${NO_PROXY:-}")
-  [ -n "${SSL_CERT_FILE:-}" ] && build_args+=(--secret "id=extra_ca,src=$SSL_CERT_FILE")
-fi
-docker build "${build_args[@]}" -t supermarket-api:local api
-docker build "${build_args[@]}" -t supermarket-web:local -f web/Dockerfile .
+build_images
 ok "images built"
 
 step "create backup key pair"
@@ -101,6 +80,33 @@ step "ports: only Caddy publishes"
 [ -z "$(docker port "$("${DC[@]}" ps -q db)")" ] || fail "db port is published"
 [ -n "$(docker port "$("${DC[@]}" ps -q web)" 443)" ] || fail "caddy does not publish 443"
 ok "db port not published; Caddy publishes 80/443"
+
+step "containers run as non-root"
+[ "$("${DC[@]}" exec -T web id -u)" != "0" ] || fail "web (Caddy) runs as root"
+[ "$("${DC[@]}" exec -T api id -u)" = "999" ] || fail "api is not uid 999"
+[ "$("${DC[@]}" exec -T worker id -u)" = "999" ] || fail "worker is not uid 999"
+ok "web uid $("${DC[@]}" exec -T web id -u); api and worker uid 999"
+[ "$(docker inspect -f '{{.HostConfig.SecurityOpt}}' "$("${DC[@]}" ps -q web)")" = "[no-new-privileges:true]" ] \
+  || fail "web lacks no-new-privileges"
+ok "web has no-new-privileges"
+
+step "archive_command: absent, identical, different"
+"${DC[@]}" exec -T -u postgres db bash -c '
+set -u
+cmd=$(psql -U postgres -tAc "show archive_command")
+f=ZZTESTSEG
+run() { sh -c "$(printf %s "$cmd" | sed "s#%p#/tmp/p#g; s#%f#$f#g")"; }
+rm -f /wal-archive/$f /wal-archive/$f.tmp; echo one >/tmp/p
+run || { echo "absent: expected success"; exit 1; }
+cmp -s /tmp/p /wal-archive/$f || { echo "absent: not copied"; exit 1; }
+[ ! -e /wal-archive/$f.tmp ] || { echo "tmp left behind"; exit 1; }
+run || { echo "identical: expected success"; exit 1; }
+echo two >/tmp/p
+if run; then echo "different: expected failure"; exit 1; fi
+[ "$(cat /wal-archive/$f)" = one ] || { echo "different: archived file was overwritten"; exit 1; }
+rm -f /wal-archive/$f /tmp/p
+' || fail "archive_command cases"
+ok "archive_command: absent copies atomically, identical succeeds, different fails untouched"
 
 step "supermarket init (admin password from the environment)"
 export SUPERMARKET_INIT_ADMIN_PASSWORD=$ADMIN_PW

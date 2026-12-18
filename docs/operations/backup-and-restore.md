@@ -64,10 +64,17 @@ smaller name within the same timeline.
   weekly base backups, e.g. 45 days. Four base backups are kept (about four weeks), so 45 days
   always covers the oldest kept one. If base backups ever stop succeeding, the rule would eat
   the WAL you need: watch the operations status page.
-- Manually: read `start_wal_file` from the oldest kept manifest, then delete each
-  `wal/<name>.age` with a name lower than it (same timeline), e.g. with the AWS CLI:
-  `aws s3 ls s3://bucket/supermarket/wal/ | awk '{print $4}' | sort | awk -v k=<start>.age -F/ '$0 < k' ...`
-  and `aws s3 rm` the result after checking the list by eye. Do not delete `.history` files.
+- Manually: read `start_wal_file` from the oldest kept manifest, list what would go, check the
+  list by eye, then delete it (same timeline only; never touch `.history` files or newer names):
+
+  ```bash
+  START=000000010000000000000042       # start_wal_file of the oldest kept base backup
+  BUCKET=s3://my-bucket/supermarket/wal/
+  aws s3 ls "$BUCKET" | awk '{print $4}' | grep -E "^${START:0:8}[0-9A-F]{16}\.age\$" \
+    | while read -r f; do [[ "${f%.age}" < "$START" ]] && echo "$f"; done > to-delete.txt
+  cat to-delete.txt                   # check it
+  xargs -a to-delete.txt -I{} aws s3 rm "$BUCKET{}"
+  ```
 
 ## 3. Restoring the nightly dump
 
@@ -82,65 +89,162 @@ CREATE ROLE sm_app LOGIN PASSWORD '...';
 CREATE DATABASE supermarket OWNER sm_owner;
 ```
 
-Decrypt and restore. The identity is the paper or USB copy. With the `age` tool installed:
+Decrypt the dump. The identity is the paper or USB copy. With the `age` tool installed:
 
 ```bash
-age -d -i identity.txt supermarket-20261218T023000Z.dump.age > supermarket.dump
-pg_restore --dbname "postgresql://sm_owner@host/supermarket" --exit-on-error supermarket.dump
+age -d -i identity.txt -o supermarket.dump supermarket-20261218T023000Z.dump.age
 ```
 
 Without `age`, the worker image can decrypt (in memory, fine for a dump; use `age` for large
-base backups). Put `identity.txt` and the `.age` file in the current directory:
+base backups). Put `identity.txt` and the `.age` files in the current directory:
 
 ```bash
-docker compose run --rm --no-deps -v "$PWD:/work:ro" worker python -c "
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/work" supermarket-api:local python -c "
 import sys, pathlib, pyrage
 ident = pyrage.x25519.Identity.from_str(
-    next(l for l in pathlib.Path('/work/identity.txt').read_text().split() if l.startswith('AGE-SECRET-KEY-')))
-sys.stdout.buffer.write(pyrage.decrypt(pathlib.Path(sys.argv[1]).read_bytes(), [ident]))
-" /work/supermarket-20261218T023000Z.dump.age > supermarket.dump
+    next(w for w in pathlib.Path('/work/identity.txt').read_text().split() if w.startswith('AGE-SECRET-KEY-')))
+for name in sys.argv[1:]:
+    p = pathlib.Path('/work') / name
+    p.with_suffix('').write_bytes(pyrage.decrypt(p.read_bytes(), [ident]))
+" supermarket-20261218T023000Z.dump.age
 ```
 
-Then start the whole stack (`docker compose up -d`; `migrate` finds the restored schema up to date)
-and run `docker compose exec worker supermarket verify-ledger`.
+(each `X.age` becomes `X`; pass several names to decrypt several files).
 
-## 4. Point-in-time recovery drill
+Restore into this stack. The database is reachable only inside the compose network, so run
+`pg_restore` from the worker image, which has the PostgreSQL 18 tools. The order on a fresh
+machine is: database first, restore, then everything else.
 
-Do this on a spare machine (or the same one with a different project name,
-`docker compose -p drill ...`) at least once before you need it. Base backup + WAL replay lets
-you stop just before a mistake.
+```bash
+docker compose up -d db                    # creates the roles and the empty database
+set -a; . ./.env; set +a
+export PGPASSWORD="$SM_OWNER_PASSWORD"     # passed by name below, never typed on a command line
+docker compose run --rm --no-deps -T -v "$PWD:/work:ro" -e PGPASSWORD worker \
+  pg_restore -h db -U sm_owner -d supermarket --exit-on-error /work/supermarket.dump
+unset PGPASSWORD
+docker compose up -d                       # migrate reports "Database is up to date."
+docker compose exec worker supermarket verify-ledger
+```
 
-1. Get the newest base backup older than the target time, and its manifest, from `/backups` (or
-   offsite): `base-<time>.tar.gz.age`. Get all archived WAL from that base backup's
-   `start_wal_file` onward: the `wal-archive` volume, or offsite `wal/<name>.age` (decrypt each with
-   `age -d -i identity.txt -o <name>`).
-2. Unpack into an empty data directory owned by the postgres user:
+On a plain PostgreSQL 18 server that is not this stack (roles created as above) use
+`pg_restore --dbname "postgresql://sm_owner@host/supermarket" --exit-on-error supermarket.dump`.
 
-   ```bash
-   mkdir pgdata && age -d -i identity.txt base-20261220T030000Z.tar.gz.age | tar -xz -C pgdata
-   chmod 700 pgdata
-   ```
-3. Put the WAL in a directory, e.g. `/restore/wal`, and tell PostgreSQL where it is and when to
-   stop:
+## 4. Point-in-time recovery
 
-   ```bash
-   cat >> pgdata/postgresql.auto.conf <<'CONF'
-   restore_command = 'cp /restore/wal/%f "%p"'
-   recovery_target_time = '2026-12-22 14:05:00+00'
-   recovery_target_action = 'promote'
-   CONF
-   touch pgdata/recovery.signal
-   ```
-4. Start PostgreSQL 18 on that directory (for example `docker run -v $PWD/pgdata:/var/lib/postgresql/data
-   -v /restore/wal:/restore/wal postgres:18 postgres -D /var/lib/postgresql/data`, mount paths
-   matching your layout). The log shows `recovery stopping before commit ...` and
-   `database system is ready`. Before `promote` you can inspect with `recovery_target_action = 'pause'`.
-5. Check the data (`select max(created_at) from stock_movements`, `supermarket verify-ledger` against it) and
-   that nothing after the target time is present. Record how long it took.
+Base backup + archived WAL lets you stop just before a mistake (a wrong bulk update, a deleted
+catalogue). **Rehearse it before you need it:** `scripts/pitr-drill.sh` performs exactly the steps
+below on a throwaway stack (base backup, rows, target time, a "mistake", copy out, decrypt, replay,
+assertions) and prints `PITR DRILL OK`. Then do it once with your real backups on a spare machine.
 
-If recovery stops early with "requested timeline does not contain minimum recovery point" or a
-missing-file error, the WAL archive has a gap: compare the segment names, and fall back to the
-last dump.
+All commands run in the repository directory; the working files go in `./restore/`.
+
+**0. Archive the last minutes.** If the live server is still up, force the current WAL segment out
+first; otherwise up to five minutes (often exactly where the mistake is) are not archived, and
+recovery ends with `FATAL: recovery ended before configured recovery target was reached`.
+
+```bash
+docker compose exec db psql -U postgres -c "select pg_switch_wal()"
+sleep 10
+```
+
+**1. Copy out** the newest base backup taken *before* the target time, the WAL archive and the
+identity (the local archive is plain; only offsite WAL is encrypted):
+
+```bash
+mkdir restore
+docker compose cp worker:/backups/base-20261220T030000Z.tar.gz.age restore/
+docker compose cp db:/wal-archive restore/wal
+docker compose run --rm --no-deps -T worker cat /identity/identity.txt > restore/identity.txt
+```
+
+If the server is gone, take them from offsite instead (base backups at the target's top level,
+WAL under `wal/`, all encrypted):
+
+```bash
+aws s3 cp s3://my-bucket/supermarket/base-20261220T030000Z.tar.gz.age restore/
+aws s3 cp --recursive s3://my-bucket/supermarket/wal/ restore/wal-offsite/
+mkdir -p restore/wal
+for f in restore/wal-offsite/*.age; do
+  age -d -i restore/identity.txt -o "restore/wal/$(basename "${f%.age}")" "$f"
+done
+```
+
+(No `age`? use the container decrypt from §3 on the same files, mounting `./restore`.)
+
+**2. Decrypt and unpack** the base backup into a data directory:
+
+```bash
+age -d -i restore/identity.txt -o restore/base.tar.gz restore/base-20261220T030000Z.tar.gz.age
+mkdir restore/pgdata
+tar -xzf restore/base.tar.gz -C restore/pgdata --no-same-owner
+```
+
+**3. Say where the WAL is and when to stop.** The time may carry the store's local offset (here
+Asia/Baghdad, +03: a mistake at 17:07 local is 14:07 UTC) or be written in UTC; always include the
+offset. Choose a moment just *before* the mistake:
+
+```bash
+cat >> restore/pgdata/postgresql.auto.conf <<'CONF'
+restore_command = 'cp /restore/wal/%f "%p"'
+recovery_target_time = '2026-12-22 17:05:00+03'
+recovery_target_action = 'promote'
+CONF
+touch restore/pgdata/recovery.signal
+chmod 700 restore/pgdata
+sudo chown -R 999:999 restore/pgdata restore/wal
+```
+
+The `chown` matters: the postgres user in the image is uid 999, WAL copied out of a volume is
+root-owned mode 600 (recovery fails with `cp: cannot open ... Permission denied`, then `FATAL: could
+not locate required checkpoint record`), and `tar` run as root otherwise maps owners by *name*, which
+is wrong on a host that has its own `postgres` user. For a rehearsal that must not stop at the target,
+use `recovery_target_action = 'pause'` to inspect first.
+
+**4. Start PostgreSQL 18** on the recovered data. The image's data directory is
+`/var/lib/postgresql/18/docker`; mount there and let the entrypoint start it (no `postgres -D`, no
+`POSTGRES_PASSWORD`: it sees `PG_VERSION` and skips initialisation):
+
+```bash
+docker network create recovery
+docker run -d --name recovered --network recovery \
+  -v "$PWD/restore/pgdata:/var/lib/postgresql/18/docker" -v "$PWD/restore/wal:/restore/wal:ro" postgres:18
+docker logs -f recovered     # wait for: "recovery stopping before commit ..." and "ready to accept connections"
+```
+
+Harmless noise: `cp: cannot stat ... 00000002.history` and `...000000010000000000000004` (recovery
+asks for files that do not exist: the next segment, the new timeline's history).
+
+**5. Check the data**, including the stock ledger against the recovered cluster:
+
+```bash
+docker exec recovered psql -U postgres -d supermarket -c "select count(*) from products"
+set -a; . ./.env; set +a
+docker run --rm --network recovery \
+  -e "SUPERMARKET_DATABASE_URL=postgresql+psycopg://sm_app:$SM_APP_PASSWORD@recovered:5432/supermarket" \
+  -e "SUPERMARKET_OWNER_DATABASE_URL=postgresql+psycopg://sm_owner:$SM_OWNER_PASSWORD@recovered:5432/supermarket" \
+  supermarket-api:local supermarket verify-ledger
+```
+
+Confirm that the mistake is gone and the last good transactions are present.
+
+**6. Put the recovered data into service.** The simplest verified path: dump it, then restore the
+dump into a fresh stack exactly as in §3.
+
+```bash
+docker exec recovered pg_dump -U postgres -Fc supermarket > supermarket.dump
+docker rm -f recovered; docker network rm recovery
+```
+
+Then bring up the new stack (or wipe the old data volume: `docker compose down -v` destroys the
+database, so only after you hold the dump and an offsite copy of it) and follow §3 from
+`docker compose up -d db`.
+
+**If recovery fails** with `could not open file "pg_wal/..."`, `cp: cannot stat '/restore/wal/<segment>'`
+for a segment *before* the target, or `FATAL: recovery ended before configured recovery target was
+reached`, the WAL needed is missing: the segments between the base backup's `start_wal_file` and the
+target are not all in `restore/wal` (step 0 skipped, a gap in the archive, or the base backup is newer
+than the target). Compare the segment names with the manifest's `start_wal_file`, try an older base
+backup, or fall back to the last dump (§3).
 
 ## 5. What the weekly restore check proves, and what it does not
 

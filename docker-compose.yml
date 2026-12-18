@@ -18,11 +18,12 @@ services:
   volumes-init:
     image: postgres:18
     user: root
-    entrypoint: ["sh", "-c", "chown 999:999 /backups /wal-archive /identity && chmod 700 /identity"]
+    entrypoint: ["sh", "-c", "chown 999:999 /backups /wal-archive /identity && chmod 700 /identity && chown -R 10002:10002 /caddy-data"]
     volumes:
       - backups:/backups
       - wal-archive:/wal-archive
       - backup-identity:/identity
+      - caddy-data:/caddy-data
     restart: "no"
 
   db:
@@ -34,9 +35,11 @@ services:
       - wal_level=replica
       - -c
       - archive_mode=on
-      # Atomic: copy to a temporary name, then rename (same filesystem). The worker ignores *.tmp.
+      # Absent: copy to a temporary name, then rename (atomic, same filesystem; the worker
+      # ignores *.tmp). Present and identical (a retry after a crash): success. Present and
+      # different: failure, so a segment is never overwritten.
       - -c
-      - archive_command=test ! -f /wal-archive/%f && cp %p /wal-archive/%f.tmp && mv /wal-archive/%f.tmp /wal-archive/%f
+      - archive_command=if [ -f /wal-archive/%f ]; then cmp -s %p /wal-archive/%f; else cp %p /wal-archive/%f.tmp && mv /wal-archive/%f.tmp /wal-archive/%f; fi
       - -c
       - archive_timeout=300
       - -c
@@ -144,9 +147,16 @@ services:
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
+    # Caddy runs as a non-root uid (see web/Dockerfile) and binds 80/443 through this sysctl,
+    # not through file capabilities (which no-new-privileges would neutralise).
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+    security_opt: ["no-new-privileges:true"]
     volumes:
-      - caddy-data:/data
+      - caddy-data:/caddy/data
     depends_on:
+      volumes-init:
+        condition: service_completed_successfully
       api:
         condition: service_healthy
 

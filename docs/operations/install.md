@@ -59,7 +59,7 @@ certificate. Browsers do not trust that authority until you install its root cer
 each till and back-office PC:
 
 ```bash
-docker compose cp web:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt
+docker compose cp web:/caddy/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt
 ```
 
 Copy `caddy-root.crt` to each PC and install it as a trusted root:
