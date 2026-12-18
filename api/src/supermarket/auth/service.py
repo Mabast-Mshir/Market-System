@@ -5,16 +5,17 @@ from datetime import timedelta
 from functools import cache
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
 from supermarket.auth.models import Role, RolePermission, User, UserSession
 from supermarket.auth.passwords import hash_password, validate_password_policy, verify_password
+from supermarket.auth.permissions import PROTECTED_ADMIN_PERMISSIONS, Permission
 from supermarket.core.clock import Clock
 from supermarket.core.context import Actor, Ctx
-from supermarket.core.errors import Conflict, NotAuthenticated, ValidationFailed
+from supermarket.core.errors import Conflict, NotAuthenticated, NotFound, ValidationFailed
 from supermarket.core.settings import Settings
 from supermarket.stores import service as stores
 from supermarket.stores.models import Store
@@ -216,3 +217,152 @@ def revoke_user_sessions(session: Session, clock: Clock, user_id: UUID) -> int:
         .values(revoked_at=clock.now())
     )
     return result.rowcount
+
+
+def _user_snapshot(user: User) -> dict:
+    return {
+        "display_name": user.display_name,
+        "role_code": user.role_code,
+        "is_active": user.is_active,
+        "locked_until": user.locked_until,
+        "failed_login_count": user.failed_login_count,
+    }
+
+
+def _get_user(ctx: Ctx, user_id: UUID) -> User:
+    user = ctx.session.execute(
+        select(User).where(User.id == user_id, User.store_id == ctx.store_id).with_for_update()
+    ).scalar_one_or_none()
+    if user is None:
+        raise NotFound("User not found", code="user_not_found")
+    return user
+
+
+def is_locked(user: User, now) -> bool:
+    return user.locked_until is not None and user.locked_until > now
+
+
+def list_users(ctx: Ctx) -> list[User]:
+    return list(
+        ctx.session.execute(
+            select(User).where(User.store_id == ctx.store_id).order_by(User.username)
+        ).scalars()
+    )
+
+
+def _other_active_admins(session: Session, user_id: UUID) -> int:
+    return session.execute(
+        select(func.count())
+        .select_from(User)
+        .where(User.role_code == "admin", User.is_active.is_(True), User.id != user_id)
+    ).scalar_one()
+
+
+def update_user(
+    ctx: Ctx,
+    user_id: UUID,
+    *,
+    display_name: str | None = None,
+    role_code: str | None = None,
+    is_active: bool | None = None,
+    unlock: bool = False,
+) -> User:
+    session = ctx.session
+    user = _get_user(ctx, user_id)
+    before = _user_snapshot(user)
+    if is_active is False and user.is_active and user.id == ctx.actor.user_id:
+        raise ValidationFailed("You cannot deactivate yourself", code="cannot_deactivate_self")
+    if role_code is not None and session.get(Role, role_code) is None:
+        raise ValidationFailed(
+            f"Unknown role: {role_code}", code="unknown_role", details={"role_code": role_code}
+        )
+    leaving_admin = user.role_code == "admin" and user.is_active
+    demoting = role_code is not None and role_code != "admin"
+    deactivating = is_active is False
+    if leaving_admin and (demoting or deactivating) and _other_active_admins(session, user.id) == 0:
+        raise ValidationFailed(
+            "The last active administrator cannot be demoted or deactivated", code="last_admin"
+        )
+    if display_name is not None:
+        user.display_name = display_name
+    if role_code is not None:
+        user.role_code = role_code
+    was_active = user.is_active
+    if is_active is not None:
+        user.is_active = is_active
+    if unlock:
+        user.locked_until = None
+        user.failed_login_count = 0
+    session.flush()
+    if was_active and not user.is_active:
+        revoke_user_sessions(session, ctx.clock, user.id)
+    audit.record(
+        ctx,
+        action="user.updated",
+        entity_type="user",
+        entity_id=user.id,
+        before=before,
+        after=_user_snapshot(user),
+    )
+    return user
+
+
+def reset_password(ctx: Ctx, user_id: UUID, *, new_password: str) -> None:
+    user = _get_user(ctx, user_id)
+    validate_password_policy(new_password, username=user.username)
+    user.password_hash = hash_password(new_password)
+    user.password_changed_at = ctx.clock.now()
+    ctx.session.flush()
+    revoked = revoke_user_sessions(ctx.session, ctx.clock, user.id)
+    audit.record(
+        ctx,
+        action="user.password_reset",
+        entity_type="user",
+        entity_id=user.id,
+        after={"sessions_revoked": revoked},
+    )
+
+
+def list_roles(session: Session) -> list[tuple[Role, list[str]]]:
+    roles = session.execute(select(Role).order_by(Role.code)).scalars().all()
+    return [(role, sorted(permissions_for_role(session, role.code))) for role in roles]
+
+
+def set_role_permissions(ctx: Ctx, role_code: str, permissions: list[str]) -> list[str]:
+    session = ctx.session
+    valid = {str(p) for p in Permission}
+    unknown = sorted(set(permissions) - valid)
+    if unknown:
+        raise ValidationFailed(
+            "Unknown permission", code="unknown_permission", details={"permissions": unknown}
+        )
+    if session.get(Role, role_code) is None:
+        raise NotFound("Role not found", code="role_not_found")
+    wanted = set(permissions)
+    if role_code == "admin":
+        missing = sorted(str(p) for p in PROTECTED_ADMIN_PERMISSIONS if str(p) not in wanted)
+        if missing:
+            raise ValidationFailed(
+                "The administrator role must keep user and role management",
+                code="admin_role_protected",
+                details={"permissions": missing},
+            )
+    before = sorted(permissions_for_role(session, role_code))
+    session.execute(
+        delete(RolePermission).where(
+            RolePermission.role_code == role_code, RolePermission.permission.not_in(wanted)
+        )
+    )
+    for permission in sorted(wanted - set(before)):
+        session.add(RolePermission(role_code=role_code, permission=permission))
+    session.flush()
+    after = sorted(wanted)
+    audit.record(
+        ctx,
+        action="role.permissions_changed",
+        entity_type="role",
+        entity_id=role_code,
+        before={"permissions": before},
+        after={"permissions": after},
+    )
+    return after

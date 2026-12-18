@@ -4,14 +4,16 @@ from pathlib import Path
 import typer
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from supermarket.auth.service import bootstrap
+from supermarket.auth.service import bootstrap, create_user
 from supermarket.core.clock import SystemClock
 from supermarket.core.context import Actor, Ctx
 from supermarket.core.db import make_engine
 from supermarket.core.errors import DomainError
 from supermarket.core.settings import Settings
+from supermarket.stores.models import Store
 
 app = typer.Typer(
     no_args_is_help=True, pretty_exceptions_show_locals=False, help="Supermarket management system"
@@ -80,5 +82,47 @@ def init(
             session.commit()
             typer.echo(f"Created store {store.code} ({store.name}).")
             typer.echo(f"Created administrator {admin.username}.")
+    finally:
+        engine.dispose()
+
+
+@app.command("create-user")
+def create_user_command(
+    username: str = typer.Option(..., "--username"),
+    display_name: str = typer.Option(..., "--display-name"),
+    role: str = typer.Option(..., "--role"),
+) -> None:
+    """Create a user in the store (password from SUPERMARKET_NEW_USER_PASSWORD or a prompt)."""
+    password = os.environ.get("SUPERMARKET_NEW_USER_PASSWORD") or typer.prompt(
+        "Password", hide_input=True, confirmation_prompt=True
+    )
+    settings = Settings()  # type: ignore[call-arg]
+    engine = make_engine(settings.database_url)
+    try:
+        with Session(engine) as session:
+            store = session.execute(select(Store).limit(1)).scalar_one_or_none()
+            if store is None:
+                typer.echo("Error [not_initialised]: run `init` first", err=True)
+                raise typer.Exit(1)
+            ctx = Ctx(
+                session=session,
+                clock=SystemClock(),
+                actor=Actor(None, "cli:create-user", "cli"),
+                store_id=store.id,
+            )
+            try:
+                user = create_user(
+                    ctx,
+                    username=username,
+                    display_name=display_name,
+                    password=password,
+                    role_code=role,
+                )
+            except DomainError as exc:
+                session.rollback()
+                typer.echo(f"Error [{exc.code}]: {exc.message}", err=True)
+                raise typer.Exit(1) from exc
+            session.commit()
+            typer.echo(f"Created user {user.username} ({user.role_code}).")
     finally:
         engine.dispose()

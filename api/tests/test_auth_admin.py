@@ -1,0 +1,292 @@
+from factories import make_store, make_user
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from typer.testing import CliRunner
+
+from supermarket.audit.models import AuditLog
+from supermarket.auth import service
+from supermarket.auth.models import RolePermission, User
+from supermarket.auth.permissions import PROTECTED_ADMIN_PERMISSIONS, Permission
+from supermarket.stores.models import Store
+
+PW = "correct horse battery"
+
+
+def fresh_client(client: TestClient) -> TestClient:
+    return TestClient(client.app)
+
+
+def user_row(db, username) -> User:
+    return db.execute(select(User).where(User.username == username)).scalar_one()
+
+
+def err(response, status, code):
+    assert response.status_code == status, response.text
+    assert response.json()["error"]["code"] == code
+
+
+def test_manager_cannot_list_users(client_as):
+    err(client_as("manager").get("/api/users"), 403, "forbidden")
+
+
+def test_manager_cannot_manage_roles(client_as):
+    c = client_as("manager")
+    err(c.get("/api/roles"), 403, "forbidden")
+    err(c.get("/api/permissions"), 403, "forbidden")
+
+
+def test_admin_creates_user_and_it_can_log_in(client_as, client):
+    admin = client_as("admin")
+    r = admin.post(
+        "/api/users",
+        json={
+            "username": "Newbie",
+            "display_name": "New B",
+            "password": PW,
+            "role_code": "cashier",
+        },
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["username"] == "newbie" and body["role"] == "cashier"
+    assert body["is_active"] is True and body["locked"] is False
+    assert "password_hash" not in body
+    login = fresh_client(client).post(
+        "/api/auth/login", json={"username": "newbie", "password": PW}
+    )
+    assert login.status_code == 200
+    listed = {u["username"] for u in admin.get("/api/users").json()}
+    assert "newbie" in listed
+
+
+def test_cannot_strip_protected_permissions_from_admin(client_as):
+    admin = client_as("admin")
+    keep = [str(p) for p in Permission if p not in PROTECTED_ADMIN_PERMISSIONS]
+    r = admin.put("/api/roles/admin/permissions", json={"permissions": keep})
+    err(r, 422, "admin_role_protected")
+    everything = admin.get("/api/permissions").json()
+    assert (
+        admin.put("/api/roles/admin/permissions", json={"permissions": everything}).status_code
+        == 200
+    )
+
+
+def test_cannot_deactivate_last_admin(client_as, db):
+    admin = client_as("admin")
+    only_admin = db.execute(select(User).where(User.role_code == "admin")).scalar_one()
+    # Give managers user administration, then let a manager try to remove the only admin.
+    perms = [*admin.get("/api/roles").json()[0]["permissions"], "users.manage"]
+    assert (
+        admin.put("/api/roles/manager/permissions", json={"permissions": perms}).status_code == 200
+    )
+    manager = client_as("manager")
+    r = manager.patch(f"/api/users/{only_admin.id}", json={"is_active": False})
+    err(r, 422, "last_admin")
+    r = manager.patch(f"/api/users/{only_admin.id}", json={"role_code": "cashier"})
+    err(r, 422, "last_admin")
+    assert db.get(User, only_admin.id).is_active is True
+
+
+def test_second_admin_can_be_deactivated(client_as, db, clock):
+    admin = client_as("admin")
+    store = db.execute(select(Store)).scalars().first()
+    other = make_user(db, clock, store, role_code="admin")
+    r = admin.patch(f"/api/users/{other.id}", json={"is_active": False})
+    assert r.status_code == 200 and r.json()["is_active"] is False
+
+
+def test_cannot_deactivate_self(client_as, db):
+    admin = client_as("admin")
+    me = admin.get("/api/auth/me").json()["id"]
+    err(admin.patch(f"/api/users/{me}", json={"is_active": False}), 422, "cannot_deactivate_self")
+
+
+def test_unknown_permission_rejected(client_as):
+    admin = client_as("admin")
+    r = admin.put(
+        "/api/roles/cashier/permissions", json={"permissions": ["catalogue.view", "nope"]}
+    )
+    err(r, 422, "unknown_permission")
+    assert r.json()["error"]["details"] == {"permissions": ["nope"]}
+
+
+def test_permission_change_takes_effect_on_next_request(client_as):
+    admin = client_as("admin")
+    cashier = client_as("cashier")
+    assert cashier.get("/api/auth/me").status_code == 200
+    r = admin.put("/api/roles/cashier/permissions", json={"permissions": []})
+    assert r.status_code == 200 and r.json()["permissions"] == []
+    # the cashier role no longer holds catalogue.view
+    assert cashier.get("/api/auth/me").json()["permissions"] == []
+    admin.put("/api/roles/cashier/permissions", json={"permissions": ["catalogue.view"]})
+    assert cashier.get("/api/auth/me").json()["permissions"] == ["catalogue.view"]
+
+
+def test_permission_removal_gets_403_on_guarded_route(client_as):
+    admin = client_as("admin")
+    manager = client_as("manager")
+    assert manager.get("/api/_needs_prices").status_code == 200
+    everything = [
+        p for p in manager.get("/api/auth/me").json()["permissions"] if p != "prices.edit"
+    ]
+    admin.put("/api/roles/manager/permissions", json={"permissions": everything})
+    err(manager.get("/api/_needs_prices"), 403, "forbidden")
+
+
+def test_password_reset_revokes_sessions(client_as, client, db):
+    admin = client_as("admin")
+    target = client_as("manager")
+    me = target.get("/api/auth/me").json()
+    r = admin.post(f"/api/users/{me['id']}/password", json={"new_password": "brand new passphrase"})
+    assert r.status_code == 204
+    err(target.get("/api/auth/me"), 401, "not_authenticated")
+    login = fresh_client(client).post(
+        "/api/auth/login", json={"username": me["username"], "password": "brand new passphrase"}
+    )
+    assert login.status_code == 200
+    old = fresh_client(client).post(
+        "/api/auth/login", json={"username": me["username"], "password": PW}
+    )
+    assert old.status_code == 401
+
+
+def test_password_reset_rejects_weak_password_and_audits_without_hash(client_as, db):
+    admin = client_as("admin")
+    target = client_as("manager").get("/api/auth/me").json()
+    weak = admin.post(f"/api/users/{target['id']}/password", json={"new_password": "short"})
+    assert weak.status_code == 422
+    ok = admin.post(
+        f"/api/users/{target['id']}/password", json={"new_password": "another good passphrase"}
+    )
+    assert ok.status_code == 204
+    entry = db.execute(
+        select(AuditLog).where(AuditLog.action == "user.password_reset")
+    ).scalar_one()
+    assert entry.entity_id == target["id"]
+    assert "hash" not in str(entry.before) + str(entry.after)
+    assert "another good passphrase" not in str(entry.after)
+
+
+def test_deactivation_revokes_sessions(client_as):
+    admin = client_as("admin")
+    target = client_as("manager")
+    me = target.get("/api/auth/me").json()
+    assert admin.patch(f"/api/users/{me['id']}", json={"is_active": False}).status_code == 200
+    err(target.get("/api/auth/me"), 401, "not_authenticated")
+
+
+def test_unlock_clears_lockout(client_as, client, db, clock):
+    store = make_store(db, clock)
+    victim = make_user(db, clock, store, username="victim", role_code="cashier")
+    for _ in range(5):
+        client.post("/api/auth/login", json={"username": "victim", "password": "wrong-wrong-wrong"})
+    admin = client_as("admin")
+    row = next(u for u in admin.get("/api/users").json() if u["username"] == "victim")
+    assert row["locked"] is True
+    r = admin.patch(f"/api/users/{victim.id}", json={"unlock": True})
+    assert r.status_code == 200 and r.json()["locked"] is False
+    db.refresh(victim)
+    assert victim.locked_until is None and victim.failed_login_count == 0
+    ok = fresh_client(client).post("/api/auth/login", json={"username": "victim", "password": PW})
+    assert ok.status_code == 200
+
+
+def test_user_update_audited_with_before_after_and_no_hashes(client_as, db):
+    admin = client_as("admin")
+    target = client_as("cashier").get("/api/auth/me").json()
+    r = admin.patch(
+        f"/api/users/{target['id']}", json={"role_code": "supervisor", "display_name": "Renamed"}
+    )
+    assert r.status_code == 200 and r.json()["role"] == "supervisor"
+    entry = db.execute(select(AuditLog).where(AuditLog.action == "user.updated")).scalar_one()
+    assert entry.before["role_code"] == "cashier" and entry.after["role_code"] == "supervisor"
+    assert entry.after["display_name"] == "Renamed"
+    assert "hash" not in str(entry.before) + str(entry.after)
+
+
+def test_unknown_role_and_user(client_as):
+    admin = client_as("admin")
+    me = admin.get("/api/auth/me").json()["id"]
+    err(admin.patch(f"/api/users/{me}", json={"role_code": "wizard"}), 422, "unknown_role")
+    err(
+        admin.patch("/api/users/00000000-0000-7000-8000-000000000000", json={"is_active": True}),
+        404,
+        "user_not_found",
+    )
+    err(admin.put("/api/roles/ghost/permissions", json={"permissions": []}), 404, "role_not_found")
+
+
+def test_role_change_audited_with_before_after(client_as, db):
+    admin = client_as("admin")
+    admin.put(
+        "/api/roles/cashier/permissions", json={"permissions": ["catalogue.view", "stock.view"]}
+    )
+    entry = db.execute(
+        select(AuditLog).where(AuditLog.action == "role.permissions_changed")
+    ).scalar_one()
+    assert entry.entity_id == "cashier"
+    assert entry.before == {"permissions": ["catalogue.view"]}
+    assert entry.after == {"permissions": ["catalogue.view", "stock.view"]}
+    rows = db.execute(
+        select(RolePermission.permission).where(RolePermission.role_code == "cashier")
+    )
+    assert sorted(rows.scalars()) == ["catalogue.view", "stock.view"]
+
+
+def test_list_roles_and_permissions(client_as):
+    admin = client_as("admin")
+    roles = {r["code"]: r for r in admin.get("/api/roles").json()}
+    assert set(roles) == {"cashier", "supervisor", "stock_clerk", "manager", "admin"}
+    assert roles["cashier"]["permissions"] == ["catalogue.view"]
+    assert sorted(admin.get("/api/permissions").json()) == sorted(str(p) for p in Permission)
+
+
+def test_revoke_user_sessions_only_touches_that_users_live_sessions(client, db, clock):
+    store = make_store(db, clock)
+    a = make_user(db, clock, store, username="alice")
+    b = make_user(db, clock, store, username="bob")
+    a1, a2, b1 = (fresh_client(client) for _ in range(3))
+    for c, name in ((a1, "alice"), (a2, "alice"), (b1, "bob")):
+        assert c.post("/api/auth/login", json={"username": name, "password": PW}).status_code == 200
+    # one alice session already revoked earlier: must not be counted again
+    a2.post("/api/auth/logout")
+    assert service.revoke_user_sessions(db, clock, a.id) == 1
+    err(a1.get("/api/auth/me"), 401, "not_authenticated")
+    assert b1.get("/api/auth/me").status_code == 200
+    assert service.revoke_user_sessions(db, clock, a.id) == 0
+    assert service.revoke_user_sessions(db, clock, b.id) == 1
+    err(b1.get("/api/auth/me"), 401, "not_authenticated")
+
+
+def test_create_user_cli(db, clock, settings, monkeypatch):
+    import supermarket.cli as cli
+
+    class SharedSession:  # run the command inside the test's rolled-back transaction
+        def __init__(self, _engine):
+            pass
+
+        def __enter__(self):
+            return db
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(cli, "Session", SharedSession)
+    monkeypatch.setenv("SUPERMARKET_DATABASE_URL", settings.database_url)
+    monkeypatch.setenv("SUPERMARKET_OWNER_DATABASE_URL", settings.owner_database_url)
+    monkeypatch.setenv("SUPERMARKET_NEW_USER_PASSWORD", PW)
+    args = ["create-user", "--username", "clitest", "--display-name", "CLI", "--role", "cashier"]
+    runner = CliRunner()
+    no_store = runner.invoke(cli.app, args)
+    assert no_store.exit_code == 1 and "not_initialised" in no_store.output
+    make_store(db, clock)
+    ok = runner.invoke(cli.app, args)
+    assert ok.exit_code == 0, ok.output
+    assert PW not in ok.output
+    assert user_row(db, "clitest").role_code == "cashier"
+    created = db.execute(select(AuditLog).where(AuditLog.action == "user.created")).scalar_one()
+    assert created.source == "cli"
+    bad = runner.invoke(cli.app, [*args[:-1], "wizard"])
+    assert bad.exit_code == 1 and "unknown_role" in bad.output
+    flag = runner.invoke(cli.app, [*args, "--password", "x"])
+    assert flag.exit_code != 0 and "No such option" in flag.output
