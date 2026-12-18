@@ -6,11 +6,13 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from supermarket.core.clock import Clock, SystemClock
 from supermarket.core.db import SessionDep, make_engine
+from supermarket.core.error_handlers import register_error_handlers
 from supermarket.core.settings import Settings
 
 
-def create_app(settings: Settings) -> FastAPI:
+def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     engine = make_engine(settings.database_url)  # lazy: no connection yet
 
     @asynccontextmanager
@@ -21,6 +23,8 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(title="Supermarket", lifespan=lifespan)
     app.state.settings = settings
     app.state.engine = engine
+    app.state.clock = clock or SystemClock()
+    register_error_handlers(app)
 
     @app.get("/api/health")
     def health(session: SessionDep) -> JSONResponse:
