@@ -1,6 +1,9 @@
+import json
 import os
 from pathlib import Path
+from typing import Annotated
 
+import pyrage
 import typer
 from alembic import command
 from alembic.config import Config
@@ -13,6 +16,9 @@ from supermarket.core.context import Actor, Ctx
 from supermarket.core.db import make_engine
 from supermarket.core.errors import DomainError
 from supermarket.core.settings import Settings
+from supermarket.ops.backup import run_backup
+from supermarket.ops.restore_check import latest_backup, run_restore_check
+from supermarket.ops.retention import MANIFEST_SUFFIX
 from supermarket.stock.ledger_check import verify_ledger
 from supermarket.stores.models import Store
 
@@ -148,3 +154,64 @@ def verify_ledger_command() -> None:
             f"balance={m.balance} ledger_sum={m.ledger_sum}"
         )
     raise typer.Exit(1)
+
+
+@app.command("backup")
+def backup_command() -> None:
+    """Take an encrypted backup, copy it offsite if configured, and prune old ones."""
+    settings = Settings()  # type: ignore[call-arg]
+    try:
+        result = run_backup(settings, now=SystemClock().now())
+    except Exception as exc:
+        typer.echo(f"Backup failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Backup written: {result.path.name}")
+
+
+@app.command("restore-check")
+def restore_check_command(
+    file: Annotated[
+        Path | None, typer.Option("--file", help="Backup to check (default: latest)")
+    ] = None,
+) -> None:
+    """Restore a backup into a scratch database and compare it with its manifest."""
+    settings = Settings()  # type: ignore[call-arg]
+    try:
+        if file is None:
+            path, manifest = latest_backup(settings)
+        else:
+            path = file
+            manifest = json.loads(path.with_name(path.name + MANIFEST_SUFFIX).read_text())
+    except (OSError, ValueError) as exc:
+        typer.echo(f"Restore check failed: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    result = run_restore_check(settings, path, manifest)
+    if result.ok:
+        typer.echo(f"Restore check OK: {result.backup}")
+        return
+    typer.echo(f"Restore check FAILED: {result.backup}", err=True)
+    for problem in result.problems:
+        typer.echo(f"  - {problem}", err=True)
+    raise typer.Exit(1)
+
+
+@app.command("gen-backup-key")
+def gen_backup_key(
+    out: Annotated[Path, typer.Argument(help="Where to write the age identity")],
+) -> None:
+    """Create an age identity at OUT (mode 0600, never overwritten); print the public key."""
+    identity = pyrage.x25519.Identity.generate()
+    recipient = str(identity.to_public())
+    content = (
+        f"# created: {SystemClock().now().isoformat()}\n# public key: {recipient}\n{identity}\n"
+    )
+    try:
+        # Created private from the first byte: O_EXCL refuses to overwrite an existing key.
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError as exc:
+        typer.echo(f"Error: {out} already exists; refusing to overwrite it", err=True)
+        raise typer.Exit(1) from exc
+    with os.fdopen(fd, "w") as f:
+        f.write(content)
+    typer.echo(f"Identity written to {out} (keep it secret; it decrypts every backup).")
+    typer.echo(f"Public recipient (set SUPERMARKET_BACKUP_RECIPIENT): {recipient}")

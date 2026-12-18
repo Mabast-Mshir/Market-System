@@ -22,6 +22,10 @@ ADMIN_URL = os.environ.get(
     "SUPERMARKET_TEST_ADMIN_URL", "postgresql+psycopg://postgres@127.0.0.1:54329/postgres"
 )
 API_DIR = Path(__file__).resolve().parent.parent
+# PostgreSQL 18 client tools: the repo's docker wrappers unless the host has native ones.
+PG_BIN_DIR = Path(
+    os.environ.get("SUPERMARKET_TEST_PG_BIN_DIR") or API_DIR.parent / "scripts" / "pg18-bin"
+)
 
 
 @dataclass(frozen=True)
@@ -108,7 +112,12 @@ def owner_conn(owner_engine: Engine) -> Iterator[Connection]:
 
 @pytest.fixture
 def settings(db_urls: DbUrls) -> Settings:
-    return Settings(database_url=db_urls.app, owner_database_url=db_urls.owner, cookie_secure=False)
+    return Settings(
+        database_url=db_urls.app,
+        owner_database_url=db_urls.owner,
+        cookie_secure=False,
+        pg_bin_dir=PG_BIN_DIR,
+    )
 
 
 @pytest.fixture

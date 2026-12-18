@@ -1,2 +1,2 @@
 #!/usr/bin/env bash
-exec docker run --rm -i --network host postgres:18 pg_dump "$@"
+exec docker run --rm -i --network host -e PGPASSWORD postgres:18 pg_dump "$@"
