@@ -52,7 +52,8 @@ def libpq_args(sqlalchemy_url: str, *, database: str | None = None) -> tuple[str
     env = dict(os.environ)
     if url.password:
         env["PGPASSWORD"] = url.password
-    return url.set(password=None).render_as_string(hide_password=False), env
+    # URL.set() ignores None, so the password must be dropped with _replace().
+    return url._replace(password=None).render_as_string(hide_password=False), env
 
 
 def backup_name(now: datetime) -> str:
@@ -183,12 +184,15 @@ def create_backup(settings: Settings, *, now: datetime) -> BackupResult:
     return BackupResult(path=path, manifest_path=manifest_path, manifest=manifest)
 
 
-def _apply_retention(target, settings: Settings) -> None:
+def _apply_retention(target, settings: Settings, protect: str) -> None:
+    # `protect` is the backup just written: never pruned, whatever the clock says.
     for name in select_for_deletion(
         target.list(),
         keep_daily=settings.backup_keep_daily,
         keep_weekly=settings.backup_keep_weekly,
     ):
+        if name == protect:
+            continue
         target.delete(name)
         target.delete(name + MANIFEST_SUFFIX)  # manifests follow their dump
 
@@ -208,7 +212,7 @@ def run_backup(settings: Settings, *, now: datetime) -> BackupResult:
     if offsite is not None:
         offsite.put(result.path, result.path.name)
         offsite.put(result.manifest_path, result.manifest_path.name)
-    _apply_retention(LocalDirectoryTarget(settings.backup_dir), settings)
+    _apply_retention(LocalDirectoryTarget(settings.backup_dir), settings, result.path.name)
     if offsite is not None:
-        _apply_retention(offsite, settings)
+        _apply_retention(offsite, settings, result.path.name)
     return result

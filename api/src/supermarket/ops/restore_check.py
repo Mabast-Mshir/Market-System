@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import secrets
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -45,7 +46,9 @@ def _scratch_name(manifest: dict[str, Any], dump_path: Path) -> str:
     if not stamp:
         ts = backup_timestamp(dump_path.name)
         stamp = ts.isoformat() if ts else "unknown"
-    return "sm_restore_check_" + (re.sub(r"[^a-z0-9]+", "_", stamp.lower()).strip("_") or "x")
+    stamp = (re.sub(r"[^a-z0-9]+", "_", stamp.lower()).strip("_") or "x")[:20]
+    # A random suffix: a scratch DB left by a killed check can never block a later one.
+    return f"sm_restore_check_{stamp}_{secrets.token_hex(4)}"
 
 
 def _restore_into(settings: Settings, scratch: str, dump_path: Path, identity) -> None:
@@ -126,10 +129,13 @@ def run_restore_check(
     always dropped.
     """
     problems: list[str] = []
-    scratch = _scratch_name(manifest, dump_path)
+    scratch = ""
     created = False
     admin = None
     try:
+        if not isinstance(manifest, dict):
+            raise ValueError("manifest is not a JSON object")
+        scratch = _scratch_name(manifest, dump_path)
         digest = hashlib.sha256(dump_path.read_bytes()).hexdigest()
         if digest != manifest.get("sha256"):
             problems.append(
@@ -157,7 +163,7 @@ def run_restore_check(
                 problems.append(f"could not drop scratch database {scratch}: {exc}")
         if admin is not None:
             admin.dispose()
-    return RestoreCheckResult(ok=not problems, backup=dump_path.name, problems=problems)
+    return RestoreCheckResult(ok=not problems, backup=Path(dump_path).name, problems=problems)
 
 
 def latest_backup(settings: Settings) -> tuple[Path, dict[str, Any]]:

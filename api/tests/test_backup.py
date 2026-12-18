@@ -6,6 +6,7 @@ import stat
 import subprocess
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pyrage
 import pytest
@@ -424,3 +425,127 @@ def test_gen_backup_key_is_created_private_from_the_start(tmp_path, monkeypatch)
 def test_backup_cli_wrappers_do_not_put_passwords_on_command_lines():
     for tool in ("pg_dump", "pg_restore"):
         assert "-e PGPASSWORD" in (PG_BIN_DIR / tool).read_text()
+
+
+# ---- fix round 1 ------------------------------------------------------------------------
+
+SECRET_PASSWORDS = ["hunter2", "p@ss:w/rd%40 x", "a%b", "@:/?#"]
+
+
+@pytest.mark.parametrize("password", SECRET_PASSWORDS)
+def test_libpq_args_strips_the_password_from_the_url(password):
+    from urllib.parse import quote
+
+    from supermarket.ops.backup import libpq_args
+
+    url = f"postgresql+psycopg://sm_owner:{quote(password, safe='')}@127.0.0.1:54329/sm"
+    out_url, env = libpq_args(url, database="scratch")
+    assert out_url == "postgresql://sm_owner@127.0.0.1:54329/scratch"
+    assert env["PGPASSWORD"] == password
+    for fragment in (password, quote(password, safe="")):
+        assert fragment not in out_url
+
+
+@pytest.mark.parametrize("password", SECRET_PASSWORDS)
+def test_no_password_in_pg_dump_or_pg_restore_argv(scratch_database, monkeypatch, password):
+    from urllib.parse import quote
+
+    real_popen = subprocess.Popen
+    captured: list[tuple[list[str], dict]] = []
+
+    def spy(args, *a, **kw):
+        captured.append((list(args), kw.get("env") or {}))
+        return real_popen(args, *a, **kw)
+
+    s = scratch_database
+    result = create_backup(s, now=NOW)
+    owner = make_url(s.owner_database_url)
+    with_pw = owner.set(password=password).render_as_string(hide_password=False)
+    settings = s.model_copy(update={"owner_database_url": with_pw})
+    # Run only the child-process construction with a password-bearing URL; the real DB
+    # connection ignores it (trust auth), so use the original URL for connections.
+    monkeypatch.setattr(subprocess, "Popen", spy)
+    backup_mod._spawn_pg_dump(settings, "00000003-00000002-1", tempfile_stub()).kill()
+    with pytest.raises(Exception):  # noqa: B017 - scratch db does not exist; argv is what matters
+        restore_mod._restore_into(
+            settings, "no_such_db", result.path, restore_mod.load_identity(s.backup_identity_file)
+        )
+    assert {Path(a[0]).name for a, _ in captured} == {"pg_dump", "pg_restore"}
+    for argv, env in captured:
+        for element in argv:
+            assert password not in element and quote(password, safe="") not in element
+        assert env["PGPASSWORD"] == password
+
+
+def tempfile_stub():
+    import tempfile
+
+    return tempfile.TemporaryFile()
+
+
+def test_failure_output_does_not_contain_the_password(scratch_database):
+    s = scratch_database
+    owner = make_url(s.owner_database_url).set(password="s3cret-pw", database="nonexistent_db")
+    settings = s.model_copy(
+        update={"owner_database_url": owner.render_as_string(hide_password=False)}
+    )
+    with pytest.raises(Exception) as exc:
+        create_backup(settings, now=NOW)
+    assert "s3cret-pw" not in str(exc.value)
+    r = CliRunner().invoke(app, ["backup"], env=cli_env(settings))
+    assert r.exit_code == 1 and "s3cret-pw" not in r.output
+
+
+def test_run_backup_never_prunes_the_backup_it_just_wrote(scratch_database, tmp_path):
+    offsite = tmp_path / "offsite"
+    s = scratch_database.model_copy(
+        update={
+            "offsite_target": f"file://{offsite}",
+            "backup_keep_daily": 1,
+            "backup_keep_weekly": 0,
+        }
+    )
+    # Existing backups are NEWER than the clock of the run (clock jumped backwards).
+    for day in (1, 2):
+        run_backup(s, now=NOW + timedelta(days=day))
+    result = run_backup(s, now=NOW)
+    for root in (s.backup_dir, offsite):
+        names = {p.name for p in root.iterdir()}
+        assert result.path.name in names and result.manifest_path.name in names
+    assert result.path.exists() and result.manifest_path.exists()
+
+
+@pytest.mark.parametrize("manifest", [[], "x", None, 5, {}, {"sha256": 1}, {"created_at": ["x"]}])
+def test_restore_check_never_raises_for_bad_manifests(scratch_database, manifest):
+    result = create_backup(scratch_database, now=NOW)
+    check = run_restore_check(scratch_database, result.path, manifest)
+    assert not check.ok and check.problems
+    assert leftover_scratch_databases() == []
+
+
+def test_restore_check_is_not_blocked_by_a_leftover_scratch_database(scratch_database):
+    result = create_backup(scratch_database, now=NOW)
+    old_fixed_name = "sm_restore_check_2026_12_18t02_30_00_00_00"
+    admin = create_engine(ADMIN_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{old_fixed_name}" OWNER sm_owner'))
+    try:
+        for _ in range(2):
+            assert run_restore_check(scratch_database, result.path, result.manifest).ok
+        # The leftover is untouched by the checks.
+        assert leftover_scratch_databases() == [old_fixed_name]
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{old_fixed_name}" WITH (FORCE)'))
+        admin.dispose()
+
+
+def test_scratch_name_is_unique_sanitised_and_short(scratch_database):
+    names = {
+        restore_mod._scratch_name({"created_at": "2026-12-18T02:30:00+00:00; DROP"}, Path("x"))
+        for _ in range(5)
+    }
+    assert len(names) == 5
+    for n in names:
+        assert n.startswith("sm_restore_check_") and len(n) < 63
+        assert all(c in "abcdefghijklmnopqrstuvwxyz0123456789_" for c in n)
