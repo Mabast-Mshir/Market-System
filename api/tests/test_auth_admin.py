@@ -290,3 +290,86 @@ def test_create_user_cli(db, clock, settings, monkeypatch):
     assert bad.exit_code == 1 and "unknown_role" in bad.output
     flag = runner.invoke(cli.app, [*args, "--password", "x"])
     assert flag.exit_code != 0 and "No such option" in flag.output
+
+
+def test_concurrent_admin_removals_leave_one_admin(app_engine, owner_engine, clock):
+    """Two admins deactivate each other at once: the second must see last_admin."""
+    import threading
+    import time
+
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+
+    from supermarket.core.context import Actor, Ctx
+    from supermarket.core.errors import ValidationFailed
+
+    with Session(app_engine) as setup:
+        store = make_store(setup, clock, code="CONC")
+        a = make_user(setup, clock, store, role_code="admin", username="conc-a")
+        b = make_user(setup, clock, store, role_code="admin", username="conc-b")
+        ids = {"store": store.id, "a": a.id, "b": b.id}
+        setup.commit()
+
+    def ctx_for(session, actor_id, label):
+        return Ctx(
+            session=session,
+            clock=clock,
+            actor=Actor(actor_id, label, "backoffice"),
+            store_id=ids["store"],
+        )
+
+    outcome: dict = {}
+
+    def second(session):
+        try:
+            service.update_user(ctx_for(session, ids["b"], "conc-b"), ids["a"], is_active=False)
+            session.commit()
+            outcome["second"] = "ok"
+        except ValidationFailed as exc:
+            session.rollback()
+            outcome["second"] = exc.code
+
+    try:
+        with Session(app_engine) as s1, Session(app_engine) as s2:
+            service.update_user(ctx_for(s1, ids["a"], "conc-a"), ids["b"], is_active=False)
+            worker = threading.Thread(target=second, args=(s2,))
+            worker.start()
+            time.sleep(1)  # let the second request reach (and block on) the admin lock
+            assert worker.is_alive(), "second request should be waiting on the first"
+            s1.commit()
+            worker.join(timeout=10)
+            assert not worker.is_alive()
+        assert outcome["second"] == "last_admin"
+        with Session(app_engine) as check:
+            active = check.execute(
+                select(User.username).where(User.role_code == "admin", User.is_active.is_(True))
+            ).scalars()
+            assert list(active) == ["conc-a"]
+    finally:
+        with owner_engine.begin() as conn:
+            params = {"s": ids["store"]}
+            conn.execute(text("delete from audit_log where store_id = :s"), params)
+            conn.execute(text("delete from users where store_id = :s"), params)
+            conn.execute(text("delete from stores where id = :s"), params)
+
+
+def test_validation_errors_do_not_echo_passwords(client_as):
+    admin = client_as("admin")
+    secret = "Sup3r-Secret-Passphrase-123"
+    missing_role = admin.post(
+        "/api/users", json={"username": "x", "display_name": "X", "password": secret}
+    )
+    err(missing_role, 422, "invalid_request")
+    assert secret not in missing_role.text
+    me = admin.get("/api/auth/me").json()["id"]
+    malformed = admin.post(f"/api/users/{me}/password", json={"password": secret})
+    err(malformed, 422, "invalid_request")
+    assert secret not in malformed.text
+    assert {"loc", "msg", "type"} <= set(malformed.json()["error"]["details"][0])
+
+
+def test_login_validation_error_does_not_echo_password(client):
+    secret = "Sup3r-Secret-Passphrase-123"
+    r = client.post("/api/auth/login", json={"password": secret})
+    err(r, 422, "invalid_request")
+    assert secret not in r.text

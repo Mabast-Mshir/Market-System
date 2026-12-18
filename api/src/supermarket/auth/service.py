@@ -250,12 +250,19 @@ def list_users(ctx: Ctx) -> list[User]:
     )
 
 
-def _other_active_admins(session: Session, user_id: UUID) -> int:
-    return session.execute(
-        select(func.count())
-        .select_from(User)
-        .where(User.role_code == "admin", User.is_active.is_(True), User.id != user_id)
-    ).scalar_one()
+def _lock_active_admins(session: Session) -> list[UUID]:
+    """Lock every active admin in a stable order, so concurrent changes serialise.
+
+    Always taken before the target user's row lock, so two updates cannot deadlock.
+    """
+    return list(
+        session.execute(
+            select(User.id)
+            .where(User.role_code == "admin", User.is_active.is_(True))
+            .order_by(User.id)
+            .with_for_update()
+        ).scalars()
+    )
 
 
 def update_user(
@@ -268,6 +275,7 @@ def update_user(
     unlock: bool = False,
 ) -> User:
     session = ctx.session
+    active_admins = _lock_active_admins(session)
     user = _get_user(ctx, user_id)
     before = _user_snapshot(user)
     if is_active is False and user.is_active and user.id == ctx.actor.user_id:
@@ -279,7 +287,11 @@ def update_user(
     leaving_admin = user.role_code == "admin" and user.is_active
     demoting = role_code is not None and role_code != "admin"
     deactivating = is_active is False
-    if leaving_admin and (demoting or deactivating) and _other_active_admins(session, user.id) == 0:
+    if (
+        leaving_admin
+        and (demoting or deactivating)
+        and not any(a != user.id for a in active_admins)
+    ):
         raise ValidationFailed(
             "The last active administrator cannot be demoted or deactivated", code="last_admin"
         )

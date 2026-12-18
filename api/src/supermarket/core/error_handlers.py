@@ -18,6 +18,11 @@ def error_body(code: str, message: str, details: Any) -> dict[str, Any]:
     return {"error": {"code": code, "message": message, "details": details}}
 
 
+def _safe_errors(exc: RequestValidationError) -> list[dict[str, Any]]:
+    """Validation errors without the offending input (it can hold passwords)."""
+    return [{"loc": e.get("loc"), "msg": e.get("msg"), "type": e.get("type")} for e in exc.errors()]
+
+
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(DomainError)
     async def _domain_error(_: Request, exc: DomainError) -> JSONResponse:
@@ -31,7 +36,7 @@ def register_error_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=422,
             content=jsonable_encoder(
-                error_body("invalid_request", "Invalid request", exc.errors())
+                error_body("invalid_request", "Invalid request", _safe_errors(exc))
             ),
         )
 
