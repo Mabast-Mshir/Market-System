@@ -62,18 +62,38 @@ _URL_CREDENTIALS = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]*://[^\s:/@]+):[^\s@]*@"
 _PASSWORD_PARAM = re.compile(r"(?i)\b(password|passwd|pwd)(\s*=\s*)('[^']*'|\"[^\"]*\"|\S+)")
 
 
+def _secret_forms(secrets: Iterable[str]) -> list[str]:
+    """Each secret as it may appear in text: raw, repr()-escaped, JSON-escaped."""
+    forms: set[str] = set()
+    for secret in secrets:
+        if secret:
+            forms |= {secret, repr(secret)[1:-1], json.dumps(secret)[1:-1]}
+    return sorted((f for f in forms if f), key=len, reverse=True)
+
+
 def scrub(value: str, secrets: Iterable[str] = ()) -> str:
     """Hide credentials in text that will be stored or shown: `scheme://user:pass@` becomes
     `scheme://user:***@`, `password=...` becomes `password=***`, and every string in
     `secrets` (e.g. the configured database passwords) is replaced wherever it occurs."""
-    for secret in sorted({s for s in secrets if s}, key=len, reverse=True):
-        value = value.replace(secret, "***")
+    for form in _secret_forms(secrets):
+        value = value.replace(form, "***")
     value = _URL_CREDENTIALS.sub(r"\1:***@", value)
     return _PASSWORD_PARAM.sub(r"\1\2***", value)
 
 
-def _scrub_detail(detail: dict[str, Any], secrets: Iterable[str]) -> dict[str, Any]:
-    return json.loads(scrub(json.dumps(detail, default=str), secrets))
+def scrub_value(value: Any, secrets: Iterable[str] = ()) -> Any:
+    """Scrub every string in a detail structure (dict keys and values, lists) in place of
+    serialising it: scrubbing never goes through JSON text, so it cannot corrupt it."""
+    secrets = tuple(secrets)
+    if isinstance(value, str):
+        return scrub(value, secrets)
+    if isinstance(value, dict):
+        return {scrub_value(str(k), secrets): scrub_value(v, secrets) for k, v in value.items()}
+    if isinstance(value, list | tuple | set):
+        return [scrub_value(v, secrets) for v in value]
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    return scrub(str(value), secrets)
 
 
 def run_job_detail(
@@ -88,11 +108,19 @@ def run_job_detail(
     secrets = tuple(secrets)
     started = clock.now()
     ok = True
+    origin: BaseException | None = None
     try:
-        detail = _scrub_detail(fn(), secrets)
+        raw: Any = fn()
     except Exception as exc:
+        ok, origin, raw = False, exc, {"error": repr(exc)}
+    try:
+        detail = scrub_value(raw, secrets)
+        if not isinstance(detail, dict):
+            raise TypeError("job detail is not a dict")
+    except Exception as exc:
+        # Unscrubbable detail is never stored: keep only the type name of the exception.
         ok = False
-        detail = _scrub_detail({"error": repr(exc)}, secrets)
+        detail = {"error": type(origin or exc).__name__}
     try:
         with engine.begin() as conn:
             conn.execute(
@@ -111,7 +139,10 @@ def run_job_detail(
             )
     except Exception as exc:
         # The run could not be recorded: say so (scrubbed) and report it as failed.
-        log.error("could not record run of job %s: %s", name, scrub(repr(exc), secrets))
+        try:
+            log.error("could not record run of job %s: %s", name, scrub(repr(exc), secrets))
+        except Exception:
+            log.error("could not record run of job %s: %s", name, type(exc).__name__)
         return False, detail
     return ok, detail
 
@@ -189,11 +220,15 @@ def _is_complete_wal_name(name: str) -> bool:
 
 
 def job_wal_offsite_sync(settings: Settings) -> dict[str, Any]:
-    """Encrypt and upload every finished WAL file the offsite target does not have yet.
+    """Encrypt and upload every complete WAL file the offsite target does not have yet.
 
     Only complete archive names are considered (`.partial` files and temporary copies are
-    skipped), so a file is never uploaded while it is still being written. Files already
-    under `wal/` on the target are skipped by name, which makes the job idempotent.
+    skipped). The archive_command may copy non-atomically, so a segment is uploaded only
+    when its size equals `settings.wal_segment_size`; a shorter (in-progress) one is
+    skipped this run and picked up by a later run once it is full size. Timeline `.history`
+    and `.backup` label files are small by nature and are uploaded whatever their size.
+    A file that vanishes between listing and upload is skipped. Files already under `wal/`
+    on the target are skipped by name, which makes the job idempotent.
     """
     if not settings.offsite_target:
         return {"skipped": "offsite_target not configured"}
@@ -212,15 +247,27 @@ def job_wal_offsite_sync(settings: Settings) -> dict[str, Any]:
         else []
     )
     present = set(target.list(WAL_PREFIX))
-    uploaded = 0
+    uploaded = already = skipped = 0
     with tempfile.TemporaryDirectory(prefix="wal-sync-") as tmp:  # mode 0700
         for name in local:
             remote = f"{WAL_PREFIX}{name}.age"
             if remote in present:
+                already += 1
                 continue
-            encrypted = Path(tmp) / f"{name}.age"
-            encrypt_file_atomic(wal_dir / name, encrypted, recipient)
+            source = wal_dir / name
+            try:
+                if (
+                    WAL_SEGMENT_RE.fullmatch(name)
+                    and source.stat().st_size != settings.wal_segment_size
+                ):
+                    skipped += 1  # still being copied: a later run uploads it
+                    continue
+                encrypted = Path(tmp) / f"{name}.age"
+                encrypt_file_atomic(source, encrypted, recipient)
+            except FileNotFoundError:
+                skipped += 1  # removed (e.g. by cleanup) after it was listed
+                continue
             target.put(encrypted, remote)
             encrypted.unlink()
             uploaded += 1
-    return {"uploaded": uploaded, "already_offsite": len(local) - uploaded}
+    return {"uploaded": uploaded, "already_offsite": already, "skipped": skipped}

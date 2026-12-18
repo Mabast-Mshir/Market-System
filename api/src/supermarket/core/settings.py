@@ -22,4 +22,5 @@ class Settings(BaseSettings):
     s3_endpoint_url: str | None = None
     backup_keep_daily: int = 14
     backup_keep_weekly: int = 4
+    wal_segment_size: int = 16 * 1024 * 1024  # bytes; PostgreSQL's default
     pg_bin_dir: Path | None = None

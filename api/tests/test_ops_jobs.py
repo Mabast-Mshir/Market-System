@@ -237,15 +237,16 @@ def test_wal_sync_uploads_only_new_files(tmp_path, settings):
             "wal_archive_dir": wal,
             "offsite_target": f"file://{offsite}",
             "backup_recipient": str(identity.to_public()),
+            "wal_segment_size": 700,
         }
     )
     seg = lambda n: f"{n:024X}"  # noqa: E731
-    (wal / seg(1)).write_bytes(b"wal-one" * 100)
-    (wal / seg(2)).write_bytes(b"wal-two")
+    (wal / seg(1)).write_bytes(b"wal-one" * 100)  # 700 bytes: a full segment
+    (wal / seg(2)).write_bytes(b"w" * 700)
     (wal / (seg(3) + ".partial")).write_bytes(b"incomplete")  # still being archived
     (wal / "tmp-copy").write_bytes(b"junk")
     (wal / "notes.txt").write_bytes(b"junk")
-    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 2, "already_offsite": 0}
+    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 2, "already_offsite": 0, "skipped": 0}
     target = LocalDirectoryTarget(offsite)
     assert target.list("wal/") == [f"wal/{seg(1)}.age", f"wal/{seg(2)}.age"]
     stored = (offsite / "wal" / f"{seg(1)}.age").read_bytes()
@@ -253,11 +254,11 @@ def test_wal_sync_uploads_only_new_files(tmp_path, settings):
     assert pyrage.decrypt(stored, [identity]) == b"wal-one" * 100
     assert oct((offsite / "wal" / f"{seg(1)}.age").stat().st_mode & 0o777) == "0o600"
 
-    (wal / seg(3)).write_bytes(b"wal-three")
+    (wal / seg(3)).write_bytes(b"t" * 700)
     (wal / (seg(3) + ".partial")).unlink()
-    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 1, "already_offsite": 2}
+    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 1, "already_offsite": 2, "skipped": 0}
     assert len(target.list("wal/")) == 3
-    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 0, "already_offsite": 3}
+    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 0, "already_offsite": 3, "skipped": 0}
     assert not list(offsite.rglob("*.partial"))
 
 
@@ -353,3 +354,119 @@ def test_migration_0008_grants_and_shape(owner_engine):
             ).scalars()
         )
     assert cols == {"id", "job", "started_at", "finished_at", "ok", "detail"}
+
+
+def wal_settings(tmp_path, settings, size=64):
+    identity = pyrage.x25519.Identity.generate()
+    wal = tmp_path / "wal"
+    wal.mkdir(exist_ok=True)
+    return (
+        identity,
+        wal,
+        settings.model_copy(
+            update={
+                "wal_archive_dir": wal,
+                "offsite_target": f"file://{tmp_path / 'offsite'}",
+                "backup_recipient": str(identity.to_public()),
+                "wal_segment_size": size,
+            }
+        ),
+    )
+
+
+def test_wal_sync_skips_a_short_segment_until_it_is_full_size(tmp_path, settings):
+    identity, wal, s = wal_settings(tmp_path, settings)
+    name = f"{1:024X}"
+    (wal / name).write_bytes(b"a" * 20)  # caught mid-copy
+    (wal / "00000002.history").write_bytes(b"1\t0/3000000\tno reason\n")  # small by nature
+    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 1, "already_offsite": 0, "skipped": 1}
+    target = LocalDirectoryTarget(tmp_path / "offsite")
+    assert target.list("wal/") == ["wal/00000002.history.age"]
+    (wal / name).write_bytes(b"a" * 64)  # the copy finished
+    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 1, "already_offsite": 1, "skipped": 0}
+    stored = (tmp_path / "offsite" / "wal" / f"{name}.age").read_bytes()
+    assert pyrage.decrypt(stored, [identity]) == b"a" * 64
+    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 0, "already_offsite": 2, "skipped": 0}
+
+
+def test_wal_sync_survives_a_file_deleted_mid_run(tmp_path, settings, monkeypatch):
+    _, wal, s = wal_settings(tmp_path, settings)
+    for n in (1, 2, 3):
+        (wal / f"{n:024X}").write_bytes(b"x" * 64)
+    real = jobs.encrypt_file_atomic
+
+    def vanish(src, dest, recipient):
+        if src.name == f"{2:024X}":
+            src.unlink()
+        real(src, dest, recipient)
+
+    monkeypatch.setattr(jobs, "encrypt_file_atomic", vanish)
+    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 2, "already_offsite": 0, "skipped": 1}
+    assert len(LocalDirectoryTarget(tmp_path / "offsite").list("wal/")) == 2
+
+
+def test_run_job_scrubs_a_trailing_password_without_raising(app_engine, clock, job_runs_cleanup):
+    def boom() -> dict:
+        raise RuntimeError("connect: host=db password=hunter2")
+
+    assert run_job(app_engine, clock, "test_tail", boom) is False
+    stored = json.dumps(rows(app_engine, "test_tail")[0].detail)
+    assert "hunter2" not in stored and "password=***" in stored
+
+
+@pytest.mark.parametrize("secret", ["pässwörd-ü", 'pa"ss', "a:b,c}d", 'it\'s "both" \\ ok'])
+def test_run_job_scrubs_awkward_configured_passwords(app_engine, clock, job_runs_cleanup, secret):
+    def boom() -> dict:
+        raise RuntimeError(f"auth failed with {secret}")  # repr() escapes quotes and backslashes
+
+    assert run_job(app_engine, clock, "test_odd", boom, secrets=(secret,)) is False
+    detail = rows(app_engine, "test_odd")[0].detail
+    assert "error" in detail and "***" in detail["error"]
+    for part in (secret, repr(secret)[1:-1]):
+        assert part not in detail["error"]
+    ok_secret = {"x": secret}
+    assert run_job(app_engine, clock, "test_odd2", lambda: ok_secret, secrets=(secret,)) is True
+    assert rows(app_engine, "test_odd2")[0].detail == {"x": "***"}
+
+
+def test_run_job_scrubs_nested_detail(app_engine, clock, job_runs_cleanup):
+    detail = {
+        "a": ["s3://u:p4ss@b/x", {"deep": "password=zzz"}],
+        "n": 3,
+        "ok": True,
+        "none": None,
+        "s3://k:keypw@h": "key",
+    }
+    assert run_job(app_engine, clock, "test_nest", lambda: detail) is True
+    stored = json.dumps(rows(app_engine, "test_nest")[0].detail)
+    for secret in ("p4ss", "zzz", "keypw"):
+        assert secret not in stored
+    assert rows(app_engine, "test_nest")[0].detail["n"] == 3
+
+
+def test_a_failing_scrubber_never_escapes_and_is_never_stored_raw(
+    app_engine, clock, job_runs_cleanup, monkeypatch
+):
+    def bad_scrub(value, secrets=()):
+        raise ValueError("scrubber broke")
+
+    monkeypatch.setattr(jobs, "scrub", bad_scrub)
+
+    def boom() -> dict:
+        raise KeyError("password=hunter2")
+
+    assert run_job(app_engine, clock, "test_sf", boom) is False
+    assert rows(app_engine, "test_sf")[0].detail == {"error": "KeyError"}
+    assert run_job(app_engine, clock, "test_sf2", lambda: {"a": "b"}) is False
+    assert rows(app_engine, "test_sf2")[0].detail == {"error": "ValueError"}
+
+
+def test_run_job_returns_false_when_recording_fails_even_with_password_text(clock):
+    class Dead:
+        def begin(self):
+            raise OSError("db down password=hunter2")
+
+    def boom() -> dict:
+        raise RuntimeError("connect: host=db password=hunter2")
+
+    assert run_job(Dead(), clock, "test_dead", boom) is False
