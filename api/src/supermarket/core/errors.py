@@ -42,3 +42,8 @@ class PermissionDenied(DomainError):
 class NotAuthenticated(DomainError):
     code = "not_authenticated"
     status = 401
+
+
+class PayloadTooLarge(DomainError):
+    code = "file_too_large"
+    status = 413
