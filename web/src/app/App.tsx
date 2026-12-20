@@ -1,0 +1,31 @@
+import { useTranslation } from "react-i18next";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { LoginPage } from "../features/auth/LoginPage";
+import { useAuth } from "./auth";
+import { NAV_ITEMS, Shell } from "./Shell";
+
+/** Stand-in until Tasks 16-18 supply the real screens. */
+function ComingSoon() {
+  const { t } = useTranslation();
+  return <p>{t("app.comingSoon")}</p>;
+}
+
+export function App() {
+  const { t } = useTranslation();
+  const { me, loading, can } = useAuth();
+  if (loading) return <p className="center-note" role="status">{t("app.loading")}</p>;
+  if (!me) return <LoginPage />;
+  const first = NAV_ITEMS.find((i) => can(i.permission));
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<Shell />}>
+          {NAV_ITEMS.filter((i) => can(i.permission)).map((i) => (
+            <Route key={i.to} path={i.to} element={<ComingSoon />} />
+          ))}
+          <Route path="*" element={first ? <Navigate to={first.to} replace /> : <ComingSoon />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
+}

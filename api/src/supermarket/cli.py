@@ -138,6 +138,19 @@ def create_user_command(
         engine.dispose()
 
 
+@app.command("openapi")
+def openapi_command() -> None:
+    """Print the API's OpenAPI document as JSON (needs no database or environment)."""
+    from supermarket.app import create_app
+
+    # Placeholder URLs: the engine is lazy, so nothing ever connects.
+    settings = Settings(
+        database_url="postgresql+psycopg://placeholder@127.0.0.1:1/placeholder",
+        owner_database_url="postgresql+psycopg://placeholder@127.0.0.1:1/placeholder",
+    )
+    typer.echo(json.dumps(create_app(settings).openapi(), indent=2, sort_keys=True))
+
+
 @app.command("verify-ledger")
 def verify_ledger_command() -> None:
     """Check every stock balance against the sum of its movements (exit 1 on mismatch)."""

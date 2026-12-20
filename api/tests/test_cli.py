@@ -94,3 +94,14 @@ def test_verify_ledger_reports_mismatch(settings, owner_engine, monkeypatch):
     finally:
         purge_store(owner_engine, store_id, skus=["CLILEDG-1"], tax_codes=["STD"])
     assert_purged(owner_engine, store_id, skus=["CLILEDG-1"], tax_codes=["STD"])
+
+
+def test_openapi_prints_schema_without_database_or_environment(monkeypatch):
+    for name in ("SUPERMARKET_DATABASE_URL", "SUPERMARKET_OWNER_DATABASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    result = CliRunner().invoke(app, ["openapi"])
+    assert result.exit_code == 0, result.output
+    import json
+
+    doc = json.loads(result.output)
+    assert "/api/auth/login" in doc["paths"]

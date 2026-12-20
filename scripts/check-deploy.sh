@@ -74,7 +74,13 @@ grep -qi "^content-security-policy: default-src 'self'; frame-ancestors 'none'" 
 grep -qi '^x-content-type-options: nosniff' <<<"$headers" || fail "nosniff"
 grep -qi '^referrer-policy: same-origin' <<<"$headers" || fail "referrer-policy"
 grep -qi '^HTTP/.* 200' <<<"$headers" || fail "SPA fallback did not return 200"
-ok "CSP, nosniff, referrer-policy present; unknown path falls back to index.html"
+page=$(curl -fsk "$BASE/some/spa/route")
+grep -q '<div id="root">' <<<"$page" || fail "SPA fallback is not the built app"
+asset=$(grep -o '/assets/[^"]*\.js' <<<"$page" | head -1)
+[ -n "$asset" ] || fail "built index.html references no script asset"
+curl -fsk -o /dev/null "$BASE$asset" || fail "built script asset $asset not served"
+grep -q '<script>' <<<"$page" && fail "index.html has an inline script (blocked by the CSP)"
+ok "CSP, nosniff, referrer-policy present; unknown path falls back to the built app (script asset served, no inline script)"
 
 step "ports: only Caddy publishes"
 [ -z "$(docker port "$("${DC[@]}" ps -q db)")" ] || fail "db port is published"

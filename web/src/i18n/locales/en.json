@@ -1,0 +1,31 @@
+{
+  "app": { "name": "Supermarket", "loading": "Loading…", "comingSoon": "This screen is coming soon." },
+  "login": {
+    "title": "Sign in",
+    "username": "Username",
+    "password": "Password",
+    "submit": "Sign in",
+    "submitting": "Signing in…"
+  },
+  "nav": {
+    "label": "Main",
+    "products": "Products",
+    "import": "Import",
+    "stock": "Stock",
+    "users": "Users",
+    "roles": "Roles"
+  },
+  "shell": { "signOut": "Sign out", "skipToContent": "Skip to content", "store": "Store" },
+  "errors": {
+    "invalid_credentials": "Invalid username or password",
+    "not_authenticated": "Please sign in to continue",
+    "forbidden": "You do not have permission to do that",
+    "not_found": "Not found",
+    "network_error": "Could not reach the server. Check the connection and try again.",
+    "internal_error": "Something went wrong on the server",
+    "http_502": "The server is not available right now. Try again in a moment.",
+    "http_503": "The server is not available right now. Try again in a moment.",
+    "file_too_large": "That file is too large",
+    "validation_failed": "Some of the values are not valid"
+  }
+}
