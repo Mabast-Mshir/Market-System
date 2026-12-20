@@ -21,8 +21,12 @@ export function formatMoney(minor: number, exponent: number, currency: string, l
 
 export function formatQuantity(q: number, unitType: "each" | "weight", locale: string): string {
   if (unitType === "weight") {
-    const n = new Intl.NumberFormat(locale, { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(q);
-    return `${n} kg`;
+    return new Intl.NumberFormat(locale, {
+      style: "unit",
+      unit: "kilogram",
+      minimumFractionDigits: 3,
+      maximumFractionDigits: 3,
+    }).format(q);
   }
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(q);
 }

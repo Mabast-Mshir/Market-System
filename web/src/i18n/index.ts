@@ -18,19 +18,22 @@ export function applyDocumentDirection(locale: string): void {
   document.documentElement.dir = isRtl(locale) ? "rtl" : "ltr";
 }
 
-/** Initialises i18next on first call; later calls switch language. */
+/** Initialises i18next on first call; later calls switch language. Always sets <html lang dir>
+ * from the resolved UI language. */
 export async function initI18n(locale: string): Promise<void> {
   if (i18next.isInitialized) {
     await i18next.changeLanguage(locale);
-    return;
+  } else {
+    await i18next.use(initReactI18next).init({
+      lng: locale,
+      fallbackLng: "en",
+      resources: { en: { translation: en }, ar: { translation: ar } },
+      interpolation: { escapeValue: false }, // React escapes
+      returnNull: false,
+    });
   }
-  await i18next.use(initReactI18next).init({
-    lng: locale,
-    fallbackLng: "en",
-    resources: { en: { translation: en }, ar: { translation: ar } },
-    interpolation: { escapeValue: false }, // React escapes
-    returnNull: false,
-  });
+  // Layout must match the text: follow the language actually shown, not the requested one.
+  applyDocumentDirection(i18next.resolvedLanguage ?? "en");
 }
 
 /** Translated message for an API error: `errors.<code>`, else the server's message. */

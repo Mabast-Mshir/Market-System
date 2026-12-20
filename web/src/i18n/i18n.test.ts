@@ -21,6 +21,35 @@ describe("direction", () => {
   });
 });
 
+describe("document direction follows the resolved UI language", () => {
+  it("is rtl/ar for Arabic", async () => {
+    await initI18n("ar-IQ");
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(document.documentElement.lang).toBe("ar");
+  });
+  it("is ltr/en for an RTL locale with no translation (ckb, fa)", async () => {
+    for (const l of ["ckb", "fa-IR"]) {
+      await initI18n(l);
+      expect(document.documentElement.dir).toBe("ltr");
+      expect(document.documentElement.lang).toBe("en");
+    }
+  });
+});
+
+describe("error codes", () => {
+  it("every API error code has en and ar text", async () => {
+    const en = (await import("./locales/en.json")).default.errors as Record<string, string>;
+    const ar = (await import("./locales/ar.json")).default.errors as Record<string, string>;
+    const codes = ["not_found", "conflict", "validation_failed", "forbidden", "not_authenticated", "file_too_large",
+      "invalid_request", "method_not_allowed", "internal_error", "invalid_credentials", "network_error",
+      "invalid_response", "http_502", "http_503"];
+    for (const c of codes) {
+      expect(en[c], c).toBeTruthy();
+      expect(ar[c], c).toBeTruthy();
+    }
+  });
+});
+
 describe("initI18n", () => {
   it("loads Arabic and falls back to English for missing keys", async () => {
     await initI18n("ar");
@@ -36,7 +65,9 @@ describe("initI18n", () => {
     const keys = (o: object, p = ""): string[] =>
       Object.entries(o).flatMap(([k, v]) => (typeof v === "object" ? keys(v, `${p}${k}.`) : [`${p}${k}`]));
     const enKeys = new Set(keys(en));
+    const arKeys = new Set(keys(ar));
     expect(keys(ar).filter((k) => !enKeys.has(k))).toEqual([]);
+    expect([...enKeys].filter((k) => !arKeys.has(k))).toEqual([]); // nothing untranslated
     expect(keys(ar).length).toBeGreaterThan(10);
   });
 });

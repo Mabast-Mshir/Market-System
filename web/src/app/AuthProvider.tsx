@@ -1,12 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ApiError, apiFetch } from "../api/client";
-import { applyDocumentDirection, initI18n } from "../i18n";
+import { setSessionExpiredHandler } from "../api/queryClient";
+import { initI18n } from "../i18n";
 import { AuthContext, type AuthValue, type Me } from "./auth";
 
 async function applyStoreLocale(me: Me): Promise<void> {
-  await initI18n(me.store.default_locale);
-  applyDocumentDirection(me.store.default_locale);
+  await initI18n(me.store.default_locale); // also sets <html lang dir> from the resolved language
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -34,6 +34,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // A 401 from any query or mutation after sign-in means the session ended: show the login
+  // page and drop cached data. No logout call (the server already considers us signed out).
+  useEffect(
+    () =>
+      setSessionExpiredHandler(() => {
+        queryClient.clear();
+        setMe(null);
+      }),
+    [queryClient],
+  );
+
   const login = useCallback(
     async (username: string, password: string) => {
       const current = await apiFetch<Me>("/api/auth/login", { method: "POST", json: { username, password } });
@@ -46,6 +57,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     try {
       await apiFetch<void>("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Signing out locally is what matters; a failed call must not surface as an error.
     } finally {
       // Whatever the server said, this browser no longer shows the user's data.
       queryClient.clear();

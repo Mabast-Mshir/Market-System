@@ -52,6 +52,13 @@ describe("apiFetch", () => {
     expect(err.status).toBe(502);
   });
 
+  it("rejects a 2xx body that is not JSON with invalid_response", async () => {
+    respond("<html>captive portal</html>", { status: 200, headers: { "content-type": "text/html" } });
+    const err = await failure(apiFetch("/api/x"));
+    expect(err.code).toBe("invalid_response");
+    expect(err.status).toBe(200);
+  });
+
   it("maps a network failure to network_error", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
     const err = await failure(apiFetch("/api/x"));
@@ -62,9 +69,9 @@ describe("apiFetch", () => {
 
   it("keeps the 422 details list", async () => {
     const details = [{ loc: ["body", "name"], msg: "Field required", type: "missing" }];
-    respond(JSON.stringify({ error: { code: "validation_error", message: "Invalid", details } }), { status: 422 });
+    respond(JSON.stringify({ error: { code: "invalid_request", message: "Invalid request", details } }), { status: 422 });
     const err = await failure(apiFetch("/api/x"));
-    expect(err.code).toBe("validation_error");
+    expect(err.code).toBe("invalid_request");
     expect(err.details).toEqual(details);
   });
 

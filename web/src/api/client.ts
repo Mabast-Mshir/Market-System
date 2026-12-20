@@ -15,13 +15,15 @@ export class ApiError extends Error {
 
 export type ApiInit = RequestInit & { json?: unknown };
 
-async function readBody(res: Response): Promise<unknown> {
+type Body = { data: unknown; invalid: boolean };
+
+async function readBody(res: Response): Promise<Body> {
   const text = await res.text();
-  if (text === "") return undefined;
+  if (text === "") return { data: undefined, invalid: false };
   try {
-    return JSON.parse(text);
+    return { data: JSON.parse(text), invalid: false };
   } catch {
-    return undefined; // e.g. an HTML error page from a proxy
+    return { data: undefined, invalid: true }; // e.g. an HTML error page from a proxy
   }
 }
 
@@ -43,7 +45,7 @@ export async function apiFetch<T>(path: string, init: ApiInit = {}): Promise<T> 
   } catch {
     throw new ApiError(0, "network_error", "Could not reach the server");
   }
-  const data = await readBody(res);
+  const { data, invalid } = await readBody(res);
   if (!res.ok) {
     const err = (data as { error?: { code?: string; message?: string; details?: unknown } } | undefined)?.error;
     throw new ApiError(
@@ -53,5 +55,6 @@ export async function apiFetch<T>(path: string, init: ApiInit = {}): Promise<T> 
       err?.details ?? null,
     );
   }
+  if (invalid) throw new ApiError(res.status, "invalid_response", "The server sent an unreadable response");
   return data as T;
 }

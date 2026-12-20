@@ -93,3 +93,24 @@ test("a signed-in session reloads straight into the shell (Arabic from /me)", as
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await expect(page.getByRole("link", { name: "المنتجات" })).toBeVisible();
 });
+
+test.describe("Arabic browser, signed out", () => {
+  test.use({ locale: "ar-IQ" });
+  test("the login page is Arabic and RTL (text and direction agree)", async ({ page }) => {
+    await mockApi(page, "ar");
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "تسجيل الدخول" })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+  });
+});
+
+test.describe("RTL browser with no translation", () => {
+  test.use({ locale: "fa-IR" });
+  test("falls back to English text and LTR", async ({ page }) => {
+    await mockApi(page, "en");
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
+  });
+});

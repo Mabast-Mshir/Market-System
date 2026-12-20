@@ -34,6 +34,8 @@ describe("formatMoney", () => {
 describe("formatQuantity", () => {
   it("shows weight in kg with 3 decimals", () => {
     expect(formatQuantity(1.5, "weight", "en-US")).toBe("1.500 kg");
+    expect(formatQuantity(1.5, "weight", "de-DE")).toBe("1,500 kg");
+    expect(formatQuantity(1.5, "weight", "ar-EG")).toMatch(/١[٫.]٥٠٠/);
   });
   it("shows each as a whole number", () => {
     expect(formatQuantity(12, "each", "en-US")).toBe("12");
