@@ -2,7 +2,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from supermarket.core.money import InvalidAmount, format_amount, parse_amount
+from supermarket.core.money import MAX_AMOUNT_MINOR, InvalidAmount, format_amount, parse_amount
 
 
 @pytest.mark.parametrize(
@@ -52,8 +52,8 @@ def test_parse_amount_rejects(text, exp):
         parse_amount(text, exp)
 
 
-def test_parse_amount_accepts_18_digits():
-    assert parse_amount("9" * 18, 0) == 10**18 - 1
+def test_parse_amount_accepts_15_digits_within_the_cap():
+    assert parse_amount("9" * 15, 0) == 10**15 - 1
 
 
 @given(st.integers(min_value=0, max_value=10**15), st.sampled_from([0, 2, 3]))
@@ -70,9 +70,17 @@ def test_format_amount_examples():
 
 @pytest.mark.parametrize(
     "text,exp",
-    [("9" * 18, 2), ("9" * 18, 3), ("9" * 17 + ".9", 2), ("9" * 17, 2)],
+    [
+        ("9" * 18, 2),
+        ("9" * 18, 3),
+        ("9" * 17 + ".9", 2),
+        ("9" * 17, 2),
+        ("9007199254740992", 0),  # 2**53
+        ("90071992547409.92", 2),
+        ("9007199254740.992", 3),
+    ],
 )
-def test_parse_amount_rejects_values_over_bigint(text, exp):
+def test_parse_amount_rejects_values_over_the_js_safe_integer(text, exp):
     with pytest.raises(InvalidAmount):
         parse_amount(text, exp)
 
@@ -80,11 +88,12 @@ def test_parse_amount_rejects_values_over_bigint(text, exp):
 @pytest.mark.parametrize(
     "text,exp,expected",
     [
-        ("9" * 18, 0, 10**18 - 1),
-        ("9" * 16 + ".99", 2, 10**18 - 1),
-        ("9" * 15 + ".999", 3, 10**18 - 1),
-        ("9223372036854775", 3, 9223372036854775000),
+        ("9007199254740991", 0, 2**53 - 1),
+        ("90071992547409.91", 2, 2**53 - 1),
+        ("9007199254740.991", 3, 2**53 - 1),
+        ("0", 2, 0),
     ],
 )
-def test_parse_amount_accepts_up_to_bigint(text, exp, expected):
-    assert parse_amount(text, exp) == expected <= 2**63 - 1
+def test_parse_amount_accepts_up_to_2_pow_53_minus_1(text, exp, expected):
+    assert parse_amount(text, exp) == expected
+    assert MAX_AMOUNT_MINOR == 2**53 - 1

@@ -166,10 +166,20 @@ def test_amount_over_bigint_is_422_not_500(setup):
     )
 
 
-def test_largest_accepted_amount_fits_bigint(setup):
+def test_amount_over_the_js_safe_integer_is_422_not_500(setup):
     admin, _, product = setup
-    r = admin.post(f"/api/products/{product.id}/prices", json={"amount": "9" * 16 + ".99"})
-    assert r.status_code == 201 and r.json()["amount_minor"] == 10**18 - 1
+    # 2**53 minor units: the first value a browser can no longer hold exactly
+    err(
+        admin.post(f"/api/products/{product.id}/prices", json={"amount": "90071992547409.92"}),
+        422,
+        "invalid_amount",
+    )
+
+
+def test_largest_accepted_amount_is_exact_in_json(setup):
+    admin, _, product = setup
+    r = admin.post(f"/api/products/{product.id}/prices", json={"amount": "90071992547409.91"})
+    assert r.status_code == 201 and r.json()["amount_minor"] == 2**53 - 1
 
 
 def test_amount_with_too_many_decimals_rejected(setup):

@@ -715,6 +715,18 @@ def test_price_over_bigint_is_a_row_error_in_the_dry_run(env):
     ]
 
 
+def test_price_over_the_js_safe_integer_is_a_row_error_in_the_dry_run(env):
+    client, _ = env
+    text = (
+        "sku,name,unit_type,tax_class,price\nOK,Fine,each,STD,90071992547409.91\n"
+        "BIG,Huge,each,STD,90071992547409.92\n"
+    )
+    body = err(upload(client, text, dry_run=True), 422, "import_invalid")
+    assert [(e["line"], e["column"], e["code"]) for e in body["details"]["errors"]] == [
+        (3, "price", "invalid_price")
+    ]
+
+
 def test_category_with_separator_cannot_exist_so_round_trip_holds(env, db, clock):
     from supermarket.catalogue import service as cat
     from supermarket.core.errors import ValidationFailed

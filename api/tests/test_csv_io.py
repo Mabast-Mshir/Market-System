@@ -89,6 +89,11 @@ def test_invalid_price_and_enum_values():
     ]
 
 
+def test_price_over_the_js_safe_integer_is_a_row_error():
+    parsed = parse("sku,name,price\nA1,x,90071992547409.92\nA2,y,90071992547409.91\n")
+    assert codes(parsed) == [(2, "price", "invalid_price")]
+
+
 def test_missing_default_name_and_sku_are_errors():
     assert codes(parse("sku,name\nA1,\n,Milk\n")) == [
         (2, "name", "required"),

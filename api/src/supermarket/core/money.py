@@ -2,7 +2,8 @@ import unicodedata
 
 _SEPARATORS = frozenset(".,\u066b")
 _MAX_DIGITS = 18
-_MAX_MINOR = 2**63 - 1  # every accepted value fits a PostgreSQL bigint
+# Money crosses JSON as numbers, which browsers hold exactly only up to 2**53 - 1.
+MAX_AMOUNT_MINOR = 2**53 - 1  # 9007199254740991; also fits a PostgreSQL bigint
 
 
 class InvalidAmount(ValueError):
@@ -40,7 +41,7 @@ def parse_amount(text: str, exponent: int) -> int:
         raise InvalidAmount(f"too many decimal places: {text!r}")
     digits = "".join(whole) + "".join(kept) + "0" * (exponent - len(kept))
     value = int(digits)
-    if value > _MAX_MINOR:
+    if value > MAX_AMOUNT_MINOR:
         raise InvalidAmount(f"amount too large: {text[:40]!r}")
     return value
 
