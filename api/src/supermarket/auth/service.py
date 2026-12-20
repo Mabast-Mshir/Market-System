@@ -47,7 +47,8 @@ def _lock_roles(session: Session, codes: set[str]) -> None:
 
 
 def _ensure_assignable(ctx: Ctx, role_code: str) -> None:
-    """A signed-in actor may only hand out roles no more powerful than their own.
+    """A signed-in actor may only hand out, or act on accounts holding, roles no more
+    powerful than their own (also used for the target user's current role).
 
     Without this, anyone granted users.manage could make themselves (or anyone) admin.
     System contexts (CLI bootstrap) are not signed-in users and are exempt.
@@ -63,7 +64,7 @@ def _ensure_assignable(ctx: Ctx, role_code: str) -> None:
     wanted = permissions_for_role(session, role_code)
     if not wanted <= own:
         raise PermissionDenied(
-            "You cannot assign a role with more permissions than your own",
+            "You cannot assign or manage a role with more permissions than your own",
             code="role_not_assignable",
             details={"role_code": role_code},
         )
@@ -273,7 +274,10 @@ def _user_snapshot(user: User) -> dict:
 
 def _get_user(ctx: Ctx, user_id: UUID) -> User:
     user = ctx.session.execute(
-        select(User).where(User.id == user_id, User.store_id == ctx.store_id).with_for_update()
+        select(User)
+        .where(User.id == user_id, User.store_id == ctx.store_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if user is None:
         raise NotFound("User not found", code="user_not_found")
@@ -319,6 +323,7 @@ def update_user(
     session = ctx.session
     active_admins = _lock_active_admins(session)
     user = _get_user(ctx, user_id)
+    _ensure_assignable(ctx, user.role_code)  # R32: not an account more powerful than the actor's
     before = _user_snapshot(user)
     if is_active is False and user.is_active and user.id == ctx.actor.user_id:
         raise ValidationFailed("You cannot deactivate yourself", code="cannot_deactivate_self")
@@ -365,6 +370,7 @@ def update_user(
 
 def reset_password(ctx: Ctx, user_id: UUID, *, new_password: str) -> None:
     user = _get_user(ctx, user_id)
+    _ensure_assignable(ctx, user.role_code)  # R32
     validate_password_policy(new_password, username=user.username)
     user.password_hash = hash_password(new_password)
     user.password_changed_at = ctx.clock.now()

@@ -222,4 +222,35 @@ describe("UsersPage", () => {
     const options = within(screen.getByRole("form", { name: "Edit mona" }).querySelector("select")!).getAllByRole("option");
     expect(options.map((o) => o.textContent)).toEqual(["Administrator", "Cashier", "Manager", "Auditor (custom)"]);
   });
+
+  it("disables Edit and Unlock for accounts whose role outranks the signed-in user", async () => {
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/users" && !init?.method) return users();
+      if (path === "/api/roles")
+        return [
+          { code: "manager", name: "Manager", permissions: ["users.manage", "catalogue.view"] },
+          { code: "cashier", name: "Cashier", permissions: ["catalogue.view"] },
+        ];
+      throw new Error(path);
+    });
+    renderAt("/users", routes, ["users.manage", "catalogue.view"]);
+    expect(await screen.findByRole("button", { name: "Edit sam" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Unlock sam" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Edit mona" })).toBeEnabled(); // manager: subset of own
+  });
+
+  it("disables row actions for a higher-ranked account", async () => {
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/users" && !init?.method) return users();
+      if (path === "/api/roles")
+        return [
+          { code: "manager", name: "Manager", permissions: ["users.manage", "stock.adjust"] },
+          { code: "cashier", name: "Cashier", permissions: [] },
+        ];
+      throw new Error(path);
+    });
+    renderAt("/users", routes, ["users.manage"]);
+    expect(await screen.findByRole("button", { name: "Edit mona" })).toBeDisabled(); // needs stock.adjust
+    expect(screen.getByRole("button", { name: "Edit sam" })).toBeEnabled();
+  });
 });

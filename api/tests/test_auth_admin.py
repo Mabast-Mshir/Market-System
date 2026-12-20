@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from factories import assert_purged, make_store, make_user
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -439,3 +441,66 @@ def test_equal_or_smaller_roles_are_assignable_and_admin_can_assign_admin(client
     )
     assert r.status_code == 201, r.text
     assert admin.patch(f"/api/users/{target.id}", json={"role_code": "admin"}).status_code == 200
+
+
+def _audit_count(db) -> int:
+    return len(db.execute(select(AuditLog)).scalars().all())
+
+
+def test_manager_with_users_manage_cannot_touch_an_admin_account(client_as, db, clock):
+    admin = client_as("admin")
+    _grant_users_manage(admin, "manager")
+    manager = client_as("manager")
+    store = db.execute(select(Store)).scalars().first()
+    target = make_user(db, clock, store, role_code="admin")
+    target.locked_until = clock.now() + timedelta(hours=1)
+    target.failed_login_count = 5
+    db.flush()
+    before_hash = target.password_hash
+    audits = _audit_count(db)
+    url = f"/api/users/{target.id}"
+    err(manager.patch(url, json={"display_name": "Hacked"}), 403, "role_not_assignable")
+    err(manager.patch(url, json={"is_active": False}), 403, "role_not_assignable")
+    err(manager.patch(url, json={"unlock": True}), 403, "role_not_assignable")
+    err(
+        manager.post(f"{url}/password", json={"new_password": "brand new passphrase"}),
+        403,
+        "role_not_assignable",
+    )
+    db.refresh(target)
+    assert target.display_name == "Test User" and target.is_active is True
+    assert target.locked_until is not None and target.failed_login_count == 5
+    assert target.password_hash == before_hash
+    assert _audit_count(db) == audits
+
+
+def test_manager_with_users_manage_can_manage_a_cashier(client_as, db, clock):
+    admin = client_as("admin")
+    _grant_users_manage(admin, "manager")
+    manager = client_as("manager")
+    store = db.execute(select(Store)).scalars().first()
+    target = make_user(db, clock, store, role_code="cashier")
+    target.locked_until = clock.now() + timedelta(hours=1)
+    db.flush()
+    url = f"/api/users/{target.id}"
+    assert manager.patch(url, json={"display_name": "Renamed"}).status_code == 200
+    assert manager.patch(url, json={"unlock": True}).json()["locked"] is False
+    assert manager.patch(url, json={"is_active": False}).json()["is_active"] is False
+    r = manager.post(f"{url}/password", json={"new_password": "brand new passphrase"})
+    assert r.status_code == 204
+
+
+def test_admin_can_manage_another_admin(client_as, db, clock):
+    admin = client_as("admin")
+    store = db.execute(select(Store)).scalars().first()
+    target = make_user(db, clock, store, role_code="admin")
+    target.locked_until = clock.now() + timedelta(hours=1)
+    db.flush()
+    url = f"/api/users/{target.id}"
+    assert admin.patch(url, json={"display_name": "Renamed"}).status_code == 200
+    assert admin.patch(url, json={"unlock": True}).json()["locked"] is False
+    assert (
+        admin.post(f"{url}/password", json={"new_password": "brand new passphrase"}).status_code
+        == 204
+    )
+    assert admin.patch(url, json={"is_active": False}).json()["is_active"] is False

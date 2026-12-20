@@ -209,6 +209,13 @@ export function UsersPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
   });
   const roleList = roles.data ?? [];
+  const { me } = useAuth();
+  // Mirrors the API rule (role_not_assignable): you cannot act on an account whose role holds
+  // permissions you lack. Unknown roles are left to the server to decide.
+  const manageable = (u: AdminUser) => {
+    const target = roleList.find((r) => r.code === u.role);
+    return !target || target.permissions.every((p) => me?.permissions.includes(p));
+  };
   const roleName = (code: string) => roleLabel(t, code, roleList.find((r) => r.code === code)?.name);
   const items = users.data ?? [];
   const editing = items.find((u) => u.id === editingId);
@@ -253,11 +260,13 @@ export function UsersPage() {
                   </td>
                   <td>
                     <button type="button" className="btn btn--link" aria-label={t("users.editNamed", { username: u.username })}
+                      disabled={!manageable(u)} title={manageable(u) ? undefined : t("users.notManageable")}
                       onClick={() => setEditingId(u.id)}>
                       {t("users.edit")}
                     </button>{" "}
                     {u.locked && (
-                      <button type="button" className="btn btn--link" disabled={unlock.isPending}
+                      <button type="button" className="btn btn--link" disabled={unlock.isPending || !manageable(u)}
+                        title={manageable(u) ? undefined : t("users.notManageable")}
                         aria-label={t("users.unlockNamed", { username: u.username })}
                         onClick={() => unlock.mutate(u.id)}>
                         {t("users.unlock")}

@@ -272,7 +272,8 @@
     "resetTitle": "Reset password",
     "resetFor": "Reset password for {{username}}",
     "reset": "Reset password",
-    "resetDone": "Password reset"
+    "resetDone": "Password reset",
+    "notManageable": "You cannot manage an account whose role has more permissions than yours"
   },
   "roles": {
     "title": "Roles and permissions",
