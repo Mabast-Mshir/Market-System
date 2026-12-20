@@ -24,7 +24,7 @@ describe("ImportPage", () => {
   it("renders error rows from an invalid dry run and keeps Import disabled", async () => {
     const bad = {
       valid: false, rows: 2, creates: 0, updates: 0, price_changes: 0,
-      errors: [{ line: 3, column: "price", code: "invalid_amount", message: "Bad <i>price</i>" }],
+      errors: [{ line: 3, column: "price", code: "some_future_code", message: "Bad <i>price</i>" }],
     };
     mocked.mockImplementation(async () => { throw new ApiError(422, "import_invalid", "The file has errors", bad); });
     renderAt("/import", routes, ["catalogue.import"]);
@@ -40,6 +40,28 @@ describe("ImportPage", () => {
     expect(path).toBe("/api/catalogue/import?dry_run=true");
     expect((init as { method: string }).method).toBe("POST");
     expect((init as { body: FormData }).body.get("file")).toBeInstanceOf(File);
+  });
+
+  it("shows row errors in the user's language by code, the server text only as fallback", async () => {
+    const bad = {
+      valid: false, rows: 2, creates: 0, updates: 0, price_changes: 0,
+      errors: [
+        { line: 2, column: "price", code: "invalid_price", message: "Invalid price '250,000'" },
+        { line: 3, column: "unit_type", code: "unit_type_locked", message: "server words" },
+      ],
+    };
+    mocked.mockImplementation(async () => { throw new ApiError(422, "import_invalid", "The file has errors", bad); });
+    await initI18n("ar");
+    try {
+      renderAt("/import", routes, ["catalogue.import"]);
+      await userEvent.upload(screen.getByLabelText("ملف CSV"), file());
+      expect(await screen.findByText(/سعر غير صالح/)).toBeInTheDocument();
+      expect(screen.getByText(/لا يمكن تغيير نوع الوحدة/)).toBeInTheDocument();
+      expect(screen.queryByText("server words")).toBeNull();
+      expect(screen.queryByText(/Invalid price/)).toBeNull();
+    } finally {
+      await initI18n("en");
+    }
   });
 
   it("enables Import for a valid dry run and posts dry_run=false", async () => {
@@ -80,7 +102,7 @@ describe("ImportPage", () => {
     const button = screen.getByRole("button", { name: "Import" });
     await waitFor(() => expect(button).toBeEnabled());
     await userEvent.click(button);
-    expect(await screen.findByText("Changed since the check")).toBeInTheDocument();
+    expect(await screen.findByText("That SKU is already in use")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
     expect(screen.queryByText("Import complete")).toBeNull();
   });

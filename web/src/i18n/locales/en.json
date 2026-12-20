@@ -49,7 +49,7 @@
     "unit_type_locked": "The unit type cannot be changed once the product has stock or sales",
     "invalid_barcode": "That barcode is not valid",
     "barcode_taken": "That barcode already belongs to a product",
-    "invalid_amount": "Enter a price of zero or more, with at most the currency's decimals and no more than 9,007,199,254,740,991 minor units",
+    "invalid_amount": "Enter a price of zero or more without thousands separators, using no more decimal places than the currency has",
     "effective_in_past": "The start time cannot be in the past",
     "invalid_period": "The end must be after the start",
     "already_cancelled": "That price is already cancelled",
@@ -74,9 +74,26 @@
     "last_admin": "The last active administrator cannot be demoted or deactivated",
     "unknown_permission": "One of those permissions does not exist",
     "role_not_found": "That role no longer exists",
-    "admin_role_protected": "The administrator role must keep user and role management",
+    "admin_role_protected": "The administrator role always has every permission and cannot be changed",
     "weak_password": "The password must be 10 to 256 characters and must not match the username",
-    "role_not_assignable": "This role or account has permissions you don't have."
+    "role_not_assignable": "This role or account has permissions you don't have.",
+    "http_413": "That file is too large to upload",
+    "invalid_price": "Invalid price: a number of zero or more, without thousands separators and with no more decimal places than the currency has",
+    "required": "This value is required",
+    "required_for_new": "This value is required for a new product",
+    "duplicate_sku": "This SKU appears on an earlier row",
+    "duplicate_barcode": "This barcode appears on an earlier row",
+    "unknown_column": "Unknown column",
+    "duplicate_column": "This column appears twice",
+    "missing_column": "A required column is missing",
+    "invalid_value": "That value is not one of the allowed values",
+    "category_too_deep": "The category path has too many levels",
+    "forbidden_price_change": "Changing prices needs the Edit prices permission",
+    "column_count": "This row has a different number of cells than the header",
+    "too_many_rows": "The file has too many rows",
+    "malformed_csv": "The file is not valid CSV",
+    "empty_file": "The file is empty",
+    "no_rows": "The file has a header but no rows"
   },
   "products": {
     "list": {
@@ -151,7 +168,7 @@
       "cancel": "Cancel",
       "schedule": "Schedule a price",
       "amount": "Amount",
-      "amountHint": "Type the price as shown on the shelf, for example 12.50",
+      "amountHint": "Type the price as shown on the shelf, without thousands separators, for example {{example}}",
       "effectiveFrom": "Effective from (optional)",
       "effectiveTo": "Effective until (optional)",
       "submit": "Schedule price",
@@ -286,7 +303,8 @@
     "pending_one": "{{count}} role changed",
     "pending_other": "{{count}} roles changed",
     "saveFailed": "Could not save {{role}}: {{reason}}",
-    "notEditable": "You cannot edit a role that has permissions you do not have"
+    "notEditable": "You cannot edit a role that has permissions you do not have",
+    "adminLocked": "The administrator role always has every permission"
   },
   "permissions": {
     "catalogue": {
@@ -332,8 +350,11 @@
       "base_backup": "Weekly base backup",
       "restore_check": "Restore check",
       "verify_ledger": "Ledger verification",
-      "wal_offsite_sync": "Off-site log sync"
-    }
+      "wal_offsite_sync": "Off-site log sync",
+      "disk_space": "Disk space check"
+    },
+    "jobNever": "{{job}} has not run yet.",
+    "diskLow": "Disk space is low where backups or database logs are kept. Free some space or add a disk."
   },
   "roleNames": {
     "admin": "Administrator",

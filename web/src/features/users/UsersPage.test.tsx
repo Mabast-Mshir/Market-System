@@ -74,6 +74,31 @@ describe("UsersPage", () => {
     expect(writes()[0][1]!.json).toEqual({ role_code: "cashier", is_active: false });
   });
 
+  it("a refetch with another admin's change neither enables Save nor gets reverted", async () => {
+    let server = users();
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/users" && !init?.method) return structuredClone(server);
+      if (path === "/api/roles") return roles;
+      if (init?.method === "PATCH") return server[0];
+      throw new Error(`unexpected ${path}`);
+    });
+    const { queryClient } = renderAt("/users", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit mona" }));
+    const panel = screen.getByRole("form", { name: "Edit mona" });
+    const save = within(panel).getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    // another admin renames mona and makes her a cashier; our list refetches
+    server = server.map((u) => (u.id === "u1" ? { ...u, display_name: "Mona K", role: "cashier" } : u));
+    await queryClient.invalidateQueries({ queryKey: ["users"] });
+    await screen.findByText("Mona K");
+    expect(save).toBeDisabled();
+    // changing only "active" sends only that, not our stale name and role
+    await userEvent.click(within(panel).getByLabelText("Active"));
+    await userEvent.click(save);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0]).toEqual(["/api/users/u1", { method: "PATCH", json: { is_active: false } }]);
+  });
+
   it("shows a translated error such as cannot_deactivate_self", async () => {
     mocked.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/api/users" && !init?.method) return users();

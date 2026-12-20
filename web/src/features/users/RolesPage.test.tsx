@@ -41,14 +41,36 @@ describe("RolesPage", () => {
     expect(screen.getByRole("rowheader", { name: "Cashier" })).toBeInTheDocument();
   });
 
-  it("disables users.manage and roles.manage on admin only", async () => {
+  it("disables the whole admin row and says why (the admin role always has every permission)", async () => {
     renderAt("/roles", routes, PERMS);
-    const cb = await screen.findByRole("checkbox", { name: "Administrator: Manage roles" });
-    expect(cb).toBeDisabled();
-    expect(cb).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "Administrator: Manage users" })).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Administrator: View products" })).toBeEnabled();
+    const row = (await screen.findByRole("rowheader", { name: "Administrator" })).closest("tr")!;
+    expect(row).toHaveAttribute("title", "The administrator role always has every permission");
+    for (const p of ["Manage roles", "Manage users", "View products", "future.thing"]) {
+      expect(screen.getByRole("checkbox", { name: `Administrator: ${p}` })).toBeDisabled();
+    }
     expect(screen.getByRole("checkbox", { name: "Cashier: Manage roles" })).toBeEnabled();
+    expect(screen.getByRole("rowheader", { name: "Cashier" }).closest("tr")).not.toHaveAttribute("title");
+  });
+
+  it("lets a 401 reach the central sign-out handler unwrapped", async () => {
+    const { setSessionExpiredHandler } = await import("../../api/queryClient");
+    const expired = vi.fn();
+    const off = setSessionExpiredHandler(expired);
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/permissions") return PERMS;
+      if (path === "/api/roles") return roles();
+      if (init?.method === "PUT") throw new ApiError(401, "not_authenticated", "Authentication required");
+      throw new Error(path);
+    });
+    try {
+      renderAt("/roles", routes, PERMS);
+      await userEvent.click(await screen.findByRole("checkbox", { name: "Manager: View products" }));
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(expired).toHaveBeenCalled());
+      expect(await screen.findByRole("alert")).toHaveTextContent("Please sign in to continue");
+    } finally {
+      off();
+    }
   });
 
   it("keeps Save disabled until something changes, then sends one PUT per changed role", async () => {

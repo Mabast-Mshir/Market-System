@@ -5,7 +5,7 @@ import { Route } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { initI18n } from "../../i18n";
 import { ProductDetailPage } from "./ProductDetailPage";
-import { product, renderAt } from "./testUtils";
+import { product, renderAt, STORE } from "./testUtils";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -50,6 +50,12 @@ const routes = (
   </>
 );
 const EDITOR = ["catalogue.view", "catalogue.edit", "prices.edit"];
+const storeWith = (currency_exponent: number) => ({
+  me: {
+    id: "u1", username: "m", display_name: "Mona", role: "manager", permissions: EDITOR,
+    store: { ...STORE, currency_exponent },
+  },
+});
 
 describe("price panel", () => {
   it("posts the typed amount string with null dates", async () => {
@@ -106,6 +112,26 @@ describe("price panel", () => {
     for (const l of invalid) expect(screen.getByLabelText(l)).toHaveAttribute("aria-invalid", "true");
     for (const l of valid) expect(screen.getByLabelText(l)).not.toHaveAttribute("aria-invalid");
     expect(screen.getByLabelText("Amount")).not.toHaveAttribute("aria-invalid");
+  });
+
+  it.each([
+    [0, "1500"],
+    [2, "12.50"],
+    [3, "1.250"],
+  ])("gives an amount example in the store's own decimals (exponent %i: %s)", async (exponent, example) => {
+    backend();
+    renderAt("/products/p1", routes, EDITOR, storeWith(exponent));
+    await screen.findByLabelText("Amount");
+    const hint = screen.getByText(/Type the price as shown on the shelf/);
+    expect(hint).toHaveTextContent(`for example ${example}`);
+    expect(hint).toHaveTextContent(/without thousands separators/);
+  });
+
+  it("never mentions minor units in the invalid amount message (en and ar)", async () => {
+    const en = (await import("../../i18n/locales/en.json")).default.errors.invalid_amount;
+    const ar = (await import("../../i18n/locales/ar.json")).default.errors.invalid_amount;
+    expect(en).not.toMatch(/minor/i);
+    expect(ar).not.toMatch(/وحدة صغرى/);
   });
 
   it("says the date fields use the browser's time zone", async () => {
@@ -201,6 +227,37 @@ describe("product form", () => {
     );
     await waitFor(() => expect(screen.getByLabelText("Name (en)")).toHaveValue("Whole Milk"));
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("a refetch bringing another user's change neither enables Save nor gets reverted", async () => {
+    let stored = product();
+    backend((path, init) => {
+      if (init?.method === "PATCH") {
+        stored = { ...stored, ...(init.json as object) };
+        return stored;
+      }
+      if (path === "/api/products/p1") return stored;
+    });
+    const { queryClient } = renderAt("/products/p1", routes, EDITOR);
+    const save = await screen.findByRole("button", { name: "Save" });
+    // someone else changes the brand and the status; our page refetches
+    stored = product({ brand: "OtherCo", status: "discontinued" });
+    await queryClient.invalidateQueries({ queryKey: ["products"] });
+    await waitFor(() =>
+      expect(mocked.mock.calls.filter(([p]) => p === "/api/products/p1").length).toBeGreaterThanOrEqual(2),
+    );
+    expect(save).toBeDisabled();
+    // saving one field we did change sends only that field, not our stale brand/status
+    const name = screen.getByLabelText("Name (en)");
+    await userEvent.clear(name);
+    await userEvent.type(name, "Skimmed Milk");
+    await userEvent.click(save);
+    await waitFor(() =>
+      expect(mocked).toHaveBeenCalledWith("/api/products/p1", {
+        method: "PATCH",
+        json: { name: { en: "Skimmed Milk", ar: "حليب" } },
+      }),
+    );
   });
 
   it("creates a product in create mode and requires nothing it cannot send", async () => {

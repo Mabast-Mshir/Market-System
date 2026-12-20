@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../../api/client";
+import { ApiError, apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { apiErrorText } from "../../lib/errors";
 import { roleLabel, type AdminRole } from "./types";
 
-/** The admin role must always keep these (the API refuses otherwise: admin_role_protected). */
-const PROTECTED_ON_ADMIN = ["users.manage", "roles.manage"];
+/** The admin role always holds every permission; the API refuses any change (admin_role_protected). */
+const ADMIN_ROLE = "admin";
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
@@ -38,6 +38,8 @@ export function RolesPage() {
           try {
             await apiFetch(`/api/roles/${c.code}/permissions`, { method: "PUT", json: { permissions: c.permissions } });
           } catch (cause) {
+            // A 401 must reach the central handler (sign-out) unwrapped.
+            if (cause instanceof ApiError && cause.status === 401) throw cause;
             throw new RoleSaveError(c.code, cause);
           }
           saved.push(c);
@@ -103,9 +105,13 @@ export function RolesPage() {
               <tbody>
                 {roleList.map((r) => {
                   // R33 mirror: a role that outranks you cannot be edited, and you cannot grant what you lack.
+                  // R37b: the admin role is never editable (it always holds every permission).
+                  const isAdmin = r.code === ADMIN_ROLE;
                   const outranks = !r.permissions.every((p) => own.includes(p));
+                  const locked = isAdmin || outranks;
+                  const lockedTitle = isAdmin ? t("roles.adminLocked") : outranks ? t("roles.notEditable") : undefined;
                   return (
-                  <tr key={r.code} title={outranks ? t("roles.notEditable") : undefined}>
+                  <tr key={r.code} title={lockedTitle}>
                     <th scope="row" dir="auto">{roleLabel(t, r.code, r.name)}</th>
                     {permissions.data.map((p) => (
                       <td key={p}>
@@ -113,10 +119,7 @@ export function RolesPage() {
                           type="checkbox"
                           aria-label={t("roles.cell", { role: roleLabel(t, r.code, r.name), permission: t(`permissions.${p}`, { defaultValue: p }) })}
                           checked={current(r).includes(p)}
-                          disabled={
-                            save.isPending || outranks || !own.includes(p) ||
-                            (r.code === "admin" && PROTECTED_ON_ADMIN.includes(p))
-                          }
+                          disabled={save.isPending || locked || !own.includes(p)}
                           onChange={(e) => toggle(r, p, e.target.checked)}
                         />
                       </td>

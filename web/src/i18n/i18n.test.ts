@@ -42,7 +42,7 @@ describe("error codes", () => {
     const ar = (await import("./locales/ar.json")).default.errors as Record<string, string>;
     const codes = ["not_found", "conflict", "validation_failed", "forbidden", "not_authenticated", "file_too_large",
       "invalid_request", "method_not_allowed", "internal_error", "invalid_credentials", "network_error",
-      "invalid_response", "http_502", "http_503",
+      "invalid_response", "http_413", "http_502", "http_503",
       "sku_taken", "invalid_sku", "invalid_text", "invalid_locale", "missing_default_locale_name", "unknown_tax_class",
       "unknown_category", "unit_type_locked", "invalid_barcode", "barcode_taken", "invalid_amount", "effective_in_past",
       "invalid_period", "already_cancelled", "price_already_effective", "store_required", "no_store",
@@ -50,7 +50,11 @@ describe("error codes", () => {
       "import_invalid", "encoding", "reason_required", "invalid_reason", "invalid_delta", "not_adjustable",
       "username_taken", "invalid_username", "unknown_role", "user_not_found", "cannot_deactivate_self", "last_admin",
       "unknown_permission", "role_not_found", "admin_role_protected", "weak_password",
-      "role_not_assignable"];
+      "role_not_assignable",
+      // import row codes
+      "invalid_price", "required", "required_for_new", "duplicate_sku", "duplicate_barcode", "unknown_column",
+      "duplicate_column", "missing_column", "invalid_value", "category_too_deep", "forbidden_price_change",
+      "column_count", "too_many_rows", "malformed_csv", "empty_file", "no_rows"];
     for (const c of codes) {
       expect(en[c], c).toBeTruthy();
       expect(ar[c], c).toBeTruthy();

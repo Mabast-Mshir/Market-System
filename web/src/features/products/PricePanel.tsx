@@ -9,6 +9,11 @@ import { apiErrorText } from "../../lib/errors";
 import { formatMoney } from "../../lib/format";
 import type { Price, Prices } from "./types";
 
+/** An amount as the shelf shows it, in the store's own number of decimals (no grouping). */
+export function amountExample(exponent: number): string {
+  return ({ 0: "1500", 2: "12.50", 3: "1.250" } as Record<number, string>)[exponent] ?? "12.50";
+}
+
 export function PricePanel({ productId }: { productId: string }) {
   const { t, i18n } = useTranslation();
   const { me, can } = useAuth();
@@ -117,7 +122,7 @@ export function PricePanel({ productId }: { productId: string }) {
       {can("prices.edit") && (
         <form onSubmit={submit} noValidate aria-label={t("products.prices.schedule")}>
           <h3>{t("products.prices.schedule")}</h3>
-          <Field label={t("products.prices.amount")} hint={t("products.prices.amountHint")} invalid={amountInvalid}>
+          <Field label={t("products.prices.amount")} hint={t("products.prices.amountHint", { example: amountExample(store.currency_exponent) })} invalid={amountInvalid}>
             {(p) => <input {...p} dir="ltr" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />}
           </Field>
           <Field label={t("products.prices.effectiveFrom")} hint={zoneHint} invalid={fromInvalid}>

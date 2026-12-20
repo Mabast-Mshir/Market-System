@@ -32,7 +32,7 @@ describe("OpsBanner", () => {
     renderAt("/", routes, ["settings.manage"]);
     const banner = await screen.findByRole("status");
     expect(banner).toHaveTextContent(/No backup in 36 hours/);
-    expect(mocked).toHaveBeenCalledWith("/api/ops/status");
+    expect(mocked).toHaveBeenCalledWith("/api/ops/status", { headers: { "X-Background-Poll": "1" } });
   });
 
   it("says the last backup failed when the latest run failed", async () => {
@@ -54,6 +54,30 @@ describe("OpsBanner", () => {
     expect(banner).toHaveTextContent("Ledger verification");
     expect(banner).toHaveTextContent("Restore check");
     expect(banner).not.toHaveTextContent(/backup/i);
+  });
+
+  it("marks every poll as a background poll so it does not keep the session alive", async () => {
+    renderAt("/", routes, ["settings.manage"]);
+    await waitFor(() => expect(mocked).toHaveBeenCalled());
+    for (const [, init] of mocked.mock.calls) {
+      expect(new Headers((init as RequestInit).headers).get("X-Background-Poll")).toBe("1");
+    }
+  });
+
+  it("says a job that never ran has not run yet, not that it is overdue", async () => {
+    jobs = [job("partitions", { last_ok: null, last_ok_at: null, last_run_at: null, stale: true }),
+      job("verify_ledger", { stale: true }), job("backup")];
+    renderAt("/", routes, ["settings.manage"]);
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("Partition maintenance has not run yet.");
+    expect(banner).not.toHaveTextContent("Partition maintenance is overdue");
+    expect(banner).toHaveTextContent("Ledger verification is overdue.");
+  });
+
+  it("warns about low disk space when the disk check fails", async () => {
+    jobs = [job("disk_space", { last_ok: false }), job("backup")];
+    renderAt("/", routes, ["settings.manage"]);
+    expect(await screen.findByRole("status")).toHaveTextContent(/Disk space is low/);
   });
 
   it("is absent when every job is ok", async () => {

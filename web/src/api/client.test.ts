@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { errorMessage, initI18n } from "../i18n";
 import { ApiError, apiFetch } from "./client";
 
 function respond(body: BodyInit | null, init: ResponseInit) {
@@ -50,6 +51,18 @@ describe("apiFetch", () => {
     expect(err).toBeInstanceOf(ApiError);
     expect(err.code).toBe("http_502");
     expect(err.status).toBe(502);
+  });
+
+  it("maps Caddy's empty 413 to http_413 with translated text (en and ar)", async () => {
+    respond("", { status: 413 });
+    const err = await failure(apiFetch("/api/catalogue/import", { method: "POST" }));
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.code).toBe("http_413");
+    await initI18n("en");
+    expect(errorMessage(err)).toBe("That file is too large to upload");
+    await initI18n("ar");
+    expect(errorMessage(err)).toBe("الملف أكبر من أن يُرفع");
+    await initI18n("en");
   });
 
   it("rejects a 2xx body that is not JSON with invalid_response", async () => {

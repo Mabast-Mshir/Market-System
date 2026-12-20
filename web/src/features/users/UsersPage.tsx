@@ -148,19 +148,28 @@ function EditUserPanel({ user, roles, onClose }: { user: AdminUser; roles: Admin
   const [role, setRole] = useState(user.role);
   const [active, setActive] = useState(user.is_active);
   const [saved, setSaved] = useState(false);
+  // What the form started from (then what we last saved). Changes are diffed against this,
+  // not the latest fetch, so a refetch with another admin's edit is never reverted by us.
+  const [base, setBase] = useState({ display_name: user.display_name, role: user.role, is_active: user.is_active });
+  type Changes = { display_name?: string; role_code?: string; is_active?: boolean };
   const mutation = useMutation({
-    mutationFn: (body: Record<string, unknown>) => apiFetch(`/api/users/${user.id}`, { method: "PATCH", json: body }),
-    onSuccess: () => {
+    mutationFn: (body: Changes) => apiFetch(`/api/users/${user.id}`, { method: "PATCH", json: body }),
+    onSuccess: (_data, sent) => {
       setSaved(true);
+      setBase((b) => ({
+        display_name: sent.display_name ?? b.display_name,
+        role: sent.role_code ?? b.role,
+        is_active: sent.is_active ?? b.is_active,
+      }));
       void qc.invalidateQueries({ queryKey: ["users"] });
     },
   });
 
-  const changes: Record<string, unknown> = {};
+  const changes: Changes = {};
   const trimmed = displayName.trim();
-  if (trimmed !== user.display_name) changes.display_name = trimmed;
-  if (role !== user.role) changes.role_code = role;
-  if (active !== user.is_active) changes.is_active = active;
+  if (trimmed !== base.display_name) changes.display_name = trimmed;
+  if (role !== base.role) changes.role_code = role;
+  if (active !== base.is_active) changes.is_active = active;
   const changed = Object.keys(changes).length > 0 && trimmed !== "";
 
   function submit(e: FormEvent) {

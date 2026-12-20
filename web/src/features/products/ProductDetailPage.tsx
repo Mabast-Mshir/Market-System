@@ -57,6 +57,10 @@ function ProductForm({ product }: { product: Product | null }) {
   const canEdit = can("catalogue.edit");
   const defaultLocale = me!.store.default_locale;
   const [draft, setDraft] = useState(() => draftOf(product));
+  // The record the draft started from. Changes are diffed against it, not against the latest
+  // fetch: a refetch that brings another user's edit must not turn our untouched (older)
+  // values into a "change" that would silently revert theirs.
+  const [base, setBase] = useState(product);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
@@ -81,13 +85,13 @@ function ProductForm({ product }: { product: Product | null }) {
   const categoryId = draft.categoryId === "" ? null : draft.categoryId;
   // PATCH only what changed, so an untouched locked field is never re-sent.
   const patch: Record<string, unknown> = {};
-  if (product) {
-    if (!sameNames(name, product.name)) patch.name = name;
-    if (brand !== product.brand) patch.brand = brand;
-    if (categoryId !== product.category_id) patch.category_id = categoryId;
-    if (draft.unitType !== product.unit_type) patch.unit_type = draft.unitType;
-    if (taxValue !== product.tax_class_code) patch.tax_class_code = taxValue;
-    if (draft.status !== product.status) patch.status = draft.status;
+  if (base) {
+    if (!sameNames(name, base.name)) patch.name = name;
+    if (brand !== base.brand) patch.brand = brand;
+    if (categoryId !== base.category_id) patch.category_id = categoryId;
+    if (draft.unitType !== base.unit_type) patch.unit_type = draft.unitType;
+    if (taxValue !== base.tax_class_code) patch.tax_class_code = taxValue;
+    if (draft.status !== base.status) patch.status = draft.status;
   }
   const unchanged = !creating && Object.keys(patch).length === 0;
 
@@ -115,6 +119,7 @@ function ProductForm({ product }: { product: Product | null }) {
       if (creating) navigate(`/products/${saved.id}`, { replace: true });
       else {
         setDraft(draftOf(saved)); // show what the server stored (trimmed names etc.)
+        setBase(saved);
         setSaved(true);
       }
     },

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { apiFetch, ApiError } from "../../api/client";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
+import { errorMessage } from "../../i18n";
 
 type RowError = { line: number; column: string | null; code: string; message: string };
 type Report = { valid: boolean; rows: number; creates: number; updates: number; price_changes: number; errors: RowError[] };
@@ -125,7 +126,7 @@ export function ImportPage() {
                     <tr key={i}>
                       <td dir="ltr">{e.line}</td>
                       <td dir="ltr">{e.column ?? "—"}</td>
-                      <td dir="auto">{e.message}</td>
+                      <td dir="auto">{errorMessage(e)}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -4,6 +4,8 @@ import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 
 export const OPS_POLL_MS = 5 * 60 * 1000;
+/** Tells the API this request is a background poll, so it does not keep the session alive (R37d). */
+export const BACKGROUND_POLL_HEADERS = { "X-Background-Poll": "1" };
 
 type JobStatus = {
   name: string;
@@ -25,7 +27,7 @@ export function OpsBanner() {
   const allowed = can("settings.manage");
   const query = useQuery({
     queryKey: ["ops", "status"],
-    queryFn: () => apiFetch<{ jobs: JobStatus[] }>("/api/ops/status"),
+    queryFn: () => apiFetch<{ jobs: JobStatus[] }>("/api/ops/status", { headers: BACKGROUND_POLL_HEADERS }),
     enabled: allowed,
     refetchInterval: OPS_POLL_MS,
   });
@@ -42,8 +44,10 @@ export function OpsBanner() {
       if (failed) return t("ops.backupFailed");
       return j.last_ok_at === null ? t("ops.backupNever") : t("ops.backupStale");
     }
+    if (j.name === "disk_space" && failed) return t("ops.diskLow");
     const job = t(`ops.job.${j.name}`, { defaultValue: j.name });
-    return failed ? t("ops.jobFailed", { job }) : t("ops.jobStale", { job });
+    if (failed) return t("ops.jobFailed", { job });
+    return j.last_ok_at === null ? t("ops.jobNever", { job }) : t("ops.jobStale", { job });
   };
 
   return (
