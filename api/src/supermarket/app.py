@@ -50,7 +50,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
             session.execute(text("select 1"))
         except SQLAlchemyError:
             return JSONResponse(
-                status_code=503, content={"status": "ok", "database": "unavailable"}
+                status_code=503, content={"status": "degraded", "database": "unavailable"}
             )
         return JSONResponse(content={"status": "ok", "database": "ok"})
 

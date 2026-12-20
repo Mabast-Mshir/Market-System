@@ -331,8 +331,11 @@ def test_export_then_import_is_a_no_op(env, db, clock):
     exported = client.get("/api/catalogue/export.csv")
     assert exported.status_code == 200
     assert exported.headers["content-type"].startswith("text/csv")
+    assert exported.content.startswith(b"\xef\xbb\xbf")  # UTF-8 BOM, for Excel (I7)
     lines = exported.text.splitlines()
-    assert lines[0] == "sku,name,name:ar,category,brand,unit_type,tax_class,barcodes,price,status"
+    assert lines[0] == (
+        "\ufeffsku,name,name:ar,category,brand,unit_type,tax_class,barcodes,price,status"
+    )
     assert "'-50% off" in exported.text and "'=حليب" in exported.text
     assert "Food > Dairy" in exported.text and "036000291452|SHELF-1" in exported.text
     r = upload(client, exported.content, dry_run=True)
@@ -350,12 +353,17 @@ def test_export_then_import_is_a_no_op(env, db, clock):
     assert upload(client, exported.content, dry_run=False).status_code == 200
     assert db.scalar(select(Product).where(Product.sku == "ODD")).name["en"] == "-50% off"
     assert count(db, AuditLog) == before + 1  # only catalogue.imported
+    milk = db.scalar(select(Product).where(Product.sku == "A1"))
+    db.refresh(milk)
+    assert milk.name == {"en": "Milk 1L", "ar": "حليب"}  # Arabic survives the round trip
 
 
 def test_export_of_empty_catalogue_is_just_a_header(env):
     client, _ = env
     r = client.get("/api/catalogue/export.csv")
-    assert r.text.strip() == "sku,name,category,brand,unit_type,tax_class,barcodes,price,status"
+    assert r.text.strip() == (
+        "\ufeffsku,name,category,brand,unit_type,tax_class,barcodes,price,status"
+    )
 
 
 # ---- scale ------------------------------------------------------------------------------

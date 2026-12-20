@@ -119,7 +119,9 @@ def export_csv(ctx: ViewCtx) -> Response:
         currency_exponent=store.currency_exponent,
     )
     return Response(
-        text,
+        # The BOM tells Excel the file is UTF-8; without it Arabic names show as mojibake
+        # and a save-and-reimport corrupts them. The importer strips it (utf-8-sig).
+        "\ufeff" + text,
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="products.csv"'},
     )
