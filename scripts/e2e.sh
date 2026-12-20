@@ -166,11 +166,27 @@ WEB_PID=$!
 wait_for_url "$WEB_URL/" 60 "$WEB_PID"
 wait_for_url "$WEB_URL/api/health" 30 "$WEB_PID"  # the preview proxies /api to the API
 
-step "run the browser tests"
+step "run the phase 1 acceptance spec (real API)"
+# Its own run, so a filter or config change that skips it cannot pass unnoticed: Playwright
+# exits non-zero on "No tests found", and the summary must say exactly 6 passed, nothing else.
 (
   cd "$ROOT/web"
   export E2E_ADMIN_PASSWORD="$ADMIN_PW" E2E_MANAGER_PASSWORD="$MANAGER_PW"
   export E2E_CLERK_PASSWORD="$CLERK_PW" E2E_UI_MANAGER_PASSWORD="$UI_MANAGER_PW"
+  npx playwright test e2e/phase1.spec.ts --trace off 2>&1 | redact | tee "$WORK/phase1.log"
+  exit "${PIPESTATUS[0]}"
+)
+grep -Eq '^[[:space:]]+6 passed' "$WORK/phase1.log" \
+  || { echo "phase 1 spec: expected 6 passed" >&2; exit 1; }
+if grep -Eq '^[[:space:]]+[0-9]+ (skipped|flaky|failed|did not run|interrupted)' "$WORK/phase1.log"; then
+  echo "phase 1 spec: some tests were skipped, flaky or did not run" >&2
+  exit 1
+fi
+
+step "run the other browser tests"
+# Without the E2E_* passwords the config ignores phase1.spec.ts, so it does not run twice.
+(
+  cd "$ROOT/web"
   npx playwright test --trace off 2>&1 | redact
   exit "${PIPESTATUS[0]}"
 )
