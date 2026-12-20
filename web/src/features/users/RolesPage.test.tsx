@@ -35,14 +35,14 @@ const puts = () => mocked.mock.calls.filter(([, i]) => (i as RequestInit | undef
 
 describe("RolesPage", () => {
   it("renders columns from /api/permissions with i18n labels and the raw code as fallback", async () => {
-    renderAt("/roles", routes, ["roles.manage"]);
+    renderAt("/roles", routes, PERMS);
     expect(await screen.findByRole("columnheader", { name: "View products" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "future.thing" })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: "Cashier" })).toBeInTheDocument();
   });
 
   it("disables users.manage and roles.manage on admin only", async () => {
-    renderAt("/roles", routes, ["roles.manage"]);
+    renderAt("/roles", routes, PERMS);
     const cb = await screen.findByRole("checkbox", { name: "Administrator: Manage roles" });
     expect(cb).toBeDisabled();
     expect(cb).toBeChecked();
@@ -52,7 +52,7 @@ describe("RolesPage", () => {
   });
 
   it("keeps Save disabled until something changes, then sends one PUT per changed role", async () => {
-    renderAt("/roles", routes, ["roles.manage"]);
+    renderAt("/roles", routes, PERMS);
     const save = await screen.findByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
     await userEvent.click(screen.getByRole("checkbox", { name: "Cashier: Manage users" }));
@@ -64,7 +64,7 @@ describe("RolesPage", () => {
   });
 
   it("does not send a role that was toggled back to its original state", async () => {
-    renderAt("/roles", routes, ["roles.manage"]);
+    renderAt("/roles", routes, PERMS);
     const cb = await screen.findByRole("checkbox", { name: "Manager: View products" });
     await userEvent.click(cb);
     await userEvent.click(cb);
@@ -78,7 +78,7 @@ describe("RolesPage", () => {
       if (init?.method === "PUT") throw new ApiError(422, "unknown_permission", "Unknown permission");
       throw new Error(path);
     });
-    renderAt("/roles", routes, ["roles.manage"]);
+    renderAt("/roles", routes, PERMS);
     await userEvent.click(await screen.findByRole("checkbox", { name: "Manager: View products" }));
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("One of those permissions does not exist");
@@ -92,7 +92,7 @@ describe("RolesPage", () => {
       if (init?.method === "PUT") await new Promise<void>((r) => (release = r));
       return {};
     });
-    renderAt("/roles", routes, ["roles.manage"]);
+    renderAt("/roles", routes, PERMS);
     const cb = await screen.findByRole("checkbox", { name: "Manager: View products" });
     await userEvent.click(cb);
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -113,7 +113,7 @@ describe("RolesPage", () => {
       if (path === "/api/roles/manager/permissions") throw new ApiError(422, "unknown_permission", "x");
       throw new Error(path);
     });
-    renderAt("/roles", routes, ["roles.manage"]);
+    renderAt("/roles", routes, PERMS);
     await userEvent.click(await screen.findByRole("checkbox", { name: "Cashier: Manage users" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Manager: View products" }));
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -133,8 +133,45 @@ describe("RolesPage", () => {
       if (path === "/api/permissions") return PERMS;
       return [...roles(), { code: "auditor", name: "Auditor (custom)", permissions: [] }];
     });
-    renderAt("/roles", routes, ["roles.manage"]);
+    renderAt("/roles", routes, PERMS);
     expect(await screen.findByRole("rowheader", { name: "Auditor (custom)" })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: "Administrator" })).toBeInTheDocument();
+  });
+
+  it("disables ungrantable permissions and rows of roles that outrank the actor", async () => {
+    renderAt("/roles", routes, ["roles.manage", "catalogue.view"]);
+    // actor lacks users.manage: cannot grant it; admin outranks the actor: whole row disabled
+    expect(await screen.findByRole("checkbox", { name: "Cashier: Manage users" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Cashier: View products" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "Administrator: View products" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Manager: View products" })).toBeEnabled();
+  });
+
+  it("clears a saved role's draft only after the roles refetch, so nothing flickers", async () => {
+    const server = roles();
+    let release!: () => void;
+    let gate = false;
+    mocked.mockImplementation(async (path: string, init?: RequestInit & { json?: unknown }) => {
+      if (path === "/api/permissions") return PERMS;
+      if (path === "/api/roles") {
+        if (gate) await new Promise<void>((r) => (release = r));
+        return structuredClone(server);
+      }
+      if (init?.method === "PUT") {
+        server.find((r) => r.code === "manager")!.permissions = (init.json as { permissions: string[] }).permissions;
+        gate = true; // the refetch after saving is held open
+        return {};
+      }
+      throw new Error(path);
+    });
+    renderAt("/roles", routes, PERMS);
+    const cb = await screen.findByRole("checkbox", { name: "Manager: View products" });
+    await userEvent.click(cb);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(release).toBeDefined());
+    expect(cb).toBeChecked(); // still the edited value while the refetch is in flight
+    release();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
+    expect(cb).toBeChecked();
   });
 });

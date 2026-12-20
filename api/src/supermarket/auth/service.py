@@ -46,28 +46,55 @@ def _lock_roles(session: Session, codes: set[str]) -> None:
         ).all()
 
 
-def _ensure_assignable(ctx: Ctx, role_code: str) -> None:
-    """A signed-in actor may only hand out, or act on accounts holding, roles no more
-    powerful than their own (also used for the target user's current role).
-
-    Without this, anyone granted users.manage could make themselves (or anyone) admin.
-    System contexts (CLI bootstrap) are not signed-in users and are exempt.
-    """
-    if ctx.actor.source != "backoffice" or ctx.actor.user_id is None:
-        return
-    session = ctx.session
-    actor_role = session.execute(
+def _actor_role(ctx: Ctx) -> str | None:
+    return ctx.session.execute(
         select(User.role_code).where(User.id == ctx.actor.user_id)
     ).scalar_one_or_none()
+
+
+def _is_signed_in_actor(ctx: Ctx) -> bool:
+    """CLI bootstrap and worker contexts are not signed-in users and are exempt."""
+    return ctx.actor.source == "backoffice" and ctx.actor.user_id is not None
+
+
+def _refuse(role_code: str) -> PermissionDenied:
+    return PermissionDenied(
+        "This role or account has permissions you do not have",
+        code="role_not_assignable",
+        details={"role_code": role_code},
+    )
+
+
+def _ensure_assignable(ctx: Ctx, *role_codes: str) -> None:
+    """A signed-in actor may only hand out, or act on accounts holding, roles no more
+    powerful than their own. All roles involved (the actor's, the target's current role and
+    any new role) are locked in ONE sorted call, then every one is checked.
+
+    Without this, anyone granted users.manage could make themselves (or anyone) admin.
+    """
+    if not _is_signed_in_actor(ctx):
+        return
+    session = ctx.session
+    actor_role = _actor_role(ctx)
+    _lock_roles(session, set(role_codes) | ({actor_role} if actor_role else set()))
+    own = permissions_for_role(session, actor_role) if actor_role else frozenset()
+    for code in role_codes:
+        if not permissions_for_role(session, code) <= own:
+            raise _refuse(code)
+
+
+def _ensure_role_editable(ctx: Ctx, role_code: str, wanted: set[str]) -> None:
+    """R33: a signed-in actor may edit a role only if the role's current permissions and the
+    new set are both within the actor's own (so no self-escalation, no stripping a higher role)."""
+    if not _is_signed_in_actor(ctx):
+        _lock_roles(ctx.session, {role_code})
+        return
+    session = ctx.session
+    actor_role = _actor_role(ctx)
     _lock_roles(session, {role_code} | ({actor_role} if actor_role else set()))
     own = permissions_for_role(session, actor_role) if actor_role else frozenset()
-    wanted = permissions_for_role(session, role_code)
-    if not wanted <= own:
-        raise PermissionDenied(
-            "You cannot assign or manage a role with more permissions than your own",
-            code="role_not_assignable",
-            details={"role_code": role_code},
-        )
+    if not permissions_for_role(session, role_code) <= own or not wanted <= own:
+        raise _refuse(role_code)
 
 
 def _username_taken() -> Conflict:
@@ -323,16 +350,16 @@ def update_user(
     session = ctx.session
     active_admins = _lock_active_admins(session)
     user = _get_user(ctx, user_id)
-    _ensure_assignable(ctx, user.role_code)  # R32: not an account more powerful than the actor's
     before = _user_snapshot(user)
-    if is_active is False and user.is_active and user.id == ctx.actor.user_id:
-        raise ValidationFailed("You cannot deactivate yourself", code="cannot_deactivate_self")
     if role_code is not None and session.get(Role, role_code) is None:
         raise ValidationFailed(
             f"Unknown role: {role_code}", code="unknown_role", details={"role_code": role_code}
         )
-    if role_code is not None and role_code != user.role_code:
-        _ensure_assignable(ctx, role_code)
+    # R32: neither the target's current role nor the new role may outrank the actor.
+    changing_role = role_code is not None and role_code != user.role_code
+    _ensure_assignable(ctx, user.role_code, *([role_code] if changing_role and role_code else []))
+    if is_active is False and user.is_active and user.id == ctx.actor.user_id:
+        raise ValidationFailed("You cannot deactivate yourself", code="cannot_deactivate_self")
     leaving_admin = user.role_code == "admin" and user.is_active
     demoting = role_code is not None and role_code != "admin"
     deactivating = is_active is False
@@ -400,8 +427,8 @@ def set_role_permissions(ctx: Ctx, role_code: str, permissions: list[str]) -> li
         )
     if session.get(Role, role_code) is None:
         raise NotFound("Role not found", code="role_not_found")
-    _lock_roles(session, {role_code})
     wanted = set(permissions)
+    _ensure_role_editable(ctx, role_code, wanted)
     if role_code == "admin":
         missing = sorted(str(p) for p in PROTECTED_ADMIN_PERMISSIONS if str(p) not in wanted)
         if missing:

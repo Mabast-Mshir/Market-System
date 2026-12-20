@@ -6,7 +6,7 @@ const store = {
 };
 const me = {
   id: "u1", username: "admin", display_name: "Admin", role: "admin",
-  permissions: ["users.manage", "roles.manage", "settings.manage"], store,
+  permissions: ["users.manage", "roles.manage", "settings.manage", "stock.view"], store,
 };
 const job = (name: string, over = {}) => ({
   name, last_run_at: null, last_ok_at: "2026-12-20T02:30:00Z", last_ok: true, stale: false, detail: null, ...over,

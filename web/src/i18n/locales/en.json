@@ -76,7 +76,7 @@
     "role_not_found": "That role no longer exists",
     "admin_role_protected": "The administrator role must keep user and role management",
     "weak_password": "The password must be 10 to 256 characters and must not match the username",
-    "role_not_assignable": "You cannot give a role that has more permissions than your own"
+    "role_not_assignable": "This role or account has permissions you don't have."
   },
   "products": {
     "list": {
@@ -285,7 +285,8 @@
     "saved": "Saved",
     "pending_one": "{{count}} role changed",
     "pending_other": "{{count}} roles changed",
-    "saveFailed": "Could not save {{role}}: {{reason}}"
+    "saveFailed": "Could not save {{role}}: {{reason}}",
+    "notEditable": "You cannot edit a role that has permissions you do not have"
   },
   "permissions": {
     "catalogue": {

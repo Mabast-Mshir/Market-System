@@ -504,3 +504,68 @@ def test_admin_can_manage_another_admin(client_as, db, clock):
         == 204
     )
     assert admin.patch(url, json={"is_active": False}).json()["is_active"] is False
+
+
+def _grant(admin, role, *extra):
+    current = next(r for r in admin.get("/api/roles").json() if r["code"] == role)["permissions"]
+    r = admin.put(
+        f"/api/roles/{role}/permissions", json={"permissions": sorted({*current, *extra})}
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_roles_manager_cannot_escalate_or_strip_roles(client_as, db):
+    admin = client_as("admin")
+    _grant(admin, "manager", "roles.manage")
+    manager = client_as("manager")
+    own = set(manager.get("/api/auth/me").json()["permissions"])
+    assert "users.manage" not in own and "settings.manage" not in own
+    audits = _audit_count(db)
+    roles = {r["code"]: r["permissions"] for r in manager.get("/api/roles").json()}
+    put = lambda code, perms: manager.put(  # noqa: E731
+        f"/api/roles/{code}/permissions", json={"permissions": perms}
+    )
+    err(put("manager", sorted(own | {"users.manage"})), 403, "role_not_assignable")
+    err(put("manager", sorted(own | {"settings.manage"})), 403, "role_not_assignable")
+    err(put("cashier", [*roles["cashier"], "users.manage"]), 403, "role_not_assignable")
+    err(put("cashier", [*roles["cashier"], "settings.manage"]), 403, "role_not_assignable")
+    # admin outranks the manager: not editable at all, even to remove something
+    err(put("admin", roles["admin"][:-1]), 403, "role_not_assignable")
+    err(put("admin", roles["admin"]), 403, "role_not_assignable")
+    after = {r["code"]: r["permissions"] for r in admin.get("/api/roles").json()}
+    assert after["admin"] == roles["admin"] and after["cashier"] == roles["cashier"]
+    assert (
+        set(after["manager"]) == own | {"roles.manage"} and "users.manage" not in after["manager"]
+    )
+    assert _audit_count(db) == audits
+
+
+def test_roles_manager_can_edit_a_cashier_within_own_permissions(client_as):
+    admin = client_as("admin")
+    _grant(admin, "manager", "roles.manage")
+    manager = client_as("manager")
+    r = manager.put(
+        "/api/roles/cashier/permissions", json={"permissions": ["catalogue.view", "stock.view"]}
+    )
+    assert r.status_code == 200, r.text
+    assert (
+        manager.put("/api/roles/cashier/permissions", json={"permissions": []}).status_code == 200
+    )
+
+
+def test_admin_still_edits_roles_freely_and_keeps_protection(client_as):
+    admin = client_as("admin")
+    everything = admin.get("/api/permissions").json()
+    assert (
+        admin.put("/api/roles/manager/permissions", json={"permissions": everything}).status_code
+        == 200
+    )
+    assert (
+        admin.put("/api/roles/admin/permissions", json={"permissions": everything}).status_code
+        == 200
+    )
+    err(
+        admin.put("/api/roles/admin/permissions", json={"permissions": ["catalogue.view"]}),
+        422,
+        "admin_role_protected",
+    )

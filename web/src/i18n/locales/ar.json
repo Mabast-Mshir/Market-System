@@ -76,7 +76,7 @@
     "role_not_found": "هذا الدور لم يعد موجوداً",
     "admin_role_protected": "يجب أن يحتفظ دور المسؤول بإدارة المستخدمين والأدوار",
     "weak_password": "يجب أن تتكون كلمة المرور من 10 إلى 256 حرفاً وألا تطابق اسم المستخدم",
-    "role_not_assignable": "لا يمكنك منح دور تزيد صلاحياته على صلاحياتك"
+    "role_not_assignable": "هذا الدور أو الحساب يملك صلاحيات لا تملكها."
   },
   "products": {
     "list": {
@@ -301,7 +301,8 @@
     "pending_few": "تم تعديل {{count}} أدوار",
     "pending_many": "تم تعديل {{count}} دوراً",
     "pending_other": "تم تعديل {{count}} دور",
-    "saveFailed": "تعذّر حفظ {{role}}: {{reason}}"
+    "saveFailed": "تعذّر حفظ {{role}}: {{reason}}",
+    "notEditable": "لا يمكنك تعديل دور يملك صلاحيات لا تملكها"
   },
   "permissions": {
     "catalogue": {

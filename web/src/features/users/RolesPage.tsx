@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
+import { useAuth } from "../../app/auth";
 import { apiErrorText } from "../../lib/errors";
 import { roleLabel, type AdminRole } from "./types";
 
@@ -21,6 +22,8 @@ class RoleSaveError extends Error {
 export function RolesPage() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const { me } = useAuth();
+  const own = me?.permissions ?? [];
   const roles = useQuery({ queryKey: ["roles"], queryFn: () => apiFetch<AdminRole[]>("/api/roles") });
   const permissions = useQuery({ queryKey: ["permissions"], queryFn: () => apiFetch<string[]>("/api/permissions") });
   // Role code -> edited permission list; a role is absent until the user touches it.
@@ -40,14 +43,14 @@ export function RolesPage() {
           saved.push(c);
         }
       } finally {
-        // Roles that saved are dropped from the draft; the one that failed (and any not yet
-        // sent) keep their edits. Only drop an entry if it is still what was sent.
+        // Refetch first, then drop the drafts of roles that saved (and still hold what was
+        // sent), so the checkboxes never flicker back to the old server state in between.
+        await qc.invalidateQueries({ queryKey: ["roles"] });
         setDraft((d) => {
           const next = { ...d };
           for (const c of saved) if (next[c.code] && sameSet(next[c.code], c.permissions)) delete next[c.code];
           return next;
         });
-        await qc.invalidateQueries({ queryKey: ["roles"] });
       }
     },
     onSuccess: () => setSaved(true),
@@ -98,8 +101,11 @@ export function RolesPage() {
                 </tr>
               </thead>
               <tbody>
-                {roleList.map((r) => (
-                  <tr key={r.code}>
+                {roleList.map((r) => {
+                  // R33 mirror: a role that outranks you cannot be edited, and you cannot grant what you lack.
+                  const outranks = !r.permissions.every((p) => own.includes(p));
+                  return (
+                  <tr key={r.code} title={outranks ? t("roles.notEditable") : undefined}>
                     <th scope="row" dir="auto">{roleLabel(t, r.code, r.name)}</th>
                     {permissions.data.map((p) => (
                       <td key={p}>
@@ -107,13 +113,17 @@ export function RolesPage() {
                           type="checkbox"
                           aria-label={t("roles.cell", { role: roleLabel(t, r.code, r.name), permission: t(`permissions.${p}`, { defaultValue: p }) })}
                           checked={current(r).includes(p)}
-                          disabled={save.isPending || (r.code === "admin" && PROTECTED_ON_ADMIN.includes(p))}
+                          disabled={
+                            save.isPending || outranks || !own.includes(p) ||
+                            (r.code === "admin" && PROTECTED_ON_ADMIN.includes(p))
+                          }
                           onChange={(e) => toggle(r, p, e.target.checked)}
                         />
                       </td>
                     ))}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

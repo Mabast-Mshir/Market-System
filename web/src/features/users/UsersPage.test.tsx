@@ -223,7 +223,7 @@ describe("UsersPage", () => {
     expect(options.map((o) => o.textContent)).toEqual(["Administrator", "Cashier", "Manager", "Auditor (custom)"]);
   });
 
-  it("disables Edit and Unlock for accounts whose role outranks the signed-in user", async () => {
+  it("keeps Edit and Unlock enabled when the signed-in user holds every permission of the target role", async () => {
     mocked.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/api/users" && !init?.method) return users();
       if (path === "/api/roles")
@@ -239,7 +239,7 @@ describe("UsersPage", () => {
     expect(screen.getByRole("button", { name: "Edit mona" })).toBeEnabled(); // manager: subset of own
   });
 
-  it("disables row actions for a higher-ranked account", async () => {
+  it("disables Edit and Unlock for a higher-ranked account", async () => {
     mocked.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === "/api/users" && !init?.method) return users();
       if (path === "/api/roles")
@@ -252,5 +252,21 @@ describe("UsersPage", () => {
     renderAt("/users", routes, ["users.manage"]);
     expect(await screen.findByRole("button", { name: "Edit mona" })).toBeDisabled(); // needs stock.adjust
     expect(screen.getByRole("button", { name: "Edit sam" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Unlock sam" })).toBeEnabled();
+  });
+
+  it("disables Unlock for a locked account whose role outranks the signed-in user", async () => {
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/users" && !init?.method) return users();
+      if (path === "/api/roles")
+        return [
+          { code: "manager", name: "Manager", permissions: ["users.manage"] },
+          { code: "cashier", name: "Cashier", permissions: ["stock.adjust"] }, // sam (locked) is a cashier
+        ];
+      throw new Error(path);
+    });
+    renderAt("/users", routes, ["users.manage"]);
+    expect(await screen.findByRole("button", { name: "Unlock sam" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit sam" })).toBeDisabled();
   });
 });
