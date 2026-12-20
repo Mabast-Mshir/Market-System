@@ -372,3 +372,70 @@ def test_login_validation_error_does_not_echo_password(client):
     r = client.post("/api/auth/login", json={"password": secret})
     err(r, 422, "invalid_request")
     assert secret not in r.text
+
+
+def _grant_users_manage(admin, role):
+    perms = admin.get("/api/roles").json()
+    current = next(r for r in perms if r["code"] == role)["permissions"]
+    assert (
+        admin.put(
+            f"/api/roles/{role}/permissions", json={"permissions": [*current, "users.manage"]}
+        ).status_code
+        == 200
+    )
+
+
+def test_users_manage_only_actor_can_list_roles(client_as):
+    admin = client_as("admin")
+    _grant_users_manage(admin, "manager")
+    c = client_as("manager")
+    assert c.get("/api/roles").status_code == 200
+    err(c.get("/api/permissions"), 403, "forbidden")
+    err(c.put("/api/roles/cashier/permissions", json={"permissions": []}), 403, "forbidden")
+
+
+def test_actor_with_neither_permission_cannot_list_roles(client_as):
+    err(client_as("manager").get("/api/roles"), 403, "forbidden")
+
+
+def test_manager_with_users_manage_cannot_assign_admin(client_as, db, clock):
+    admin = client_as("admin")
+    _grant_users_manage(admin, "manager")
+    manager = client_as("manager")
+    me = manager.get("/api/auth/me").json()["id"]
+    body = {"username": "sneaky", "display_name": "S", "password": PW, "role_code": "admin"}
+    err(manager.post("/api/users", json=body), 403, "role_not_assignable")
+    err(manager.patch(f"/api/users/{me}", json={"role_code": "admin"}), 403, "role_not_assignable")
+    store = db.execute(select(Store)).scalars().first()
+    other = make_user(db, clock, store, role_code="cashier")
+    err(
+        manager.patch(f"/api/users/{other.id}", json={"role_code": "admin"}),
+        403,
+        "role_not_assignable",
+    )
+    assert db.execute(select(User).where(User.username == "sneaky")).first() is None
+    assert user_row(db, other.username).role_code == "cashier"
+
+
+def test_equal_or_smaller_roles_are_assignable_and_admin_can_assign_admin(client_as, db, clock):
+    admin = client_as("admin")
+    _grant_users_manage(admin, "manager")
+    manager = client_as("manager")
+    for role in ("manager", "cashier", "stock_clerk"):
+        r = manager.post(
+            "/api/users",
+            json={"username": f"u-{role}", "display_name": "X", "password": PW, "role_code": role},
+        )
+        assert r.status_code == 201, r.text
+    store = db.execute(select(Store)).scalars().first()
+    target = make_user(db, clock, store, role_code="cashier")
+    assert (
+        manager.patch(f"/api/users/{target.id}", json={"role_code": "supervisor"}).status_code
+        == 200
+    )
+    r = admin.post(
+        "/api/users",
+        json={"username": "boss", "display_name": "B", "password": PW, "role_code": "admin"},
+    )
+    assert r.status_code == 201, r.text
+    assert admin.patch(f"/api/users/{target.id}", json={"role_code": "admin"}).status_code == 200

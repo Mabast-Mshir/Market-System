@@ -83,4 +83,58 @@ describe("RolesPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("One of those permissions does not exist");
   });
+
+  it("disables the checkboxes while a save is pending", async () => {
+    let release!: () => void;
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/permissions") return PERMS;
+      if (path === "/api/roles") return roles();
+      if (init?.method === "PUT") await new Promise<void>((r) => (release = r));
+      return {};
+    });
+    renderAt("/roles", routes, ["roles.manage"]);
+    const cb = await screen.findByRole("checkbox", { name: "Manager: View products" });
+    await userEvent.click(cb);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(cb).toBeDisabled());
+    release();
+    await waitFor(() => expect(cb).toBeEnabled());
+  });
+
+  it("after a partial failure keeps only the failed role's edits and names it", async () => {
+    const server = roles();
+    mocked.mockImplementation(async (path: string, init?: { json?: unknown }) => {
+      if (path === "/api/permissions") return PERMS;
+      if (path === "/api/roles") return structuredClone(server);
+      if (path === "/api/roles/cashier/permissions") {
+        server.find((r) => r.code === "cashier")!.permissions = (init!.json as { permissions: string[] }).permissions;
+        return {};
+      }
+      if (path === "/api/roles/manager/permissions") throw new ApiError(422, "unknown_permission", "x");
+      throw new Error(path);
+    });
+    renderAt("/roles", routes, ["roles.manage"]);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Cashier: Manage users" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Manager: View products" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Manager");
+    expect(alert).toHaveTextContent("One of those permissions does not exist");
+    expect(puts().map(([p]) => p)).toEqual(["/api/roles/cashier/permissions", "/api/roles/manager/permissions"]);
+    // roles were re-fetched; cashier now matches the server, manager keeps the unsaved edit
+    await waitFor(() => expect(screen.getByText("1 role changed")).toBeInTheDocument());
+    expect(screen.getByRole("checkbox", { name: "Cashier: Manage users" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Manager: View products" })).toBeChecked();
+    expect(mocked.mock.calls.filter(([p]) => p === "/api/roles" ).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("shows translated role names with the server name as fallback", async () => {
+    mocked.mockImplementation(async (path: string) => {
+      if (path === "/api/permissions") return PERMS;
+      return [...roles(), { code: "auditor", name: "Auditor (custom)", permissions: [] }];
+    });
+    renderAt("/roles", routes, ["roles.manage"]);
+    expect(await screen.findByRole("rowheader", { name: "Auditor (custom)" })).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: "Administrator" })).toBeInTheDocument();
+  });
 });

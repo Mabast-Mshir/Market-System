@@ -49,7 +49,8 @@ describe("error codes", () => {
       "invalid_cursor", "invalid_limit", "invalid_search", "invalid_category",
       "import_invalid", "encoding", "reason_required", "invalid_reason", "invalid_delta", "not_adjustable",
       "username_taken", "invalid_username", "unknown_role", "user_not_found", "cannot_deactivate_self", "last_admin",
-      "unknown_permission", "role_not_found", "admin_role_protected", "weak_password"];
+      "unknown_permission", "role_not_found", "admin_role_protected", "weak_password",
+      "role_not_assignable"];
     for (const c of codes) {
       expect(en[c], c).toBeTruthy();
       expect(ar[c], c).toBeTruthy();

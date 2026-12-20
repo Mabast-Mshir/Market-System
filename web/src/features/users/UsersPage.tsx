@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
+import { useAuth } from "../../app/auth";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
-import { MIN_PASSWORD_LENGTH, type AdminRole, type AdminUser } from "./types";
+import { MIN_PASSWORD_LENGTH, roleLabel, type AdminRole, type AdminUser } from "./types";
 
 function useRoles() {
   return useQuery({ queryKey: ["roles"], queryFn: () => apiFetch<AdminRole[]>("/api/roles") });
@@ -13,12 +14,13 @@ function useRoles() {
 function RoleSelect({
   id, value, roles, onChange, extra,
 }: { id: string; value: string; roles: AdminRole[]; onChange: (v: string) => void; extra?: string }) {
+  const { t } = useTranslation();
   const known = roles.some((r) => r.code === value) || !extra;
   return (
     <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
       {!known && <option value={extra}>{extra}</option>}
       {roles.map((r) => (
-        <option key={r.code} value={r.code}>{r.name}</option>
+        <option key={r.code} value={r.code}>{roleLabel(t, r.code, r.name)}</option>
       ))}
     </select>
   );
@@ -35,6 +37,7 @@ function CreateUserForm({ roles, onDone }: { roles: AdminRole[]; onDone: () => v
   const mutation = useMutation({
     mutationFn: (body: { username: string; display_name: string; password: string; role_code: string }) =>
       apiFetch("/api/users", { method: "POST", json: body }),
+    gcTime: 0, // reset() only detaches; gcTime 0 drops the mutation (and its password) from the cache
   });
   const roleCode = role || roles[0]?.code || "";
   const ready = username.trim() !== "" && displayName.trim() !== "" && password !== "" && roleCode !== "";
@@ -93,9 +96,11 @@ function ResetPasswordForm({ user }: { user: AdminUser }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const { me, logout } = useAuth();
   const mutation = useMutation({
     mutationFn: (new_password: string) =>
       apiFetch(`/api/users/${user.id}/password`, { method: "POST", json: { new_password } }),
+    gcTime: 0,
   });
 
   async function submit(e: FormEvent) {
@@ -104,6 +109,11 @@ function ResetPasswordForm({ user }: { user: AdminUser }) {
     setDone(false);
     try {
       await mutation.mutateAsync(password);
+      // The API revokes every session of the target, so resetting your own password ends yours.
+      if (user.id === me?.id) {
+        void logout();
+        return;
+      }
       setDone(true);
     } catch (err) {
       setError(apiErrorText(err));
@@ -199,7 +209,7 @@ export function UsersPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
   });
   const roleList = roles.data ?? [];
-  const roleName = (code: string) => roleList.find((r) => r.code === code)?.name ?? code;
+  const roleName = (code: string) => roleLabel(t, code, roleList.find((r) => r.code === code)?.name);
   const items = users.data ?? [];
   const editing = items.find((u) => u.id === editingId);
 

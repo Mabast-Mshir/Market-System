@@ -5,14 +5,27 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
 from supermarket.auth import service
-from supermarket.auth.deps import require
+from supermarket.auth.deps import current_ctx, require
 from supermarket.auth.models import User
 from supermarket.auth.permissions import Permission
 from supermarket.core.context import Ctx
+from supermarket.core.errors import PermissionDenied
 
 router = APIRouter(prefix="/api", tags=["administration"])
 
 UsersCtx = Annotated[Ctx, Depends(require(Permission.USERS_MANAGE), scope="function")]
+
+
+def _users_or_roles(ctx: Annotated[Ctx, Depends(current_ctx, scope="function")]) -> Ctx:
+    if not ({Permission.USERS_MANAGE, Permission.ROLES_MANAGE} & ctx.permissions):
+        raise PermissionDenied(
+            "Permission denied",
+            details={"missing": [str(Permission.USERS_MANAGE), str(Permission.ROLES_MANAGE)]},
+        )
+    return ctx
+
+
+RolesOrUsersCtx = Annotated[Ctx, Depends(_users_or_roles, scope="function")]
 RolesCtx = Annotated[Ctx, Depends(require(Permission.ROLES_MANAGE), scope="function")]
 
 
@@ -86,7 +99,7 @@ def reset_password(user_id: UUID, body: PasswordBody, ctx: UsersCtx) -> Response
 
 
 @router.get("/roles")
-def list_roles(ctx: RolesCtx) -> list[dict]:
+def list_roles(ctx: RolesOrUsersCtx) -> list[dict]:
     return [
         {"code": role.code, "name": role.name, "permissions": permissions}
         for role, permissions in service.list_roles(ctx.session)

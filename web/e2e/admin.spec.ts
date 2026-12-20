@@ -45,8 +45,8 @@ test("users, roles matrix and the backup banner work in RTL", async ({ page }) =
   await expect(page.getByRole("row", { name: /sam/ }).locator(".badge--warn")).toBeVisible();
 
   await page.getByRole("link", { name: "الأدوار" }).click();
-  await expect(page.getByRole("checkbox", { name: /Administrator.*إدارة الأدوار/ })).toBeDisabled();
-  await page.getByRole("checkbox", { name: /Cashier.*عرض المخزون/ }).check();
+  await expect(page.getByRole("checkbox", { name: /مسؤول النظام.*إدارة الأدوار/ })).toBeDisabled();
+  await page.getByRole("checkbox", { name: /كاشير.*عرض المخزون/ }).check();
   await page.getByRole("button", { name: "حفظ" }).click();
   await expect.poll(() => puts).toEqual([{ permissions: ["stock.view"] }]);
 });

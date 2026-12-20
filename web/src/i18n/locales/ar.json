@@ -75,7 +75,8 @@
     "unknown_permission": "إحدى هذه الصلاحيات غير موجودة",
     "role_not_found": "هذا الدور لم يعد موجوداً",
     "admin_role_protected": "يجب أن يحتفظ دور المسؤول بإدارة المستخدمين والأدوار",
-    "weak_password": "يجب أن تتكون كلمة المرور من 10 إلى 256 حرفاً وألا تطابق اسم المستخدم"
+    "weak_password": "يجب أن تتكون كلمة المرور من 10 إلى 256 حرفاً وألا تطابق اسم المستخدم",
+    "role_not_assignable": "لا يمكنك منح دور تزيد صلاحياته على صلاحياتك"
   },
   "products": {
     "list": {
@@ -298,7 +299,8 @@
     "pending_two": "تم تعديل دورين",
     "pending_few": "تم تعديل {{count}} أدوار",
     "pending_many": "تم تعديل {{count}} دوراً",
-    "pending_other": "تم تعديل {{count}} دور"
+    "pending_other": "تم تعديل {{count}} دور",
+    "saveFailed": "تعذّر حفظ {{role}}: {{reason}}"
   },
   "permissions": {
     "catalogue": {
@@ -349,5 +351,12 @@
       "verify_ledger": "التحقق من دفتر الحركات",
       "wal_offsite_sync": "مزامنة السجلات خارج الموقع"
     }
+  },
+  "roleNames": {
+    "admin": "مسؤول النظام",
+    "manager": "مدير",
+    "supervisor": "مشرف",
+    "stock_clerk": "أمين مخزن",
+    "cashier": "كاشير"
   }
 }

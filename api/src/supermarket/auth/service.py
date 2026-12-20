@@ -15,7 +15,13 @@ from supermarket.auth.passwords import hash_password, validate_password_policy, 
 from supermarket.auth.permissions import PROTECTED_ADMIN_PERMISSIONS, Permission
 from supermarket.core.clock import Clock
 from supermarket.core.context import Actor, Ctx
-from supermarket.core.errors import Conflict, NotAuthenticated, NotFound, ValidationFailed
+from supermarket.core.errors import (
+    Conflict,
+    NotAuthenticated,
+    NotFound,
+    PermissionDenied,
+    ValidationFailed,
+)
 from supermarket.core.settings import Settings
 from supermarket.stores import service as stores
 from supermarket.stores.models import Store
@@ -26,6 +32,41 @@ def permissions_for_role(session: Session, role_code: str) -> frozenset[str]:
         select(RolePermission.permission).where(RolePermission.role_code == role_code)
     )
     return frozenset(rows.scalars())
+
+
+def _lock_roles(session: Session, codes: set[str]) -> None:
+    """Lock role rows (stable order) so permission edits and role assignments serialise."""
+    if codes:
+        session.execute(
+            select(Role)
+            .where(Role.code.in_(sorted(codes)))
+            .order_by(Role.code)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
+
+
+def _ensure_assignable(ctx: Ctx, role_code: str) -> None:
+    """A signed-in actor may only hand out roles no more powerful than their own.
+
+    Without this, anyone granted users.manage could make themselves (or anyone) admin.
+    System contexts (CLI bootstrap) are not signed-in users and are exempt.
+    """
+    if ctx.actor.source != "backoffice" or ctx.actor.user_id is None:
+        return
+    session = ctx.session
+    actor_role = session.execute(
+        select(User.role_code).where(User.id == ctx.actor.user_id)
+    ).scalar_one_or_none()
+    _lock_roles(session, {role_code} | ({actor_role} if actor_role else set()))
+    own = permissions_for_role(session, actor_role) if actor_role else frozenset()
+    wanted = permissions_for_role(session, role_code)
+    if not wanted <= own:
+        raise PermissionDenied(
+            "You cannot assign a role with more permissions than your own",
+            code="role_not_assignable",
+            details={"role_code": role_code},
+        )
 
 
 def _username_taken() -> Conflict:
@@ -46,6 +87,7 @@ def create_user(
         raise ValidationFailed(
             f"Unknown role: {role_code}", code="unknown_role", details={"role_code": role_code}
         )
+    _ensure_assignable(ctx, role_code)
     if session.execute(select(User.id).where(User.username == username)).first() is not None:
         raise _username_taken()
     user = User(
@@ -284,6 +326,8 @@ def update_user(
         raise ValidationFailed(
             f"Unknown role: {role_code}", code="unknown_role", details={"role_code": role_code}
         )
+    if role_code is not None and role_code != user.role_code:
+        _ensure_assignable(ctx, role_code)
     leaving_admin = user.role_code == "admin" and user.is_active
     demoting = role_code is not None and role_code != "admin"
     deactivating = is_active is False
@@ -350,6 +394,7 @@ def set_role_permissions(ctx: Ctx, role_code: str, permissions: list[str]) -> li
         )
     if session.get(Role, role_code) is None:
         raise NotFound("Role not found", code="role_not_found")
+    _lock_roles(session, {role_code})
     wanted = set(permissions)
     if role_code == "admin":
         missing = sorted(str(p) for p in PROTECTED_ADMIN_PERMISSIONS if str(p) not in wanted)

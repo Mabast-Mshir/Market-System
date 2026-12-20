@@ -142,4 +142,84 @@ describe("UsersPage", () => {
     await waitFor(() => expect(pw).toHaveValue(""));
     expect(await within(form).findByRole("status")).toHaveTextContent("Password reset");
   });
+
+  const passwordsInCache = (qc: { getMutationCache: () => { getAll: () => { state: { variables?: unknown } }[] } }, pw: string) =>
+    qc.getMutationCache().getAll().filter((m) => JSON.stringify(m.state.variables ?? null).includes(pw));
+
+  it("keeps no password in the mutation cache after create (success) or reset", async () => {
+    const { queryClient } = renderAt("/users", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "New user" }));
+    const form = screen.getByRole("form", { name: "New user" });
+    await userEvent.type(within(form).getByLabelText("Username"), "newbie");
+    await userEvent.type(within(form).getByLabelText("Display name"), "N");
+    await userEvent.type(within(form).getByLabelText("Password"), "secret-create-123");
+    await userEvent.click(within(form).getByRole("button", { name: "Create user" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await waitFor(() => expect(passwordsInCache(queryClient, "secret-create-123")).toHaveLength(0));
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit sam" }));
+    const reset = screen.getByRole("form", { name: "Reset password for sam" });
+    await userEvent.type(within(reset).getByLabelText("New password"), "secret-reset-456");
+    await userEvent.click(within(reset).getByRole("button", { name: "Reset password" }));
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    await waitFor(() => expect(passwordsInCache(queryClient, "secret-reset-456")).toHaveLength(0));
+  });
+
+  it("keeps no password in the mutation cache after a failed create or reset", async () => {
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/users" && !init?.method) return users();
+      if (path === "/api/roles") return roles;
+      throw new ApiError(422, "weak_password", "x");
+    });
+    const { queryClient } = renderAt("/users", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "New user" }));
+    const form = screen.getByRole("form", { name: "New user" });
+    await userEvent.type(within(form).getByLabelText("Username"), "newbie");
+    await userEvent.type(within(form).getByLabelText("Display name"), "N");
+    await userEvent.type(within(form).getByLabelText("Password"), "secret-fail-789");
+    await userEvent.click(within(form).getByRole("button", { name: "Create user" }));
+    await within(form).findByRole("alert");
+    await waitFor(() => expect(passwordsInCache(queryClient, "secret-fail-789")).toHaveLength(0));
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit sam" }));
+    const reset = screen.getByRole("form", { name: "Reset password for sam" });
+    await userEvent.type(within(reset).getByLabelText("New password"), "secret-fail-000");
+    await userEvent.click(within(reset).getByRole("button", { name: "Reset password" }));
+    await within(reset).findByRole("alert");
+    await waitFor(() => expect(passwordsInCache(queryClient, "secret-fail-000")).toHaveLength(0));
+  });
+
+  it("signs out locally after resetting your own password (the API revoked every session)", async () => {
+    const logout = vi.fn(async () => {});
+    renderAt("/users", routes, PERMS, { logout });
+    await userEvent.click(await screen.findByRole("button", { name: "Edit mona" })); // mona is u1, the signed-in user
+    const reset = screen.getByRole("form", { name: "Reset password for mona" });
+    await userEvent.type(within(reset).getByLabelText("New password"), "my own new password");
+    await userEvent.click(within(reset).getByRole("button", { name: "Reset password" }));
+    await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+    expect(within(reset).queryByRole("status")).toBeNull();
+  });
+
+  it("does not sign out after resetting someone else's password", async () => {
+    const logout = vi.fn(async () => {});
+    renderAt("/users", routes, PERMS, { logout });
+    await userEvent.click(await screen.findByRole("button", { name: "Edit sam" }));
+    const reset = screen.getByRole("form", { name: "Reset password for sam" });
+    await userEvent.type(within(reset).getByLabelText("New password"), "another long one 9");
+    await userEvent.click(within(reset).getByRole("button", { name: "Reset password" }));
+    expect(await within(reset).findByRole("status")).toBeInTheDocument();
+    expect(logout).not.toHaveBeenCalled();
+  });
+
+  it("shows translated role names, falling back to the server name", async () => {
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/users" && !init?.method) return users();
+      if (path === "/api/roles") return [...roles, { code: "auditor", name: "Auditor (custom)", permissions: [] }];
+      throw new Error(path);
+    });
+    renderAt("/users", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit mona" }));
+    const options = within(screen.getByRole("form", { name: "Edit mona" }).querySelector("select")!).getAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual(["Administrator", "Cashier", "Manager", "Auditor (custom)"]);
+  });
 });

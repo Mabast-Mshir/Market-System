@@ -3,12 +3,20 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
 import { apiErrorText } from "../../lib/errors";
-import type { AdminRole } from "./types";
+import { roleLabel, type AdminRole } from "./types";
 
 /** The admin role must always keep these (the API refuses otherwise: admin_role_protected). */
 const PROTECTED_ON_ADMIN = ["users.manage", "roles.manage"];
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+
+type Change = { code: string; permissions: string[] };
+
+class RoleSaveError extends Error {
+  constructor(readonly code: string, readonly cause: unknown) {
+    super(`saving role ${code} failed`);
+  }
+}
 
 export function RolesPage() {
   const { t } = useTranslation();
@@ -20,27 +28,36 @@ export function RolesPage() {
   const [saved, setSaved] = useState(false);
 
   const save = useMutation({
-    mutationFn: async (changes: { code: string; permissions: string[] }[]) => {
+    mutationFn: async (changes: Change[]) => {
+      const saved: Change[] = [];
       try {
         for (const c of changes) {
-          await apiFetch(`/api/roles/${c.code}/permissions`, { method: "PUT", json: { permissions: c.permissions } });
+          try {
+            await apiFetch(`/api/roles/${c.code}/permissions`, { method: "PUT", json: { permissions: c.permissions } });
+          } catch (cause) {
+            throw new RoleSaveError(c.code, cause);
+          }
+          saved.push(c);
         }
       } finally {
-        // Saved roles now match the server; a role that failed stays edited and still counts as changed.
+        // Roles that saved are dropped from the draft; the one that failed (and any not yet
+        // sent) keep their edits. Only drop an entry if it is still what was sent.
+        setDraft((d) => {
+          const next = { ...d };
+          for (const c of saved) if (next[c.code] && sameSet(next[c.code], c.permissions)) delete next[c.code];
+          return next;
+        });
         await qc.invalidateQueries({ queryKey: ["roles"] });
       }
     },
-    onSuccess: () => {
-      setDraft({});
-      setSaved(true);
-    },
+    onSuccess: () => setSaved(true),
   });
 
   const roleList = roles.data ?? [];
   const current = (r: AdminRole) => draft[r.code] ?? r.permissions;
   const changes = roleList
     .filter((r) => !sameSet(current(r), r.permissions))
-    .map((r) => ({ code: r.code, permissions: [...current(r)].sort() }));
+    .map((r): Change => ({ code: r.code, permissions: [...current(r)].sort() }));
 
   function toggle(role: AdminRole, permission: string, on: boolean) {
     setSaved(false);
@@ -52,6 +69,12 @@ export function RolesPage() {
     e.preventDefault();
     setSaved(false);
     save.mutate(changes);
+  }
+
+  function saveErrorText(e: unknown) {
+    if (!(e instanceof RoleSaveError)) return apiErrorText(e);
+    const role = roleList.find((r) => r.code === e.code);
+    return t("roles.saveFailed", { role: roleLabel(t, e.code, role?.name), reason: apiErrorText(e.cause) });
   }
 
   const loading = roles.isPending || permissions.isPending;
@@ -77,14 +100,14 @@ export function RolesPage() {
               <tbody>
                 {roleList.map((r) => (
                   <tr key={r.code}>
-                    <th scope="row" dir="auto">{r.name}</th>
+                    <th scope="row" dir="auto">{roleLabel(t, r.code, r.name)}</th>
                     {permissions.data.map((p) => (
                       <td key={p}>
                         <input
                           type="checkbox"
-                          aria-label={t("roles.cell", { role: r.name, permission: t(`permissions.${p}`, { defaultValue: p }) })}
+                          aria-label={t("roles.cell", { role: roleLabel(t, r.code, r.name), permission: t(`permissions.${p}`, { defaultValue: p }) })}
                           checked={current(r).includes(p)}
-                          disabled={r.code === "admin" && PROTECTED_ON_ADMIN.includes(p)}
+                          disabled={save.isPending || (r.code === "admin" && PROTECTED_ON_ADMIN.includes(p))}
                           onChange={(e) => toggle(r, p, e.target.checked)}
                         />
                       </td>
@@ -94,7 +117,7 @@ export function RolesPage() {
               </tbody>
             </table>
           </div>
-          {save.isError && <p role="alert" className="form-error">{apiErrorText(save.error)}</p>}
+          {save.isError && <p role="alert" className="form-error">{saveErrorText(save.error)}</p>}
           {saved && changes.length === 0 && <p role="status" className="form-note">{t("roles.saved")}</p>}
           {changes.length > 0 && <p className="form-note">{t("roles.pending", { count: changes.length })}</p>}
           <button type="submit" className="btn btn--primary" disabled={changes.length === 0 || save.isPending}>

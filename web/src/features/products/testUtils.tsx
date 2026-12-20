@@ -10,17 +10,23 @@ export const STORE = {
   default_locale: "en", prices_include_tax: true, timezone: "UTC",
 };
 
-export function renderAt(path: string, routes: ReactElement, permissions: string[]) {
+export function renderAt(
+  path: string,
+  routes: ReactElement,
+  permissions: string[],
+  overrides: Partial<AuthValue> = {},
+) {
   const value: AuthValue = {
     me: { id: "u1", username: "m", display_name: "Mona", role: "manager", permissions, store: STORE },
     loading: false,
     can: (p) => permissions.includes(p),
     login: async () => {},
     logout: async () => {},
+    ...overrides,
   };
   const queryClient = createQueryClient();
   queryClient.setDefaultOptions({ queries: { retry: false } });
-  return render(
+  const result = render(
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider value={value}>
         <MemoryRouter initialEntries={[path]}>
@@ -29,6 +35,7 @@ export function renderAt(path: string, routes: ReactElement, permissions: string
       </AuthContext.Provider>
     </QueryClientProvider>,
   );
+  return { ...result, queryClient };
 }
 
 export const product = (over: Record<string, unknown> = {}) => ({
