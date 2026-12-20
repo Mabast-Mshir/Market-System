@@ -7,19 +7,62 @@ What runs automatically (the `worker` service, store time zone):
 | `backup` | daily 02:30 | encrypted `pg_dump` of the database into `/backups` (+ offsite) |
 | `base_backup` | Sunday 03:00 | encrypted physical base backup; prunes to the newest 4; cleans the local WAL archive |
 | `restore_check` | Sunday 04:30 | restores the latest dump into a scratch database and compares it with its manifest |
-| `wal_offsite_sync` | every 5 min | encrypts and uploads new WAL segments to the offsite target; fails if an archived segment is truncated |
+| `wal_offsite_sync` | every 5 min | encrypts and uploads new WAL segments to the offsite target; fails (after uploading the rest) if an archived segment that recovery still needs is truncated |
 | `disk_space` | hourly | checks free space where `/backups` and `/wal-archive` live; fails below 5 GiB or 10 % free |
 
-`wal_offsite_sync` records a run on the operations status page only when it uploaded something
-or failed: a closed shop writes no WAL, so it can go days without a run and that is not a
-warning. A failed run is (for example a truncated segment, or an unreachable bucket), as is a
-failed `disk_space` check. The thresholds are `SUPERMARKET_DISK_LOW_FREE_GIB` and
-`SUPERMARKET_DISK_LOW_FREE_PERCENT` (worker environment).
+`wal_offsite_sync` records a run on the operations status page when it uploaded something or
+failed; a closed shop writes no WAL, so most runs have nothing to do and are not recorded. It
+still records a run at least every 12 hours, saying whether an offsite target is configured
+(only the worker has that setting; the status page reads it from the latest run). With a target,
+**24 hours without a successful run is a warning** ("Off-site log sync is overdue"): the worker
+is stopped or the sync hangs. Without a target it is never overdue. A failed run is a warning (for
+example a truncated segment, or an unreachable bucket), as is a failed `disk_space` check; the
+first successful run after a failure clears it. The disk thresholds are
+`SUPERMARKET_DISK_LOW_FREE_GIB` and `SUPERMARKET_DISK_LOW_FREE_PERCENT` (worker environment).
+
+### A truncated WAL segment ("Off-site log sync failed")
+
+After a power cut an archived segment can be left shorter than a full segment (16 MiB). If
+PostgreSQL had not yet marked that segment as archived, it archives it again after the restart
+and the archive command **replaces the short copy by itself** (it replaces an archived copy only
+when it is shorter than PostgreSQL's segment; a same-size or larger different copy is never
+overwritten, and archiving then stops with errors in the `db` log). Otherwise the short copy
+stays: a short segment untouched for 10 minutes is a hole in the archive, and point-in-time
+recovery cannot replay past it. This is expected after a power cut; nothing is wrong with the
+database itself.
+The sync never uploads a short segment, but it **still uploads every full one**, and then
+fails, listing the short ones (`short_segments` in the job's detail on the status page, or
+`docker compose exec db psql -U postgres -d supermarket -c "select detail from ops_job_runs
+where job = 'wal_offsite_sync' order by started_at desc limit 1"`).
+
+What to do:
+
+1. **Take a new base backup** now, rather than waiting for Sunday:
+   ```bash
+   docker compose exec -T worker python -c "from supermarket.ops.jobs import job_base_backup; from supermarket.core.settings import Settings; from supermarket.core.clock import SystemClock; print(job_base_backup(Settings(), SystemClock()))"
+   ```
+   It starts in a newer WAL segment, so recovery from it never needs the short one.
+2. The warning clears on the next sync (within 5 minutes): a short segment older than the
+   newest base backup's start WAL file (`start_wal_file` in its manifest) no longer fails the
+   run; it is listed as `ignored_short_segments` instead. The short file stays in the archive
+   until weekly cleanup removes it (when no kept base backup needs it, up to about four weeks).
+   Until then, recovery to a time *before* the hole works only from an older base backup up to
+   the hole.
+3. If the warning does not clear (no readable base backup manifest, or the short segment is
+   newer than the new base backup's start), you can move the file aside. It is useless for
+   recovery anyway; keep it, do not delete it:
+   ```bash
+   docker compose exec -u postgres db sh -c 'mkdir -p /wal-archive/short && mv /wal-archive/<SEGMENT> /wal-archive/short/'
+   ```
+   The sync and cleanup ignore subdirectories. Then take a base backup as in step 1, because
+   recovery cannot pass that point.
 
 PostgreSQL archives every WAL segment to the `wal-archive` volume (`archive_mode=on`,
 `archive_timeout=1800`). The archive command copies to `<segment>.tmp`, flushes it to disk,
 renames it and flushes the directory, so a half-copied segment never has its final name and an
-archived segment survives a power cut. `SUPERMARKET_WAL_SEGMENT_SIZE` (default 16 MiB) must
+archived segment survives a power cut. If the segment is already archived, an identical copy is
+success, a shorter one (truncated) is replaced the same way, and any other difference is a
+failure. `SUPERMARKET_WAL_SEGMENT_SIZE` (default 16 MiB) must
 match the cluster's `--wal-segsize`; do not change either.
 
 **What point-in-time recovery can lose.** A WAL segment is archived when it is full or, while

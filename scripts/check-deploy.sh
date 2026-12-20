@@ -125,7 +125,7 @@ grep -q '&& sync /wal-archive; fi' <<<"$cmd" || fail "archive_command does not f
   || fail "archive_timeout is not 30min"
 ok "archive_command fsyncs file and directory; archive_timeout 30min"
 
-step "archive_command: absent, identical, different"
+step "archive_command: absent, identical, different, larger, truncated"
 "${DC[@]}" exec -T -u postgres db bash -c '
 set -u
 cmd=$(psql -U postgres -tAc "show archive_command")
@@ -139,9 +139,17 @@ run || { echo "identical: expected success"; exit 1; }
 echo two >/tmp/p
 if run; then echo "different: expected failure"; exit 1; fi
 [ "$(cat /wal-archive/$f)" = one ] || { echo "different: archived file was overwritten"; exit 1; }
+echo x >/tmp/p
+if run; then echo "larger archived copy: expected failure"; exit 1; fi
+[ "$(cat /wal-archive/$f)" = one ] || { echo "larger: archived file was overwritten"; exit 1; }
+printf on >/wal-archive/$f  # a copy truncated by a power cut
+echo one >/tmp/p
+run || { echo "truncated copy: expected success"; exit 1; }
+cmp -s /tmp/p /wal-archive/$f || { echo "truncated copy: not replaced"; exit 1; }
+[ ! -e /wal-archive/$f.tmp ] || { echo "tmp left behind after replacing"; exit 1; }
 rm -f /wal-archive/$f /tmp/p
 ' || fail "archive_command cases"
-ok "archive_command: absent copies atomically, identical succeeds, different fails untouched"
+ok "archive_command: absent copies atomically, identical succeeds, different or larger fails untouched, truncated copy replaced"
 
 step "supermarket init (admin password from the environment)"
 export SUPERMARKET_INIT_ADMIN_PASSWORD=$ADMIN_PW

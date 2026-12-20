@@ -74,6 +74,13 @@ def select_base_for_deletion(names: list[str], *, keep: int) -> list[str]:
     return bases[: max(len(bases) - max(keep, 1), 0)]
 
 
+def wal_segment_precedes(segment: str, start_file: str) -> bool:
+    """Whether WAL segment `segment` comes before `start_file`, so a base backup starting in
+    `start_file` does not need it. Full 24-character names are compared, timeline first
+    (the rule `wal_files_to_delete`, and so WAL cleanup, uses)."""
+    return segment < start_file
+
+
 def wal_files_to_delete(names: list[str], oldest_start_file: str) -> list[str]:
     """WAL archive file names no kept base backup needs: the `pg_archivecleanup` rule.
 
@@ -84,6 +91,6 @@ def wal_files_to_delete(names: list[str], oldest_start_file: str) -> list[str]:
     for name in sorted(set(names)):
         label = WAL_BACKUP_LABEL_RE.fullmatch(name)
         segment = name if WAL_SEGMENT_RE.fullmatch(name) else label.group(1) if label else None
-        if segment is not None and segment < oldest_start_file:
+        if segment is not None and wal_segment_precedes(segment, oldest_start_file):
             deletable.append(name)
     return deletable

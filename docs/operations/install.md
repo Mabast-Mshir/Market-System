@@ -47,6 +47,18 @@ Restart the worker after `init` (the `docker compose restart worker` line above)
 the store's time zone once when it starts, and before `init` there is no store, so its
 scheduled jobs would otherwise run on the wrong clock.
 
+Check `https://<SITE_ADDRESS>/api/health`: it should answer `{"status":"ok","database":"ok"}`.
+
+The database is not published to the host; only Caddy listens (80 and 443). Services restart
+automatically (`restart: unless-stopped`), including after a reboot. `docker compose ps`
+shows their state; `supermarket worker` jobs and the last backup are on the operations status
+page in the web interface.
+
+PostgreSQL's passwords and `pg_hba.conf` are written when the data volume is first created.
+Changing `POSTGRES_PASSWORD`, `SM_OWNER_PASSWORD` or `SM_APP_PASSWORD` in `.env` afterwards
+does not change the roles: use `ALTER ROLE ... PASSWORD` in `docker compose exec db psql -U postgres`
+and update `.env` to match, then `docker compose up -d` to recreate the services.
+
 ### Tax classes
 
 Every product needs a tax class, and a fresh install has none. Create at least one right
@@ -60,17 +72,6 @@ docker compose run --rm api supermarket create-tax-class --code STD --name Stand
 Use `--rate 0` for zero-rated goods; create as many classes as the shop needs (e.g. `ZERO`,
 `STD`). Product imports refer to a class by its `--code`. Later rate changes are made in the
 web interface by a user with the tax permission.
-Check `https://<SITE_ADDRESS>/api/health`: it should answer `{"status":"ok","database":"ok"}`.
-
-The database is not published to the host; only Caddy listens (80 and 443). Services restart
-automatically (`restart: unless-stopped`), including after a reboot. `docker compose ps`
-shows their state; `supermarket worker` jobs and the last backup are on the operations status
-page in the web interface.
-
-PostgreSQL's passwords and `pg_hba.conf` are written when the data volume is first created.
-Changing `POSTGRES_PASSWORD`, `SM_OWNER_PASSWORD` or `SM_APP_PASSWORD` in `.env` afterwards
-does not change the roles: use `ALTER ROLE ... PASSWORD` in `docker compose exec db psql -U postgres`
-and update `.env` to match, then `docker compose up -d` to recreate the services.
 
 ## SITE_ADDRESS and HTTPS
 

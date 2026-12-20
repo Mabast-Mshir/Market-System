@@ -75,8 +75,10 @@ def build_scheduler(
             else CronTrigger(timezone=zone, **(spec.cron or {}))
         )
 
-        def run(name: str = name, idle: Any = spec.idle) -> bool:
-            return run_job(app_engine, clock, name, work[name], secrets=secrets, idle=idle)
+        def run(name: str = name, idle: Any = spec.idle, heartbeat: Any = spec.heartbeat) -> bool:
+            return run_job(
+                app_engine, clock, name, work[name], secrets=secrets, idle=idle, heartbeat=heartbeat
+            )
 
         scheduler.add_job(
             run,

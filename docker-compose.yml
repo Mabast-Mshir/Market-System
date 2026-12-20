@@ -40,13 +40,15 @@ services:
       - wal_level=replica
       - -c
       - archive_mode=on
-      # Absent: copy to a temporary name, fsync it, rename (atomic, same filesystem; the
-      # worker ignores *.tmp), then fsync the directory so the rename survives a power cut:
-      # PostgreSQL may recycle its own copy as soon as this returns 0. Present and identical
-      # (a retry after a crash): success. Present and different: failure, so a segment is
-      # never overwritten.
+      # Present and identical (a retry after a crash): success. Present, different and the
+      # same size or larger: failure, so a good segment is never overwritten. Absent, or
+      # present but SHORTER (a copy truncated by a power cut before PostgreSQL marked the
+      # segment done; it re-archives after restart): copy to a temporary name, fsync it,
+      # rename over it (atomic, same filesystem; the worker ignores *.tmp), then fsync the
+      # directory so the rename survives a power cut: PostgreSQL may recycle its own copy as
+      # soon as this returns 0. `$$` is a literal `$` for the shell (compose interpolation).
       - -c
-      - archive_command=if [ -f /wal-archive/%f ]; then cmp -s %p /wal-archive/%f; else cp %p /wal-archive/%f.tmp && sync /wal-archive/%f.tmp && mv /wal-archive/%f.tmp /wal-archive/%f && sync /wal-archive; fi
+      - archive_command=if [ -f /wal-archive/%f ] && cmp -s %p /wal-archive/%f; then true; elif [ -f /wal-archive/%f ] && [ "$$(wc -c < /wal-archive/%f)" -ge "$$(wc -c < %p)" ]; then false; else cp %p /wal-archive/%f.tmp && sync /wal-archive/%f.tmp && mv /wal-archive/%f.tmp /wal-archive/%f && sync /wal-archive; fi
       # Force a segment switch after 30 minutes of activity at most: a lost disk can lose up
       # to 30 minutes of not-yet-archived WAL (see backup-and-restore.md). Each switch writes a
       # whole 16 MiB segment, so a shorter timeout fills the archive much faster.

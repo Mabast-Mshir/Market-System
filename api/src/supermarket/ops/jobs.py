@@ -25,9 +25,14 @@ from supermarket.core.ids import uuid7
 from supermarket.core.partitions import PARTITIONED_TABLES, ensure_monthly_partitions
 from supermarket.core.settings import Settings
 from supermarket.ops.backup import encrypt_file_atomic, run_backup
-from supermarket.ops.base_backup import run_base_backup
+from supermarket.ops.base_backup import newest_base_start_file, run_base_backup
 from supermarket.ops.restore_check import latest_backup, run_restore_check
-from supermarket.ops.retention import WAL_BACKUP_LABEL_RE, WAL_HISTORY_RE, WAL_SEGMENT_RE
+from supermarket.ops.retention import (
+    WAL_BACKUP_LABEL_RE,
+    WAL_HISTORY_RE,
+    WAL_SEGMENT_RE,
+    wal_segment_precedes,
+)
 from supermarket.ops.targets import WAL_PREFIX, target_from_url
 from supermarket.stock.ledger_check import verify_ledger
 
@@ -43,12 +48,24 @@ class JobSpec:
     (for jobs that may legitimately have nothing to do for days).
     `idle`: given a successful run's detail, says whether the run did no work; such a run
     is not recorded (unless the job's last recorded run failed, so the warning clears).
+    `heartbeat`: with `idle`, an idle run is still recorded once the job's last recorded run
+    is this old, so the run log stays current on a quiet day.
+    `offsite_stale_after`: used instead of `stale_after` when the job's latest recorded run
+    says an offsite target is configured (`"target_configured": true` in its detail). The
+    worker, not the api, has the target setting, so the run log carries it (R40).
     """
 
     stale_after: timedelta | None
     cron: dict[str, Any] | None = None
     interval_minutes: int | None = None
     idle: Callable[[dict[str, Any]], bool] | None = None
+    heartbeat: timedelta | None = None
+    offsite_stale_after: timedelta | None = None
+
+    def stale_after_given(self, target_configured: bool) -> timedelta | None:
+        if target_configured and self.offsite_stale_after is not None:
+            return self.offsite_stale_after
+        return self.stale_after
 
 
 def _wal_sync_idle(detail: dict[str, Any]) -> bool:
@@ -64,8 +81,16 @@ JOB_SCHEDULE: dict[str, JobSpec] = {
     ),
     "verify_ledger": JobSpec(timedelta(hours=36), cron={"hour": 5, "minute": 0}),
     # Runs every 5 minutes but records a run only when it uploaded something or failed
-    # (R37c): a closed shop produces no WAL, so "no recent success" means nothing.
-    "wal_offsite_sync": JobSpec(None, interval_minutes=5, idle=_wal_sync_idle),
+    # (R37c): a closed shop produces no WAL. An idle run is still recorded every 12 h, so
+    # the latest run says whether a target is configured. Without one it is never stale by
+    # age; with one, 24 h without a success means the sync is hung or stopped (R39, R40).
+    "wal_offsite_sync": JobSpec(
+        None,
+        interval_minutes=5,
+        idle=_wal_sync_idle,
+        heartbeat=timedelta(hours=12),
+        offsite_stale_after=timedelta(hours=24),
+    ),
     "disk_space": JobSpec(timedelta(hours=3), interval_minutes=60),
 }
 
@@ -109,15 +134,35 @@ def scrub_value(value: Any, secrets: Iterable[str] = ()) -> Any:
     return scrub(str(value), secrets)
 
 
-def _last_recorded_ok(engine: Engine, name: str) -> bool | None:
+class JobFailed(RuntimeError):
+    """A job failure that also carries a detail dict: `run_job` records it (scrubbed)
+    together with the error, e.g. what a run did manage before it failed."""
+
+    def __init__(self, message: str, detail: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.detail = detail
+
+
+def _last_recorded(engine: Engine, name: str) -> tuple[bool, datetime] | None:
+    """(ok, started_at) of the job's last recorded run, or None if it has none."""
     with engine.connect() as conn:
-        return conn.execute(
+        row = conn.execute(
             text(
-                "SELECT ok FROM ops_job_runs WHERE job = :job "
+                "SELECT ok, started_at FROM ops_job_runs WHERE job = :job "
                 "ORDER BY started_at DESC, id DESC LIMIT 1"
             ),
             {"job": name},
-        ).scalar_one_or_none()
+        ).first()
+    return (row.ok, row.started_at) if row else None
+
+
+def _skip_idle_run(engine: Engine, name: str, now: datetime, heartbeat: timedelta | None) -> bool:
+    """An idle success is not recorded, unless the last recorded run failed (the warning
+    must clear) or, with `heartbeat`, the last recorded run is that old or there is none."""
+    last = _last_recorded(engine, name)
+    if heartbeat is None:
+        return last is None or last[0]
+    return last is not None and last[0] and now - last[1] < heartbeat
 
 
 def run_job_detail(
@@ -128,11 +173,14 @@ def run_job_detail(
     *,
     secrets: Iterable[str] = (),
     idle: Callable[[dict[str, Any]], bool] | None = None,
+    heartbeat: timedelta | None = None,
 ) -> tuple[bool, dict[str, Any]]:
     """Run `fn`, record the run, and return (ok, stored detail). Never raises.
 
     With `idle`, a successful run that did no work is not recorded, unless the job's last
-    recorded run failed (the success must be stored so the failure warning clears).
+    recorded run failed (the success must be stored so the failure warning clears), or,
+    with `heartbeat`, the last recorded run is at least that old (or there is none).
+    A `JobFailed` is recorded with its detail plus the error.
     """
     secrets = tuple(secrets)
     started = clock.now()
@@ -142,6 +190,8 @@ def run_job_detail(
         raw: Any = fn()
     except Exception as exc:
         ok, origin, raw = False, exc, {"error": repr(exc)}
+        if isinstance(exc, JobFailed) and isinstance(exc.detail, dict):
+            raw = {**exc.detail, "error": repr(exc)}
     try:
         detail = scrub_value(raw, secrets)
         if not isinstance(detail, dict):
@@ -155,7 +205,7 @@ def run_job_detail(
             ok
             and idle is not None
             and idle(detail)
-            and _last_recorded_ok(engine, name) is not False
+            and _skip_idle_run(engine, name, clock.now(), heartbeat)
         ):
             return ok, detail
         with engine.begin() as conn:
@@ -191,11 +241,14 @@ def run_job(
     *,
     secrets: Iterable[str] = (),
     idle: Callable[[dict[str, Any]], bool] | None = None,
+    heartbeat: timedelta | None = None,
 ) -> bool:
     """Run `fn` and record a row in `ops_job_runs`. Catches every exception, storing
     `{"error": repr(e)}` (scrubbed) as the detail. Returns whether the job succeeded.
-    See run_job_detail for `idle`."""
-    return run_job_detail(engine, clock, name, fn, secrets=secrets, idle=idle)[0]
+    See run_job_detail for `idle` and `heartbeat`."""
+    return run_job_detail(engine, clock, name, fn, secrets=secrets, idle=idle, heartbeat=heartbeat)[
+        0
+    ]
 
 
 # ---- the jobs ---------------------------------------------------------------------------
@@ -260,6 +313,8 @@ def _is_complete_wal_name(name: str) -> bool:
 # A full-named segment this much older than its last write and still short is not being
 # copied any more: the archive lost data (e.g. a power cut before the copy reached the disk).
 SHORT_SEGMENT_GRACE = timedelta(minutes=10)
+# At most this many short segment names go into a run's detail.
+SHORT_SEGMENTS_LISTED = 20
 
 
 def _complete_wal_names(wal_dir: Path) -> list[str]:
@@ -272,9 +327,16 @@ def _complete_wal_names(wal_dir: Path) -> list[str]:
     )
 
 
-def _check_no_short_segments(settings: Settings, wal_dir: Path, names: list[str], now: datetime):
-    """Fail (so the banner warns) when an archived segment stopped short of full size."""
-    short = []
+def _short_segments(
+    settings: Settings, wal_dir: Path, names: list[str], now: datetime
+) -> tuple[list[str], list[str]]:
+    """Archived segments that stopped short of full size (untouched for SHORT_SEGMENT_GRACE),
+    as `NAME (N bytes)`: (those that matter, those older than the newest local base
+    backup's start WAL file, which recovery from that backup no longer needs). Without a
+    readable base backup manifest every short segment matters."""
+    start = newest_base_start_file(settings.backup_dir)
+    matter: list[str] = []
+    ignored: list[str] = []
     for name in names:
         if not WAL_SEGMENT_RE.fullmatch(name):
             continue
@@ -284,38 +346,18 @@ def _check_no_short_segments(settings: Settings, wal_dir: Path, names: list[str]
             continue
         written = datetime.fromtimestamp(st.st_mtime, UTC)
         if st.st_size != settings.wal_segment_size and now - written > SHORT_SEGMENT_GRACE:
-            short.append(f"{name} ({st.st_size} bytes)")
-    if short:
-        raise RuntimeError(
-            "WAL archive has truncated segment(s), point-in-time recovery past them is not "
-            f"possible; take a new base backup: {', '.join(short[:5])}"
-        )
+            old = start is not None and wal_segment_precedes(name, start)
+            (ignored if old else matter).append(f"{name} ({st.st_size} bytes)")
+    return matter, ignored
 
 
-def job_wal_offsite_sync(settings: Settings, clock: Clock) -> dict[str, Any]:
-    """Encrypt and upload every complete WAL file the offsite target does not have yet.
-
-    Only complete archive names are considered (`.partial` files and temporary copies are
-    skipped). The archive_command may copy non-atomically, so a segment is uploaded only
-    when its size equals `settings.wal_segment_size`; a shorter (in-progress) one is
-    skipped this run and picked up by a later run once it is full size. Timeline `.history`
-    and `.backup` label files are small by nature and are uploaded whatever their size.
-    A file that vanishes between listing and upload is skipped. Files already under `wal/`
-    on the target are skipped by name, which makes the job idempotent.
-
-    Whether or not an offsite target is configured, the job FAILS when a segment that has
-    not been written for SHORT_SEGMENT_GRACE is still shorter than a full segment: that is
-    a hole in the archive, not a copy in progress.
-    """
-    wal_dir = Path(settings.wal_archive_dir)
-    local = _complete_wal_names(wal_dir)
-    _check_no_short_segments(settings, wal_dir, local, clock.now())
-    if not settings.offsite_target:
-        return {"skipped": "offsite_target not configured"}
+def _upload_wal(
+    settings: Settings, offsite_target: str, wal_dir: Path, local: list[str]
+) -> dict[str, Any]:
     if not settings.backup_recipient:
         raise RuntimeError("backup_recipient not configured")
     recipient = pyrage.x25519.Recipient.from_str(settings.backup_recipient)
-    target = target_from_url(settings.offsite_target, s3_endpoint_url=settings.s3_endpoint_url)
+    target = target_from_url(offsite_target, s3_endpoint_url=settings.s3_endpoint_url)
     present = set(target.list(WAL_PREFIX))
     uploaded = already = skipped = 0
     with tempfile.TemporaryDirectory(prefix="wal-sync-") as tmp:  # mode 0700
@@ -330,7 +372,7 @@ def job_wal_offsite_sync(settings: Settings, clock: Clock) -> dict[str, Any]:
                     WAL_SEGMENT_RE.fullmatch(name)
                     and source.stat().st_size != settings.wal_segment_size
                 ):
-                    skipped += 1  # still being copied: a later run uploads it
+                    skipped += 1  # still being copied (or truncated): never uploaded short
                     continue
                 encrypted = Path(tmp) / f"{name}.age"
                 encrypt_file_atomic(source, encrypted, recipient)
@@ -341,6 +383,51 @@ def job_wal_offsite_sync(settings: Settings, clock: Clock) -> dict[str, Any]:
             encrypted.unlink()
             uploaded += 1
     return {"uploaded": uploaded, "already_offsite": already, "skipped": skipped}
+
+
+def job_wal_offsite_sync(settings: Settings, clock: Clock) -> dict[str, Any]:
+    """Encrypt and upload every complete WAL file the offsite target does not have yet.
+
+    Only complete archive names are considered (`.partial` files and temporary copies are
+    skipped). The archive_command may copy non-atomically, so a segment is uploaded only
+    when its size equals `settings.wal_segment_size`; a shorter (in-progress) one is
+    skipped this run and picked up by a later run once it is full size. Timeline `.history`
+    and `.backup` label files are small by nature and are uploaded whatever their size.
+    A file that vanishes between listing and upload is skipped. Files already under `wal/`
+    on the target are skipped by name, which makes the job idempotent.
+
+    Only AFTER every full-size file has been uploaded (R39), and whether or not an offsite
+    target is configured, the run FAILS (`JobFailed`, detail listing them) when a segment
+    not written for SHORT_SEGMENT_GRACE is still short: a hole in the archive, e.g. after
+    a power cut, not a copy in progress. A short segment older than the newest local base
+    backup's start WAL file does not fail the run (recovery from that backup does not need
+    it); it is listed in the detail as `ignored_short_segments`.
+
+    The detail always says `target_configured`, which the status page reads (R40).
+    """
+    wal_dir = Path(settings.wal_archive_dir)
+    local = _complete_wal_names(wal_dir)
+    detail: dict[str, Any] = (
+        {
+            **_upload_wal(settings, settings.offsite_target, wal_dir, local),
+            "target_configured": True,
+        }
+        if settings.offsite_target
+        else {"skipped": "offsite_target not configured", "target_configured": False}
+    )
+    short, ignored = _short_segments(settings, wal_dir, local, clock.now())
+    if ignored:
+        detail["ignored_short_segments"] = ignored[:SHORT_SEGMENTS_LISTED]
+    if short:
+        detail["short_segments"] = short[:SHORT_SEGMENTS_LISTED]
+        raise JobFailed(
+            f"WAL archive has {len(short)} truncated segment(s) (expected after a power cut); "
+            "point-in-time recovery cannot pass them, the other segments were still synced. "
+            "Take a new base backup: the warning clears once they are older than the newest "
+            f"base backup's start WAL file. {', '.join(short[:5])}",
+            detail,
+        )
+    return detail
 
 
 GIB = 1024**3

@@ -174,21 +174,44 @@ def _prune_base_backups(target: BackupTarget, protect: str) -> list[str]:
     return pruned
 
 
+def _manifest_start_file(backup_dir: Path, name: str) -> str | None:
+    """The `start_wal_file` in base backup `name`'s manifest, or None if it can't be read."""
+    try:
+        manifest = json.loads((backup_dir / (name + MANIFEST_SUFFIX)).read_text())
+        start = manifest["start_wal_file"]
+    except OSError, ValueError, KeyError, TypeError:
+        return None
+    if not isinstance(start, str) or not WAL_SEGMENT_RE.fullmatch(start):
+        return None
+    return start
+
+
+def _local_base_names(backup_dir: Path) -> list[str]:
+    """Local base backup names, oldest first (the timestamp in the name is fixed-width)."""
+    return sorted(n for n in LocalDirectoryTarget(backup_dir).list() if BASE_NAME_RE.fullmatch(n))
+
+
 def _oldest_kept_start_file(backup_dir: Path) -> str | None:
     """The earliest WAL file any kept local base backup needs, or None if it can't be told
     for even one of them (a missing or unreadable manifest must stop cleanup, not skew it)."""
     starts: list[str] = []
-    names = [n for n in LocalDirectoryTarget(backup_dir).list() if BASE_NAME_RE.fullmatch(n)]
-    for name in names:
-        try:
-            manifest = json.loads((backup_dir / (name + MANIFEST_SUFFIX)).read_text())
-            start = manifest["start_wal_file"]
-        except OSError, ValueError, KeyError, TypeError:
-            return None
-        if not isinstance(start, str) or not WAL_SEGMENT_RE.fullmatch(start):
+    for name in _local_base_names(backup_dir):
+        start = _manifest_start_file(backup_dir, name)
+        if start is None:
             return None
         starts.append(start)
     return min(starts) if starts else None
+
+
+def newest_base_start_file(backup_dir: Path) -> str | None:
+    """The start WAL file of the newest local base backup whose manifest can be read, or None
+    if there is none. An unreadable newest manifest falls back to an older one: an older
+    start file is earlier, so less of the archive counts as no longer needed."""
+    for name in reversed(_local_base_names(backup_dir)):
+        start = _manifest_start_file(backup_dir, name)
+        if start is not None:
+            return start
+    return None
 
 
 def run_base_backup(settings: Settings, *, now: datetime) -> dict[str, Any]:
