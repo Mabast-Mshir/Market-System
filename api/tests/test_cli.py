@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 
+import pytest
 from typer.testing import CliRunner
 
 from supermarket.cli import app
@@ -105,3 +106,80 @@ def test_openapi_prints_schema_without_database_or_environment(monkeypatch):
 
     doc = json.loads(result.output)
     assert "/api/auth/login" in doc["paths"]
+
+
+def _shared_session(db, monkeypatch):
+    import supermarket.cli as cli
+
+    class SharedSession:  # run the command inside the test's rolled-back transaction
+        def __init__(self, _engine):
+            pass
+
+        def __enter__(self):
+            return db
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(cli, "Session", SharedSession)
+
+
+def test_create_tax_class_cli(db, clock, settings, monkeypatch):
+    from factories import make_store
+    from sqlalchemy import select
+
+    from supermarket.audit.models import AuditLog
+    from supermarket.pricing.models import TaxClass, TaxRate
+
+    _shared_session(db, monkeypatch)
+    _cli_env(settings, monkeypatch)
+    args = ["create-tax-class", "--code", "STD", "--name", "Standard", "--rate", "15"]
+    runner = CliRunner()
+    no_store = runner.invoke(app, args)
+    assert no_store.exit_code == 1 and "not_initialised" in no_store.output
+    make_store(db, clock)
+    ok = runner.invoke(app, args)
+    assert ok.exit_code == 0, ok.output
+    assert "Created tax class STD" in ok.output
+    tc = db.execute(select(TaxClass).where(TaxClass.code == "STD")).scalar_one()
+    assert tc.name == "Standard"
+    rate = db.execute(select(TaxRate).where(TaxRate.tax_class_id == tc.id)).scalar_one()
+    assert rate.rate_bp == 1500
+    actions = {
+        (a.action, a.source)
+        for a in db.scalars(select(AuditLog).where(AuditLog.entity_type == "tax_class"))
+    }
+    assert actions == {("tax_class.created", "cli"), ("tax_rate.scheduled", "cli")}
+
+    dup = runner.invoke(app, args)
+    assert dup.exit_code == 1 and "tax_class_exists" in dup.output
+    assert "Traceback" not in dup.output
+
+
+@pytest.mark.parametrize("rate", ["abc", "101", "-1", "7.255", "1,000"])
+def test_create_tax_class_cli_rejects_bad_rate(db, clock, settings, monkeypatch, rate):
+    from factories import make_store
+    from sqlalchemy import func, select
+
+    from supermarket.pricing.models import TaxClass
+
+    _shared_session(db, monkeypatch)
+    _cli_env(settings, monkeypatch)
+    make_store(db, clock)
+    result = CliRunner().invoke(
+        app, ["create-tax-class", "--code", "BAD", "--name", "Bad", "--rate", rate]
+    )
+    assert result.exit_code == 1 and "invalid_rate" in result.output
+    assert "Traceback" not in result.output
+    assert db.scalar(select(func.count()).select_from(TaxClass)) == 0
+
+
+@pytest.mark.parametrize(
+    "code,name", [("", "Name"), ("   ", "Name"), ("X" * 41, "Name"), ("C", "")]
+)
+def test_create_tax_class_cli_rejects_bad_code_or_name(settings, monkeypatch, code, name):
+    _cli_env(settings, monkeypatch)
+    result = CliRunner().invoke(
+        app, ["create-tax-class", "--code", code, "--name", name, "--rate", "15"]
+    )
+    assert result.exit_code == 1 and "invalid_request" in result.output

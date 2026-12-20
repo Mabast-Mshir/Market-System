@@ -15,7 +15,10 @@ def parse_amount(text: str, exponent: int) -> int:
 
     Accepts Unicode decimal digits (category Nd) and exactly one decimal
     separator ('.', ',' or U+066B) with at least one digit on each side of it,
-    at most 18 digits in all. Everything else is rejected.
+    at most 18 digits in all, and at most ``exponent`` digits after the
+    separator. Everything else is rejected -- including extra fraction digits
+    that are zeros, so a thousands-formatted "1,000" or "250,000" at exponent
+    0 is refused rather than read as 1 or 250 (ruling R37a).
     """
     s = text.strip()
     whole: list[str] = []
@@ -36,10 +39,9 @@ def parse_amount(text: str, exponent: int) -> int:
         raise InvalidAmount(f"invalid amount: {text!r}")
     if len(whole) + len(frac) > _MAX_DIGITS:
         raise InvalidAmount(f"too many digits: {text[:40]!r}")
-    kept, extra = frac[:exponent], frac[exponent:]
-    if any(d != "0" for d in extra):
+    if len(frac) > exponent:
         raise InvalidAmount(f"too many decimal places: {text!r}")
-    digits = "".join(whole) + "".join(kept) + "0" * (exponent - len(kept))
+    digits = "".join(whole) + "".join(frac) + "0" * (exponent - len(frac))
     value = int(digits)
     if value > MAX_AMOUNT_MINOR:
         raise InvalidAmount(f"amount too large: {text[:40]!r}")

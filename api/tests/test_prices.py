@@ -436,3 +436,25 @@ def test_concurrent_cancels_audit_once(app_engine, owner_engine, clock):
 
         purge_store(owner_engine, ids.get("store"), skus=["CONCPR-1"], tax_codes=["CONCPRT"])
     assert_purged(owner_engine, ids.get("store"), skus=["CONCPR-1"], tax_codes=["CONCPRT"])
+
+
+@pytest.mark.parametrize("amount", ["1,000", "250,000", "12.500", "1.000"])
+def test_thousands_formatted_amounts_are_rejected_not_shrunk(setup, db, amount):
+    # R37a: "1,000" must never be read as 10.00 (or 1 at exponent 0)
+    admin, _, product = setup
+    err(
+        admin.post(f"/api/products/{product.id}/prices", json={"amount": amount}),
+        422,
+        "invalid_amount",
+    )
+    assert db.scalar(select(func.count()).select_from(Price)) == 0
+
+
+def test_exponent_zero_store_rejects_thousands_formatting(db, clock):
+    store = make_store(db, clock, code="IQD0", currency_code="IQD", currency_exponent=0)
+    product = make_product(db, clock, store)
+    for amount in ("1,000", "250,000", "1.000", "1500.00"):
+        with pytest.raises(ValidationFailed) as exc:
+            set_price(db, clock, store, product, amount=amount)
+        assert exc.value.code == "invalid_amount"
+    assert set_price(db, clock, store, product, amount="250000").amount_minor == 250000

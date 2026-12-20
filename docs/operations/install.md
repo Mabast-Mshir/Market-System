@@ -28,13 +28,38 @@ private identity now. Then:
 ```bash
 docker compose up -d
 docker compose run --rm api supermarket init \
-  --store-code MAIN --store-name "My Supermarket" --timezone Asia/Dubai \
-  --currency AED --exponent 2 --prices-include-tax \
+  --store-code MAIN --store-name "My Supermarket" --timezone Asia/Baghdad \
+  --currency IQD --exponent 0 --prices-include-tax --locale ar \
   --admin-username admin --admin-display-name "Administrator"
+docker compose restart worker
 ```
+
+This is the setup for a shop in Iraq: Baghdad time, Iraqi dinar, and `--exponent 0` because
+dinar prices have no fractional part (a price is typed as `1500`, never `1500.00` or
+`1,500`). Other currencies use their own minor-unit digits (e.g. `--exponent 2` for USD,
+`--exponent 3` for KWD). **The currency and its exponent cannot be changed after `init`**:
+every stored amount is an integer in that minor unit. Check them before you run it.
 
 `init` asks for the administrator's password on a hidden prompt (it is never a command-line
 flag). For scripts, set `SUPERMARKET_INIT_ADMIN_PASSWORD` in the environment of that command.
+
+Restart the worker after `init` (the `docker compose restart worker` line above): it reads
+the store's time zone once when it starts, and before `init` there is no store, so its
+scheduled jobs would otherwise run on the wrong clock.
+
+### Tax classes
+
+Every product needs a tax class, and a fresh install has none. Create at least one right
+after `init`:
+
+```bash
+docker compose run --rm api supermarket create-tax-class --code STD --name Standard --rate 0
+```
+
+`--rate` is a percentage written as a decimal (`15`, `7.5`; at most two decimals, 0 to 100).
+Use `--rate 0` for zero-rated goods; create as many classes as the shop needs (e.g. `ZERO`,
+`STD`). Product imports refer to a class by its `--code`. Later rate changes are made in the
+web interface by a user with the tax permission.
 Check `https://<SITE_ADDRESS>/api/health`: it should answer `{"status":"ok","database":"ok"}`.
 
 The database is not published to the host; only Caddy listens (80 and 443). Services restart

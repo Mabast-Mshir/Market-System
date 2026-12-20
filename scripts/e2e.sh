@@ -149,22 +149,14 @@ SUPERMARKET_NEW_USER_PASSWORD="$MANAGER_PW" cli create-user \
 SUPERMARKET_NEW_USER_PASSWORD="$CLERK_PW" cli create-user \
   --username clerk --display-name "Casey Clerk" --role stock_clerk
 
+step "create the STD tax class at 15%"
+cli create-tax-class --code STD --name Standard --rate 15
+
 step "start the API on port ${API_PORT}"
 (cd "$ROOT/api" && exec .venv/bin/uvicorn supermarket.asgi:asgi \
   --host 127.0.0.1 --port "$API_PORT" --log-level warning) >"$WORK/api.log" 2>&1 &
 API_PID=$!
 wait_for_url "$API_URL/api/health" 60 "$API_PID"
-
-step "create the STD tax class at 15%"
-# The request bodies go through stdin (a shell builtin feeds curl), never through argv.
-JAR="$WORK/admin.cookies"
-printf '{"username":"admin","password":"%s"}' "$ADMIN_PW" |
-  curl -fsS -o /dev/null -c "$JAR" -H 'Content-Type: application/json' \
-    --data-binary @- "$API_URL/api/auth/login"
-printf '{"code":"STD","name":"Standard","rate_percent":"15"}' |
-  curl -fsS -o /dev/null -b "$JAR" -H 'Content-Type: application/json' \
-    --data-binary @- "$API_URL/api/tax-classes"
-rm -f "$JAR"
 
 step "build the web client and start the preview on port ${WEB_PORT}"
 (cd "$ROOT/web" && npm run build >"$WORK/build.log" 2>&1) || { cat "$WORK/build.log" >&2; exit 1; }

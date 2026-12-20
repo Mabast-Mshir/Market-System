@@ -13,8 +13,9 @@ from supermarket.core.money import MAX_AMOUNT_MINOR, InvalidAmount, format_amoun
         ("12", 2, 1200),
         (" 0 ", 2, 0),
         ("1500", 0, 1500),
-        ("1500.00", 0, 1500),
         ("1.250", 3, 1250),
+        ("1,25", 3, 1250),
+        ("1500", 3, 1500000),
         ("١٢٫٥٠", 2, 1250),
     ],
 )
@@ -45,6 +46,15 @@ def test_parse_amount_accepts(text, exp, expected):
         ("1..2", 2),
         ("١٬٢٣٤", 2),  # U+066C Arabic thousands separator
         ("1²", 2),  # superscript two is not a decimal digit
+        # R37a: no trailing-zero allowance -- thousands formatting must not shrink amounts
+        ("1,000", 0),
+        ("250,000", 0),
+        ("1.000", 0),
+        ("1500.00", 0),
+        ("1,000", 2),
+        ("12.500", 2),
+        ("1.2500", 3),
+        ("250,000", 2),
     ],
 )
 def test_parse_amount_rejects(text, exp):

@@ -22,6 +22,7 @@ from supermarket.ops.jobs import job_partitions, run_job_detail
 from supermarket.ops.restore_check import latest_backup, run_restore_check
 from supermarket.ops.retention import MANIFEST_SUFFIX
 from supermarket.ops.worker import build_scheduler, run_worker
+from supermarket.pricing.tax_service import create_tax_class
 from supermarket.stock.ledger_check import verify_ledger
 from supermarket.stores.models import Store
 
@@ -134,6 +135,43 @@ def create_user_command(
                 raise typer.Exit(1) from exc
             session.commit()
             typer.echo(f"Created user {user.username} ({user.role_code}).")
+    finally:
+        engine.dispose()
+
+
+@app.command("create-tax-class")
+def create_tax_class_command(
+    code: str = typer.Option(..., "--code", help="Short code used in imports, e.g. STD"),
+    name: str = typer.Option(..., "--name", help="Display name, e.g. Standard"),
+    rate: str = typer.Option(..., "--rate", help="Percentage as a decimal, e.g. 15 or 7.5"),
+) -> None:
+    """Create a tax class with its current rate (run after `init`)."""
+    code, name = code.strip(), name.strip()
+    if not 1 <= len(code) <= 40 or not 1 <= len(name) <= 200:
+        typer.echo("Error [invalid_request]: code needs 1-40 characters, name 1-200", err=True)
+        raise typer.Exit(1)
+    settings = Settings()  # type: ignore[call-arg]
+    engine = make_engine(settings.database_url)
+    try:
+        with Session(engine) as session:
+            store = session.execute(select(Store).limit(1)).scalar_one_or_none()
+            if store is None:
+                typer.echo("Error [not_initialised]: run `init` first", err=True)
+                raise typer.Exit(1)
+            ctx = Ctx(
+                session=session,
+                clock=SystemClock(),
+                actor=Actor(None, "cli:create-tax-class", "cli"),
+                store_id=store.id,
+            )
+            try:
+                tax_class = create_tax_class(ctx, code=code, name=name, rate_percent=rate)
+            except DomainError as exc:
+                session.rollback()
+                typer.echo(f"Error [{exc.code}]: {exc.message}", err=True)
+                raise typer.Exit(1) from exc
+            session.commit()
+            typer.echo(f"Created tax class {tax_class.code} ({tax_class.name}) at {rate.strip()}%.")
     finally:
         engine.dispose()
 

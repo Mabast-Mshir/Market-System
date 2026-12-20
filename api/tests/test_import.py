@@ -740,3 +740,14 @@ def test_category_with_separator_cannot_exist_so_round_trip_holds(env, db, clock
     exported = client.get("/api/catalogue/export.csv").content
     r = upload(client, exported, dry_run=True).json()
     assert (r["creates"], r["updates"], r["price_changes"]) == (0, 0, 0)
+
+
+def test_thousands_formatted_price_is_a_row_error_and_nothing_is_written(env, db):
+    # Excel writes 250,000; it must not be imported as 2500.00 (R37a)
+    client, _ = env
+    text = 'sku,name,unit_type,tax_class,price\nOK,Fine,each,STD,1.00\nTH,Rice,each,STD,"250,000"\n'
+    body = err(upload(client, text, dry_run=False), 422, "import_invalid")
+    assert [(e["line"], e["column"], e["code"]) for e in body["details"]["errors"]] == [
+        (3, "price", "invalid_price")
+    ]
+    assert count(db, Product) == count(db, Price) == 0
