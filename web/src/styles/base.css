@@ -146,3 +146,25 @@ fieldset.plain legend { font-weight: 600; padding: 0; margin-block-end: 0.25rem;
 .price--cancelled td { color: var(--muted); }
 .price--cancelled del { text-decoration: line-through; }
 .badge { padding: 0.1rem 0.5rem; border-radius: var(--radius); background: #eef1f5; font-size: 0.875rem; }
+
+/* Import and stock */
+.counts { display: flex; flex-wrap: wrap; gap: var(--space); margin: 0 0 var(--space); }
+.counts div { min-inline-size: 7rem; padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.counts dt { color: var(--muted); font-size: 0.875rem; }
+.counts dd { margin: 0; font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.qty--negative { color: var(--danger); font-weight: 700; background: #fdecea; padding-inline: 0.35rem; border-radius: var(--radius); }
+.btn--link { border: 0; background: transparent; color: var(--primary); text-decoration: underline; padding: 0; min-block-size: 0; }
+.drawer {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: min(100%, 38rem);
+  overflow-y: auto;
+  padding: var(--space);
+  background: var(--surface);
+  border-inline-start: 1px solid var(--border);
+  box-shadow: 0 0 1.5rem rgb(0 0 0 / 0.2);
+  z-index: 10;
+}
+.drawer h2 { font-size: 1.2rem; }
+.adjust { margin-block-end: var(--space); }

@@ -1,16 +1,25 @@
+import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { LoginPage } from "../features/auth/LoginPage";
+import { ImportPage } from "../features/import/ImportPage";
 import { ProductDetailPage } from "../features/products/ProductDetailPage";
 import { ProductListPage } from "../features/products/ProductListPage";
+import { StockPage } from "../features/stock/StockPage";
 import { useAuth } from "./auth";
 import { NAV_ITEMS, Shell } from "./Shell";
 
-/** Stand-in until Tasks 16-18 supply the real screens. */
+/** Stand-in until Task 18 supply the real screens. */
 function ComingSoon() {
   const { t } = useTranslation();
   return <p>{t("app.comingSoon")}</p>;
 }
+
+const PAGES: Record<string, ReactElement> = {
+  "/products": <ProductListPage />,
+  "/import": <ImportPage />,
+  "/stock": <StockPage />,
+};
 
 export function App() {
   const { t } = useTranslation();
@@ -23,7 +32,7 @@ export function App() {
       <Routes>
         <Route element={<Shell />}>
           {NAV_ITEMS.filter((i) => can(i.permission)).map((i) => (
-            <Route key={i.to} path={i.to} element={i.to === "/products" ? <ProductListPage /> : <ComingSoon />} />
+            <Route key={i.to} path={i.to} element={PAGES[i.to] ?? <ComingSoon />} />
           ))}
           {can("catalogue.view") && <Route path="/products/:id" element={<ProductDetailPage />} />}
           {can("catalogue.view") && (

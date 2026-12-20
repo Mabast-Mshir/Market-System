@@ -1,24 +1,16 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { formatMoney } from "../../lib/format";
 import { apiErrorText } from "../../lib/errors";
+import { useDebounced } from "../../lib/useDebounced";
 import { displayName, type ProductPage } from "./types";
 
 const PAGE_SIZE = 50;
 export const SEARCH_DEBOUNCE_MS = 250;
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const id = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(id);
-  }, [value, ms]);
-  return debounced;
-}
 
 export function ProductListPage() {
   const { t, i18n } = useTranslation();

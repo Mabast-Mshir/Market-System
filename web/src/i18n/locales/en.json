@@ -59,7 +59,13 @@
     "invalid_cursor": "The page position is no longer valid. Reload the list.",
     "invalid_limit": "That page size is not allowed",
     "invalid_search": "The search text contains a character that is not allowed",
-    "invalid_category": "That category name is not valid"
+    "invalid_category": "That category name is not valid",
+    "import_invalid": "The file has errors; nothing was imported",
+    "encoding": "The file is not valid UTF-8 text",
+    "reason_required": "A reason is required",
+    "invalid_reason": "The reason is too long or contains a character that is not allowed",
+    "invalid_delta": "That quantity is not allowed for this type of movement",
+    "not_adjustable": "That type of movement cannot be recorded by hand"
   },
   "products": {
     "list": {
@@ -141,6 +147,83 @@
       "submitting": "Scheduling…",
       "loadFailed": "Could not load prices",
       "timeZoneHint": "Times use this browser's time zone ({{zone}})"
+    }
+  },
+  "import": {
+    "title": "Import products",
+    "intro": "Choose a CSV file. It is checked first; nothing changes until you press Import.",
+    "file": "CSV file",
+    "export": "Export products",
+    "checking": "Checking the file…",
+    "preview": "Check result",
+    "rows": "Rows",
+    "creates": "New products",
+    "updates": "Updated products",
+    "priceChanges": "Price changes",
+    "valid": "The file is valid and ready to import.",
+    "col": {
+      "line": "Line",
+      "column": "Column",
+      "message": "Message"
+    },
+    "submit": "Import",
+    "importing": "Importing…",
+    "complete": "Import complete",
+    "invalid": "The file has {{count}} errors. Fix them and choose the file again."
+  },
+  "stock": {
+    "title": "Stock",
+    "search": "Search by SKU, name or barcode",
+    "negativeOnly": "Negative only",
+    "loading": "Loading…",
+    "empty": "No stock found",
+    "loadMore": "Load more",
+    "col": {
+      "sku": "SKU",
+      "name": "Name",
+      "quantity": "Quantity"
+    },
+    "drawer": {
+      "title": "Movements",
+      "close": "Close",
+      "empty": "No movements yet",
+      "col": {
+        "type": "Type",
+        "delta": "Change",
+        "reason": "Reason",
+        "user": "User",
+        "time": "Time"
+      }
+    },
+    "adjust": {
+      "title": "Record adjustment",
+      "type": "Type",
+      "quantity": "Quantity",
+      "quantityKg": "Quantity (kg)",
+      "signedHint": "Use a minus sign to remove stock, for example -2",
+      "reason": "Reason",
+      "submit": "Record adjustment",
+      "submitting": "Saving…",
+      "saved": "Adjustment recorded",
+      "qtyError": {
+        "invalid": "Enter a number",
+        "decimals": "Use at most 3 decimal places",
+        "zero": "The quantity cannot be zero",
+        "tooLarge": "That quantity is too large"
+      }
+    },
+    "type": {
+      "received": "Received",
+      "sold": "Sold",
+      "customer_return": "Customer return",
+      "supplier_return": "Supplier return",
+      "damaged": "Damaged",
+      "expired": "Expired",
+      "unknown_loss": "Unknown loss",
+      "count_correction": "Count correction",
+      "transfer_in": "Transfer in",
+      "transfer_out": "Transfer out",
+      "opening_balance": "Opening balance"
     }
   }
 }

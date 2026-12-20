@@ -46,7 +46,8 @@ describe("error codes", () => {
       "sku_taken", "invalid_sku", "invalid_text", "invalid_locale", "missing_default_locale_name", "unknown_tax_class",
       "unknown_category", "unit_type_locked", "invalid_barcode", "barcode_taken", "invalid_amount", "effective_in_past",
       "invalid_period", "already_cancelled", "price_already_effective", "store_required", "no_store",
-      "invalid_cursor", "invalid_limit", "invalid_search", "invalid_category"];
+      "invalid_cursor", "invalid_limit", "invalid_search", "invalid_category",
+      "import_invalid", "encoding", "reason_required", "invalid_reason", "invalid_delta", "not_adjustable"];
     for (const c of codes) {
       expect(en[c], c).toBeTruthy();
       expect(ar[c], c).toBeTruthy();
