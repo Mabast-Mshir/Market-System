@@ -29,6 +29,7 @@ async function mockApi(page: Page, locale: string) {
       });
     }
   });
+  await page.route("**/api/products?*", (route) => route.fulfill({ json: { items: [], next_cursor: null } }));
   await page.route("**/api/auth/logout", (route) => {
     signedIn = false;
     return route.fulfill({ status: 204 });

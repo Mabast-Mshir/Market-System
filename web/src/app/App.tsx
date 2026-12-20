@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { LoginPage } from "../features/auth/LoginPage";
+import { ProductDetailPage } from "../features/products/ProductDetailPage";
+import { ProductListPage } from "../features/products/ProductListPage";
 import { useAuth } from "./auth";
 import { NAV_ITEMS, Shell } from "./Shell";
 
@@ -21,8 +23,15 @@ export function App() {
       <Routes>
         <Route element={<Shell />}>
           {NAV_ITEMS.filter((i) => can(i.permission)).map((i) => (
-            <Route key={i.to} path={i.to} element={<ComingSoon />} />
+            <Route key={i.to} path={i.to} element={i.to === "/products" ? <ProductListPage /> : <ComingSoon />} />
           ))}
+          {can("catalogue.view") && <Route path="/products/:id" element={<ProductDetailPage />} />}
+          {can("catalogue.view") && (
+            <Route
+              path="/products/new"
+              element={can("catalogue.edit") ? <ProductDetailPage /> : <Navigate to="/products" replace />}
+            />
+          )}
           <Route path="*" element={first ? <Navigate to={first.to} replace /> : <ComingSoon />} />
         </Route>
       </Routes>

@@ -1,0 +1,173 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Route } from "react-router-dom";
+import { ApiError } from "../../api/client";
+import { initI18n } from "../../i18n";
+import { ProductDetailPage } from "./ProductDetailPage";
+import { product, renderAt } from "./testUtils";
+
+vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
+import { apiFetch } from "../../api/client";
+const mocked = vi.mocked(apiFetch);
+
+beforeAll(() => initI18n("en"));
+
+const future = new Date(Date.now() + 86_400_000).toISOString();
+const past = new Date(Date.now() - 86_400_000).toISOString();
+const price = (id: string, over: Record<string, unknown> = {}) => ({
+  id, amount_minor: 1000, effective_from: past, effective_to: null, created_at: past,
+  created_by_username: "mona", cancelled_at: null, ...over,
+});
+const PRICES = {
+  current: price("pr1"),
+  history: [
+    price("pr1"),
+    price("pr2", { amount_minor: 1500, effective_from: future }),
+    price("pr3", { amount_minor: 1700, effective_from: future, cancelled_at: past }),
+  ],
+};
+
+function backend(extra: (path: string, init?: RequestInit & { json?: unknown }) => unknown = () => undefined) {
+  mocked.mockImplementation(async (path: string, init?: RequestInit & { json?: unknown }) => {
+    const over = extra(path, init);
+    if (over !== undefined) return over as never;
+    if (path === "/api/products/p1") return product() as never;
+    if (path === "/api/products/p1/prices") return PRICES as never;
+    if (path === "/api/categories") return [] as never;
+    if (path === "/api/tax-classes") return [{ code: "STD", name: "Standard" }, { code: "ZERO", name: "Zero" }] as never;
+    throw new Error(`unmocked ${path}`);
+  });
+}
+beforeEach(() => {
+  mocked.mockReset();
+});
+
+const routes = (
+  <>
+    <Route path="/products/new" element={<ProductDetailPage />} />
+    <Route path="/products/:id" element={<ProductDetailPage />} />
+  </>
+);
+const EDITOR = ["catalogue.view", "catalogue.edit", "prices.edit"];
+
+describe("price panel", () => {
+  it("posts the typed amount string with null dates", async () => {
+    backend((path, init) => (init?.method === "POST" && path.endsWith("/prices") ? price("new") : undefined));
+    renderAt("/products/p1", routes, EDITOR);
+    await userEvent.type(await screen.findByLabelText("Amount"), "12.50");
+    await userEvent.click(screen.getByRole("button", { name: "Schedule price" }));
+    await waitFor(() =>
+      expect(mocked).toHaveBeenCalledWith("/api/products/p1/prices", {
+        method: "POST",
+        json: { amount: "12.50", effective_from: null, effective_to: null },
+      }),
+    );
+  });
+
+  it("converts datetime-local values to ISO with an offset", async () => {
+    backend((_path, init) => (init?.method === "POST" ? price("new") : undefined));
+    renderAt("/products/p1", routes, EDITOR);
+    await userEvent.type(await screen.findByLabelText("Amount"), "3");
+    await userEvent.type(screen.getByLabelText(/Effective from/), "2030-01-02T03:04");
+    await userEvent.click(screen.getByRole("button", { name: "Schedule price" }));
+    await waitFor(() => {
+      const call = mocked.mock.calls.find((c) => (c[1] as { method?: string } | undefined)?.method === "POST")!;
+      expect((call[1] as { json: { effective_from: string } }).json.effective_from).toMatch(
+        /^2030-01-02T03:04:00[+-]\d{2}:\d{2}$/,
+      );
+    });
+  });
+
+  it("shows the translated message for a 422 invalid_amount", async () => {
+    backend((_path, init) => {
+      if (init?.method === "POST") throw new ApiError(422, "invalid_amount", "server words", null);
+    });
+    renderAt("/products/p1", routes, EDITOR);
+    await userEvent.type(await screen.findByLabelText("Amount"), "abc");
+    await userEvent.click(screen.getByRole("button", { name: "Schedule price" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Enter a price of zero or more/);
+    expect(alert).not.toHaveTextContent("server words");
+    expect(screen.getByLabelText("Amount")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("offers Cancel only on future, uncancelled prices, and only with prices.edit", async () => {
+    backend();
+    const { unmount } = renderAt("/products/p1", routes, EDITOR);
+    await screen.findByText("Cancelled");
+    const buttons = screen.getAllByRole("button", { name: "Cancel" });
+    expect(buttons).toHaveLength(1);
+    expect(within(buttons[0].closest("tr")!).getByText("$15.00")).toBeInTheDocument();
+    expect(screen.getByText("$17.00").tagName).toBe("DEL"); // cancelled entries are struck through
+    unmount();
+
+    renderAt("/products/p1", routes, ["catalogue.view", "catalogue.edit"]);
+    await screen.findByText("Cancelled");
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByLabelText("Amount")).toBeNull();
+  });
+
+  it("cancels a future price", async () => {
+    backend((path) => (path === "/api/prices/pr2/cancel" ? price("pr2", { cancelled_at: past }) : undefined));
+    renderAt("/products/p1", routes, EDITOR);
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(mocked).toHaveBeenCalledWith("/api/prices/pr2/cancel", { method: "POST" }));
+  });
+});
+
+describe("product form", () => {
+  it("is read-only without catalogue.edit", async () => {
+    backend();
+    renderAt("/products/p1", routes, ["catalogue.view"]);
+    const brand = await screen.findByLabelText("Brand");
+    expect(brand).toBeDisabled();
+    expect(screen.getByLabelText("Name (en)")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByLabelText("Barcode")).toBeNull();
+    expect(screen.getByLabelText("Name (en)")).toHaveAttribute("dir", "auto");
+  });
+
+  it("patches only the changed fields and shows API errors inline", async () => {
+    backend((_path, init) => {
+      if (init?.method === "PATCH") throw new ApiError(409, "sku_taken", "dup", null);
+    });
+    renderAt("/products/p1", routes, EDITOR);
+    const brand = await screen.findByLabelText("Brand");
+    await userEvent.clear(brand);
+    await userEvent.type(brand, "Farm");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That SKU is already in use");
+    expect(mocked).toHaveBeenCalledWith("/api/products/p1", { method: "PATCH", json: { brand: "Farm" } });
+  });
+
+  it("creates a product in create mode and requires nothing it cannot send", async () => {
+    backend((_path, init) => (init?.method === "POST" ? product({ id: "p9" }) : undefined));
+    renderAt("/products/new", routes, EDITOR);
+    await userEvent.type(await screen.findByLabelText("SKU"), "NEW1");
+    await userEvent.type(screen.getByLabelText("Name (en)"), "Bread");
+    await userEvent.click(screen.getByRole("button", { name: "Create product" }));
+    await waitFor(() =>
+      expect(mocked).toHaveBeenCalledWith("/api/products", {
+        method: "POST",
+        json: { sku: "NEW1", name: { en: "Bread" }, brand: null, category_id: null, unit_type: "each", tax_class_code: "STD", status: "active" },
+      }),
+    );
+  });
+});
+
+describe("barcode editor", () => {
+  it("adds and removes barcodes", async () => {
+    backend((path, init) => (init?.method === "POST" && path.endsWith("/barcodes") ? { code: "x" } : init?.method === "DELETE" ? null : undefined));
+    renderAt("/products/p1", routes, EDITOR);
+    await userEvent.type(await screen.findByLabelText("Barcode"), "4006381333931");
+    await userEvent.click(screen.getByRole("button", { name: "Add barcode" }));
+    await waitFor(() =>
+      expect(mocked).toHaveBeenCalledWith("/api/products/p1/barcodes", { method: "POST", json: { code: "4006381333931" } }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Remove barcode 6001234567890" }));
+    await waitFor(() =>
+      expect(mocked).toHaveBeenCalledWith("/api/products/p1/barcodes/6001234567890", { method: "DELETE" }),
+    );
+  });
+});

@@ -128,3 +128,21 @@ h1 { font-size: 1.5rem; margin-block: 0 var(--space); }
   .shell { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; }
   .shell__nav { flex-direction: row; flex-wrap: wrap; border-inline-end: 0; border-block-end: 1px solid var(--border); }
 }
+
+/* Products */
+.toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space); margin-block-end: var(--space); }
+.toolbar h1 { margin-block-end: 0; flex: 1; }
+.toolbar__grow { flex: 1; min-inline-size: 14rem; margin-block-end: 0; }
+.toolbar .field { margin-block-end: 0; }
+.section { margin-block-start: var(--space); max-inline-size: 48rem; }
+.section h2 { font-size: 1.2rem; margin-block: 0 var(--space); }
+.section h3 { font-size: 1rem; margin-block: var(--space) 0.5rem; }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+fieldset.plain legend { font-weight: 600; padding: 0; margin-block-end: 0.25rem; }
+.form-error { color: var(--danger); font-weight: 600; }
+.form-note { color: var(--muted); }
+.chips { list-style: none; padding: 0; margin: 0 0 var(--space); display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.chips li { display: inline-flex; align-items: center; gap: 0.25rem; padding-inline-start: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); }
+.price--cancelled td { color: var(--muted); }
+.price--cancelled del { text-decoration: line-through; }
+.badge { padding: 0.1rem 0.5rem; border-radius: var(--radius); background: #eef1f5; font-size: 0.875rem; }

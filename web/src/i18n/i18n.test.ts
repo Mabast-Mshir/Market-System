@@ -42,7 +42,10 @@ describe("error codes", () => {
     const ar = (await import("./locales/ar.json")).default.errors as Record<string, string>;
     const codes = ["not_found", "conflict", "validation_failed", "forbidden", "not_authenticated", "file_too_large",
       "invalid_request", "method_not_allowed", "internal_error", "invalid_credentials", "network_error",
-      "invalid_response", "http_502", "http_503"];
+      "invalid_response", "http_502", "http_503",
+      "sku_taken", "invalid_sku", "invalid_text", "invalid_locale", "missing_default_locale_name", "unknown_tax_class",
+      "unknown_category", "unit_type_locked", "invalid_barcode", "barcode_taken", "invalid_amount", "effective_in_past",
+      "invalid_period", "already_cancelled", "price_already_effective", "store_required", "no_store"];
     for (const c of codes) {
       expect(en[c], c).toBeTruthy();
       expect(ar[c], c).toBeTruthy();
