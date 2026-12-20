@@ -1,0 +1,21 @@
+sku,name,name:ar,category,brand,unit_type,tax_class,barcodes,price,status
+MILK-1L,Whole Milk 1 L,حليب كامل الدسم 1 لتر,Dairy,Almarai,each,STD,6001000000018,1.20,active
+MILK-2L,Whole Milk 2 L,حليب كامل الدسم 2 لتر,Dairy,Almarai,each,STD,6001000000025,2.25,active
+YOG-PLN,Plain Yoghurt 500 g,زبادي طبيعي 500 غ,Dairy,Almarai,each,STD,6001000000032,0.95,active
+CHS-WHT,White Cheese 400 g,جبنة بيضاء 400 غ,Dairy,Puck,each,STD,6001000000049,3.40,active
+BTR-200,Butter 200 g,زبدة 200 غ,Dairy,Lurpak,each,STD,6001000000056,"4,10",active
+EGG-12,"Eggs, dozen",بيض 12 حبة,Dairy,Farm Fresh,each,STD,6001000000063,2.80,active
+BRD-WHT,White Sliced Bread,خبز أبيض شرائح,Bakery,Golden Loaf,each,STD,6001000000070,0.85,active
+BRD-BRN,Brown Bread,خبز أسمر,Bakery,Golden Loaf,each,STD,6001000000087,1.00,active
+PTA-6,"Pita Bread, 6 pack",خبز عربي 6 قطع,Bakery,Golden Loaf,each,STD,6001000000094,0.70,active
+CRS-4,"Croissants, 4 pack",كرواسون 4 قطع,Bakery,Patisserie,each,STD,6001000000100,2.60,active
+CAK-VAN,Vanilla Cake,كيكة الفانيليا,Bakery,Patisserie,each,STD,6001000000117,5.50,active
+BUN-BRG,"Burger Buns, 6 pack",خبز برغر 6 قطع,Bakery,Golden Loaf,each,STD,6001000000124,1.45,active
+BAN-KG,Bananas (per kg),موز (للكيلو),Produce,,weight,STD,6001000000131,1.60,active
+TOM-500,"Tomatoes, 500 g tray",طماطم 500 غ,Produce,,each,STD,6001000000148,1.30,active
+CUC-500,"Cucumbers, 500 g pack",خيار 500 غ,Produce,,each,STD,6001000000155,1.10,active
+APL-RED,"Red Apples, 1 kg bag",تفاح أحمر كيس 1 كغ,Produce,,each,STD,6001000000162,2.20,active
+ORG-NAV,"Navel Oranges, 1 kg bag",برتقال أبو سرة كيس 1 كغ,Produce,,each,STD,6001000000179,1.90,active
+LET-ICE,Iceberg Lettuce,خس آيسبيرغ,Produce,,each,STD,6001000000186,0.90,active
+POT-2K,"Potatoes, 2 kg bag",بطاطس كيس 2 كغ,Produce,,each,STD,6001000000193,2.40,active
+JUC-OJ1,Orange Juice 1 L,عصير برتقال 1 لتر,Dairy,Tropicana,each,STD,0023456789015,2.99,active

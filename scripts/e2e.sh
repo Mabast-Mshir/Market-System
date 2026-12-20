@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# Phase 1 acceptance run: real database, real API, built web client, real browser.
+#
+#   bash scripts/e2e.sh
+#
+# Prints PHASE 1 ACCEPTANCE OK only if every step passed. Passwords are generated here, held in
+# shell variables, and handed over through environment variables only; the output of the
+# browser run is filtered so they cannot appear in it. The backup key and backup directory live
+# in a temporary directory that is removed on every exit path, and only the processes this
+# script started are stopped.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DB_NAME=sm_e2e
+DB_HOST=127.0.0.1
+DB_PORT=54329
+API_PORT=8000
+WEB_PORT=4173
+API_URL="http://127.0.0.1:${API_PORT}"
+WEB_URL="http://127.0.0.1:${WEB_PORT}"
+
+STEP="starting"
+WORK=""
+API_PID=""
+WEB_PID=""
+SECRETS=()
+
+# Replace every generated password in the lines it reads with ***.
+redact() {
+  local line s
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    for s in "${SECRETS[@]}"; do line=${line//"$s"/***}; done
+    printf '%s\n' "$line"
+  done
+}
+
+stop_pid() {
+  local pid="$1" _
+  [[ -n "$pid" ]] || return 0
+  kill "$pid" 2>/dev/null || return 0
+  for _ in $(seq 1 50); do
+    kill -0 "$pid" 2>/dev/null || { wait "$pid" 2>/dev/null || true; return 0; }
+    sleep 0.1
+  done
+  kill -9 "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
+
+cleanup() {
+  local status=$?
+  trap - EXIT
+  set +e
+  if [[ $status -ne 0 ]]; then
+    if [[ -n "$WORK" && -s "$WORK/api.log" ]]; then
+      echo "--- last API log lines ---" >&2
+      tail -n 20 "$WORK/api.log" | redact >&2
+    fi
+    echo "PHASE 1 ACCEPTANCE FAILED during step: ${STEP}" >&2
+  fi
+  stop_pid "$WEB_PID"
+  stop_pid "$API_PID"
+  [[ -n "$WORK" && -d "$WORK" ]] && rm -rf "$WORK"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+step() { STEP="$1"; echo "==> $1"; }
+
+# Poll a URL until it answers 2xx, at most $2 seconds; fail if the process $3 dies meanwhile.
+wait_for_url() {
+  local url="$1" seconds="$2" pid="$3" i
+  for ((i = 0; i < seconds * 2; i++)); do
+    if curl -fsS -o /dev/null --max-time 2 "$url" 2>/dev/null; then return 0; fi
+    kill -0 "$pid" 2>/dev/null || { echo "process for $url exited early" >&2; return 1; }
+    sleep 0.5
+  done
+  echo "timed out waiting for $url" >&2
+  return 1
+}
+
+port_free() {
+  ! curl -s -o /dev/null --max-time 2 "$1" 2>/dev/null
+}
+
+# ---------------------------------------------------------------------------------------
+step "check tools"
+for tool in docker openssl curl node npm npx uv; do
+  command -v "$tool" >/dev/null || { echo "missing required tool: $tool" >&2; exit 1; }
+done
+port_free "$API_URL/api/health" || { echo "port $API_PORT is already in use" >&2; exit 1; }
+port_free "$WEB_URL/" || { echo "port $WEB_PORT is already in use" >&2; exit 1; }
+unset CI  # let Playwright reuse the preview server started below
+
+WORK="$(mktemp -d)"
+chmod 700 "$WORK"
+ADMIN_PW="$(openssl rand -hex 16)"
+MANAGER_PW="$(openssl rand -hex 16)"
+CLERK_PW="$(openssl rand -hex 16)"
+UI_MANAGER_PW="$(openssl rand -hex 16)"
+SECRETS=("$ADMIN_PW" "$MANAGER_PW" "$CLERK_PW" "$UI_MANAGER_PW")
+
+step "start the development database"
+bash "$ROOT/scripts/dev-db.sh" >/dev/null
+
+step "recreate database ${DB_NAME}"
+# The development database trusts local connections, so its roles carry no passwords.
+docker exec -i sm-devdb psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres >/dev/null <<SQL
+DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sm_owner') THEN
+    CREATE ROLE sm_owner LOGIN CREATEDB REPLICATION;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sm_app') THEN
+    CREATE ROLE sm_app LOGIN;
+  END IF;
+END \$\$;
+DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE);
+CREATE DATABASE ${DB_NAME} OWNER sm_owner;
+SQL
+
+step "generate a throwaway backup key"
+KEY_FILE="$WORK/backup.key"
+KEY_OUT="$(cd "$ROOT/api" && uv run supermarket gen-backup-key "$KEY_FILE")"
+RECIPIENT="$(printf '%s\n' "$KEY_OUT" | sed -n 's/^Public recipient.*: \(age1[a-z0-9]*\)$/\1/p')"
+[[ -n "$RECIPIENT" ]] || { echo "could not read the backup public key" >&2; exit 1; }
+
+export SUPERMARKET_DATABASE_URL="postgresql+psycopg://sm_app@${DB_HOST}:${DB_PORT}/${DB_NAME}"
+export SUPERMARKET_OWNER_DATABASE_URL="postgresql+psycopg://sm_owner@${DB_HOST}:${DB_PORT}/${DB_NAME}"
+export SUPERMARKET_COOKIE_SECURE=false
+export SUPERMARKET_BACKUP_DIR="$WORK/backups"
+export SUPERMARKET_BACKUP_RECIPIENT="$RECIPIENT"
+export SUPERMARKET_BACKUP_IDENTITY_FILE="$KEY_FILE"
+export SUPERMARKET_PG_BIN_DIR="$ROOT/scripts/pg18-bin"
+cli() { (cd "$ROOT/api" && uv run supermarket "$@"); }
+
+step "migrate"
+cli migrate
+
+step "init the store and administrator"
+SUPERMARKET_INIT_ADMIN_PASSWORD="$ADMIN_PW" cli init \
+  --store-code MAIN --store-name "Main Store" --timezone UTC \
+  --currency USD --exponent 2 --prices-include-tax --locale en \
+  --admin-username admin --admin-display-name "Administrator"
+
+step "create the manager and the stock clerk"
+SUPERMARKET_NEW_USER_PASSWORD="$MANAGER_PW" cli create-user \
+  --username manager --display-name "Morgan Manager" --role manager
+SUPERMARKET_NEW_USER_PASSWORD="$CLERK_PW" cli create-user \
+  --username clerk --display-name "Casey Clerk" --role stock_clerk
+
+step "start the API on port ${API_PORT}"
+(cd "$ROOT/api" && exec .venv/bin/uvicorn supermarket.asgi:asgi \
+  --host 127.0.0.1 --port "$API_PORT" --log-level warning) >"$WORK/api.log" 2>&1 &
+API_PID=$!
+wait_for_url "$API_URL/api/health" 60 "$API_PID"
+
+step "create the STD tax class at 15%"
+# The request bodies go through stdin (a shell builtin feeds curl), never through argv.
+JAR="$WORK/admin.cookies"
+printf '{"username":"admin","password":"%s"}' "$ADMIN_PW" |
+  curl -fsS -o /dev/null -c "$JAR" -H 'Content-Type: application/json' \
+    --data-binary @- "$API_URL/api/auth/login"
+printf '{"code":"STD","name":"Standard","rate_percent":"15"}' |
+  curl -fsS -o /dev/null -b "$JAR" -H 'Content-Type: application/json' \
+    --data-binary @- "$API_URL/api/tax-classes"
+rm -f "$JAR"
+
+step "build the web client and start the preview on port ${WEB_PORT}"
+(cd "$ROOT/web" && npm run build >"$WORK/build.log" 2>&1) || { cat "$WORK/build.log" >&2; exit 1; }
+(cd "$ROOT/web" && exec ./node_modules/.bin/vite preview \
+  --host 127.0.0.1 --port "$WEB_PORT" --strictPort) >"$WORK/web.log" 2>&1 &
+WEB_PID=$!
+wait_for_url "$WEB_URL/" 60 "$WEB_PID"
+wait_for_url "$WEB_URL/api/health" 30 "$WEB_PID"  # the preview proxies /api to the API
+
+step "run the browser tests"
+(
+  cd "$ROOT/web"
+  export E2E_ADMIN_PASSWORD="$ADMIN_PW" E2E_MANAGER_PASSWORD="$MANAGER_PW"
+  export E2E_CLERK_PASSWORD="$CLERK_PW" E2E_UI_MANAGER_PASSWORD="$UI_MANAGER_PW"
+  npx playwright test --trace off 2>&1 | redact
+  exit "${PIPESTATUS[0]}"
+)
+
+step "back up the database"
+cli backup
+
+step "check the backup restores"
+cli restore-check
+
+step "stop the servers"
+stop_pid "$WEB_PID"; WEB_PID=""
+stop_pid "$API_PID"; API_PID=""
+
+STEP="done"
+echo "PHASE 1 ACCEPTANCE OK"
