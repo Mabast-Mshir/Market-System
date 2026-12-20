@@ -139,7 +139,8 @@
       "effectiveTo": "Effective until (optional)",
       "submit": "Schedule price",
       "submitting": "Scheduling…",
-      "loadFailed": "Could not load prices"
+      "loadFailed": "Could not load prices",
+      "timeZoneHint": "Times use this browser's time zone ({{zone}})"
     }
   }
 }

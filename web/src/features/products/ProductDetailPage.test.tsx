@@ -92,6 +92,29 @@ describe("price panel", () => {
     expect(screen.getByLabelText("Amount")).toHaveAttribute("aria-invalid", "true");
   });
 
+  it.each([
+    ["effective_in_past", ["Effective from (optional)"], ["Effective until (optional)"]],
+    ["invalid_period", ["Effective from (optional)", "Effective until (optional)"], []],
+  ])("marks the date fields invalid for %s", async (code, invalid, valid) => {
+    backend((_path, init) => {
+      if (init?.method === "POST") throw new ApiError(422, code, "x", null);
+    });
+    renderAt("/products/p1", routes, EDITOR);
+    await userEvent.type(await screen.findByLabelText("Amount"), "5");
+    await userEvent.click(screen.getByRole("button", { name: "Schedule price" }));
+    await screen.findByRole("alert");
+    for (const l of invalid) expect(screen.getByLabelText(l)).toHaveAttribute("aria-invalid", "true");
+    for (const l of valid) expect(screen.getByLabelText(l)).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByLabelText("Amount")).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("says the date fields use the browser's time zone", async () => {
+    backend();
+    renderAt("/products/p1", routes, EDITOR);
+    await screen.findByLabelText("Amount");
+    expect(screen.getAllByText(/Times use this browser's time zone/)).toHaveLength(2);
+  });
+
   it("offers Cancel only on future, uncancelled prices, and only with prices.edit", async () => {
     backend();
     const { unmount } = renderAt("/products/p1", routes, EDITOR);
@@ -139,6 +162,45 @@ describe("product form", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("That SKU is already in use");
     expect(mocked).toHaveBeenCalledWith("/api/products/p1", { method: "PATCH", json: { brand: "Farm" } });
+  });
+
+  it("disables Save and sends no request while the form matches the product", async () => {
+    backend();
+    renderAt("/products/p1", routes, EDITOR);
+    const save = await screen.findByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Brand"), "x");
+    expect(save).toBeEnabled();
+    await userEvent.type(screen.getByLabelText("Brand"), "{Backspace}");
+    expect(save).toBeDisabled();
+    expect(mocked.mock.calls.some((c) => (c[1] as { method?: string } | undefined)?.method === "PATCH")).toBe(false);
+  });
+
+  it("compares trimmed names, and re-syncs the form from the saved product", async () => {
+    let stored = product();
+    backend((path, init) => {
+      if (init?.method === "PATCH") {
+        stored = product({ name: { en: "Whole Milk", ar: "حليب" } });
+        return stored;
+      }
+      if (path === "/api/products/p1") return stored;
+    });
+    renderAt("/products/p1", routes, EDITOR);
+    const name = await screen.findByLabelText("Name (en)");
+    // Padding around an otherwise identical name is not a change.
+    await userEvent.type(name, "  ");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    await userEvent.clear(name);
+    await userEvent.type(name, "  Whole Milk  ");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocked).toHaveBeenCalledWith("/api/products/p1", {
+        method: "PATCH",
+        json: { name: { en: "Whole Milk", ar: "حليب" } },
+      }),
+    );
+    await waitFor(() => expect(screen.getByLabelText("Name (en)")).toHaveValue("Whole Milk"));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("creates a product in create mode and requires nothing it cannot send", async () => {

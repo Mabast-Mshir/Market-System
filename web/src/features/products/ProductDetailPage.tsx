@@ -71,11 +71,28 @@ function ProductForm({ product }: { product: Product | null }) {
     setDraft((d) => ({ ...d, [k]: v }));
   };
 
+  // Values as the server stores them: trimmed, blank names dropped, blank brand/category null.
+  const name = Object.fromEntries(
+    Object.entries(draft.names)
+      .map(([k, v]) => [k, v.trim()] as const)
+      .filter(([, v]) => v !== ""),
+  );
+  const brand = draft.brand.trim() === "" ? null : draft.brand.trim();
+  const categoryId = draft.categoryId === "" ? null : draft.categoryId;
+  // PATCH only what changed, so an untouched locked field is never re-sent.
+  const patch: Record<string, unknown> = {};
+  if (product) {
+    if (!sameNames(name, product.name)) patch.name = name;
+    if (brand !== product.brand) patch.brand = brand;
+    if (categoryId !== product.category_id) patch.category_id = categoryId;
+    if (draft.unitType !== product.unit_type) patch.unit_type = draft.unitType;
+    if (taxValue !== product.tax_class_code) patch.tax_class_code = taxValue;
+    if (draft.status !== product.status) patch.status = draft.status;
+  }
+  const unchanged = !creating && Object.keys(patch).length === 0;
+
   const save = useMutation({
     mutationFn: async () => {
-      const name = Object.fromEntries(Object.entries(draft.names).filter(([, v]) => v.trim() !== ""));
-      const brand = draft.brand.trim() === "" ? null : draft.brand.trim();
-      const categoryId = draft.categoryId === "" ? null : draft.categoryId;
       if (creating) {
         return apiFetch<Product>("/api/products", {
           method: "POST",
@@ -90,27 +107,23 @@ function ProductForm({ product }: { product: Product | null }) {
           },
         });
       }
-      // PATCH only what changed, so an untouched locked field is never re-sent.
-      const patch: Record<string, unknown> = {};
-      if (!sameNames(name, product.name)) patch.name = name;
-      if (brand !== product.brand) patch.brand = brand;
-      if (categoryId !== product.category_id) patch.category_id = categoryId;
-      if (draft.unitType !== product.unit_type) patch.unit_type = draft.unitType;
-      if (taxValue !== product.tax_class_code) patch.tax_class_code = taxValue;
-      if (draft.status !== product.status) patch.status = draft.status;
       return apiFetch<Product>(`/api/products/${product.id}`, { method: "PATCH", json: patch });
     },
     onSuccess: async (saved) => {
       setError(null);
       await queryClient.invalidateQueries({ queryKey: ["products"] });
       if (creating) navigate(`/products/${saved.id}`, { replace: true });
-      else setSaved(true);
+      else {
+        setDraft(draftOf(saved)); // show what the server stored (trimmed names etc.)
+        setSaved(true);
+      }
     },
     onError: (e) => setError(apiErrorText(e)),
   });
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (unchanged) return;
     setSaved(false);
     save.mutate();
   };
@@ -192,7 +205,7 @@ function ProductForm({ product }: { product: Product | null }) {
       {error && <p role="alert" className="form-error">{error}</p>}
       {saved && <p role="status">{t("products.detail.saved")}</p>}
       {canEdit && (
-        <button type="submit" className="btn btn--primary" disabled={save.isPending}>
+        <button type="submit" className="btn btn--primary" disabled={save.isPending || unchanged}>
           {save.isPending ? t("products.detail.saving") : creating ? t("products.detail.create") : t("products.detail.save")}
         </button>
       )}

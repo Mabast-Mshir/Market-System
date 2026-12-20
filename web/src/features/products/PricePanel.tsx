@@ -59,6 +59,9 @@ export function PricePanel({ productId }: { productId: string }) {
   };
 
   const amountInvalid = formError?.code === "invalid_amount";
+  const fromInvalid = formError?.code === "effective_in_past" || formError?.code === "invalid_period";
+  const toInvalid = formError?.code === "invalid_period";
+  const zoneHint = t("products.prices.timeZoneHint", { zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 
   return (
     <section className="card section" aria-labelledby="prices-title">
@@ -117,10 +120,10 @@ export function PricePanel({ productId }: { productId: string }) {
           <Field label={t("products.prices.amount")} hint={t("products.prices.amountHint")} invalid={amountInvalid}>
             {(p) => <input {...p} dir="ltr" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />}
           </Field>
-          <Field label={t("products.prices.effectiveFrom")}>
+          <Field label={t("products.prices.effectiveFrom")} hint={zoneHint} invalid={fromInvalid}>
             {(p) => <input {...p} type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />}
           </Field>
-          <Field label={t("products.prices.effectiveTo")}>
+          <Field label={t("products.prices.effectiveTo")} hint={zoneHint} invalid={toInvalid}>
             {(p) => <input {...p} type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} />}
           </Field>
           {formError && <p role="alert" className="form-error">{formError.text}</p>}
