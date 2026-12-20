@@ -58,7 +58,8 @@ def ops_status(ctx: ManageCtx) -> StatusOut:
                 last_run_at=row.last_run_at if row else None,
                 last_ok_at=last_ok_at,
                 last_ok=row.last_ok if row else None,
-                stale=last_ok_at is None or now - last_ok_at > spec.stale_after,
+                stale=spec.stale_after is not None
+                and (last_ok_at is None or now - last_ok_at > spec.stale_after),
                 detail=row.detail if row else None,
             )
         )

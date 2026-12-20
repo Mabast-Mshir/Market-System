@@ -82,6 +82,18 @@ curl -fsk -o /dev/null "$BASE$asset" || fail "built script asset $asset not serv
 grep -q '<script>' <<<"$page" && fail "index.html has an inline script (blocked by the CSP)"
 ok "CSP, nosniff, referrer-policy present; unknown path falls back to the built app (script asset served, no inline script)"
 
+step "caching: index.html revalidated, assets immutable, missing asset 404"
+for path in / /some/spa/route /index.html; do
+  grep -qi '^cache-control: no-cache' <<<"$(curl -sk -D - -o /dev/null "$BASE$path")" \
+    || fail "$path is not Cache-Control: no-cache"
+done
+asset_headers=$(curl -sk -D - -o /dev/null "$BASE$asset")
+grep -qi '^cache-control: public, max-age=31536000, immutable' <<<"$asset_headers" \
+  || fail "asset $asset is not cached as immutable"
+code=$(curl -sk -o /dev/null -w '%{http_code}' "$BASE/assets/no-such-file-0000.js")
+[ "$code" = "404" ] || fail "missing asset returned $code, expected 404 (no SPA fallback)"
+ok "index.html no-cache; /assets/* immutable; a missing asset is a 404"
+
 step "ports: only Caddy publishes"
 [ -z "$(docker port "$("${DC[@]}" ps -q db)")" ] || fail "db port is published"
 [ -n "$(docker port "$("${DC[@]}" ps -q web)" 443)" ] || fail "caddy does not publish 443"
@@ -95,6 +107,23 @@ ok "web uid $("${DC[@]}" exec -T web id -u); api and worker uid 999"
 [ "$(docker inspect -f '{{.HostConfig.SecurityOpt}}' "$("${DC[@]}" ps -q web)")" = "[no-new-privileges:true]" ] \
   || fail "web lacks no-new-privileges"
 ok "web has no-new-privileges"
+
+step "API container holds no owner credentials"
+"${DC[@]}" exec -T api sh -c 'env | grep -q "^SUPERMARKET_OWNER_DATABASE_URL=" && exit 1; exit 0' \
+  || fail "api container has SUPERMARKET_OWNER_DATABASE_URL"
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$("${DC[@]}" ps -q api)" \
+  | grep -qi 'sm_owner' && fail "api container configuration mentions sm_owner"
+"${DC[@]}" exec -T worker sh -c 'test -n "$SUPERMARKET_OWNER_DATABASE_URL"' \
+  || fail "worker lacks the owner URL"
+ok "api environment has no owner URL (worker has it)"
+
+step "archive settings: fsync in archive_command, 30-minute archive_timeout"
+cmd=$("${DC[@]}" exec -T db psql -X -U postgres -tAc "show archive_command")
+grep -q 'sync /wal-archive/%f.tmp && mv' <<<"$cmd" || fail "archive_command does not fsync the copy"
+grep -q '&& sync /wal-archive; fi' <<<"$cmd" || fail "archive_command does not fsync the directory"
+[ "$("${DC[@]}" exec -T db psql -X -U postgres -tAc "show archive_timeout")" = "30min" ] \
+  || fail "archive_timeout is not 30min"
+ok "archive_command fsyncs file and directory; archive_timeout 30min"
 
 step "archive_command: absent, identical, different"
 "${DC[@]}" exec -T -u postgres db bash -c '

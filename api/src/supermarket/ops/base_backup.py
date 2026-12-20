@@ -120,7 +120,7 @@ def create_base_backup(settings: Settings, *, now: datetime) -> BaseBackupResult
     backup_dir = settings.backup_dir
     backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = backup_dir / name
-    url, env = libpq_args(settings.owner_database_url)
+    url, env = libpq_args(settings.owner_url)
     capture: LabelCapture | None = None
 
     def tee(stdout: IO[bytes]) -> LabelCapture:

@@ -53,7 +53,7 @@ def _scratch_name(manifest: dict[str, Any], dump_path: Path) -> str:
 
 def _restore_into(settings: Settings, scratch: str, dump_path: Path, identity) -> None:
     """Decrypt `dump_path` straight into pg_restore's stdin: plaintext never touches disk."""
-    url, env = libpq_args(settings.owner_database_url, database=scratch)
+    url, env = libpq_args(settings.owner_url, database=scratch)
     with tempfile.TemporaryFile() as stderr:
         proc = subprocess.Popen(
             [
@@ -91,7 +91,7 @@ def _restore_into(settings: Settings, scratch: str, dump_path: Path, identity) -
 
 def _compare(settings: Settings, scratch: str, manifest: dict[str, Any]) -> list[str]:
     problems: list[str] = []
-    url = make_url(settings.owner_database_url).set(database=scratch)
+    url = make_url(settings.owner_url).set(database=scratch)
     engine = create_engine(url, hide_parameters=True)
     try:
         with engine.connect() as conn:
@@ -147,7 +147,7 @@ def run_restore_check(
                 raise ValueError("backup_identity_file not configured")
             identity = load_identity(settings.backup_identity_file)
             admin = create_engine(
-                settings.owner_database_url, isolation_level="AUTOCOMMIT", hide_parameters=True
+                settings.owner_url, isolation_level="AUTOCOMMIT", hide_parameters=True
             )
             with admin.connect() as conn:
                 conn.execute(text(f'CREATE DATABASE "{scratch}" OWNER sm_owner'))

@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from supermarket import cli
 from supermarket.cli import app
-from supermarket.core.clock import FixedClock
+from supermarket.core.clock import FixedClock, SystemClock
 from supermarket.core.ids import uuid7
 from supermarket.core.partitions import PARTITIONED_TABLES
 from supermarket.ops import jobs, worker
@@ -26,6 +26,11 @@ def job_runs_cleanup(owner_engine):
     yield
     with owner_engine.begin() as conn:
         conn.execute(text("delete from ops_job_runs where job like 'test\\_%'"))
+
+
+def sync(s):
+    """The WAL sync job at the real time (the files' mtimes are real)."""
+    return jobs.job_wal_offsite_sync(s, SystemClock())
 
 
 def rows(engine, job: str):
@@ -91,7 +96,8 @@ def test_job_schedule_values():
         "base_backup": timedelta(days=8),
         "restore_check": timedelta(days=8),
         "verify_ledger": timedelta(hours=36),
-        "wal_offsite_sync": timedelta(minutes=30),
+        "wal_offsite_sync": None,  # never stale by age: a closed shop makes no WAL (R37c)
+        "disk_space": timedelta(hours=3),
     }
 
 
@@ -110,6 +116,7 @@ def test_scheduler_registers_expected_jobs(settings, clock):
     assert fire("base_backup") == datetime(2026, 12, 20, 0, 0, tzinfo=UTC)  # Sunday 03:00
     assert fire("restore_check") == datetime(2026, 12, 20, 1, 30, tzinfo=UTC)  # Sunday 04:30
     assert registered["wal_offsite_sync"].trigger.interval == timedelta(minutes=5)
+    assert registered["disk_space"].trigger.interval == timedelta(minutes=60)
 
 
 def test_scheduler_in_utc(settings, clock):
@@ -246,7 +253,11 @@ def test_wal_sync_uploads_only_new_files(tmp_path, settings):
     (wal / (seg(3) + ".partial")).write_bytes(b"incomplete")  # still being archived
     (wal / "tmp-copy").write_bytes(b"junk")
     (wal / "notes.txt").write_bytes(b"junk")
-    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 2, "already_offsite": 0, "skipped": 0}
+    assert sync(s) == {
+        "uploaded": 2,
+        "already_offsite": 0,
+        "skipped": 0,
+    }
     target = LocalDirectoryTarget(offsite)
     assert target.list("wal/") == [f"wal/{seg(1)}.age", f"wal/{seg(2)}.age"]
     stored = (offsite / "wal" / f"{seg(1)}.age").read_bytes()
@@ -256,15 +267,23 @@ def test_wal_sync_uploads_only_new_files(tmp_path, settings):
 
     (wal / seg(3)).write_bytes(b"t" * 700)
     (wal / (seg(3) + ".partial")).unlink()
-    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 1, "already_offsite": 2, "skipped": 0}
+    assert sync(s) == {
+        "uploaded": 1,
+        "already_offsite": 2,
+        "skipped": 0,
+    }
     assert len(target.list("wal/")) == 3
-    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 0, "already_offsite": 3, "skipped": 0}
+    assert sync(s) == {
+        "uploaded": 0,
+        "already_offsite": 3,
+        "skipped": 0,
+    }
     assert not list(offsite.rglob("*.partial"))
 
 
 def test_wal_sync_without_offsite_target_is_a_noop(tmp_path, settings):
     s = settings.model_copy(update={"wal_archive_dir": tmp_path, "offsite_target": None})
-    assert jobs.job_wal_offsite_sync(s) == {"skipped": "offsite_target not configured"}
+    assert sync(s) == {"skipped": "offsite_target not configured"}
 
 
 def test_wal_sync_requires_recipient_when_offsite_is_set(tmp_path, settings):
@@ -276,7 +295,7 @@ def test_wal_sync_requires_recipient_when_offsite_is_set(tmp_path, settings):
         }
     )
     with pytest.raises(RuntimeError, match="backup_recipient"):
-        jobs.job_wal_offsite_sync(s)
+        sync(s)
 
 
 def test_job_restore_check_fails_when_there_is_no_backup(tmp_path, settings):
@@ -295,6 +314,7 @@ def test_worker_runner_records_through_run_job(settings, clock, monkeypatch):
     job.func()
     assert calls[0][0] == "wal_offsite_sync"
     assert "secrets" in calls[0][1]
+    assert calls[0][1]["idle"] is JOB_SCHEDULE["wal_offsite_sync"].idle
 
 
 def test_cli_ensure_partitions_fails_with_nonzero_exit(monkeypatch):
@@ -379,14 +399,26 @@ def test_wal_sync_skips_a_short_segment_until_it_is_full_size(tmp_path, settings
     name = f"{1:024X}"
     (wal / name).write_bytes(b"a" * 20)  # caught mid-copy
     (wal / "00000002.history").write_bytes(b"1\t0/3000000\tno reason\n")  # small by nature
-    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 1, "already_offsite": 0, "skipped": 1}
+    assert sync(s) == {
+        "uploaded": 1,
+        "already_offsite": 0,
+        "skipped": 1,
+    }
     target = LocalDirectoryTarget(tmp_path / "offsite")
     assert target.list("wal/") == ["wal/00000002.history.age"]
     (wal / name).write_bytes(b"a" * 64)  # the copy finished
-    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 1, "already_offsite": 1, "skipped": 0}
+    assert sync(s) == {
+        "uploaded": 1,
+        "already_offsite": 1,
+        "skipped": 0,
+    }
     stored = (tmp_path / "offsite" / "wal" / f"{name}.age").read_bytes()
     assert pyrage.decrypt(stored, [identity]) == b"a" * 64
-    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 0, "already_offsite": 2, "skipped": 0}
+    assert sync(s) == {
+        "uploaded": 0,
+        "already_offsite": 2,
+        "skipped": 0,
+    }
 
 
 def test_wal_sync_survives_a_file_deleted_mid_run(tmp_path, settings, monkeypatch):
@@ -401,7 +433,11 @@ def test_wal_sync_survives_a_file_deleted_mid_run(tmp_path, settings, monkeypatc
         real(src, dest, recipient)
 
     monkeypatch.setattr(jobs, "encrypt_file_atomic", vanish)
-    assert jobs.job_wal_offsite_sync(s) == {"uploaded": 2, "already_offsite": 0, "skipped": 1}
+    assert sync(s) == {
+        "uploaded": 2,
+        "already_offsite": 0,
+        "skipped": 1,
+    }
     assert len(LocalDirectoryTarget(tmp_path / "offsite").list("wal/")) == 2
 
 
@@ -470,3 +506,123 @@ def test_run_job_returns_false_when_recording_fails_even_with_password_text(cloc
         raise RuntimeError("connect: host=db password=hunter2")
 
     assert run_job(Dead(), clock, "test_dead", boom) is False
+
+
+# ---- I4: no run rows for idle WAL syncs; disk space ---------------------------------------
+
+
+def test_idle_run_is_not_recorded_but_work_and_failures_are(app_engine, clock, job_runs_cleanup):
+    idle = JOB_SCHEDULE["wal_offsite_sync"].idle
+    nothing = {"uploaded": 0, "already_offsite": 3, "skipped": 0}
+    assert run_job(app_engine, clock, "test_wal", lambda: nothing, idle=idle) is True
+    assert run_job(app_engine, clock, "test_wal", lambda: {"skipped": "x"}, idle=idle) is True
+    assert rows(app_engine, "test_wal") == []
+    assert run_job(app_engine, clock, "test_wal", lambda: {"uploaded": 2}, idle=idle) is True
+    assert [r.ok for r in rows(app_engine, "test_wal")] == [True]
+
+    def boom() -> dict:
+        raise RuntimeError("offsite unreachable")
+
+    clock.advance(timedelta(minutes=5))
+    assert run_job(app_engine, clock, "test_wal", boom, idle=idle) is False
+    assert sorted(r.ok for r in rows(app_engine, "test_wal")) == [False, True]
+    # after a failure, the next success is recorded even with nothing to do (clears the
+    # warning); the one after that is idle again and not recorded
+    clock.advance(timedelta(minutes=5))
+    assert run_job(app_engine, clock, "test_wal", lambda: nothing, idle=idle) is True
+    clock.advance(timedelta(minutes=5))
+    assert run_job(app_engine, clock, "test_wal", lambda: nothing, idle=idle) is True
+    assert sorted(r.ok for r in rows(app_engine, "test_wal")) == [False, True, True]
+
+
+def test_ops_status_wal_sync_never_stale_by_age_only_by_failure(client_as, db, clock):
+    admin = client_as("admin")
+    status = lambda: {j["name"]: j for j in admin.get("/api/ops/status").json()["jobs"]}  # noqa: E731
+    assert status()["wal_offsite_sync"]["stale"] is False  # never ran: fine (no WAL yet)
+    insert_run(db, "wal_offsite_sync", NOW - timedelta(days=3), ok=True, detail={"uploaded": 1})
+    db.flush()
+    assert status()["wal_offsite_sync"]["stale"] is False  # shop closed for days: fine
+    insert_run(db, "wal_offsite_sync", NOW - timedelta(minutes=5), ok=False, detail={"error": "e"})
+    db.flush()
+    wal = status()["wal_offsite_sync"]
+    assert wal["last_ok"] is False and wal["stale"] is False  # the failure is the signal
+
+
+# ---- I5: a truncated archived segment fails the sync -------------------------------------
+
+
+def _age(path, minutes):
+    import os
+    import time
+
+    t = time.time() - minutes * 60
+    os.utime(path, (t, t))
+
+
+def test_wal_sync_fails_on_an_old_short_segment(tmp_path, settings):
+    _, wal, s = wal_settings(tmp_path, settings)
+    name = f"{7:024X}"
+    (wal / name).write_bytes(b"a" * 20)
+    _age(wal / name, 9)  # may still be being copied: skipped, not an error
+    assert sync(s)["skipped"] == 1
+    _age(wal / name, 11)  # untouched for over 10 minutes and still short: a hole
+    with pytest.raises(RuntimeError, match=name):
+        sync(s)
+    # also without an offsite target: the archive itself is broken
+    no_target = s.model_copy(update={"offsite_target": None})
+    with pytest.raises(RuntimeError, match="truncated"):
+        sync(no_target)
+    # an old FULL segment and an old small .history file are fine
+    (wal / name).write_bytes(b"a" * 64)
+    _age(wal / name, 60)
+    (wal / "00000002.history").write_bytes(b"1\t0/3000000\tno reason\n")
+    _age(wal / "00000002.history", 60)
+    assert sync(no_target) == {"skipped": "offsite_target not configured"}
+
+
+def test_disk_space_reports_both_directories(tmp_path, settings):
+    s = settings.model_copy(
+        update={
+            "backup_dir": tmp_path,
+            "wal_archive_dir": tmp_path,
+            "disk_low_free_gib": 0,
+            "disk_low_free_percent": 0,
+        }
+    )
+    detail = jobs.job_disk_space(s)
+    assert set(detail) == {"backups", "wal_archive"}
+    for d in detail.values():
+        assert d["free_bytes"] > 0 and d["total_bytes"] >= d["free_bytes"]
+        assert 0 <= d["free_percent"] <= 100
+
+
+@pytest.mark.parametrize(
+    "free,total,low",
+    [
+        (4 * 1024**3, 1000 * 1024**3, True),  # under 5 GiB
+        (20 * 1024**3, 1000 * 1024**3, True),  # 2 %
+        (60 * 1024**3, 100 * 1024**3, False),
+        (6 * 1024**3, 50 * 1024**3, False),  # 12 %, 6 GiB
+    ],
+)
+def test_disk_space_fails_below_either_threshold(tmp_path, settings, monkeypatch, free, total, low):
+    import shutil
+    from collections import namedtuple
+
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda _p: usage(total, total - free, free))
+    s = settings.model_copy(update={"backup_dir": tmp_path, "wal_archive_dir": tmp_path})
+    if low:
+        with pytest.raises(RuntimeError, match="low disk space"):
+            jobs.job_disk_space(s)
+    else:
+        assert jobs.job_disk_space(s)["backups"]["free_bytes"] == free
+
+
+def test_ops_status_shows_a_failed_disk_check(client_as, db, clock):
+    admin = client_as("admin")
+    error = "RuntimeError('low disk space: wal_archive 1.0 GiB free (1%)')"
+    insert_run(db, "disk_space", NOW - timedelta(minutes=10), ok=False, detail={"error": error})
+    db.flush()
+    disk = {j["name"]: j for j in admin.get("/api/ops/status").json()["jobs"]}["disk_space"]
+    assert disk["last_ok"] is False and "low disk space" in disk["detail"]["error"]

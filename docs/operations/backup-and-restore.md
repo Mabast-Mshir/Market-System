@@ -7,13 +7,29 @@ What runs automatically (the `worker` service, store time zone):
 | `backup` | daily 02:30 | encrypted `pg_dump` of the database into `/backups` (+ offsite) |
 | `base_backup` | Sunday 03:00 | encrypted physical base backup; prunes to the newest 4; cleans the local WAL archive |
 | `restore_check` | Sunday 04:30 | restores the latest dump into a scratch database and compares it with its manifest |
-| `wal_offsite_sync` | every 5 min | encrypts and uploads new WAL segments to the offsite target |
+| `wal_offsite_sync` | every 5 min | encrypts and uploads new WAL segments to the offsite target; fails if an archived segment is truncated |
+| `disk_space` | hourly | checks free space where `/backups` and `/wal-archive` live; fails below 5 GiB or 10 % free |
+
+`wal_offsite_sync` records a run on the operations status page only when it uploaded something
+or failed: a closed shop writes no WAL, so it can go days without a run and that is not a
+warning. A failed run is (for example a truncated segment, or an unreachable bucket), as is a
+failed `disk_space` check. The thresholds are `SUPERMARKET_DISK_LOW_FREE_GIB` and
+`SUPERMARKET_DISK_LOW_FREE_PERCENT` (worker environment).
 
 PostgreSQL archives every WAL segment to the `wal-archive` volume (`archive_mode=on`,
-`archive_timeout=300`, so at most about five minutes of changes are not yet archived). The
-archive command copies to `<segment>.tmp` and renames, so a half-copied segment never has its
-final name. `SUPERMARKET_WAL_SEGMENT_SIZE` (default 16 MiB) must match the cluster's
-`--wal-segsize`; do not change either.
+`archive_timeout=1800`). The archive command copies to `<segment>.tmp`, flushes it to disk,
+renames it and flushes the directory, so a half-copied segment never has its final name and an
+archived segment survives a power cut. `SUPERMARKET_WAL_SEGMENT_SIZE` (default 16 MiB) must
+match the cluster's `--wal-segsize`; do not change either.
+
+**What point-in-time recovery can lose.** A WAL segment is archived when it is full or, while
+the database is busy, at most 30 minutes after its first change (`archive_timeout=1800`). If the
+server's disk is lost, the changes not yet archived are lost with it: **up to 30 minutes of
+work** (less on a busy day, when segments fill sooner). On top of that, the offsite copy lags the
+local archive by up to five minutes (the sync interval). The timeout is not shorter on purpose:
+each forced switch writes a whole 16 MiB segment, so 5 minutes filled the archive with about
+4.5 GiB a day even with the shop closed. If the live server is still running when you recover,
+step 0 of §4 archives the last minutes first, and nothing is lost.
 
 Backups are encrypted with [age](https://age-encryption.org) to a public key; the server holds
 the private identity only in the `backup-identity` volume, mounted read-only into the worker
@@ -128,6 +144,18 @@ docker compose run --rm --no-deps -T worker head -c 20 /identity/identity.txt   
 `SUPERMARKET_BACKUP_RECIPIENT`, and keep the old identity for the old backups: it can still decrypt
 them, but only the new one will decrypt new ones.)
 
+**Offsite prefix second, before anything starts the worker.** A restore makes a fresh cluster,
+which starts its WAL numbering again (`000000010000000000000001`), while the offsite `wal/` prefix
+still holds the *old* cluster's segments under the same names. The WAL sync skips names that
+already exist offsite, so the new cluster's segments would silently never be uploaded until it
+passed the old one's highest number, and one prefix would mix two clusters' WAL. So, now, edit
+`.env`: point `SUPERMARKET_OFFSITE_TARGET` at a new prefix or bucket (for example
+`s3://my-bucket/supermarket-restored-20261222`) and keep the old prefix until the backups in it
+have expired. (The application does not detect this itself; this step is the safeguard. The
+`docker compose up -d` below starts the worker, so the edit must come first.)
+
+Then the database and the restore:
+
 ```bash
 docker compose up -d db                    # creates the roles and the empty database
 set -a; . ./.env; set +a
@@ -135,18 +163,12 @@ export PGPASSWORD="$SM_OWNER_PASSWORD"     # passed by name below, never typed o
 docker compose run --rm --no-deps -T -v "$PWD:/work:ro" -e PGPASSWORD worker \
   pg_restore -h db -U sm_owner -d supermarket --exit-on-error /work/supermarket.dump
 unset PGPASSWORD
-docker compose up -d                       # migrate reports "Database is up to date."
+docker compose up -d                       # starts everything, the worker too; migrate reports "Database is up to date."
 docker compose exec worker supermarket verify-ledger
 ```
 
-**Offsite storage after a restore into a fresh cluster.** A fresh cluster starts its WAL numbering
-again (`000000010000000000000001`), while the offsite `wal/` prefix still holds the *old* cluster's
-segments under the same names. The WAL sync skips names that already exist offsite, so the new
-cluster's segments would silently never be uploaded until it passed the old one's highest number,
-and one prefix would mix two clusters' WAL. Before starting the worker, point
-`SUPERMARKET_OFFSITE_TARGET` in `.env` at a new prefix or bucket (for example
-`s3://my-bucket/supermarket-restored-20261222`) and keep the old prefix until the backups in it
-have expired. (The application does not detect this itself; this step is the safeguard.)
+When the restored system is checked, delete the decrypted dump and `identity.txt` from the
+working directory (`shred -u` where available): the identity decrypts every backup.
 
 On a plain PostgreSQL 18 server that is not this stack (roles created as above) use
 `pg_restore --dbname "postgresql://sm_owner@host/supermarket" --exit-on-error supermarket.dump`.
@@ -161,7 +183,7 @@ assertions) and prints `PITR DRILL OK`. Then do it once with your real backups o
 All commands run in the repository directory; the working files go in `./restore/`.
 
 **0. Archive the last minutes.** If the live server is still up, force the current WAL segment out
-first; otherwise up to five minutes (often exactly where the mistake is) are not archived, and
+first; otherwise up to 30 minutes (often exactly where the mistake is) are not archived, and
 recovery ends with `FATAL: recovery ended before configured recovery target was reached`.
 
 ```bash
@@ -258,14 +280,21 @@ docker exec recovered pg_dump -U postgres -Fc supermarket > supermarket.dump
 docker rm -f recovered; docker network rm recovery
 ```
 
-Then bring up a fresh stack and follow §3 from the identity step (including the new offsite prefix:
-a fresh cluster restarts WAL numbering). To reuse this machine, remove *only* the database volume:
+Then bring up a fresh stack and follow §3 in its order: identity, then the new offsite prefix in
+`.env` (a fresh cluster restarts WAL numbering), and only then `docker compose up -d db`, the
+restore and `docker compose up -d`. To reuse this machine, remove *only* the database volume (do
+that before §3's `docker compose up -d db`):
 
 ```bash
 docker compose down                        # NOT "down -v"
 docker volume ls | grep pgdata             # e.g. supermarket_pgdata (<project>_pgdata)
 docker volume rm supermarket_pgdata        # use the exact name listed
 ```
+
+**7. Clean up.** Once the recovered data is in service and checked, delete the working directory:
+`sudo rm -rf restore` (and `supermarket.dump`). **`./restore` holds the plaintext identity**
+(`restore/identity.txt`, which decrypts every backup) and an unencrypted copy of the database;
+never leave it on the machine.
 
 > **Never run `docker compose down -v` on a live install.** It deletes *every* volume of the
 > project: `backup-identity` (the private key: no backup could be decrypted again), `backups` and

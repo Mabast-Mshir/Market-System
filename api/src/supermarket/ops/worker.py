@@ -41,7 +41,7 @@ def store_timezone(settings: Settings) -> str:
 
 
 def _passwords(settings: Settings) -> tuple[str, ...]:
-    urls = (settings.database_url, settings.owner_database_url)
+    urls = (settings.database_url, settings.owner_url)
     return tuple(p for u in urls if (p := make_url(u).password))
 
 
@@ -55,7 +55,7 @@ def build_scheduler(
     """
     zone = ZoneInfo(timezone or store_timezone(settings))
     app_engine = make_engine(settings.database_url)
-    owner_engine = make_engine(settings.owner_database_url)
+    owner_engine = make_engine(settings.owner_url)
     secrets = _passwords(settings)
 
     work: dict[str, Callable[[], dict[str, Any]]] = {
@@ -64,7 +64,8 @@ def build_scheduler(
         "base_backup": lambda: jobs.job_base_backup(settings, clock),
         "restore_check": lambda: jobs.job_restore_check(settings),
         "verify_ledger": lambda: jobs.job_verify_ledger(app_engine),
-        "wal_offsite_sync": lambda: jobs.job_wal_offsite_sync(settings),
+        "wal_offsite_sync": lambda: jobs.job_wal_offsite_sync(settings, clock),
+        "disk_space": lambda: jobs.job_disk_space(settings),
     }
     scheduler = BlockingScheduler(timezone=zone)
     for name, spec in JOB_SCHEDULE.items():
@@ -74,8 +75,8 @@ def build_scheduler(
             else CronTrigger(timezone=zone, **(spec.cron or {}))
         )
 
-        def run(name: str = name) -> bool:
-            return run_job(app_engine, clock, name, work[name], secrets=secrets)
+        def run(name: str = name, idle: Any = spec.idle) -> bool:
+            return run_job(app_engine, clock, name, work[name], secrets=secrets, idle=idle)
 
         scheduler.add_job(
             run,

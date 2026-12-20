@@ -183,3 +183,54 @@ def test_create_tax_class_cli_rejects_bad_code_or_name(settings, monkeypatch, co
         app, ["create-tax-class", "--code", code, "--name", name, "--rate", "15"]
     )
     assert result.exit_code == 1 and "invalid_request" in result.output
+
+
+# ---- I3: the api service runs without the owner URL -------------------------------------
+
+
+def test_settings_load_without_owner_url(monkeypatch):
+    from supermarket.core.settings import OwnerDatabaseUrlMissing, Settings
+
+    monkeypatch.delenv("SUPERMARKET_OWNER_DATABASE_URL", raising=False)
+    monkeypatch.setenv("SUPERMARKET_DATABASE_URL", "postgresql+psycopg://sm_app@127.0.0.1:1/x")
+    s = Settings()
+    assert s.owner_database_url is None
+    with pytest.raises(OwnerDatabaseUrlMissing, match="SUPERMARKET_OWNER_DATABASE_URL"):
+        _ = s.owner_url
+
+
+def test_app_and_health_work_without_owner_url(settings):
+    from fastapi.testclient import TestClient
+
+    from supermarket.app import create_app
+
+    app_only = settings.model_copy(update={"owner_database_url": None})
+    r = TestClient(create_app(app_only)).get("/api/health")
+    assert r.status_code == 200 and r.json() == {"status": "ok", "database": "ok"}
+
+
+@pytest.mark.parametrize(
+    "args", [["migrate"], ["backup"], ["restore-check"], ["worker"], ["ensure-partitions"]]
+)
+def test_commands_needing_the_owner_fail_clearly_without_it(settings, monkeypatch, args):
+    monkeypatch.delenv("SUPERMARKET_OWNER_DATABASE_URL", raising=False)
+    monkeypatch.setenv("SUPERMARKET_DATABASE_URL", settings.database_url)
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1, result.output
+    assert "owner_url_missing" in result.output
+    assert "SUPERMARKET_OWNER_DATABASE_URL is not set" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_backup_job_without_owner_url_fails_with_the_reason(tmp_path, settings):
+    import pyrage
+
+    from supermarket.core.clock import SystemClock
+    from supermarket.ops import jobs
+
+    recipient = str(pyrage.x25519.Identity.generate().to_public())
+    s = settings.model_copy(
+        update={"owner_database_url": None, "backup_dir": tmp_path, "backup_recipient": recipient}
+    )
+    with pytest.raises(RuntimeError, match="SUPERMARKET_OWNER_DATABASE_URL is not set"):
+        jobs.job_backup(s, SystemClock())

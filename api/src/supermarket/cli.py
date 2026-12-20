@@ -16,7 +16,7 @@ from supermarket.core.clock import SystemClock
 from supermarket.core.context import Actor, Ctx
 from supermarket.core.db import make_engine
 from supermarket.core.errors import DomainError
-from supermarket.core.settings import Settings
+from supermarket.core.settings import OwnerDatabaseUrlMissing, Settings
 from supermarket.ops.backup import run_backup
 from supermarket.ops.jobs import job_partitions, run_job_detail
 from supermarket.ops.restore_check import latest_backup, run_restore_check
@@ -38,12 +38,23 @@ def main() -> None:
     """Supermarket management system."""
 
 
+def _owner_settings() -> Settings:
+    """Settings for a command that needs the owner role; a clear error if it is missing."""
+    settings = Settings()  # type: ignore[call-arg]
+    try:
+        _ = settings.owner_url
+    except OwnerDatabaseUrlMissing as exc:
+        typer.echo(f"Error [owner_url_missing]: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    return settings
+
+
 @app.command()
 def migrate() -> None:
     """Apply database migrations (runs as the owner role)."""
-    settings = Settings()  # type: ignore[call-arg]
+    settings = _owner_settings()
     cfg = Config(str(API_DIR / "alembic.ini"))
-    cfg.attributes["url"] = settings.owner_database_url
+    cfg.attributes["url"] = settings.owner_url
     command.upgrade(cfg, "head")
     typer.echo("Database is up to date.")
 
@@ -213,7 +224,7 @@ def verify_ledger_command() -> None:
 @app.command("backup")
 def backup_command() -> None:
     """Take an encrypted backup, copy it offsite if configured, and prune old ones."""
-    settings = Settings()  # type: ignore[call-arg]
+    settings = _owner_settings()
     try:
         result = run_backup(settings, now=SystemClock().now())
     except Exception as exc:
@@ -229,7 +240,7 @@ def restore_check_command(
     ] = None,
 ) -> None:
     """Restore a backup into a scratch database and compare it with its manifest."""
-    settings = Settings()  # type: ignore[call-arg]
+    settings = _owner_settings()
     try:
         if file is None:
             path, manifest = latest_backup(settings)
@@ -274,15 +285,15 @@ def gen_backup_key(
 @app.command("worker")
 def worker_command() -> None:
     """Run the scheduled jobs (backups, partitions, checks) until stopped."""
-    settings = Settings()  # type: ignore[call-arg]
+    settings = _owner_settings()
     run_worker(build_scheduler(settings, SystemClock()))
 
 
 @app.command("ensure-partitions")
 def ensure_partitions_command() -> None:
     """Create the monthly partitions through 3 months ahead (exit 1 on failure)."""
-    settings = Settings()  # type: ignore[call-arg]
-    engine = make_engine(settings.owner_database_url)
+    settings = _owner_settings()
+    engine = make_engine(settings.owner_url)
     try:
         ok, detail = run_job_detail(
             engine,
@@ -291,7 +302,7 @@ def ensure_partitions_command() -> None:
             lambda: job_partitions(engine, SystemClock()),
             secrets=[
                 p
-                for u in (settings.database_url, settings.owner_database_url)
+                for u in (settings.database_url, settings.owner_url)
                 if (p := make_url(u).password)
             ],
         )

@@ -30,7 +30,7 @@ Environment variables, prefix `SUPERMARKET_`:
 | Variable | Default |
 | --- | --- |
 | `DATABASE_URL` (sm_app, required) | |
-| `OWNER_DATABASE_URL` (sm_owner, required) | |
+| `OWNER_DATABASE_URL` (sm_owner; needed by migrate, backups, worker, ensure-partitions; not given to the api service) | unset |
 | `SESSION_IDLE_MINUTES` | 60 |
 | `SESSION_ABSOLUTE_HOURS` | 12 |
 | `LOGIN_MAX_FAILURES` | 5 |

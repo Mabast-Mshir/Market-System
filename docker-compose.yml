@@ -6,11 +6,16 @@ x-api-image: &api-image
   build:
     context: ./api
 
+# The api service gets only the runtime role (sm_app): a compromised API process must not
+# hold owner credentials. migrate and worker add the owner URL (owner-env).
 x-app-env: &app-env
   SUPERMARKET_DATABASE_URL: postgresql+psycopg://sm_app:${SM_APP_PASSWORD:?set SM_APP_PASSWORD in .env}@db:5432/supermarket
-  SUPERMARKET_OWNER_DATABASE_URL: postgresql+psycopg://sm_owner:${SM_OWNER_PASSWORD:?set SM_OWNER_PASSWORD in .env}@db:5432/supermarket
   SUPERMARKET_COOKIE_SECURE: "true"
   SUPERMARKET_MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
+
+x-owner-env: &owner-env
+  <<: *app-env
+  SUPERMARKET_OWNER_DATABASE_URL: postgresql+psycopg://sm_owner:${SM_OWNER_PASSWORD:?set SM_OWNER_PASSWORD in .env}@db:5432/supermarket
 
 services:
   # Makes the shared volumes writable by uid 999: the postgres server (archive_command) and
@@ -35,13 +40,18 @@ services:
       - wal_level=replica
       - -c
       - archive_mode=on
-      # Absent: copy to a temporary name, then rename (atomic, same filesystem; the worker
-      # ignores *.tmp). Present and identical (a retry after a crash): success. Present and
-      # different: failure, so a segment is never overwritten.
+      # Absent: copy to a temporary name, fsync it, rename (atomic, same filesystem; the
+      # worker ignores *.tmp), then fsync the directory so the rename survives a power cut:
+      # PostgreSQL may recycle its own copy as soon as this returns 0. Present and identical
+      # (a retry after a crash): success. Present and different: failure, so a segment is
+      # never overwritten.
       - -c
-      - archive_command=if [ -f /wal-archive/%f ]; then cmp -s %p /wal-archive/%f; else cp %p /wal-archive/%f.tmp && mv /wal-archive/%f.tmp /wal-archive/%f; fi
+      - archive_command=if [ -f /wal-archive/%f ]; then cmp -s %p /wal-archive/%f; else cp %p /wal-archive/%f.tmp && sync /wal-archive/%f.tmp && mv /wal-archive/%f.tmp /wal-archive/%f && sync /wal-archive; fi
+      # Force a segment switch after 30 minutes of activity at most: a lost disk can lose up
+      # to 30 minutes of not-yet-archived WAL (see backup-and-restore.md). Each switch writes a
+      # whole 16 MiB segment, so a shorter timeout fills the archive much faster.
       - -c
-      - archive_timeout=300
+      - archive_timeout=1800
       - -c
       - max_wal_senders=3
     environment:
@@ -67,7 +77,7 @@ services:
     <<: *api-image
     command: ["supermarket", "migrate"]
     restart: "no"
-    environment: *app-env
+    environment: *owner-env
     depends_on:
       db:
         condition: service_healthy
@@ -103,7 +113,7 @@ services:
     restart: unless-stopped
     command: ["supermarket", "worker"]
     environment:
-      <<: *app-env
+      <<: *owner-env
       SUPERMARKET_BACKUP_IDENTITY_FILE: /identity/identity.txt
       # Optional, passed through from .env when set (see .env.example).
       SUPERMARKET_BACKUP_RECIPIENT:

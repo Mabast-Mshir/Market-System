@@ -23,8 +23,19 @@
 		reverse_proxy api:8000
 	}
 
+	# Built assets have content hashes in their names: cache them for good. A missing one is
+	# a 404, never index.html (a stale page asking for an old asset must fail visibly).
+	handle /assets/* {
+		root * /srv
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# index.html (and any route that falls back to it) is revalidated on every load, so an
+	# upgrade is picked up at once instead of the browser running the old build.
 	handle {
 		root * /srv
+		header Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server
 	}
