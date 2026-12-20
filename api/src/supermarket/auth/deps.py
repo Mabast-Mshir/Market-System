@@ -11,6 +11,8 @@ from supermarket.core.db import SessionDep
 from supermarket.core.errors import NotAuthenticated, PermissionDenied
 
 COOKIE_NAME = "sm_session"
+# Sent by the web client's background polls (ops banner): they must not keep a session alive.
+BACKGROUND_POLL_HEADER = "X-Background-Poll"
 
 
 def current_ctx(
@@ -19,7 +21,13 @@ def current_ctx(
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise NotAuthenticated("Authentication required")
-    user = service.authenticate(session, clock, request.app.state.settings, token)
+    user = service.authenticate(
+        session,
+        clock,
+        request.app.state.settings,
+        token,
+        touch=request.headers.get(BACKGROUND_POLL_HEADER) != "1",
+    )
     return Ctx(
         session=session,
         clock=clock,

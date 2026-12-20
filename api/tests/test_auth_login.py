@@ -155,3 +155,32 @@ def test_role_change_applies_immediately(client_as, db):
 def test_require_denies_missing_permission(client_as):
     assert client_as("cashier").get("/api/_needs_prices").json()["error"]["code"] == "forbidden"
     assert client_as("manager").get("/api/_needs_prices").status_code == 200
+
+
+POLL = {"X-Background-Poll": "1"}
+
+
+def test_background_poll_does_not_slide_last_seen(client_as, db, clock):
+    # R37d: the ops banner's 5-minute poll must not keep an idle session alive
+    c = client_as("admin")
+    row = db.execute(select(UserSession)).scalars().one()
+    first = row.last_seen_at
+    for _ in range(3):
+        clock.advance(timedelta(minutes=5))
+        assert c.get("/api/auth/me", headers=POLL).status_code == 200
+        db.refresh(row)
+        assert row.last_seen_at == first
+    # any other header value is an ordinary request and does slide it
+    c.get("/api/auth/me", headers={"X-Background-Poll": "0"})
+    db.refresh(row)
+    assert row.last_seen_at == first + timedelta(minutes=15)
+
+
+def test_idle_session_expires_despite_background_polls(client_as, clock):
+    c = client_as("admin")
+    for _ in range(12):
+        clock.advance(timedelta(minutes=5))
+        assert c.get("/api/auth/me", headers=POLL).status_code == 200
+    clock.advance(timedelta(minutes=1))  # 61 minutes since the last real request
+    assert c.get("/api/auth/me", headers=POLL).status_code == 401
+    assert c.get("/api/auth/me").status_code == 401

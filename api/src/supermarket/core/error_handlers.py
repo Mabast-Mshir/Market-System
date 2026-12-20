@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from supermarket.core.errors import DomainError
@@ -49,10 +50,28 @@ def register_error_handlers(app: FastAPI) -> None:
             headers=getattr(exc, "headers", None),
         )
 
+    @app.exception_handler(DataError)
+    async def _data_error(request: Request, exc: DataError) -> JSONResponse:
+        # PostgreSQL text cannot hold NUL; psycopg refuses it before sending. That is bad
+        # input (422), wherever it came from: body, path or query (m1). Anything else a
+        # DataError reports is still a server fault.
+        if "NUL" in str(exc.orig):
+            return JSONResponse(
+                status_code=422,
+                content=error_body(
+                    "invalid_request", "Text must not contain NUL (0x00) characters", None
+                ),
+            )
+        return _internal_error(request, exc)
+
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception) -> JSONResponse:
-        logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
-        return JSONResponse(
-            status_code=500,
-            content=error_body("internal_error", "Internal server error", None),
-        )
+        return _internal_error(request, exc)
+
+
+def _internal_error(request: Request, exc: Exception) -> JSONResponse:
+    logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+    return JSONResponse(
+        status_code=500,
+        content=error_body("internal_error", "Internal server error", None),
+    )

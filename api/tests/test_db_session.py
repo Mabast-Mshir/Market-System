@@ -71,3 +71,18 @@ def test_failed_commit_returns_error_not_200(real_client, owner_engine, scratch)
     r = real_client.post("/commit-fails")
     assert r.status_code >= 500
     assert _count(owner_engine, f"{scratch}_c") == 0
+
+
+def test_engine_errors_never_carry_statement_parameters(db_urls):
+    # m2: the 500 log prints SQLAlchemy's error text; parameters (passwords, tokens) must
+    # not be in it.
+    from sqlalchemy.exc import DBAPIError
+
+    engine = make_engine(db_urls.app)
+    try:
+        with engine.connect() as conn, pytest.raises(DBAPIError) as exc:
+            conn.execute(text("select cast(:v as text), 1 / 0"), {"v": "Secret-Canary-4242"})
+    finally:
+        engine.dispose()
+    assert "Secret-Canary-4242" not in str(exc.value)
+    assert "hidden due to hide_parameters" in str(exc.value)

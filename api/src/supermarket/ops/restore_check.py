@@ -92,7 +92,7 @@ def _restore_into(settings: Settings, scratch: str, dump_path: Path, identity) -
 def _compare(settings: Settings, scratch: str, manifest: dict[str, Any]) -> list[str]:
     problems: list[str] = []
     url = make_url(settings.owner_database_url).set(database=scratch)
-    engine = create_engine(url)
+    engine = create_engine(url, hide_parameters=True)
     try:
         with engine.connect() as conn:
             revision = alembic_revision(conn)
@@ -146,7 +146,9 @@ def run_restore_check(
             if settings.backup_identity_file is None:
                 raise ValueError("backup_identity_file not configured")
             identity = load_identity(settings.backup_identity_file)
-            admin = create_engine(settings.owner_database_url, isolation_level="AUTOCOMMIT")
+            admin = create_engine(
+                settings.owner_database_url, isolation_level="AUTOCOMMIT", hide_parameters=True
+            )
             with admin.connect() as conn:
                 conn.execute(text(f'CREATE DATABASE "{scratch}" OWNER sm_owner'))
             created = True

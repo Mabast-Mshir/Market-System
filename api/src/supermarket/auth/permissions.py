@@ -45,4 +45,6 @@ ROLE_NAMES: dict[str, str] = {
     "admin": "Administrator",
 }
 
-PROTECTED_ADMIN_PERMISSIONS = frozenset({P.USERS_MANAGE, P.ROLES_MANAGE})
+# R37b: the admin role always holds every permission; its set cannot be edited.
+ADMIN_ROLE = "admin"
+ADMIN_PERMISSIONS = frozenset(str(p) for p in Permission)

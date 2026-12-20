@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+import pytest
 from factories import assert_purged, make_store, make_user
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -8,7 +9,7 @@ from typer.testing import CliRunner
 from supermarket.audit.models import AuditLog
 from supermarket.auth import service
 from supermarket.auth.models import RolePermission, User
-from supermarket.auth.permissions import PROTECTED_ADMIN_PERMISSIONS, Permission
+from supermarket.auth.permissions import ADMIN_PERMISSIONS, Permission
 from supermarket.stores.models import Store
 
 PW = "correct horse battery"
@@ -25,6 +26,7 @@ def user_row(db, username) -> User:
 def err(response, status, code):
     assert response.status_code == status, response.text
     assert response.json()["error"]["code"] == code
+    return response.json()["error"]
 
 
 def test_manager_cannot_list_users(client_as):
@@ -61,16 +63,37 @@ def test_admin_creates_user_and_it_can_log_in(client_as, client):
     assert "newbie" in listed
 
 
-def test_cannot_strip_protected_permissions_from_admin(client_as):
+@pytest.mark.parametrize("dropped", [str(p) for p in Permission])
+def test_admin_role_permission_set_is_immutable(client_as, db, dropped):
+    # R37b: removing ANY permission from admin is refused (it could never be given back)
     admin = client_as("admin")
-    keep = [str(p) for p in Permission if p not in PROTECTED_ADMIN_PERMISSIONS]
-    r = admin.put("/api/roles/admin/permissions", json={"permissions": keep})
-    err(r, 422, "admin_role_protected")
+    keep = sorted(ADMIN_PERMISSIONS - {dropped})
+    body = err(admin.put("/api/roles/admin/permissions", json={"permissions": keep}), 403,
+               "admin_role_protected")  # fmt: skip
+    assert body["details"] == {"permissions": [dropped]}
+    roles = {r["code"]: r for r in admin.get("/api/roles").json()}
+    assert sorted(roles["admin"]["permissions"]) == sorted(ADMIN_PERMISSIONS)
+
+
+def test_admin_role_same_set_is_a_no_op(client_as, db):
+    admin = client_as("admin")
     everything = admin.get("/api/permissions").json()
-    assert (
-        admin.put("/api/roles/admin/permissions", json={"permissions": everything}).status_code
-        == 200
-    )
+    r = admin.put("/api/roles/admin/permissions", json={"permissions": everything})
+    assert r.status_code == 200, r.text
+    assert not db.execute(
+        select(AuditLog).where(AuditLog.action == "role.permissions_changed")
+    ).first()
+
+
+def test_admin_role_protected_for_cli_context_too(db, clock):
+    from factories import system_ctx
+
+    from supermarket.core.errors import PermissionDenied
+
+    store = make_store(db, clock, code="ADMPROT")
+    with pytest.raises(PermissionDenied) as exc:
+        service.set_role_permissions(system_ctx(db, clock, store.id), "admin", ["catalogue.view"])
+    assert exc.value.code == "admin_role_protected"
 
 
 def test_cannot_deactivate_last_admin(client_as, db):
@@ -566,6 +589,6 @@ def test_admin_still_edits_roles_freely_and_keeps_protection(client_as):
     )
     err(
         admin.put("/api/roles/admin/permissions", json={"permissions": ["catalogue.view"]}),
-        422,
+        403,
         "admin_role_protected",
     )

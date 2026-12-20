@@ -193,7 +193,7 @@ def create_backup(settings: Settings, *, now: datetime) -> BackupResult:
     backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = backup_dir / name
 
-    engine = create_engine(settings.owner_database_url)
+    engine = create_engine(settings.owner_database_url, hide_parameters=True)
     try:
         # The exporting transaction stays open until pg_dump has exited: the snapshot is
         # only importable while it is.

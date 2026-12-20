@@ -7,8 +7,12 @@ from sqlalchemy.orm import DeclarativeBase, Session
 
 
 def make_engine(url: str) -> Engine:
-    """Create an engine. It does not connect until first use."""
-    return create_engine(url, pool_pre_ping=True)
+    """Create an engine. It does not connect until first use.
+
+    hide_parameters: statement parameters (passwords, tokens, user data) never appear in
+    SQLAlchemy's error text, so they cannot reach the 500 log (m2).
+    """
+    return create_engine(url, pool_pre_ping=True, hide_parameters=True)
 
 
 def get_session(request: Request) -> Iterator[Session]:

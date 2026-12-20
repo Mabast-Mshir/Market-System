@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from supermarket.audit import service as audit
 from supermarket.auth.models import Role, RolePermission, User, UserSession
 from supermarket.auth.passwords import hash_password, validate_password_policy, verify_password
-from supermarket.auth.permissions import PROTECTED_ADMIN_PERMISSIONS, Permission
+from supermarket.auth.permissions import ADMIN_PERMISSIONS, ADMIN_ROLE, Permission
 from supermarket.core.clock import Clock
 from supermarket.core.context import Actor, Ctx
 from supermarket.core.errors import (
@@ -254,7 +254,14 @@ def _find_session(session: Session, token: str) -> UserSession | None:
     ).scalar_one_or_none()
 
 
-def authenticate(session: Session, clock: Clock, settings: Settings, token: str) -> User:
+def authenticate(
+    session: Session, clock: Clock, settings: Settings, token: str, *, touch: bool = True
+) -> User:
+    """Return the session's user or raise NotAuthenticated.
+
+    `touch=False` (background polls, R37d) authenticates and enforces both expiries but
+    does not slide last_seen_at, so an idle screen that polls still times out.
+    """
     now = clock.now()
     found = _find_session(session, token)
     if (
@@ -267,7 +274,7 @@ def authenticate(session: Session, clock: Clock, settings: Settings, token: str)
     user = session.get(User, found.user_id)
     if user is None or not user.is_active:
         raise NotAuthenticated("Authentication required")
-    if now - found.last_seen_at >= LAST_SEEN_GRANULARITY:
+    if touch and now - found.last_seen_at >= LAST_SEEN_GRANULARITY:
         found.last_seen_at = now
         session.flush()
     return user
@@ -429,15 +436,16 @@ def set_role_permissions(ctx: Ctx, role_code: str, permissions: list[str]) -> li
         raise NotFound("Role not found", code="role_not_found")
     wanted = set(permissions)
     _ensure_role_editable(ctx, role_code, wanted)
-    if role_code == "admin":
-        missing = sorted(str(p) for p in PROTECTED_ADMIN_PERMISSIONS if str(p) not in wanted)
-        if missing:
-            raise ValidationFailed(
-                "The administrator role must keep user and role management",
-                code="admin_role_protected",
-                details={"permissions": missing},
-            )
+    if role_code == ADMIN_ROLE and wanted != ADMIN_PERMISSIONS:
+        # R37b: otherwise a trimmed admin could never get the permission back (R33 subset rule).
+        raise PermissionDenied(
+            "The administrator role always has every permission",
+            code="admin_role_protected",
+            details={"permissions": sorted(ADMIN_PERMISSIONS - wanted)},
+        )
     before = sorted(permissions_for_role(session, role_code))
+    if set(before) == wanted:
+        return before  # nothing changes: no write, no audit entry
     session.execute(
         delete(RolePermission).where(
             RolePermission.role_code == role_code, RolePermission.permission.not_in(wanted)
