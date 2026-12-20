@@ -47,7 +47,9 @@ describe("error codes", () => {
       "unknown_category", "unit_type_locked", "invalid_barcode", "barcode_taken", "invalid_amount", "effective_in_past",
       "invalid_period", "already_cancelled", "price_already_effective", "store_required", "no_store",
       "invalid_cursor", "invalid_limit", "invalid_search", "invalid_category",
-      "import_invalid", "encoding", "reason_required", "invalid_reason", "invalid_delta", "not_adjustable"];
+      "import_invalid", "encoding", "reason_required", "invalid_reason", "invalid_delta", "not_adjustable",
+      "username_taken", "invalid_username", "unknown_role", "user_not_found", "cannot_deactivate_self", "last_admin",
+      "unknown_permission", "role_not_found", "admin_role_protected", "weak_password"];
     for (const c of codes) {
       expect(en[c], c).toBeTruthy();
       expect(ar[c], c).toBeTruthy();

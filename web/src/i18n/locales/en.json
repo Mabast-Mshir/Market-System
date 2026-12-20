@@ -65,7 +65,17 @@
     "reason_required": "A reason is required",
     "invalid_reason": "The reason is too long or contains a character that is not allowed",
     "invalid_delta": "That quantity is not allowed for this type of movement",
-    "not_adjustable": "That type of movement cannot be recorded by hand"
+    "not_adjustable": "That type of movement cannot be recorded by hand",
+    "username_taken": "That username is already taken",
+    "invalid_username": "Enter a username",
+    "unknown_role": "That role does not exist",
+    "user_not_found": "That user no longer exists",
+    "cannot_deactivate_self": "You cannot deactivate your own account",
+    "last_admin": "The last active administrator cannot be demoted or deactivated",
+    "unknown_permission": "One of those permissions does not exist",
+    "role_not_found": "That role no longer exists",
+    "admin_role_protected": "The administrator role must keep user and role management",
+    "weak_password": "The password must be 10 to 256 characters and must not match the username"
   },
   "products": {
     "list": {
@@ -226,6 +236,99 @@
       "transfer_in": "Transfer in",
       "transfer_out": "Transfer out",
       "opening_balance": "Opening balance"
+    }
+  },
+  "users": {
+    "title": "Users",
+    "new": "New user",
+    "loading": "Loading…",
+    "loadFailed": "Could not load users",
+    "count_one": "{{count}} user",
+    "count_other": "{{count}} users",
+    "username": "Username",
+    "displayName": "Display name",
+    "role": "Role",
+    "status": "Status",
+    "actions": "Actions",
+    "password": "Password",
+    "newPassword": "New password",
+    "passwordHint": "At least {{count}} characters",
+    "active": "Active",
+    "inactive": "Inactive",
+    "locked": "Locked",
+    "create": "Create user",
+    "creating": "Creating…",
+    "cancel": "Cancel",
+    "close": "Close",
+    "edit": "Edit",
+    "editNamed": "Edit {{username}}",
+    "editing": "Editing {{username}}",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "unlock": "Unlock",
+    "unlockNamed": "Unlock {{username}}",
+    "resetTitle": "Reset password",
+    "resetFor": "Reset password for {{username}}",
+    "reset": "Reset password",
+    "resetDone": "Password reset"
+  },
+  "roles": {
+    "title": "Roles and permissions",
+    "loading": "Loading…",
+    "role": "Role",
+    "cell": "{{role}}: {{permission}}",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "pending_one": "{{count}} role changed",
+    "pending_other": "{{count}} roles changed"
+  },
+  "permissions": {
+    "catalogue": {
+      "view": "View products",
+      "edit": "Edit products",
+      "import": "Import products"
+    },
+    "prices": {
+      "edit": "Edit prices"
+    },
+    "tax": {
+      "manage": "Manage tax"
+    },
+    "stock": {
+      "view": "View stock",
+      "record_waste": "Record waste",
+      "adjust": "Adjust stock"
+    },
+    "users": {
+      "manage": "Manage users"
+    },
+    "roles": {
+      "manage": "Manage roles"
+    },
+    "audit": {
+      "view": "View audit log"
+    },
+    "settings": {
+      "manage": "Manage settings"
+    }
+  },
+  "ops": {
+    "title_one": "{{count}} system check needs attention",
+    "title_other": "{{count}} system checks need attention",
+    "unavailable": "Could not check backup and system status.",
+    "backupFailed": "Last backup failed. Check the server logs and run a backup.",
+    "backupStale": "No backup in 36 hours. Check that backups are running.",
+    "backupNever": "No backup has completed yet.",
+    "jobFailed": "{{job}} failed on its last run.",
+    "jobStale": "{{job}} is overdue.",
+    "job": {
+      "partitions": "Partition maintenance",
+      "base_backup": "Weekly base backup",
+      "restore_check": "Restore check",
+      "verify_ledger": "Ledger verification",
+      "wal_offsite_sync": "Off-site log sync"
     }
   }
 }

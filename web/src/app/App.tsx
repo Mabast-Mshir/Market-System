@@ -5,11 +5,13 @@ import { LoginPage } from "../features/auth/LoginPage";
 import { ImportPage } from "../features/import/ImportPage";
 import { ProductDetailPage } from "../features/products/ProductDetailPage";
 import { ProductListPage } from "../features/products/ProductListPage";
+import { RolesPage } from "../features/users/RolesPage";
+import { UsersPage } from "../features/users/UsersPage";
 import { StockPage } from "../features/stock/StockPage";
 import { useAuth } from "./auth";
 import { NAV_ITEMS, Shell } from "./Shell";
 
-/** Stand-in until Task 18 supply the real screens. */
+/** Fallback for a signed-in user whose role has no screens. */
 function ComingSoon() {
   const { t } = useTranslation();
   return <p>{t("app.comingSoon")}</p>;
@@ -19,6 +21,8 @@ const PAGES: Record<string, ReactElement> = {
   "/products": <ProductListPage />,
   "/import": <ImportPage />,
   "/stock": <StockPage />,
+  "/users": <UsersPage />,
+  "/roles": <RolesPage />,
 };
 
 export function App() {

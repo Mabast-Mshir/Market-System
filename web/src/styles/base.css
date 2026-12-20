@@ -168,3 +168,16 @@ fieldset.plain legend { font-weight: 600; padding: 0; margin-block-end: 0.25rem;
 }
 .drawer h2 { font-size: 1.2rem; }
 .adjust { margin-block-end: var(--space); }
+
+/* Users, roles and the ops banner */
+.sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.panel { margin-block: var(--space); padding: var(--space); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); max-inline-size: 32rem; }
+.check { display: flex; align-items: center; gap: 0.5rem; margin-block-end: var(--space); }
+.badge--warn { background: #fff1d6; color: #7a4b00; font-weight: 600; }
+.table-scroll { overflow-x: auto; margin-block-end: var(--space); }
+.matrix th[scope="col"] { font-size: 0.8rem; min-inline-size: 5.5rem; text-align: center; }
+.matrix td { text-align: center; }
+.matrix input[type="checkbox"] { inline-size: 1.25rem; block-size: 1.25rem; }
+.banner { margin-block-end: var(--space); padding: 0.75rem var(--space); border: 1px solid; border-radius: var(--radius); }
+.banner ul { margin-block: 0.25rem 0; padding-inline-start: 1.25rem; }
+.banner--warning { background: #fff1d6; border-color: #c27c00; color: #5c3a00; }

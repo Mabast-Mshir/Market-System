@@ -65,7 +65,17 @@
     "reason_required": "السبب مطلوب",
     "invalid_reason": "السبب طويل جداً أو يحتوي على حرف غير مسموح",
     "invalid_delta": "هذه الكمية غير مسموحة لهذا النوع من الحركات",
-    "not_adjustable": "لا يمكن تسجيل هذا النوع من الحركات يدوياً"
+    "not_adjustable": "لا يمكن تسجيل هذا النوع من الحركات يدوياً",
+    "username_taken": "اسم المستخدم مستخدم بالفعل",
+    "invalid_username": "أدخل اسم مستخدم",
+    "unknown_role": "هذا الدور غير موجود",
+    "user_not_found": "هذا المستخدم لم يعد موجوداً",
+    "cannot_deactivate_self": "لا يمكنك تعطيل حسابك الخاص",
+    "last_admin": "لا يمكن تخفيض رتبة آخر مسؤول نشط أو تعطيله",
+    "unknown_permission": "إحدى هذه الصلاحيات غير موجودة",
+    "role_not_found": "هذا الدور لم يعد موجوداً",
+    "admin_role_protected": "يجب أن يحتفظ دور المسؤول بإدارة المستخدمين والأدوار",
+    "weak_password": "يجب أن تتكون كلمة المرور من 10 إلى 256 حرفاً وألا تطابق اسم المستخدم"
   },
   "products": {
     "list": {
@@ -230,6 +240,114 @@
       "transfer_in": "تحويل وارد",
       "transfer_out": "تحويل صادر",
       "opening_balance": "رصيد افتتاحي"
+    }
+  },
+  "users": {
+    "title": "المستخدمون",
+    "new": "مستخدم جديد",
+    "loading": "جارٍ التحميل…",
+    "loadFailed": "تعذّر تحميل المستخدمين",
+    "count_zero": "لا يوجد مستخدمون",
+    "count_one": "مستخدم واحد",
+    "count_two": "مستخدمان",
+    "count_few": "{{count}} مستخدمين",
+    "count_many": "{{count}} مستخدماً",
+    "count_other": "{{count}} مستخدم",
+    "username": "اسم المستخدم",
+    "displayName": "الاسم المعروض",
+    "role": "الدور",
+    "status": "الحالة",
+    "actions": "الإجراءات",
+    "password": "كلمة المرور",
+    "newPassword": "كلمة المرور الجديدة",
+    "passwordHint_one": "حرف واحد على الأقل",
+    "passwordHint_two": "حرفان على الأقل",
+    "passwordHint_few": "{{count}} أحرف على الأقل",
+    "passwordHint_many": "{{count}} حرفاً على الأقل",
+    "passwordHint_other": "{{count}} حرف على الأقل",
+    "active": "نشط",
+    "inactive": "غير نشط",
+    "locked": "مقفل",
+    "create": "إنشاء مستخدم",
+    "creating": "جارٍ الإنشاء…",
+    "cancel": "إلغاء",
+    "close": "إغلاق",
+    "edit": "تعديل",
+    "editNamed": "تعديل {{username}}",
+    "editing": "تعديل {{username}}",
+    "save": "حفظ",
+    "saving": "جارٍ الحفظ…",
+    "saved": "تم الحفظ",
+    "unlock": "فتح القفل",
+    "unlockNamed": "فتح قفل {{username}}",
+    "resetTitle": "إعادة تعيين كلمة المرور",
+    "resetFor": "إعادة تعيين كلمة مرور {{username}}",
+    "reset": "إعادة تعيين كلمة المرور",
+    "resetDone": "تمت إعادة تعيين كلمة المرور"
+  },
+  "roles": {
+    "title": "الأدوار والصلاحيات",
+    "loading": "جارٍ التحميل…",
+    "role": "الدور",
+    "cell": "{{role}}: {{permission}}",
+    "save": "حفظ",
+    "saving": "جارٍ الحفظ…",
+    "saved": "تم الحفظ",
+    "pending_zero": "لا توجد أدوار معدّلة",
+    "pending_one": "تم تعديل دور واحد",
+    "pending_two": "تم تعديل دورين",
+    "pending_few": "تم تعديل {{count}} أدوار",
+    "pending_many": "تم تعديل {{count}} دوراً",
+    "pending_other": "تم تعديل {{count}} دور"
+  },
+  "permissions": {
+    "catalogue": {
+      "view": "عرض المنتجات",
+      "edit": "تعديل المنتجات",
+      "import": "استيراد المنتجات"
+    },
+    "prices": {
+      "edit": "تعديل الأسعار"
+    },
+    "tax": {
+      "manage": "إدارة الضرائب"
+    },
+    "stock": {
+      "view": "عرض المخزون",
+      "record_waste": "تسجيل التالف",
+      "adjust": "تعديل المخزون"
+    },
+    "users": {
+      "manage": "إدارة المستخدمين"
+    },
+    "roles": {
+      "manage": "إدارة الأدوار"
+    },
+    "audit": {
+      "view": "عرض سجل التدقيق"
+    },
+    "settings": {
+      "manage": "إدارة الإعدادات"
+    }
+  },
+  "ops": {
+    "title_one": "فحص واحد للنظام يحتاج إلى انتباه",
+    "title_two": "فحصان للنظام يحتاجان إلى انتباه",
+    "title_few": "{{count}} فحوصات للنظام تحتاج إلى انتباه",
+    "title_many": "{{count}} فحصاً للنظام يحتاج إلى انتباه",
+    "title_other": "{{count}} فحص للنظام يحتاج إلى انتباه",
+    "unavailable": "تعذّر التحقق من حالة النسخ الاحتياطي والنظام.",
+    "backupFailed": "فشلت آخر نسخة احتياطية. راجع سجلات الخادم وشغّل نسخة احتياطية.",
+    "backupStale": "لا توجد نسخة احتياطية منذ 36 ساعة. تأكد من أن النسخ الاحتياطي يعمل.",
+    "backupNever": "لم تكتمل أي نسخة احتياطية بعد.",
+    "jobFailed": "فشلت آخر عملية تشغيل لـ «{{job}}».",
+    "jobStale": "«{{job}}» متأخرة عن موعدها.",
+    "job": {
+      "partitions": "صيانة الأقسام",
+      "base_backup": "النسخة الأساسية الأسبوعية",
+      "restore_check": "فحص الاستعادة",
+      "verify_ledger": "التحقق من دفتر الحركات",
+      "wal_offsite_sync": "مزامنة السجلات خارج الموقع"
     }
   }
 }

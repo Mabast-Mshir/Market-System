@@ -1,0 +1,145 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Route } from "react-router-dom";
+import { ApiError } from "../../api/client";
+import { initI18n } from "../../i18n";
+import { renderAt } from "../products/testUtils";
+import { UsersPage } from "./UsersPage";
+
+vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
+import { apiFetch } from "../../api/client";
+const mocked = vi.mocked(apiFetch);
+
+beforeAll(() => initI18n("en"));
+
+const users = () => [
+  { id: "u1", username: "mona", display_name: "Mona", role: "manager", is_active: true, locked: false },
+  { id: "u2", username: "sam", display_name: "Sam", role: "cashier", is_active: true, locked: true },
+  { id: "u3", username: "old", display_name: "Old", role: "cashier", is_active: false, locked: false },
+];
+const roles = [
+  { code: "admin", name: "Administrator", permissions: [] },
+  { code: "cashier", name: "Cashier", permissions: [] },
+  { code: "manager", name: "Manager", permissions: [] },
+];
+
+type Call = [string, (RequestInit & { json?: unknown }) | undefined];
+const writes = () => (mocked.mock.calls as Call[]).filter(([, i]) => i?.method && i.method !== "GET");
+
+beforeEach(() => {
+  mocked.mockReset();
+  mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === "/api/users" && !init?.method) return users();
+    if (path === "/api/roles") return roles;
+    if (path === "/api/users" && init?.method === "POST") return { ...users()[0], id: "u9" };
+    if (path.endsWith("/password")) return undefined;
+    if (init?.method === "PATCH") return users()[0];
+    throw new Error(`unexpected ${path}`);
+  });
+});
+
+const routes = <Route path="/users" element={<UsersPage />} />;
+const PERMS = ["users.manage", "roles.manage"];
+
+describe("UsersPage", () => {
+  it("lists users and badges the locked ones", async () => {
+    renderAt("/users", routes, PERMS);
+    const row = (await screen.findByText("sam")).closest("tr")!;
+    expect(within(row).getByText("Locked")).toBeInTheDocument();
+    expect(within(screen.getByText("mona").closest("tr")!).queryByText("Locked")).toBeNull();
+    expect(within(screen.getByText("old").closest("tr")!).getByText("Inactive")).toBeInTheDocument();
+  });
+
+  it("unlocks a locked user with PATCH {unlock: true}", async () => {
+    renderAt("/users", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "Unlock sam" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0][0]).toBe("/api/users/u2");
+    expect(writes()[0][1]!.json).toEqual({ unlock: true });
+    expect(screen.queryByRole("button", { name: "Unlock mona" })).toBeNull();
+  });
+
+  it("edits only the changed fields; Save is disabled when unchanged", async () => {
+    renderAt("/users", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit mona" }));
+    const form = screen.getByRole("form", { name: "Edit mona" });
+    const save = within(form).getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    await userEvent.selectOptions(within(form).getByLabelText("Role"), "cashier");
+    await userEvent.click(within(form).getByLabelText("Active"));
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0][1]!.json).toEqual({ role_code: "cashier", is_active: false });
+  });
+
+  it("shows a translated error such as cannot_deactivate_self", async () => {
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/users" && !init?.method) return users();
+      if (path === "/api/roles") return roles;
+      throw new ApiError(422, "cannot_deactivate_self", "x");
+    });
+    renderAt("/users", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit mona" }));
+    const form = screen.getByRole("form", { name: "Edit mona" });
+    await userEvent.click(within(form).getByLabelText("Active"));
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent("You cannot deactivate your own account");
+  });
+
+  it("creates a user with a masked, non-autofilled password that is cleared afterwards", async () => {
+    renderAt("/users", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "New user" }));
+    const form = screen.getByRole("form", { name: "New user" });
+    const pw = within(form).getByLabelText("Password");
+    expect(pw).toHaveAttribute("type", "password");
+    expect(pw).toHaveAttribute("autocomplete", "new-password");
+    await userEvent.type(within(form).getByLabelText("Username"), "newbie");
+    await userEvent.type(within(form).getByLabelText("Display name"), "New Bie");
+    await userEvent.selectOptions(within(form).getByLabelText("Role"), "cashier");
+    await userEvent.type(pw, "correct horse 42");
+    await userEvent.click(within(form).getByRole("button", { name: "Create user" }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0][1]!.json).toEqual({
+      username: "newbie", display_name: "New Bie", password: "correct horse 42", role_code: "cashier",
+    });
+    await waitFor(() => expect(screen.queryByRole("form", { name: "New user" })).toBeNull());
+  });
+
+  it("clears the password after a failed create and shows weak_password", async () => {
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/users" && !init?.method) return users();
+      if (path === "/api/roles") return roles;
+      throw new ApiError(422, "weak_password", "x");
+    });
+    renderAt("/users", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "New user" }));
+    const form = screen.getByRole("form", { name: "New user" });
+    await userEvent.type(within(form).getByLabelText("Username"), "newbie");
+    await userEvent.type(within(form).getByLabelText("Display name"), "N");
+    await userEvent.type(within(form).getByLabelText("Password"), "short");
+    await userEvent.click(within(form).getByRole("button", { name: "Create user" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent("10 to 256 characters");
+    expect(within(form).getByLabelText("Password")).toHaveValue("");
+    expect(within(form).getByLabelText("Username")).toHaveValue("newbie");
+  });
+
+  it("resets a password with a masked field and clears it after submitting", async () => {
+    renderAt("/users", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit sam" }));
+    const form = screen.getByRole("form", { name: "Reset password for sam" });
+    const pw = within(form).getByLabelText("New password");
+    expect(pw).toHaveAttribute("type", "password");
+    expect(pw).toHaveAttribute("autocomplete", "new-password");
+    const submit = within(form).getByRole("button", { name: "Reset password" });
+    expect(submit).toBeDisabled();
+    await userEvent.type(pw, "another long one 9");
+    await userEvent.click(submit);
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(writes()[0][0]).toBe("/api/users/u2/password");
+    expect(writes()[0][1]!.json).toEqual({ new_password: "another long one 9" });
+    await waitFor(() => expect(pw).toHaveValue(""));
+    expect(await within(form).findByRole("status")).toHaveTextContent("Password reset");
+  });
+});

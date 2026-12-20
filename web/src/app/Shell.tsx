@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { NavLink, Outlet } from "react-router-dom";
+import { OpsBanner } from "../features/ops/OpsBanner";
 import { useAuth } from "./auth";
 
 export const NAV_ITEMS = [
@@ -37,6 +38,7 @@ export function Shell() {
         ))}
       </nav>
       <main id="main" className="shell__main" tabIndex={-1}>
+        <OpsBanner />
         <Outlet />
       </main>
     </div>

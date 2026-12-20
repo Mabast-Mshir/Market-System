@@ -58,6 +58,18 @@ describe("Shell", () => {
     expect(within(nav).queryByRole("link", { name: "Products" })).toBeNull();
   });
 
+  it("mounts the ops banner only for settings.manage (no request otherwise)", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ jobs: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      renderShell(["catalogue.view"]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows the store, the user and a working sign-out button", async () => {
     const auth = renderShell(["catalogue.view"]);
     expect(screen.getByText("Main Store")).toBeInTheDocument();
