@@ -1,0 +1,180 @@
+# Supermarket production stack. Copy .env.example to .env and fill it in first.
+# Only Caddy (web) publishes ports; the database is reachable on the internal network only.
+
+x-api-image: &api-image
+  image: supermarket-api:local
+  build:
+    context: ./api
+
+# The api service gets only the runtime role (sm_app): a compromised API process must not
+# hold owner credentials. migrate and worker add the owner URL (owner-env).
+x-app-env: &app-env
+  SUPERMARKET_DATABASE_URL: postgresql+psycopg://sm_app:${SM_APP_PASSWORD:?set SM_APP_PASSWORD in .env}@db:5432/supermarket
+  SUPERMARKET_COOKIE_SECURE: "true"
+  SUPERMARKET_MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
+
+x-owner-env: &owner-env
+  <<: *app-env
+  SUPERMARKET_OWNER_DATABASE_URL: postgresql+psycopg://sm_owner:${SM_OWNER_PASSWORD:?set SM_OWNER_PASSWORD in .env}@db:5432/supermarket
+
+services:
+  # Makes the shared volumes writable by uid 999: the postgres server (archive_command) and
+  # the application image both run as that user.
+  volumes-init:
+    image: postgres:18
+    user: root
+    entrypoint: ["sh", "-c", "chown 999:999 /backups /wal-archive /identity && chmod 700 /identity && chown -R 10002:10002 /caddy-data"]
+    volumes:
+      - backups:/backups
+      - wal-archive:/wal-archive
+      - backup-identity:/identity
+      - caddy-data:/caddy-data
+    restart: "no"
+
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      # Present and identical (a retry after a crash): success. Present, different and the
+      # same size or larger: failure, so a good segment is never overwritten. Absent, or
+      # present but SHORTER (a copy truncated by a power cut before PostgreSQL marked the
+      # segment done; it re-archives after restart): copy to a temporary name, fsync it,
+      # rename over it (atomic, same filesystem; the worker ignores *.tmp), then fsync the
+      # directory so the rename survives a power cut: PostgreSQL may recycle its own copy as
+      # soon as this returns 0. `$$` is a literal `$` for the shell (compose interpolation).
+      - -c
+      - archive_command=if [ -f /wal-archive/%f ] && cmp -s %p /wal-archive/%f; then true; elif [ -f /wal-archive/%f ] && [ "$$(wc -c < /wal-archive/%f)" -ge "$$(wc -c < %p)" ]; then false; else cp %p /wal-archive/%f.tmp && sync /wal-archive/%f.tmp && mv /wal-archive/%f.tmp /wal-archive/%f && sync /wal-archive; fi
+      # Force a segment switch after 30 minutes of activity at most: a lost disk can lose up
+      # to 30 minutes of not-yet-archived WAL (see backup-and-restore.md). Each switch writes a
+      # whole 16 MiB segment, so a shorter timeout fills the archive much faster.
+      - -c
+      - archive_timeout=1800
+      - -c
+      - max_wal_senders=3
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      SM_OWNER_PASSWORD: ${SM_OWNER_PASSWORD:?set SM_OWNER_PASSWORD in .env}
+      SM_APP_PASSWORD: ${SM_APP_PASSWORD:?set SM_APP_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - wal-archive:/wal-archive
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d supermarket"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    depends_on:
+      volumes-init:
+        condition: service_completed_successfully
+    security_opt: ["no-new-privileges:true"]
+
+  migrate:
+    <<: *api-image
+    command: ["supermarket", "migrate"]
+    restart: "no"
+    environment: *owner-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *api-image
+    restart: unless-stopped
+    command:
+      - uvicorn
+      - supermarket.asgi:asgi
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - ${API_WORKERS:-4}
+    environment: *app-env
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    security_opt: ["no-new-privileges:true"]
+
+  worker:
+    <<: *api-image
+    restart: unless-stopped
+    command: ["supermarket", "worker"]
+    environment:
+      <<: *owner-env
+      SUPERMARKET_BACKUP_IDENTITY_FILE: /identity/identity.txt
+      # Optional, passed through from .env when set (see .env.example).
+      SUPERMARKET_BACKUP_RECIPIENT:
+      SUPERMARKET_OFFSITE_TARGET:
+      SUPERMARKET_S3_ENDPOINT_URL:
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_DEFAULT_REGION:
+    volumes:
+      - backups:/backups
+      - wal-archive:/wal-archive
+      - backup-identity:/identity:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    security_opt: ["no-new-privileges:true"]
+
+  # One-off helper: `docker compose run --rm keytool` creates the backup key pair (the only
+  # service with the identity volume mounted writable).
+  keytool:
+    <<: *api-image
+    profiles: ["tools"]
+    command: ["supermarket", "gen-backup-key", "/identity/identity.txt"]
+    volumes:
+      - backup-identity:/identity
+    depends_on:
+      volumes-init:
+        condition: service_completed_successfully
+
+  web:
+    image: supermarket-web:local
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-supermarket.local}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    # Caddy runs as a non-root uid (see web/Dockerfile) and binds 80/443 through this sysctl,
+    # not through file capabilities (which no-new-privileges would neutralise).
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - caddy-data:/caddy/data
+    depends_on:
+      volumes-init:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  wal-archive:
+  backups:
+  caddy-data:
+  backup-identity:

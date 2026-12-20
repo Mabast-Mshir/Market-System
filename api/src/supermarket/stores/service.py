@@ -1,0 +1,70 @@
+from datetime import time
+from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy.orm import Session
+
+from supermarket.audit import service as audit
+from supermarket.core.context import Ctx
+from supermarket.core.errors import NotFound, ValidationFailed
+from supermarket.stores.models import Store
+
+
+def validate_timezone(timezone: str) -> None:
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise ValidationFailed(
+            f"Unknown timezone: {timezone}", code="invalid_timezone", details={"timezone": timezone}
+        ) from exc
+
+
+def create_store(
+    ctx: Ctx,
+    *,
+    code: str,
+    name: str,
+    timezone: str,
+    currency_code: str,
+    currency_exponent: int,
+    prices_include_tax: bool,
+    default_locale: str = "en",
+    business_day_cutoff: time = time(4),
+) -> Store:
+    validate_timezone(timezone)
+    store = Store(
+        code=code,
+        name=name,
+        timezone=timezone,
+        business_day_cutoff=business_day_cutoff,
+        currency_code=currency_code,
+        currency_exponent=currency_exponent,
+        prices_include_tax=prices_include_tax,
+        default_locale=default_locale,
+    )
+    ctx.session.add(store)
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        action="store.created",
+        entity_type="store",
+        entity_id=store.id,
+        after={
+            "code": code,
+            "name": name,
+            "timezone": timezone,
+            "currency_code": currency_code,
+            "currency_exponent": currency_exponent,
+            "prices_include_tax": prices_include_tax,
+            "default_locale": default_locale,
+            "business_day_cutoff": business_day_cutoff,
+        },
+    )
+    return store
+
+
+def get_store(session: Session, store_id: UUID) -> Store:
+    store = session.get(Store, store_id)
+    if store is None:
+        raise NotFound("Store not found")
+    return store

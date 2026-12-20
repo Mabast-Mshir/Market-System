@@ -1,0 +1,183 @@
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from supermarket.auth import service as auth
+from supermarket.auth.models import User
+from supermarket.catalogue import service as catalogue
+from supermarket.catalogue.models import Product
+from supermarket.core.clock import Clock
+from supermarket.core.context import Actor, Ctx
+from supermarket.core.ids import uuid7
+from supermarket.pricing import service as pricing
+from supermarket.pricing import tax_service
+from supermarket.pricing.models import Price, TaxClass
+from supermarket.stores import service as stores
+from supermarket.stores.models import Store
+
+
+def system_ctx(db: Session, clock: Clock, store_id: UUID | None = None) -> Ctx:
+    return Ctx(session=db, clock=clock, actor=Actor(None, "test", "cli"), store_id=store_id)
+
+
+def make_store(db: Session, clock: Clock, **overrides) -> Store:
+    params = {
+        "code": "MAIN",
+        "name": "Main Store",
+        "timezone": "Asia/Baghdad",
+        "currency_code": "USD",
+        "currency_exponent": 2,
+        "prices_include_tax": True,
+    } | overrides
+    return stores.create_store(system_ctx(db, clock), **params)
+
+
+def make_user(
+    db: Session,
+    clock: Clock,
+    store: Store,
+    *,
+    role_code: str = "manager",
+    username: str | None = None,
+    password: str = "correct horse battery",
+) -> User:
+    return auth.create_user(
+        system_ctx(db, clock, store.id),
+        username=username or f"user-{uuid7().hex[-8:]}",
+        display_name="Test User",
+        password=password,
+        role_code=role_code,
+    )
+
+
+def make_tax_class(db: Session, clock: Clock, code: str = "STD", rate: str = "15") -> TaxClass:
+    return tax_service.create_tax_class(
+        system_ctx(db, clock), code=code, name=f"{code} tax", rate_percent=rate
+    )
+
+
+def make_product(
+    db: Session,
+    clock: Clock,
+    store: Store,
+    *,
+    sku: str = "P1",
+    name: dict[str, str] | None = None,
+    unit_type: str = "each",
+    barcodes=(),
+) -> Product:
+    if db.scalar(select(TaxClass.id).where(TaxClass.code == "STD")) is None:
+        make_tax_class(db, clock, code="STD")
+    ctx = system_ctx(db, clock, store.id)
+    product = catalogue.create_product(
+        ctx,
+        catalogue.ProductInput(
+            sku=sku,
+            name=name or {store.default_locale: f"Product {sku}"},
+            unit_type=unit_type,
+            tax_class_code="STD",
+        ),
+    )
+    for raw in barcodes:
+        catalogue.add_barcode(ctx, product.id, raw)
+    return product
+
+
+def set_price(
+    db: Session, clock: Clock, store: Store, product: Product, amount: str = "1.00"
+) -> Price:
+    return pricing.schedule_price(
+        system_ctx(db, clock, store.id),
+        product.id,
+        amount=amount,
+        effective_from=None,
+        effective_to=None,
+    )
+
+
+def purge_store(
+    owner_engine, store_id: UUID | None, *, skus=(), tax_codes=(), store_code: str | None = None
+) -> None:
+    """Delete, as owner, everything a committed test store owns, including its audit rows.
+
+    Safe to call from a `finally` when setup failed early (store_id None: nothing to purge
+    except what the codes name).
+    """
+    from sqlalchemy import text
+
+    with owner_engine.begin() as conn:
+        if store_id is not None:
+            p = {"s": store_id, "sid": str(store_id)}
+            conn.execute(text("delete from audit_log where store_id = :s"), p)
+            conn.execute(
+                text("delete from audit_log where entity_type = 'store' and entity_id = :sid"), p
+            )
+            conn.execute(text("delete from stock_movements where store_id = :s"), p)
+            conn.execute(text("delete from stock_balances where store_id = :s"), p)
+            conn.execute(text("delete from prices where store_id = :s"), p)
+        for sku in skus:
+            k = {"k": sku}
+            for table in ("stock_movements", "stock_balances", "prices", "barcodes"):
+                conn.execute(
+                    text(
+                        f"delete from {table} where product_id in "
+                        "(select id from products where sku = :k)"
+                    ),
+                    k,
+                )
+            conn.execute(text("delete from products where sku = :k"), k)
+        # Tax codes go before users: tax_rates.created_by references users.
+        for code in tax_codes:
+            k = {"c": code}
+            conn.execute(
+                text(
+                    "delete from audit_log where entity_type = 'tax_class' and entity_id in "
+                    "(select id::text from tax_classes where code = :c)"
+                ),
+                k,
+            )
+            conn.execute(
+                text(
+                    "delete from tax_rates where tax_class_id in "
+                    "(select id from tax_classes where code = :c)"
+                ),
+                k,
+            )
+            conn.execute(text("delete from tax_classes where code = :c"), k)
+        if store_id is not None:
+            p = {"s": store_id}
+            conn.execute(
+                text(
+                    "delete from sessions where user_id in "
+                    "(select id from users where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from users where store_id = :s"), p)
+            conn.execute(text("delete from stores where id = :s"), p)
+        if store_code is not None:
+            conn.execute(text("delete from stores where code = :c"), {"c": store_code})
+
+
+def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=()) -> None:
+    """Fail if any committed row of the purged test store, its products or tax classes remains."""
+    from sqlalchemy import text
+
+    queries = []
+    if store_id is not None:
+        p = {"s": store_id, "sid": str(store_id)}
+        queries += [
+            ("select count(*) from stores where id = :s", p),
+            ("select count(*) from audit_log where store_id = :s", p),
+            ("select count(*) from audit_log where entity_type = 'store' and entity_id = :sid", p),
+            ("select count(*) from users where store_id = :s", p),
+            ("select count(*) from prices where store_id = :s", p),
+            ("select count(*) from stock_movements where store_id = :s", p),
+            ("select count(*) from stock_balances where store_id = :s", p),
+        ]
+    queries += [("select count(*) from products where sku = :k", {"k": k}) for k in skus]
+    queries += [("select count(*) from tax_classes where code = :k", {"k": k}) for k in tax_codes]
+    with owner_engine.connect() as conn:
+        for sql, params in queries:
+            assert conn.execute(text(sql), params).scalar() == 0, sql

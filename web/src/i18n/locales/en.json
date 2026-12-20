@@ -1,0 +1,366 @@
+{
+  "app": {
+    "name": "Supermarket",
+    "loading": "Loading…",
+    "comingSoon": "This screen is coming soon."
+  },
+  "login": {
+    "title": "Sign in",
+    "username": "Username",
+    "password": "Password",
+    "submit": "Sign in",
+    "submitting": "Signing in…"
+  },
+  "nav": {
+    "label": "Main",
+    "products": "Products",
+    "import": "Import",
+    "stock": "Stock",
+    "users": "Users",
+    "roles": "Roles"
+  },
+  "shell": {
+    "signOut": "Sign out",
+    "skipToContent": "Skip to content",
+    "store": "Store"
+  },
+  "errors": {
+    "invalid_credentials": "Invalid username or password",
+    "not_authenticated": "Please sign in to continue",
+    "forbidden": "You do not have permission to do that",
+    "not_found": "Not found",
+    "network_error": "Could not reach the server. Check the connection and try again.",
+    "internal_error": "Something went wrong on the server",
+    "http_502": "The server is not available right now. Try again in a moment.",
+    "http_503": "The server is not available right now. Try again in a moment.",
+    "file_too_large": "That file is too large",
+    "validation_failed": "Some of the values are not valid",
+    "conflict": "That conflicts with existing data",
+    "invalid_request": "The request was not valid",
+    "method_not_allowed": "That action is not allowed",
+    "invalid_response": "The server sent an unreadable response. Try again.",
+    "sku_taken": "That SKU is already in use",
+    "invalid_sku": "The SKU must be 1 to 40 letters, digits, dots, dashes or underscores",
+    "invalid_text": "The text contains a character that is not allowed",
+    "invalid_locale": "That language code is not valid",
+    "missing_default_locale_name": "A name in the store's main language is required",
+    "unknown_tax_class": "That tax class does not exist",
+    "unknown_category": "That category does not exist",
+    "unit_type_locked": "The unit type cannot be changed once the product has stock or sales",
+    "invalid_barcode": "That barcode is not valid",
+    "barcode_taken": "That barcode already belongs to a product",
+    "invalid_amount": "Enter a price of zero or more without thousands separators, using no more decimal places than the currency has",
+    "effective_in_past": "The start time cannot be in the past",
+    "invalid_period": "The end must be after the start",
+    "already_cancelled": "That price is already cancelled",
+    "price_already_effective": "That price already took effect and cannot be cancelled",
+    "store_required": "Choose a store first",
+    "no_store": "Choose a store first",
+    "invalid_cursor": "The page position is no longer valid. Reload the list.",
+    "invalid_limit": "That page size is not allowed",
+    "invalid_search": "The search text contains a character that is not allowed",
+    "invalid_category": "That category name is not valid",
+    "import_invalid": "The file has errors; nothing was imported",
+    "encoding": "The file is not valid UTF-8 text",
+    "reason_required": "A reason is required",
+    "invalid_reason": "The reason is too long or contains a character that is not allowed",
+    "invalid_delta": "That quantity is not allowed for this type of movement",
+    "not_adjustable": "That type of movement cannot be recorded by hand",
+    "username_taken": "That username is already taken",
+    "invalid_username": "Enter a username",
+    "unknown_role": "That role does not exist",
+    "user_not_found": "That user no longer exists",
+    "cannot_deactivate_self": "You cannot deactivate your own account",
+    "last_admin": "The last active administrator cannot be demoted or deactivated",
+    "unknown_permission": "One of those permissions does not exist",
+    "role_not_found": "That role no longer exists",
+    "admin_role_protected": "The administrator role always has every permission and cannot be changed",
+    "weak_password": "The password must be 10 to 256 characters and must not match the username",
+    "role_not_assignable": "This role or account has permissions you don't have.",
+    "http_413": "That file is too large to upload",
+    "invalid_price": "Invalid price: a number of zero or more, without thousands separators and with no more decimal places than the currency has",
+    "required": "This value is required",
+    "required_for_new": "This value is required for a new product",
+    "duplicate_sku": "This SKU appears on an earlier row",
+    "duplicate_barcode": "This barcode appears on an earlier row",
+    "unknown_column": "Unknown column",
+    "duplicate_column": "This column appears twice",
+    "missing_column": "A required column is missing",
+    "invalid_value": "That value is not one of the allowed values",
+    "category_too_deep": "The category path has too many levels",
+    "forbidden_price_change": "Changing prices needs the Edit prices permission",
+    "column_count": "This row has a different number of cells than the header",
+    "too_many_rows": "The file has too many rows",
+    "malformed_csv": "The file is not valid CSV",
+    "empty_file": "The file is empty",
+    "no_rows": "The file has a header but no rows"
+  },
+  "products": {
+    "list": {
+      "title": "Products",
+      "search": "Search by SKU, name, brand or barcode",
+      "statusFilter": "Status",
+      "statusAll": "All",
+      "new": "New product",
+      "loadMore": "Load more",
+      "loading": "Loading…",
+      "empty": "No products found",
+      "loadFailed": "Could not load products",
+      "col": {
+        "sku": "SKU",
+        "name": "Name",
+        "barcode": "Barcode",
+        "unit": "Unit",
+        "price": "Price"
+      }
+    },
+    "unit": {
+      "each": "Each",
+      "weight": "Weight"
+    },
+    "status": {
+      "active": "Active",
+      "discontinued": "Discontinued"
+    },
+    "detail": {
+      "newTitle": "New product",
+      "back": "Back to products",
+      "loading": "Loading…",
+      "loadFailed": "Could not load this product",
+      "readOnly": "You can view this product but not change it.",
+      "save": "Save",
+      "saving": "Saving…",
+      "create": "Create product",
+      "saved": "Saved",
+      "sku": "SKU",
+      "brand": "Brand",
+      "category": "Category",
+      "noCategory": "No category",
+      "unitType": "Unit type",
+      "taxClass": "Tax class",
+      "status": "Status",
+      "namesLegend": "Names",
+      "nameIn": "Name ({{locale}})",
+      "defaultLocale": "required",
+      "noTaxClass": "Choose a tax class"
+    },
+    "barcodes": {
+      "title": "Barcodes",
+      "none": "No barcodes yet",
+      "add": "Add barcode",
+      "code": "Barcode",
+      "remove": "Remove",
+      "removeNamed": "Remove barcode {{code}}",
+      "saveFirst": "Save the product before adding barcodes."
+    },
+    "prices": {
+      "title": "Price",
+      "current": "Current price",
+      "noCurrent": "No current price",
+      "history": "History",
+      "noHistory": "No prices yet",
+      "from": "From",
+      "to": "Until",
+      "openEnded": "Open-ended",
+      "setBy": "Set by",
+      "cancelled": "Cancelled",
+      "future": "Scheduled",
+      "cancel": "Cancel",
+      "schedule": "Schedule a price",
+      "amount": "Amount",
+      "amountHint": "Type the price as shown on the shelf, without thousands separators, for example {{example}}",
+      "effectiveFrom": "Effective from (optional)",
+      "effectiveTo": "Effective until (optional)",
+      "submit": "Schedule price",
+      "submitting": "Scheduling…",
+      "loadFailed": "Could not load prices",
+      "timeZoneHint": "Times use this browser's time zone ({{zone}})"
+    }
+  },
+  "import": {
+    "title": "Import products",
+    "intro": "Choose a CSV file. It is checked first; nothing changes until you press Import.",
+    "file": "CSV file",
+    "export": "Export products",
+    "checking": "Checking the file…",
+    "preview": "Check result",
+    "rows": "Rows",
+    "creates": "New products",
+    "updates": "Updated products",
+    "priceChanges": "Price changes",
+    "valid": "The file is valid and ready to import.",
+    "col": {
+      "line": "Line",
+      "column": "Column",
+      "message": "Message"
+    },
+    "submit": "Import",
+    "importing": "Importing…",
+    "complete": "Import complete",
+    "invalid_one": "The file has {{count}} error. Fix it and choose the file again.",
+    "invalid_other": "The file has {{count}} errors. Fix them and choose the file again."
+  },
+  "stock": {
+    "title": "Stock",
+    "search": "Search by SKU, name or barcode",
+    "negativeOnly": "Negative only",
+    "loading": "Loading…",
+    "empty": "No stock found",
+    "loadMore": "Load more",
+    "col": {
+      "sku": "SKU",
+      "name": "Name",
+      "quantity": "Quantity"
+    },
+    "drawer": {
+      "title": "Movements",
+      "close": "Close",
+      "empty": "No movements yet",
+      "col": {
+        "type": "Type",
+        "delta": "Change",
+        "reason": "Reason",
+        "user": "User",
+        "time": "Time"
+      }
+    },
+    "adjust": {
+      "title": "Record adjustment",
+      "type": "Type",
+      "quantity": "Quantity",
+      "quantityKg": "Quantity (kg)",
+      "signedHint": "Use a minus sign to remove stock, for example -2",
+      "reason": "Reason",
+      "submit": "Record adjustment",
+      "submitting": "Saving…",
+      "saved": "Adjustment recorded",
+      "qtyError": {
+        "invalid": "Enter a number",
+        "decimals": "Use at most 3 decimal places",
+        "zero": "The quantity cannot be zero",
+        "tooLarge": "That quantity is too large",
+        "signFixed": "The movement type sets the sign; enter the amount without + or -"
+      }
+    },
+    "type": {
+      "received": "Received",
+      "sold": "Sold",
+      "customer_return": "Customer return",
+      "supplier_return": "Supplier return",
+      "damaged": "Damaged",
+      "expired": "Expired",
+      "unknown_loss": "Unknown loss",
+      "count_correction": "Count correction",
+      "transfer_in": "Transfer in",
+      "transfer_out": "Transfer out",
+      "opening_balance": "Opening balance"
+    }
+  },
+  "users": {
+    "title": "Users",
+    "new": "New user",
+    "loading": "Loading…",
+    "loadFailed": "Could not load users",
+    "count_one": "{{count}} user",
+    "count_other": "{{count}} users",
+    "username": "Username",
+    "displayName": "Display name",
+    "role": "Role",
+    "status": "Status",
+    "actions": "Actions",
+    "password": "Password",
+    "newPassword": "New password",
+    "passwordHint": "At least {{count}} characters",
+    "active": "Active",
+    "inactive": "Inactive",
+    "locked": "Locked",
+    "create": "Create user",
+    "creating": "Creating…",
+    "cancel": "Cancel",
+    "close": "Close",
+    "edit": "Edit",
+    "editNamed": "Edit {{username}}",
+    "editing": "Editing {{username}}",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "unlock": "Unlock",
+    "unlockNamed": "Unlock {{username}}",
+    "resetTitle": "Reset password",
+    "resetFor": "Reset password for {{username}}",
+    "reset": "Reset password",
+    "resetDone": "Password reset",
+    "notManageable": "You cannot manage an account whose role has more permissions than yours"
+  },
+  "roles": {
+    "title": "Roles and permissions",
+    "loading": "Loading…",
+    "role": "Role",
+    "cell": "{{role}}: {{permission}}",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "pending_one": "{{count}} role changed",
+    "pending_other": "{{count}} roles changed",
+    "saveFailed": "Could not save {{role}}: {{reason}}",
+    "notEditable": "You cannot edit a role that has permissions you do not have",
+    "adminLocked": "The administrator role always has every permission"
+  },
+  "permissions": {
+    "catalogue": {
+      "view": "View products",
+      "edit": "Edit products",
+      "import": "Import products"
+    },
+    "prices": {
+      "edit": "Edit prices"
+    },
+    "tax": {
+      "manage": "Manage tax"
+    },
+    "stock": {
+      "view": "View stock",
+      "record_waste": "Record waste",
+      "adjust": "Adjust stock"
+    },
+    "users": {
+      "manage": "Manage users"
+    },
+    "roles": {
+      "manage": "Manage roles"
+    },
+    "audit": {
+      "view": "View audit log"
+    },
+    "settings": {
+      "manage": "Manage settings"
+    }
+  },
+  "ops": {
+    "title_one": "{{count}} system check needs attention",
+    "title_other": "{{count}} system checks need attention",
+    "unavailable": "Could not check backup and system status.",
+    "backupFailed": "Last backup failed. Check the server logs and run a backup.",
+    "backupStale": "No backup in 36 hours. Check that backups are running.",
+    "backupNever": "No backup has completed yet.",
+    "jobFailed": "{{job}} failed on its last run.",
+    "jobStale": "{{job}} is overdue.",
+    "job": {
+      "partitions": "Partition maintenance",
+      "base_backup": "Weekly base backup",
+      "restore_check": "Restore check",
+      "verify_ledger": "Ledger verification",
+      "wal_offsite_sync": "Off-site log sync",
+      "disk_space": "Disk space check"
+    },
+    "jobNever": "{{job}} has not run yet.",
+    "diskLow": "Disk space is low where backups or database logs are kept. Free some space or add a disk."
+  },
+  "roleNames": {
+    "admin": "Administrator",
+    "manager": "Manager",
+    "supervisor": "Supervisor",
+    "stock_clerk": "Stock clerk",
+    "cashier": "Cashier"
+  }
+}

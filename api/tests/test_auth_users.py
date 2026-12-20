@@ -1,0 +1,154 @@
+import pytest
+from factories import make_store, make_user, system_ctx
+from sqlalchemy import select
+
+from supermarket.audit.models import AuditLog
+from supermarket.auth.passwords import (
+    hash_password,
+    needs_rehash,
+    validate_password_policy,
+    verify_password,
+)
+from supermarket.auth.permissions import Permission
+from supermarket.auth.service import bootstrap, permissions_for_role
+from supermarket.core.errors import Conflict, ValidationFailed
+
+
+def test_default_roles_seeded(db):
+    assert "prices.edit" in permissions_for_role(db, "manager")
+    assert "prices.edit" not in permissions_for_role(db, "cashier")
+    assert permissions_for_role(db, "admin") == {p.value for p in Permission}
+
+
+def test_password_hash_is_argon2id():
+    h = hash_password("correct horse battery")
+    assert h.startswith("$argon2id$")
+    assert verify_password(h, "correct horse battery") and not verify_password(h, "wrong")
+    assert not verify_password("not-a-hash", "x")
+    assert not needs_rehash(h)
+
+
+@pytest.mark.parametrize("pw", ["short", "x" * 257, "Alice12345"])
+def test_password_policy_rejects(pw):
+    with pytest.raises(ValidationFailed) as e:
+        validate_password_policy(pw, username="alice12345")
+    assert e.value.code == "weak_password"
+
+
+def test_username_lowercased_and_unique(db, clock):
+    store = make_store(db, clock)
+    u = make_user(db, clock, store, username="Alice")
+    assert u.username == "alice"
+    with pytest.raises(Conflict) as e:
+        make_user(db, clock, store, username="ALICE")
+    assert e.value.code == "username_taken"
+
+
+def test_unknown_role_rejected(db, clock):
+    store = make_store(db, clock)
+    with pytest.raises(ValidationFailed) as e:
+        make_user(db, clock, store, role_code="nope")
+    assert e.value.code == "unknown_role"
+
+
+def test_user_created_audit_has_no_hash(db, clock):
+    store = make_store(db, clock)
+    u = make_user(db, clock, store)
+    entry = db.execute(select(AuditLog).where(AuditLog.action == "user.created")).scalar_one()
+    assert entry.entity_id == str(u.id) and "password_hash" not in entry.after
+
+
+STORE_ARGS = dict(
+    code="MAIN",
+    name="Main store",
+    timezone="Asia/Baghdad",
+    currency_code="USD",
+    currency_exponent=2,
+    prices_include_tax=True,
+)
+
+
+def test_bootstrap_refuses_second_run(db, clock):
+    bootstrap(
+        system_ctx(db, clock),
+        store=STORE_ARGS,
+        admin_username="admin",
+        admin_display_name="Admin",
+        admin_password="correct horse battery",
+    )
+    with pytest.raises(Conflict) as e:
+        bootstrap(
+            system_ctx(db, clock),
+            store=STORE_ARGS,
+            admin_username="admin2",
+            admin_display_name="A2",
+            admin_password="correct horse battery",
+        )
+    assert e.value.code == "already_initialised"
+
+
+def test_bootstrap_creates_store_and_admin(db, clock):
+    store, admin = bootstrap(
+        system_ctx(db, clock),
+        store=STORE_ARGS,
+        admin_username="Admin",
+        admin_display_name="Admin",
+        admin_password="correct horse battery",
+    )
+    assert admin.role_code == "admin" and admin.store_id == store.id
+    assert admin.username == "admin"
+
+
+EXPECTED_ROLE_PERMISSIONS = {
+    "cashier": {"catalogue.view"},
+    "supervisor": {"catalogue.view", "stock.view"},
+    "stock_clerk": {"catalogue.view", "stock.view", "stock.record_waste"},
+    "manager": {
+        "catalogue.view",
+        "catalogue.edit",
+        "catalogue.import",
+        "prices.edit",
+        "stock.view",
+        "stock.record_waste",
+        "stock.adjust",
+        "audit.view",
+    },
+    "admin": {
+        "catalogue.view",
+        "catalogue.edit",
+        "catalogue.import",
+        "prices.edit",
+        "tax.manage",
+        "stock.view",
+        "stock.record_waste",
+        "stock.adjust",
+        "users.manage",
+        "roles.manage",
+        "audit.view",
+        "settings.manage",
+    },
+}
+
+
+@pytest.mark.parametrize("role", list(EXPECTED_ROLE_PERMISSIONS))
+def test_role_permission_table_pinned(db, role):
+    from supermarket.auth.permissions import DEFAULT_ROLE_PERMISSIONS
+
+    actual = permissions_for_role(db, role)
+    assert actual == EXPECTED_ROLE_PERMISSIONS[role]
+    assert actual == {p.value for p in DEFAULT_ROLE_PERMISSIONS[role]}
+
+
+def test_bootstrap_weak_password_writes_nothing(db, clock):
+    from sqlalchemy import text
+
+    with pytest.raises(ValidationFailed) as e:
+        bootstrap(
+            system_ctx(db, clock),
+            store=STORE_ARGS,
+            admin_username="admin",
+            admin_display_name="Admin",
+            admin_password="short",
+        )
+    assert e.value.code == "weak_password"
+    assert db.execute(text("select count(*) from stores")).scalar_one() == 0

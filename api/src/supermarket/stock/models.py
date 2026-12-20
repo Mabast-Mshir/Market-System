@@ -1,0 +1,34 @@
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import BigInteger, DateTime, ForeignKey
+from sqlalchemy.orm import Mapped, mapped_column
+
+from supermarket.core.db import Base
+from supermarket.core.ids import uuid7
+
+
+class StockMovement(Base):
+    """Append-only ledger row; partitioned by month on occurred_at (migration 0007)."""
+
+    __tablename__ = "stock_movements"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"))
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"))
+    movement_type: Mapped[str]
+    quantity_delta: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str | None]
+    reference_type: Mapped[str | None]
+    reference_id: Mapped[UUID | None]
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+
+
+class StockBalance(Base):
+    __tablename__ = "stock_balances"
+
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"), primary_key=True)
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    quantity: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -1,0 +1,42 @@
+{
+	admin off
+}
+
+# SITE_ADDRESS is the name tills and back-office PCs type in the browser. With a bare name
+# and `tls internal`, Caddy issues certificates from its own local CA (see docs/operations).
+{$SITE_ADDRESS:supermarket.local} {
+	tls internal
+	encode zstd gzip
+
+	header {
+		Content-Security-Policy "default-src 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+	}
+
+	handle /api/* {
+		# Keep in step with the API's SUPERMARKET_MAX_UPLOAD_MB (compose feeds both from
+		# MAX_UPLOAD_MB). MiB, because the API counts in MiB.
+		request_body {
+			max_size {$MAX_UPLOAD_MB:50}MiB
+		}
+		reverse_proxy api:8000
+	}
+
+	# Built assets have content hashes in their names: cache them for good. A missing one is
+	# a 404, never index.html (a stale page asking for an old asset must fail visibly).
+	handle /assets/* {
+		root * /srv
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# index.html (and any route that falls back to it) is revalidated on every load, so an
+	# upgrade is picked up at once instead of the browser running the old build.
+	handle {
+		root * /srv
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}
