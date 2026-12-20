@@ -66,3 +66,50 @@ def test_concurrent_movements_keep_balance_equal_to_ledger(owner_engine, app_eng
     finally:
         purge_store(owner_engine, ids.get("store"), skus=["CONCST-1"], tax_codes=["STD"])
     assert_purged(owner_engine, ids.get("store"), skus=["CONCST-1"], tax_codes=["STD"])
+
+
+def test_movement_in_flight_blocks_a_unit_type_change(owner_engine, app_engine, clock):
+    """record_movement holds FOR SHARE on the product: a unit-type PATCH waits for it and
+    then sees the movement (I2)."""
+    from supermarket.catalogue.service import ProductPatch, update_product
+    from supermarket.core.errors import ValidationFailed
+
+    ids: dict = {}
+    try:
+        with Session(owner_engine) as setup:
+            store = make_store(setup, clock, code="CONCUT")
+            product = make_product(setup, clock, store, sku="CONCUT-1", unit_type="each")
+            ids.update(store=store.id, product=product.id)
+            setup.commit()
+
+        outcome: dict = {}
+        with Session(app_engine) as mover:
+            service.record_movement(
+                Ctx(mover, clock, Actor(None, "conc", "cli"), ids["store"]),
+                product_id=ids["product"], movement_type=MovementType.RECEIVED,
+                quantity_delta=1, reason=None,
+            )  # fmt: skip
+
+            def patcher() -> None:
+                with Session(app_engine) as s:
+                    try:
+                        update_product(
+                            Ctx(s, clock, Actor(None, "conc", "cli"), ids["store"]),
+                            ids["product"],
+                            ProductPatch(unit_type="weight"),
+                        )
+                        s.commit()
+                        outcome["result"] = "changed"
+                    except ValidationFailed as exc:
+                        outcome["result"] = exc.code
+
+            t = threading.Thread(target=patcher)
+            t.start()
+            t.join(timeout=1.5)
+            assert t.is_alive(), "the unit-type change must wait for the movement's lock"
+            mover.commit()
+        t.join(timeout=30)
+        assert outcome["result"] == "unit_type_locked"
+    finally:
+        purge_store(owner_engine, ids.get("store"), skus=["CONCUT-1"], tax_codes=["STD"])
+    assert_purged(owner_engine, ids.get("store"), skus=["CONCUT-1"], tax_codes=["STD"])

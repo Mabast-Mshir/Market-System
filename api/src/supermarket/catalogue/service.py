@@ -18,6 +18,7 @@ from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.pricing.models import TaxClass
+from supermarket.stock.models import StockMovement
 from supermarket.stores.models import Store
 
 SKU_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,40}")
@@ -215,6 +216,20 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
     return product
 
 
+def _ensure_no_movements(session: Session, product_id: UUID) -> None:
+    """Quantities already recorded are in the old unit, so the unit type is fixed once stock
+    has moved (same rule as the import). Called with the product row locked FOR UPDATE;
+    record_movement holds FOR SHARE on it, so a movement cannot slip in between."""
+    moved = session.scalar(
+        select(StockMovement.id).where(StockMovement.product_id == product_id).limit(1)
+    )
+    if moved is not None:
+        raise ValidationFailed(
+            "The unit type cannot change once the product has stock movements",
+            code="unit_type_locked",
+        )
+
+
 def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
     # Lock the row and re-read it, so concurrent patches serialise and search_text and the
     # audit "before" are built from the latest committed state.
@@ -229,6 +244,8 @@ def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
     locale = _default_locale(ctx)
     before = _snapshot(product)
     sent = patch.model_fields_set
+    if "unit_type" in sent and patch.unit_type != product.unit_type:
+        _ensure_no_movements(ctx.session, product.id)  # before anything is changed
     if "name" in sent:
         assert patch.name is not None
         product.name = _clean_names(patch.name, locale)

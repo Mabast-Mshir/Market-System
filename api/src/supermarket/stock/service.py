@@ -20,7 +20,7 @@ from supermarket.catalogue.service import (
     get_product,
 )
 from supermarket.core.context import Ctx
-from supermarket.core.errors import PermissionDenied, ValidationFailed
+from supermarket.core.errors import NotFound, PermissionDenied, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.stock.models import StockBalance, StockMovement
 from supermarket.stock.rules import ADJUSTMENT_PERMISSIONS, MovementType, validate_delta
@@ -81,7 +81,15 @@ def record_movement(
     except ValueError as exc:
         raise ValidationFailed(str(exc), code="invalid_delta") from exc
     reason = _clean_reason(reason)
-    get_product(ctx.session, product_id)
+    # FOR SHARE: a concurrent unit-type change (which locks the row FOR UPDATE and then looks
+    # for movements) waits for this transaction, or this one waits for it.
+    if (
+        ctx.session.scalar(
+            select(Product.id).where(Product.id == product_id).with_for_update(read=True)
+        )
+        is None
+    ):
+        raise NotFound("Product not found")
     now = ctx.clock.now()
     movement = StockMovement(
         id=uuid7(),

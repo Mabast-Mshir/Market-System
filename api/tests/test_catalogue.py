@@ -666,3 +666,29 @@ def test_category_name_cannot_contain_path_separator(db, clock, setup):
     assert exc.value.code == "invalid_category"
     with pytest.raises(ValidationFailed):
         service.create_category(ctx, parent_id=None, name={"en": "x>y"})
+
+
+def test_unit_type_change_refused_once_stock_has_moved(setup, db, clock):
+    from factories import system_ctx
+
+    from supermarket.catalogue.models import Product
+    from supermarket.stock import service as stock
+    from supermarket.stock.rules import MovementType
+
+    admin, store = setup
+    p = admin.post("/api/products", json=body()).json()
+    url = f"/api/products/{p['id']}"
+    # before any movement the unit type may still change
+    r = admin.patch(url, json={"unit_type": "weight"})
+    assert r.status_code == 200 and r.json()["unit_type"] == "weight"
+    stock.record_movement(
+        system_ctx(db, clock, store.id), product_id=p["id"],
+        movement_type=MovementType.RECEIVED, quantity_delta=5, reason=None,
+    )  # fmt: skip
+    err(admin.patch(url, json={"unit_type": "each", "brand": "Other"}), 422, "unit_type_locked")
+    stored = db.get(Product, p["id"])
+    db.refresh(stored)
+    assert (stored.unit_type, stored.brand) == ("weight", "Dairyco")  # nothing changed
+    # sending the same unit type is no change, so the rest of the patch still applies
+    r = admin.patch(url, json={"unit_type": "weight", "brand": "Other"})
+    assert r.status_code == 200 and r.json()["brand"] == "Other"
