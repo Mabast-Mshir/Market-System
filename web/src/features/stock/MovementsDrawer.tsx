@@ -30,8 +30,7 @@ export function MovementsDrawer({ product, onClose }: { product: Balance; onClos
 
   return (
     <aside
-      role="dialog"
-      aria-modal="false"
+      role="region"
       aria-labelledby="movements-title"
       className="drawer"
       onKeyDown={(e) => e.key === "Escape" && onClose()}
@@ -63,7 +62,7 @@ export function MovementsDrawer({ product, onClose }: { product: Balance; onClos
                 {(m.quantity_delta > 0 ? "+" : "") + displayQuantity(m.quantity_delta, product.unit_type, lang)}
               </td>
               <td dir="auto">{m.reason ?? "—"}</td>
-              <td dir="ltr">{m.created_by ?? "—"}</td>
+              <td dir="auto">{m.created_by_username ?? "—"}</td>
               <td dir="ltr">{time.format(new Date(m.occurred_at))}</td>
             </tr>
           ))}

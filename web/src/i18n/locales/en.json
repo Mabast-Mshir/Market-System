@@ -169,7 +169,8 @@
     "submit": "Import",
     "importing": "Importing…",
     "complete": "Import complete",
-    "invalid": "The file has {{count}} errors. Fix them and choose the file again."
+    "invalid_one": "The file has {{count}} error. Fix it and choose the file again.",
+    "invalid_other": "The file has {{count}} errors. Fix them and choose the file again."
   },
   "stock": {
     "title": "Stock",
@@ -209,7 +210,8 @@
         "invalid": "Enter a number",
         "decimals": "Use at most 3 decimal places",
         "zero": "The quantity cannot be zero",
-        "tooLarge": "That quantity is too large"
+        "tooLarge": "That quantity is too large",
+        "signFixed": "The movement type sets the sign; enter the amount without + or -"
       }
     },
     "type": {

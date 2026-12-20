@@ -294,6 +294,17 @@
             ],
             "title": "Created By"
           },
+          "created_by_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Username"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",

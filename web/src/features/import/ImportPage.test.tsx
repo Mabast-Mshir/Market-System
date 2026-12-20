@@ -35,6 +35,7 @@ describe("ImportPage", () => {
     expect(within(row).getByText("3")).toBeInTheDocument();
     expect(within(row).getByText("price")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
+    expect(screen.getByText(/The file has 1 error\./)).toBeInTheDocument();
     const [path, init] = mocked.mock.calls[0];
     expect(path).toBe("/api/catalogue/import?dry_run=true");
     expect((init as { method: string }).method).toBe("POST");
@@ -53,6 +54,35 @@ describe("ImportPage", () => {
     expect(mocked.mock.calls[1][0]).toBe("/api/catalogue/import?dry_run=false");
     expect(await screen.findByText("Import complete")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
+  });
+
+  it("runs a new dry run when the same file is picked again", async () => {
+    mocked.mockResolvedValue(report);
+    renderAt("/import", routes, ["catalogue.import"]);
+    const f = file();
+    await userEvent.upload(screen.getByLabelText("CSV file"), f);
+    await waitFor(() => expect(mocked).toHaveBeenCalledTimes(1));
+    await userEvent.upload(screen.getByLabelText("CSV file"), f);
+    await waitFor(() => expect(mocked).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows the error rows when the commit itself fails as import_invalid, and disables Import", async () => {
+    const bad = {
+      valid: false, rows: 3, creates: 0, updates: 0, price_changes: 0,
+      errors: [{ line: 2, column: "sku", code: "sku_taken", message: "Changed since the check" }],
+    };
+    mocked.mockImplementation(async (path: string) => {
+      if (String(path).includes("dry_run=false")) throw new ApiError(422, "import_invalid", "bad", bad);
+      return report;
+    });
+    renderAt("/import", routes, ["catalogue.import"]);
+    await userEvent.upload(screen.getByLabelText("CSV file"), file());
+    const button = screen.getByRole("button", { name: "Import" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    expect(await screen.findByText("Changed since the check")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
+    expect(screen.queryByText("Import complete")).toBeNull();
   });
 
   it("shows a friendly message when the file is too large", async () => {

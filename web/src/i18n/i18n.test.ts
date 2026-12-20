@@ -69,9 +69,12 @@ describe("initI18n", () => {
     const ar = (await import("./locales/ar.json")).default;
     const keys = (o: object, p = ""): string[] =>
       Object.entries(o).flatMap(([k, v]) => (typeof v === "object" ? keys(v, `${p}${k}.`) : [`${p}${k}`]));
-    const enKeys = new Set(keys(en));
-    const arKeys = new Set(keys(ar));
-    expect(keys(ar).filter((k) => !enKeys.has(k))).toEqual([]);
+    // Plural forms differ per language (_one/_other in English, six forms in Arabic): compare
+    // them by base key, and everything else exactly.
+    const base = (k: string) => k.replace(/_(zero|one|two|few|many|other)$/, "");
+    const enKeys = new Set(keys(en).map(base));
+    const arKeys = new Set(keys(ar).map(base));
+    expect(keys(ar).map(base).filter((k) => !enKeys.has(k))).toEqual([]);
     expect([...enKeys].filter((k) => !arKeys.has(k))).toEqual([]); // nothing untranslated
     expect(keys(ar).length).toBeGreaterThan(10);
   });

@@ -14,7 +14,12 @@ describe("parseQuantity", () => {
     expect(parseQuantity("abc", "weight", "damaged")).toEqual({ ok: false, error: "invalid" });
     expect(parseQuantity("1e3", "weight", "damaged")).toEqual({ ok: false, error: "invalid" });
     expect(parseQuantity("", "each", "damaged")).toEqual({ ok: false, error: "invalid" });
-    expect(parseQuantity("-1", "each", "damaged")).toEqual({ ok: false, error: "invalid" });
+    expect(parseQuantity("-1", "each", "damaged")).toEqual({ ok: false, error: "signFixed" });
+  });
+  it("accepts Arabic-Indic and Persian digits and the Arabic decimal separator", () => {
+    expect(parseQuantity("١٫٢٥", "weight", "received")).toEqual({ ok: true, delta: 1250 });
+    expect(parseQuantity("۳", "each", "received")).toEqual({ ok: true, delta: 3 });
+    expect(parseQuantity("١٫٢٣٤٥", "weight", "received")).toEqual({ ok: false, error: "decimals" });
   });
   it("counts pieces as whole numbers", () => {
     expect(parseQuantity("3", "each", "damaged")).toEqual({ ok: true, delta: -3 });

@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
 import { apiErrorText } from "../../lib/errors";
@@ -17,6 +17,7 @@ export function StockPage() {
   const [search, setSearch] = useState("");
   const [negativeOnly, setNegativeOnly] = useState(false);
   const [open, setOpen] = useState<Balance | null>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
   const term = useDebounced(search.trim(), SEARCH_DEBOUNCE_MS);
 
   const query = useInfiniteQuery({
@@ -66,7 +67,10 @@ export function StockPage() {
           {items.map((b) => (
             <tr key={b.product_id}>
               <td>
-                <button type="button" className="btn btn--link" dir="ltr" onClick={() => setOpen(b)}>{b.sku}</button>
+                <button type="button" className="btn btn--link" dir="ltr" onClick={(e) => {
+                    opener.current = e.currentTarget;
+                    setOpen(b);
+                  }}>{b.sku}</button>
               </td>
               <td dir="auto">{b.name}</td>
               <td className="num">
@@ -87,7 +91,10 @@ export function StockPage() {
           </button>
         </p>
       )}
-      {current && <MovementsDrawer key={current.product_id} product={current} onClose={() => setOpen(null)} />}
+      {current && <MovementsDrawer key={current.product_id} product={current} onClose={() => {
+        setOpen(null);
+        opener.current?.focus();
+      }} />}
     </section>
   );
 }

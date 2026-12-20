@@ -44,10 +44,11 @@ class MovementOut(BaseModel):
     reference_type: str | None
     reference_id: UUID | None
     created_by: UUID | None
+    created_by_username: str | None = None
     occurred_at: datetime
 
 
-def movement_out(m: StockMovement) -> MovementOut:
+def movement_out(m: StockMovement, username: str | None = None) -> MovementOut:
     return MovementOut(
         id=m.id,
         product_id=m.product_id,
@@ -57,6 +58,7 @@ def movement_out(m: StockMovement) -> MovementOut:
         reference_type=m.reference_type,
         reference_id=m.reference_id,
         created_by=m.created_by,
+        created_by_username=username,
         occurred_at=m.occurred_at,
     )
 
@@ -105,7 +107,7 @@ def list_movements(
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
 ) -> dict:
     page = service.list_movements(ctx.session, _store(ctx), product_id, after=cursor, limit=limit)
-    return {"items": [movement_out(m) for m in page.items], "next_cursor": page.next_cursor}
+    return {"items": [movement_out(m, u) for m, u in page.items], "next_cursor": page.next_cursor}
 
 
 @router.post("/adjustments", status_code=201)

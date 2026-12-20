@@ -23,7 +23,7 @@ test("stock screen works in RTL and a clerk records waste in kilograms", async (
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await expect(page.getByRole("row", { name: /RICE/ }).locator(".qty--negative")).toBeVisible();
   await page.getByRole("button", { name: "RICE" }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("region", { name: /RICE/ });
   await expect(dialog.getByLabel("النوع").locator("option")).toHaveCount(2);
   await dialog.getByLabel("الكمية (كغ)").fill("1.25");
   await dialog.getByLabel("السبب").fill("سقط");

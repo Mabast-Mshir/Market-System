@@ -559,6 +559,8 @@ export interface components {
         MovementOut: {
             /** Created By */
             created_by: string | null;
+            /** Created By Username */
+            created_by_username?: string | null;
             /**
              * Id
              * Format: uuid

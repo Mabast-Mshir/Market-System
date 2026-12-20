@@ -41,22 +41,37 @@ export function ImportPage() {
   const qc = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
 
-  const check = useMutation({ mutationFn: dryRun });
+  const [stale, setStale] = useState<Report | null>(null);
+  const check = useMutation({ mutationFn: dryRun, onSuccess: () => setStale(null) });
   const commit = useMutation({
-    mutationFn: (f: File) => upload(f, false),
-    onSuccess: () => {
+    // The data can change between the check and the import; then the commit fails as
+    // import_invalid with a fresh report, which replaces the one that said "valid".
+    mutationFn: async (f: File): Promise<Report | null> => {
+      try {
+        return await upload(f, false);
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "import_invalid" && e.details) {
+          setStale(e.details as Report);
+          return null;
+        }
+        throw e;
+      }
+    },
+    onSuccess: (r) => {
+      if (!r) return;
       void qc.invalidateQueries({ queryKey: ["products"] });
       void qc.invalidateQueries({ queryKey: ["stock"] });
     },
   });
 
-  const report = check.data;
-  const done = commit.data;
+  const report = stale ?? check.data;
+  const done = commit.data ?? null;
   const busy = check.isPending || commit.isPending;
   const error = commit.error ?? check.error;
 
   function pick(f: File | null) {
     setFile(f);
+    setStale(null);
     check.reset();
     commit.reset();
     if (f) check.mutate(f);
@@ -76,7 +91,11 @@ export function ImportPage() {
             type="file"
             accept=".csv,text/csv"
             disabled={busy}
-            onChange={(e) => pick(e.target.files?.[0] ?? null)}
+            onChange={(e) => {
+              const f = e.currentTarget.files?.[0] ?? null;
+              e.currentTarget.value = ""; // so picking the same file again fires onChange
+              pick(f);
+            }}
           />
         )}
       </Field>

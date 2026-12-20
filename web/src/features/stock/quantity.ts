@@ -1,9 +1,17 @@
 import { MAX_DELTA, SIGNS, type MovementType } from "./permissions";
 
-export type QuantityError = "invalid" | "decimals" | "zero" | "tooLarge";
+export type QuantityError = "invalid" | "signFixed" | "decimals" | "zero" | "tooLarge";
 export type QuantityResult = { ok: true; delta: number } | { ok: false; error: QuantityError };
 
 const FORMAT = /^(-)?(\d+)(?:\.(\d*))?$/;
+
+/** Arabic-Indic and Persian digits and the Arabic decimal separator, as plain ASCII. */
+function toAscii(input: string): string {
+  return input
+    .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[\u06f0-\u06f9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+    .replace(/\u066b/g, ".");
+}
 
 /**
  * Turns what the user typed (pieces, or kilograms for weighed goods) into the signed integer
@@ -13,8 +21,9 @@ const FORMAT = /^(-)?(\d+)(?:\.(\d*))?$/;
  */
 export function parseQuantity(input: string, unitType: "each" | "weight", type: MovementType): QuantityResult {
   const sign = SIGNS[type];
-  const m = FORMAT.exec(input.trim());
-  if (!m || (m[1] && sign !== 0) || (m[3] !== undefined && m[3] === "")) return { ok: false, error: "invalid" };
+  const m = FORMAT.exec(toAscii(input.trim()));
+  if (!m || (m[3] !== undefined && m[3] === "")) return { ok: false, error: "invalid" };
+  if (m[1] && sign !== 0) return { ok: false, error: "signFixed" };
   const [, minus, whole, frac = ""] = m;
   const places = unitType === "weight" ? 3 : 0;
   if (frac.length > places) return { ok: false, error: "decimals" };

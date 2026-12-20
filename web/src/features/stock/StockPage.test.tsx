@@ -16,7 +16,7 @@ const rice = { product_id: "p1", sku: "RICE", name: "Rice", unit_type: "weight",
 const milk = { product_id: "p2", sku: "MILK1", name: "Milk", unit_type: "each", unit: "piece", quantity: -3 };
 const movement = {
   id: "m1", product_id: "p1", movement_type: "received", quantity_delta: 5000, reason: "Delivery <b>x</b>",
-  reference_type: null, reference_id: null, created_by: "u-123", occurred_at: "2026-12-20T09:30:00Z",
+  reference_type: null, reference_id: null, created_by: "u-123", created_by_username: "mona", occurred_at: "2026-12-20T09:30:00Z",
 };
 
 beforeEach(() => {
@@ -53,13 +53,25 @@ describe("StockPage", () => {
   it("opens the movements drawer, rendering reasons as text", async () => {
     renderAt("/stock", routes, ["stock.view"]);
     await userEvent.click(await screen.findByRole("button", { name: "RICE" }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("region", { name: /RICE/ });
     await within(dialog).findByText("Delivery <b>x</b>");
     expect(within(dialog).getByText("Received")).toBeInTheDocument();
+    expect(within(dialog).getByText("mona")).toHaveAttribute("dir", "auto");
+    expect(within(dialog).queryByText("u-123")).toBeNull();
     expect(within(dialog).getByText("+5.000 kg")).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Record adjustment" })).toBeNull();
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: /RICE/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "RICE" })).toHaveFocus();
+  });
+
+  it("returns focus to the opener when Escape closes the drawer", async () => {
+    renderAt("/stock", routes, ["stock.view"]);
+    await userEvent.click(await screen.findByRole("button", { name: "MILK1" }));
+    await screen.findByRole("region", { name: /MILK1/ });
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("region", { name: /MILK1/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "MILK1" })).toHaveFocus();
   });
 
   it("offers a stock clerk only damaged and expired", async () => {
@@ -93,6 +105,15 @@ describe("StockPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Record adjustment" }));
     expect(await screen.findByText("Use at most 3 decimal places")).toBeInTheDocument();
     expect(mocked.mock.calls.some((c) => c[0] === "/api/stock/adjustments")).toBe(false);
+  });
+
+  it("explains that the sign is set by the movement type", async () => {
+    renderAt("/stock", routes, CLERK);
+    await userEvent.click(await screen.findByRole("button", { name: "MILK1" }));
+    await userEvent.type(await screen.findByLabelText("Quantity"), "-2");
+    await userEvent.type(screen.getByLabelText("Reason"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Record adjustment" }));
+    expect(await screen.findByText("The movement type sets the sign; enter the amount without + or -")).toBeInTheDocument();
   });
 
   it("requires a reason", async () => {

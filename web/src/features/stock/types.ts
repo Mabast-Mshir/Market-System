@@ -20,6 +20,7 @@ export type Movement = {
   reference_type: string | null;
   reference_id: string | null;
   created_by: string | null;
+  created_by_username: string | null;
   occurred_at: string;
 };
 export type MovementPage = { items: Movement[]; next_cursor: string | null };

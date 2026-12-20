@@ -10,6 +10,7 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
 from supermarket.audit.models import AuditLog
+from supermarket.auth.models import User
 from supermarket.core.errors import NotFound, PermissionDenied, ValidationFailed
 from supermarket.stock import service
 from supermarket.stock.ledger_check import LedgerMismatch, verify_ledger
@@ -407,3 +408,26 @@ def system_clock():
     from supermarket.core.clock import FixedClock
 
     return FixedClock(datetime(2026, 12, 18, 10, 0, tzinfo=UTC))
+
+
+def test_movements_show_creator_username_and_null_for_system(setup, db, clock):
+    manager, store, product = setup
+    adjust(manager, product, "count_correction", 4, "by manager")
+    clock.advance(timedelta(minutes=1))
+    service.record_movement(
+        system_ctx(db, clock, store.id),
+        product_id=product.id,
+        movement_type=MovementType.RECEIVED,
+        quantity_delta=2,
+        reason="system",
+    )
+    items = manager.get(f"/api/stock/{product.id}/movements").json()["items"]
+    assert [i["quantity_delta"] for i in items] == [2, 4]  # the join drops no row
+    assert items[0]["created_by"] is None and items[0]["created_by_username"] is None
+    creator = db.get(
+        User,
+        db.scalars(select(StockMovement).where(StockMovement.reason == "by manager"))
+        .one()
+        .created_by,
+    )
+    assert items[1]["created_by_username"] == creator.username

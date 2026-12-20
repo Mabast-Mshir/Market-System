@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
+from supermarket.auth.models import User
 from supermarket.catalogue.models import Product
 from supermarket.catalogue.service import (
     MAX_PAGE,
@@ -234,24 +235,28 @@ def list_movements(
     *,
     after: str | None,
     limit: int = 50,
-) -> Page[StockMovement]:
+) -> Page[tuple[StockMovement, str | None]]:
+    """Newest first; each item pairs the movement with its creator's username (None if unknown)."""
     _check_limit(limit)
     get_product(session, product_id)
-    stmt = select(StockMovement).where(
-        StockMovement.store_id == store_id, StockMovement.product_id == product_id
+    stmt = (
+        select(StockMovement, User.username)
+        .outerjoin(User, User.id == StockMovement.created_by)
+        .where(StockMovement.store_id == store_id, StockMovement.product_id == product_id)
     )
     if after:
         occurred_at, last_id = _decode_movement_cursor(after)
         stmt = stmt.where(
             tuple_(StockMovement.occurred_at, StockMovement.id) < tuple_(occurred_at, last_id)
         )
-    rows = list(
-        session.scalars(
+    rows = [
+        (m, username)
+        for m, username in session.execute(
             stmt.order_by(StockMovement.occurred_at.desc(), StockMovement.id.desc()).limit(
                 limit + 1
             )
         )
-    )
+    ]
     more = len(rows) > limit
     items = rows[:limit]
-    return Page(items, _encode_movement_cursor(items[-1]) if more else None)
+    return Page(items, _encode_movement_cursor(items[-1][0]) if more else None)
