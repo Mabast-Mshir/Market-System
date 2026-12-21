@@ -3,7 +3,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from supermarket.auth.deps import require_any, require_till
 from supermarket.auth.permissions import Permission
@@ -24,7 +24,7 @@ ReadCtx = Annotated[
 class CompleteBody(BaseModel):
     basket_id: UUID
     idempotency_key: UUID
-    tenders: list[TenderBody]
+    tenders: list[TenderBody] = Field(max_length=10)
 
 
 class SaleLineOut(BaseModel):

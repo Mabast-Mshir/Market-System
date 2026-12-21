@@ -348,3 +348,69 @@ def test_failure_mid_transaction_leaves_basket_open(client, db, clock):
     assert len(client.get("/api/baskets/current").json()["lines"]) == 2
     # and the till can still complete afterwards, taking receipt number 1
     assert complete(client, b, [cash(500)]).json()["receipt_code"] == "T1-000001"
+
+
+def second_till(db, clock, client, store, code="T2", username="bob"):
+    _, token = make_till(db, clock, store, code=code)
+    make_pin_user(db, clock, store, role_code="cashier", username=username)
+    c = TestClient(client.app)
+    device(c, token)
+    sign_in(c, username)
+    open_shift_api(c)
+    return c
+
+
+def test_tender_sum_over_max_refused_and_tender_list_capped(client, db, clock):
+    from supermarket.core.money import MAX_AMOUNT_MINOR
+
+    store, till, _ = setup(db, clock, client)
+    p = product(db, clock, store, "MILK", "2.50")
+    b = add(client, p)
+    err(
+        complete(client, b, [cash(MAX_AMOUNT_MINOR), cash(MAX_AMOUNT_MINOR)]),
+        422,
+        "amount_invalid",
+    )
+    nothing_written(db, till, p, b["id"])
+    r = complete(client, b, [card(25, f"R{i}") for i in range(11)])
+    assert r.status_code == 422, r.text  # more than 10 tenders: refused by the request model
+    nothing_written(db, till, p, b["id"])
+    assert complete(client, b, [card(25, f"R{i}") for i in range(10)]).status_code == 201
+
+
+def test_replay_after_shift_closed_returns_stored_sale(client, db, clock):
+    store, till, _ = setup(db, clock, client)
+    p = product(db, clock, store, "MILK", "2.50")
+    b = add(client, p)
+    key = uuid4()
+    first = complete(client, b, [cash(250)], key)
+    assert first.status_code == 201
+    r = client.post("/api/shifts/current/close", json={"counts": {"250": 1}})
+    assert r.status_code == 200, r.text
+    again = complete(client, b, [cash(250)], key)
+    assert again.status_code == 200 and again.json() == first.json()
+    # a different basket with the key is still a conflict, shift or no shift
+    err(complete(client, uuid4(), [cash(250)], key), 409, "idempotency_conflict")
+
+
+def test_key_collision_at_insert_gives_409_not_500(client, db, clock):
+    store, till, _ = setup(db, clock, client)
+    p = product(db, clock, store, "MILK", "2.50")
+    key = uuid4()
+    assert complete(client, add(client, p), [cash(250)], key).status_code == 201
+    other = second_till(db, clock, client, store)
+    b2 = add(other, p)
+    real = sale_service._by_key
+    calls = []
+
+    def blind(ctx, k):  # both pre-insert lookups miss, as if the other sale were uncommitted
+        calls.append(1)
+        return None if len(calls) <= 2 else real(ctx, k)
+
+    with patch("supermarket.checkout.sale_service._by_key", blind):
+        r = complete(other, b2, [cash(250)], key)
+    err(r, 409, "idempotency_conflict")
+    assert len(calls) == 3  # the insert really ran into the unique index
+    assert len(db.scalars(select(Sale)).all()) == 1
+    db.expire_all()
+    assert db.get(Basket, b2["id"]).status == "open"

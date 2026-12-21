@@ -84,12 +84,23 @@ def _resolve_tenders(
                     raise ValidationFailed("Invalid reference", code=str(exc)) from exc
         inputs.append(rules.TenderIn(t.method, is_cash, t.amount_minor))
         refs.append(ref)
+    if sum(t.amount_minor for t in inputs) > MAX_AMOUNT_MINOR:
+        raise ValidationFailed("The tenders add up to too much", code="amount_invalid")
     return inputs, refs, cfg.cash_rounding_minor
 
 
 def complete_basket(
     ctx: Ctx, *, basket_id: UUID, idempotency_key: UUID, tenders: list[TenderBody]
 ) -> tuple[Sale, bool]:
+    # A late retry must get the stored sale even after the shift closed or changed hands, so
+    # look before taking any lock (no shift needed). The locked re-check below stays.
+    early = _by_key(ctx, idempotency_key)
+    if early is not None and (early.basket_id != basket_id or early.store_id != ctx.store_id):
+        raise Conflict(
+            "This idempotency key was used for another sale", code="idempotency_conflict"
+        )
+    if early is not None and early.till_id == ctx.till_id:
+        return early, False
     shift, basket = basket_service._begin(ctx)
     existing = _by_key(ctx, idempotency_key)
     if existing is not None:
@@ -230,7 +241,10 @@ def _write(
             )
         )
     session.flush()
-    for ln in lines:
+    # Sorted product order (then position): two tills selling the same products in opposite
+    # orders must take the product and balance locks in the same order, or they deadlock.
+    # One movement per line is kept, so each sale line maps to its own SOLD row.
+    for ln in sorted(lines, key=lambda x: (x.product_id, x.position)):
         record_movement(
             ctx,
             product_id=ln.product_id,

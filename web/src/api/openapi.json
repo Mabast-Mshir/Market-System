@@ -525,6 +525,7 @@
             "items": {
               "$ref": "#/components/schemas/TenderBody"
             },
+            "maxItems": 10,
             "title": "Tenders",
             "type": "array"
           }
