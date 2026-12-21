@@ -11,6 +11,7 @@ import { deviceKey, useCurrentShift, useTillSettings, type Device } from "./api"
 import { CashMovementDialog } from "./CashMovementDialog";
 import { TILL_KEYS } from "./keys";
 import { LockScreen } from "./LockScreen";
+import { SellScreen } from "./SellScreen";
 import { ShiftClose } from "./ShiftClose";
 import { ShiftOpen } from "./ShiftOpen";
 import { TillLogin } from "./TillLogin";
@@ -61,7 +62,7 @@ function TillHeader({ device, cashier, onSignOut }: { device: Device | null; cas
   );
 }
 
-/** The signed-in till: the shift gate, and the place the selling screen will plug into (Task 14). */
+/** The signed-in till: the shift gate, then the selling screen. */
 function TillHome() {
   const { t, i18n } = useTranslation();
   const { user } = useTillSession();
@@ -92,12 +93,12 @@ function TillHome() {
   if (!shift.data) return <ShiftOpen />;
   const time = new Intl.DateTimeFormat(i18n.language, { dateStyle: "short", timeStyle: "short", timeZone: user?.store.timezone }).format(new Date(shift.data.opened_at));
   return (
-    <div className="till-home">
+    <div className="till-home till-home--sell">
+      <SellScreen />
       <section className="till-card" aria-labelledby="till-shift-title">
         <h1 id="till-shift-title">{t("till.home.shift")}</h1>
         <p>{t("till.home.openedAt", { time })}</p>
         <p>{t("till.home.float", { amount: money(shift.data.opening_float_minor) })}</p>
-        <p className="center-note">{t("till.home.selling")}</p>
         <div className="toolbar">
           <button type="button" className="btn till-btn" aria-keyshortcuts="F10" onClick={() => setCashOpen(true)}>
             {t("till.home.cashMovement")} <kbd dir="ltr" aria-hidden="true">F10</kbd>

@@ -607,8 +607,7 @@
       "float": "Opening float {{amount}}",
       "cashMovement": "Cash movement",
       "closeShift": "Close shift",
-      "keys": "Keys",
-      "selling": "The selling screen is coming next."
+      "keys": "Keys"
     },
     "open": {
       "title": "Open shift",
@@ -673,6 +672,85 @@
       "noSale": "No sale",
       "pay": "Pay",
       "cancelDialog": "Cancel dialog"
+    },
+    "sell": {
+      "title": "Selling",
+      "scan": "Scan a barcode",
+      "notice": "Notice",
+      "basket": "Basket",
+      "empty": "Nothing scanned yet",
+      "total": "Total",
+      "tax": "Tax {{amount}}",
+      "voided": "Voided",
+      "noDiscount": "No discount",
+      "col": {
+        "item": "Item",
+        "quantity": "Quantity",
+        "unitPrice": "Unit price",
+        "discount": "Discount",
+        "amount": "Amount"
+      },
+      "waiting": "{{n}} scans waiting",
+      "unsure": "Check the last item — scan it again if it is missing.",
+      "noPrice": "This product has no price right now. Call a supervisor.",
+      "cannotSell": "Cannot sell this item",
+      "ok": "OK",
+      "cancel": "Cancel",
+      "close": "Close",
+      "reason": "Reason",
+      "needsApproval": "Your account cannot do this alone; a supervisor will be asked to approve.",
+      "unknown": {
+        "title": "Unknown barcode",
+        "body": "No product has this barcode:",
+        "search": "Search by name",
+        "supervisor": "Call supervisor",
+        "supervisorNote": "Barcode {{code}} is not in the system. Ask a supervisor to check it."
+      },
+      "search": {
+        "title": "Find a product",
+        "label": "Product name, SKU or barcode",
+        "none": "No products found"
+      },
+      "weight": {
+        "title": "Weigh the item",
+        "label": "Weight (kg)",
+        "hint": "For example 1.250",
+        "submit": "Add",
+        "invalid": "Enter a weight from 0.001 to 100 kg, with up to 3 decimals."
+      },
+      "quantity": {
+        "title": "Change quantity",
+        "label": "Quantity",
+        "submit": "Set"
+      },
+      "override": {
+        "title": "Override price",
+        "price": "New unit price",
+        "submit": "Override"
+      },
+      "voidBasket": {
+        "open": "Void basket",
+        "title": "Void basket",
+        "body": "Void the whole basket? Every line is cancelled and cannot be brought back.",
+        "submit": "Void basket"
+      },
+      "suspend": {
+        "title": "Suspend basket",
+        "body": "Put this basket on hold so the next customer can be served? It can be resumed later today.",
+        "submit": "Suspend"
+      },
+      "resume": {
+        "title": "Suspended baskets",
+        "none": "No baskets are on hold.",
+        "suspendedAt": "Suspended",
+        "items": "Items",
+        "expires": "Expires",
+        "action": "Action",
+        "submit": "Resume",
+        "basketOpen": "This till already has a basket open. Suspend or finish it first.",
+        "itemCount_one": "{{count}} item",
+        "itemCount_other": "{{count}} items"
+      }
     }
   }
 }

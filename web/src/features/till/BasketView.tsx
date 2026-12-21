@@ -1,0 +1,70 @@
+import { useTranslation } from "react-i18next";
+import { formatQuantity } from "../../lib/format";
+import { displayName } from "../products/types";
+import type { BasketLine, BasketOut } from "./useBasket";
+import { useTillMoney } from "./useTillSession";
+
+/** A quantity as the cashier reads it: whole items, or grams as kg. */
+export function lineQuantity(line: BasketLine, locale: string): string {
+  return line.unit_type === "weight" ? formatQuantity(line.quantity / 1000, "weight", locale) : formatQuantity(line.quantity, "each", locale);
+}
+
+/** The basket's lines and the server's totals. Nothing here adds anything up. */
+export function BasketView({ basket, selectedId, onSelect }: {
+  basket: BasketOut | null;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const money = useTillMoney();
+  const lines = basket?.lines ?? [];
+  const num = (text: string) => <bdi dir="ltr">{text}</bdi>;
+  return (
+    <>
+      <table className="sell-table" aria-label={t("till.sell.basket")}>
+        <thead>
+          <tr>
+            <th scope="col">{t("till.sell.col.item")}</th>
+            <th scope="col" className="num">{t("till.sell.col.quantity")}</th>
+            <th scope="col" className="num">{t("till.sell.col.unitPrice")}</th>
+            <th scope="col" className="num">{t("till.sell.col.discount")}</th>
+            <th scope="col" className="num">{t("till.sell.col.amount")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.length === 0 && (
+            <tr><td colSpan={5} className="sell-table__empty">{t("till.sell.empty")}</td></tr>
+          )}
+          {lines.map((line) => {
+            const voided = line.voided_at !== null;
+            const selected = !voided && line.id === selectedId;
+            return (
+              <tr
+                key={line.id}
+                aria-selected={selected}
+                className={`sell-row${selected ? " sell-row--selected" : ""}${voided ? " sell-row--voided" : ""}`}
+                onClick={voided ? undefined : () => onSelect(line.id)}
+              >
+                <td>
+                  {displayName(line.name as Record<string, string>, i18n.language)}
+                  {voided && <span className="sell-row__mark"> {t("till.sell.voided")}</span>}
+                </td>
+                <td className="num">{num(lineQuantity(line, i18n.language))}</td>
+                <td className="num">{num(money(line.unit_price_minor))}</td>
+                <td className="num">{line.discount_minor > 0 ? num(`-${money(line.discount_minor)}`) : <span aria-label={t("till.sell.noDiscount")}>–</span>}</td>
+                <td className="num">{num(money(line.amount_minor))}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div role="group" aria-label={t("till.sell.total")} className="sell-total">
+        <span className="sell-total__label">{t("till.sell.total")}</span>
+        <span className="sell-total__amount" dir="ltr">{money(basket?.totals.total_minor ?? 0)}</span>
+        {basket && basket.totals.tax_minor > 0 && (
+          <span className="sell-total__tax">{t("till.sell.tax", { amount: money(basket.totals.tax_minor) })}</span>
+        )}
+      </div>
+    </>
+  );
+}

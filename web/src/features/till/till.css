@@ -86,3 +86,30 @@
   }
   .till-slip h2 { font-size: 13pt; margin-block: 0 2mm; text-align: center; }
 }
+
+/* The selling screen */
+.till-home--sell { inline-size: min(100%, 72rem); }
+.sell { display: grid; gap: var(--space); }
+.scan { display: grid; gap: 0.25rem; }
+.scan label { font-weight: 600; }
+.scan input { font-size: 1.5rem; min-block-size: 56px; padding-inline: 0.75rem; inline-size: 100%; box-sizing: border-box; }
+.sell-notice { margin: 0; padding: 0.5rem 0.75rem; border-radius: var(--radius); background: #fff4d6; border: 1px solid #e0b84d; }
+.sell-notice--empty { display: none; }
+.sell-waiting { margin: 0; font-weight: 700; }
+.sell-table { inline-size: 100%; border-collapse: collapse; background: var(--surface); font-size: 1.25rem; }
+.sell-table th, .sell-table td { padding-block: 0.6rem; padding-inline: 0.75rem; text-align: start; border-block-end: 1px solid var(--border); }
+.sell-table .num { text-align: end; font-variant-numeric: tabular-nums; }
+.sell-table__empty { color: var(--muted); text-align: center; }
+.sell-row { cursor: pointer; }
+.sell-row--selected { background: #dbeafe; outline: 3px solid var(--primary); outline-offset: -3px; }
+.sell-row--voided { text-decoration: line-through; color: var(--muted); cursor: default; }
+.sell-row__mark { text-decoration: none; display: inline-block; font-weight: 700; color: var(--danger); }
+.sell-total { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: var(--space); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.sell-total__label { font-size: 1.5rem; font-weight: 700; }
+.sell-total__amount { font-size: 3rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sell-total__tax { font-size: 1.125rem; color: var(--muted); }
+.sell-actions { flex-wrap: wrap; }
+.sell-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; max-block-size: 50vh; overflow: auto; }
+.sell-results__item { inline-size: 100%; justify-content: space-between; }
+.sell-results__meta { color: var(--muted); }
+.sell-code { font-size: 1.75rem; margin-block: 0.5rem; }
