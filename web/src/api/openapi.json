@@ -2731,7 +2731,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TillOut"
+                }
               }
             },
             "description": "Successful Response"

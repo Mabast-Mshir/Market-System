@@ -2,8 +2,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 
 from supermarket.auth.deps import require
@@ -88,10 +87,9 @@ def patch_till(till_id: UUID, body: TillPatch, ctx: ManageCtx) -> TillOut:
 
 
 @router.post("/api/tills/{till_id}/register-device")
-def register_device(till_id: UUID, request: Request, ctx: ManageCtx) -> JSONResponse:
+def register_device(till_id: UUID, request: Request, response: Response, ctx: ManageCtx) -> TillOut:
     token = service.register_device(ctx, till_id)
     till = service.get_till(ctx, till_id)
-    response = JSONResponse(content=till_out(till).model_dump(mode="json"))
     response.set_cookie(
         TILL_COOKIE,
         token,
@@ -101,7 +99,7 @@ def register_device(till_id: UUID, request: Request, ctx: ManageCtx) -> JSONResp
         path="/api",
         max_age=TEN_YEARS,
     )
-    return response
+    return till_out(till)
 
 
 @router.get("/api/till/device")

@@ -11,11 +11,13 @@ from supermarket.checkout.scale import parse_layouts
 from supermarket.checkout.settings_models import CheckoutSettings
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound, ValidationFailed
+from supermarket.core.money import MAX_AMOUNT_MINOR
 
 _TENDER_CODE = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
 _TENDER_KINDS = ("cash", "recorded")
 HEADER_KEYS = ("legal_name", "address", "tax_id", "phone", "footer")
 HEADER_MAX = 200
+_INT_MAX = 2**31 - 1
 
 
 class TenderIn(BaseModel):
@@ -82,16 +84,18 @@ def _validate_tenders(tenders: list[dict[str, Any]]) -> None:
 def _validate(values: dict[str, Any]) -> None:
     if "tax_rounding" in values and values["tax_rounding"] not in {r.value for r in Rounding}:
         raise _bad("tax_rounding_invalid", "tax_rounding must be half_up or half_even")
-    if "cash_rounding_minor" in values and values["cash_rounding_minor"] < 1:
+    if "cash_rounding_minor" in values and not 1 <= values["cash_rounding_minor"] <= min(
+        MAX_AMOUNT_MINOR, _INT_MAX
+    ):
         raise _bad("cash_rounding_invalid", "cash_rounding_minor must be at least 1")
     if "denominations" in values:
         d = values["denominations"]
-        if any(x <= 0 for x in d) or len(set(d)) != len(d):
+        if any(not 0 < x <= MAX_AMOUNT_MINOR for x in d) or len(set(d)) != len(d):
             raise _bad("denominations_invalid", "Denominations must be positive and unique")
     if "tenders" in values:
         _validate_tenders(values["tenders"])
     limit = values.get("refund_limit_minor")
-    if limit is not None and limit < 0:
+    if limit is not None and not 0 <= limit <= MAX_AMOUNT_MINOR:
         raise _bad("refund_limit_invalid", "refund_limit_minor cannot be negative")
     if "price_override_max_bp" in values and not 0 <= values["price_override_max_bp"] <= 10000:
         raise _bad("price_override_invalid", "price_override_max_bp must be 0-10000")
