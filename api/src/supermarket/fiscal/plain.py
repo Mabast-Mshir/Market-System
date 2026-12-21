@@ -136,9 +136,16 @@ class PlainReceiptModule:
         ).all()
         tenders = get_checkout_settings(session, store.id).tenders
         bands: dict[int, TaxBand] = {}
+        # A tax-exclusive store's refund includes tax, so a line's amount is refund - tax,
+        # exactly as on the sale receipt (amount + tax = total).
+        extra = 0 if store.prices_include_tax else 1
+
+        def amount_of(ln: ReturnLine) -> int:
+            return ln.refund_minor - extra * ln.tax_minor
+
         for ln, _ in rows:
             band = bands.setdefault(ln.tax_rate_bp, TaxBand(ln.tax_rate_bp, 0, 0))
-            band.amount_minor += ln.refund_minor
+            band.amount_minor += amount_of(ln)
             band.tax_minor += ln.tax_minor
         base = _doc(
             "return",
@@ -160,13 +167,13 @@ class PlainReceiptModule:
                     ln.quantity,
                     product.unit_type,
                     ln.unit_price_minor,
-                    ln.refund_minor,
+                    amount_of(ln),
                     0,
                     ln.tax_rate_bp,
                 )
                 for ln, product in rows
             ],
-            amount_minor=ret.refund_minor,
+            amount_minor=ret.refund_minor - extra * ret.tax_minor,
             tax_minor=ret.tax_minor,
             total_minor=ret.refund_minor,
             bands=sorted(bands.values(), key=lambda b: b.rate_bp),

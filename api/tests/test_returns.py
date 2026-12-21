@@ -533,3 +533,27 @@ def test_receipt_return_reason_is_optional_trimmed_and_capped(client, db, clock)
     assert refund(client, sale, [(0, 1, "sellable")]).json()["reason"] is None
     r = refund(client, sale, [(0, 1, "sellable")], reason="  torn pack  ")
     assert r.json()["reason"] == "torn pack"
+
+
+def test_tax_exclusive_store_three_returns_sum_to_sale_total_and_receipt_adds_up(client, db, clock):
+    store, till, _ = setup(db, clock, client, store_overrides={"prices_include_tax": False})
+    staff(db, clock, store)
+    # 3 g at 3333.33 per kg: amount 1000, tax 150 on top, total 1150
+    p = product(db, clock, store, "CHEESE", "3333.33", unit_type="weight")
+    sale = sell(client, p, 3, [cash(1150)])
+    assert (sale["amount_minor"], sale["tax_minor"], sale["total_minor"]) == (1000, 150, 1150)
+    outs = [refund(client, sale, [(0, 1, "sellable")]) for _ in range(3)]
+    assert [o.status_code for o in outs] == [201, 201, 201]
+    refunds = [o.json()["refund_minor"] for o in outs]
+    taxes = [o.json()["tax_minor"] for o in outs]
+    assert refunds == [383, 384, 383] and sum(refunds) == sale["total_minor"] == 1150
+    assert taxes == [50, 50, 50] and sum(taxes) == sale["tax_minor"] == 150
+    err(refund(client, sale, [(0, 1, "sellable")]), 409, "over_return")
+    for made in outs:
+        d = client.get(f"/api/returns/{made.json()['id']}/receipt").json()
+        refund_, tax = made.json()["refund_minor"], made.json()["tax_minor"]
+        assert d["amount_minor"] == refund_ - tax
+        assert d["amount_minor"] + d["tax_minor"] == d["total_minor"] == refund_
+        assert d["lines"][0]["amount_minor"] == refund_ - tax
+        (band,) = d["bands"]
+        assert (band["amount_minor"], band["tax_minor"]) == (refund_ - tax, tax)
