@@ -51,3 +51,8 @@ export function formatMajor(minor: number, exponent: number): string {
   const s = String(minor).padStart(exponent + 1, "0");
   return `${s.slice(0, -exponent)}.${s.slice(-exponent)}`;
 }
+
+/** An amount as the shelf shows it, in the store's own number of decimals (no grouping). */
+export function amountExample(exponent: number): string {
+  return ({ 0: "1500", 2: "12.50", 3: "1.250" } as Record<number, string>)[exponent] ?? "12.50";
+}

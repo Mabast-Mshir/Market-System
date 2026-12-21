@@ -86,4 +86,52 @@ describe("Set PIN dialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("The PIN must be 4 to 8 digits");
     expect(screen.getByLabelText("PIN")).toHaveValue("");
   });
+
+  it("the PIN is held only in the mutation while pending and is gone from every cache and store afterwards", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+    let release!: () => void;
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        await new Promise<void>((r) => { release = r; });
+        return undefined;
+      }
+      if (path === "/api/roles") return [];
+      return users;
+    });
+    const { queryClient } = renderAt("/users", routes, PERMS);
+    await open();
+    await userEvent.type(screen.getByLabelText("PIN"), "4821");
+    await userEvent.click(screen.getByRole("button", { name: "Save PIN" }));
+    await waitFor(() => expect(queryClient.getMutationCache().getAll()).toHaveLength(1));
+    // while the request is pending: the mutation is configured to be dropped immediately
+    expect(queryClient.getMutationCache().getAll()[0].options.gcTime).toBe(0);
+    expect(screen.getByLabelText("PIN")).toHaveValue("");
+    release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(queryClient.getMutationCache().getAll()).toHaveLength(0));
+    const everything = JSON.stringify([
+      queryClient.getQueryCache().getAll().map((q) => [q.queryKey, q.state.data]),
+      Object.entries(localStorage), Object.entries(sessionStorage), window.location.href,
+      spies.map((s) => s.mock.calls),
+    ]);
+    expect(everything).not.toContain("4821");
+    spies.forEach((s) => s.mockRestore());
+  });
+
+  it("after a failed save the dialog stays open, the PIN is cleared and no mutation keeps it", async () => {
+    mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (init?.method === "PUT") throw new ApiError(422, "pin_invalid", "x");
+      if (path === "/api/roles") return [];
+      return users;
+    });
+    const { queryClient } = renderAt("/users", routes, PERMS);
+    await open();
+    await userEvent.type(screen.getByLabelText("PIN"), "4821");
+    await userEvent.click(screen.getByRole("button", { name: "Save PIN" }));
+    await screen.findByRole("alert");
+    // still mounted (so only our own reset can have removed it)
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(JSON.stringify(queryClient.getMutationCache().getAll().map((m) => m.state.variables ?? null))).not.toContain("4821");
+    expect(screen.getByLabelText("PIN")).toHaveValue("");
+  });
 });

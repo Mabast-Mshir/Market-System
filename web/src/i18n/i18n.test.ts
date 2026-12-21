@@ -37,6 +37,14 @@ describe("document direction follows the resolved UI language", () => {
 });
 
 describe("error codes", () => {
+  it("every code the API can raise has en and ar text", async () => {
+    const { API_ERROR_CODES } = await import("./errorCodes");
+    const en = (await import("./locales/en.json")).default.errors as Record<string, string>;
+    const ar = (await import("./locales/ar.json")).default.errors as Record<string, string>;
+    const missing = API_ERROR_CODES.filter((c) => !en[c] || !ar[c]);
+    expect(missing).toEqual([]);
+  });
+
   it("every API error code has en and ar text", async () => {
     const en = (await import("./locales/en.json")).default.errors as Record<string, string>;
     const ar = (await import("./locales/ar.json")).default.errors as Record<string, string>;

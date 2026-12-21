@@ -84,14 +84,14 @@ function RegisterDialog({ till, onClose, onDone }: { till: Till; onClose: () => 
     },
   });
   return (
-    <Dialog title={t("tills.confirmTitle", { code: till.code })} onClose={onClose}>
+    <Dialog title={t("tills.confirmTitle", { code: till.code })} onClose={() => !mutation.isPending && onClose()}>
       <p>{t("tills.confirmBody")}</p>
       {mutation.isError && <p role="alert" className="form-error">{apiErrorText(mutation.error)}</p>}
       <div className="toolbar">
         <button type="button" className="btn btn--primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
           {t("tills.confirm")}
         </button>
-        <button type="button" className="btn" onClick={onClose}>{t("tills.cancel")}</button>
+        <button type="button" className="btn" disabled={mutation.isPending} onClick={onClose}>{t("tills.cancel")}</button>
       </div>
     </Dialog>
   );

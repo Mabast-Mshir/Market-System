@@ -43,7 +43,7 @@ export function PinDialog({ user, onClose, onDone }: { user: AdminUser; onClose:
       <form onSubmit={submit}>
         <Field label={t("users.pin")} hint={t("users.pinHint")}>
           {(p) => (
-            <input {...p} type="password" inputMode="numeric" autoComplete="off" dir="ltr" maxLength={8}
+            <input {...p} data-autofocus type="password" inputMode="numeric" autoComplete="off" dir="ltr" maxLength={8}
               value={pin} onChange={(e) => setPinText(e.target.value.replace(/[^0-9]/g, "").slice(0, 8))} />
           )}
         </Field>

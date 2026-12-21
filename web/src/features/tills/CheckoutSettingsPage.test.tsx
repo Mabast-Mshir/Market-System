@@ -67,9 +67,7 @@ describe("CheckoutSettingsPage", () => {
     await setDenominations("0.25, 0.5, 1");
     await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(puts()).toHaveLength(1));
-    expect(puts()[0][1]!.json.denominations).toEqual([25, 50, 100]);
-    expect(puts()[0][1]!.json.refund_limit_minor).toBeNull();
-    expect(puts()[0][1]!.json.cash_rounding_minor).toBe(5);
+    expect(puts()[0][1]!.json).toEqual({ denominations: [25, 50, 100] });
   });
 
   it("denominations entered in major units are sent in minor units (exponent 0)", async () => {
@@ -77,7 +75,7 @@ describe("CheckoutSettingsPage", () => {
     await setDenominations("250, 1000");
     await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(puts()).toHaveLength(1));
-    expect(puts()[0][1]!.json.denominations).toEqual([250, 1000]);
+    expect(puts()[0][1]!.json).toEqual({ denominations: [250, 1000] });
   });
 
   it("shows a field error and sends nothing for an invalid amount", async () => {
@@ -119,7 +117,7 @@ describe("CheckoutSettingsPage", () => {
 
   it("falls back to a generic message for an unknown code", async () => {
     renderAt("/settings/checkout", routes, PERMS);
-    await screen.findByLabelText("Denominations");
+    await setDenominations("2");
     mocked.mockImplementation(async (_p: string, init?: RequestInit) => {
       if (init?.method === "PUT") throw new ApiError(422, "something_new", "");
       return settings();
@@ -136,8 +134,43 @@ describe("CheckoutSettingsPage", () => {
     await userEvent.type(screen.getByLabelText("Tender label (Arabic) 3"), "قسيمة");
     await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(Object.keys(puts()[0][1]!.json)).toEqual(["tenders"]);
     expect(puts()[0][1]!.json.tenders[2]).toEqual({
       code: "voucher", kind: "recorded", label: { en: "Voucher", ar: "قسيمة" }, requires_reference: false,
     });
+  });
+
+  it("an unedited form cannot be saved and sends nothing", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    const save = await screen.findByRole("button", { name: "Save settings" });
+    expect(save).toBeDisabled();
+    await userEvent.click(save);
+    expect(puts()).toHaveLength(0);
+  });
+
+  it("editing one field sends only that field", async () => {
+    mocked.mockImplementation(async (_p: string, init?: { method?: string; json?: unknown }) =>
+      init?.method === "PUT" ? { ...settings(), ...(init.json as object) } : settings());
+    renderAt("/settings/checkout", routes, PERMS);
+    const idle = await screen.findByLabelText("Idle lock (minutes)");
+    await userEvent.clear(idle);
+    await userEvent.type(idle, "10");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({ till_idle_lock_minutes: 10 });
+    // after saving, the saved values are the new baseline
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save settings" })).toBeDisabled());
+  });
+
+  it("clearing the refund limit and a receipt-header field is sent so they clear", async () => {
+    const withLimit = { ...settings(), refund_limit_minor: 2000, receipt_header: { legal_name: "Shop", phone: "123" } };
+    mocked.mockImplementation(async (_p: string, init?: RequestInit) => (init?.method === "PUT" ? withLimit : withLimit));
+    renderAt("/settings/checkout", routes, PERMS);
+    const phone = await screen.findByLabelText("Phone");
+    await userEvent.clear(phone);
+    await userEvent.clear(screen.getByLabelText("Refund limit"));
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({ refund_limit_minor: null, receipt_header: { legal_name: "Shop" } });
   });
 });
