@@ -1178,12 +1178,17 @@ export interface components {
             /** Till Idle Lock Minutes */
             till_idle_lock_minutes?: number | null;
         };
-        /** CloseShiftBody */
+        /**
+         * CloseShiftBody
+         * @description Exactly one of: a count per denomination, or the counted total (no denominations).
+         */
         CloseShiftBody: {
+            /** Counted Minor */
+            counted_minor?: number | null;
             /** Counts */
-            counts: {
+            counts?: {
                 [key: string]: number;
-            };
+            } | null;
         };
         /** CompleteBody */
         CompleteBody: {

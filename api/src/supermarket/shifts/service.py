@@ -225,16 +225,23 @@ def record_cash_movement(
     return movement
 
 
-def close_shift(ctx: Ctx, *, counts: dict[int, int]) -> Shift:
+def close_shift(
+    ctx: Ctx, *, counts: dict[int, int] | None, counted_minor: int | None = None
+) -> Shift:
+    if (counts is None) == (counted_minor is None):
+        raise ValidationFailed("Give either counts or counted_minor", code="count_input_invalid")
+    if counted_minor is not None and not 0 <= counted_minor <= MAX_AMOUNT_MINOR:
+        raise ValidationFailed("Invalid counted amount", code="amount_invalid")
     shift = require_own_shift(ctx, lock=True)
     if _till_has_open_basket(ctx.session, shift.till_id):
         raise Conflict("The till has an open basket", code="basket_open")
-    counted = _counts_total(ctx, counts)
+    counted = _counts_total(ctx, counts) if counts is not None else counted_minor
+    assert counted is not None
     expected = expected_cash(ctx.session, shift.id)  # after the lock: no movement can slip in
     before = _snapshot(shift)
     shift.closed_at = ctx.clock.now()
     shift.closed_by = _user(ctx)
-    shift.closing_counts = {str(k): v for k, v in counts.items()}
+    shift.closing_counts = {str(k): v for k, v in counts.items()} if counts is not None else None
     shift.counted_minor = counted
     shift.expected_minor = expected
     shift.variance_minor = counted - expected

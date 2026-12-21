@@ -3,6 +3,7 @@
 exports[`till layout uses logical properties: class names snapshot, nothing physical 1`] = `
 [
   "btn",
+  "btn--quiet",
   "center-note",
   "till",
   "till-btn",
@@ -13,6 +14,7 @@ exports[`till layout uses logical properties: class names snapshot, nothing phys
   "till-header__cashier",
   "till-header__clock",
   "till-header__code",
+  "till-header__signout",
   "till-header__spacer",
   "till-home",
   "till-keys",

@@ -103,21 +103,24 @@ describe("ShiftClose", () => {
     server.shift = { ...SHIFT };
   });
   const startClose = async () => {
-    renderTill();
+    const view = renderTill();
     await userEvent.click(await screen.findByRole("button", { name: "Close shift" }));
-    return screen.findByLabelText("Count of 1.00");
+    await screen.findByLabelText("Count of 1.00");
+    return view;
   };
 
   it("close count does not show expected before submit", async () => {
-    // a supervisor's /current may carry the expected figure even under blind close; the UI never shows it
-    server.shift = { ...SHIFT, expected_minor: 12345 };
-    await startClose();
-    expect(screen.queryByText(/123\.45/)).toBeNull();
-    expect(screen.queryByText(/Expected/i)).toBeNull();
-    expect(JSON.stringify(server.calls)).not.toContain("expected");
+    // a supervisor's /current is sent the figures even under blind close; they must never be cached or shown
+    server.shift = { ...SHIFT, expected_minor: 12345, counted_minor: 12000, variance_minor: -345 };
+    const { queryClient } = await startClose();
     await userEvent.type(screen.getByLabelText("Count of 1.00"), "120");
-    expect(screen.queryByText(/123\.45/)).toBeNull();
-    expect(screen.queryByText(/Expected/i)).toBeNull();
+    expect(server.calls.some((c) => c.path === "/api/shifts/current")).toBe(true); // the shift WAS fetched
+    const cached = JSON.stringify(queryClient.getQueryCache().getAll().map((q) => q.state.data));
+    expect(cached).not.toContain("12345");
+    expect(cached).not.toContain("expected_minor");
+    expect(cached).not.toContain("variance_minor");
+    expect(document.body.textContent).not.toMatch(/123\.45|12345|Expected/i);
+    expect(server.posts("/api/shifts/current/close")).toHaveLength(0);
   });
 
   it("sends the counts, then shows expected, counted and variance and a printable slip", async () => {
@@ -143,12 +146,27 @@ describe("ShiftClose", () => {
     print.mockRestore();
   });
 
-  it("with no denominations configured explains that the count cannot be taken", async () => {
+  it("with no denominations configured closes by a single counted amount (exponent 2)", async () => {
     server.denominations = [];
     renderTill();
     await userEvent.click(await screen.findByRole("button", { name: "Close shift" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("No cash denominations are set up");
-    expect(screen.getByRole("button", { name: "Close shift" })).toBeDisabled();
+    await userEvent.type(await screen.findByLabelText("Counted total"), "120.5");
+    expect(document.body.textContent).not.toMatch(/Expected/i);
+    await userEvent.click(screen.getByRole("button", { name: "Close shift" }));
+    await waitFor(() => expect(server.posts("/api/shifts/current/close")).toHaveLength(1));
+    expect(server.posts("/api/shifts/current/close")[0].json).toEqual({ counted_minor: 12050 });
+    expect(await screen.findByRole("region", { name: "Shift result" })).toHaveTextContent("$123.45");
+  });
+
+  it("single counted amount, exponent 0, refuses decimals", async () => {
+    server.denominations = [];
+    server.exponent = 0;
+    renderTill();
+    await userEvent.click(await screen.findByRole("button", { name: "Close shift" }));
+    await userEvent.type(await screen.findByLabelText("Counted total"), "99.5");
+    await userEvent.click(screen.getByRole("button", { name: "Close shift" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter an amount");
+    expect(server.posts("/api/shifts/current/close")).toHaveLength(0);
   });
 
   it("shows a translated error when the till has an open basket", async () => {

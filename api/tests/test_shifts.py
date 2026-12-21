@@ -234,6 +234,34 @@ def test_close_unknown_denomination_422(client, db, clock):
     assert db.execute(select(Shift)).scalar_one().closed_at is None
 
 
+def test_close_by_amount_without_denominations(client, db, clock):
+    setup(db, clock, client, denominations=[])
+    open_shift(client, 10_000)
+    r = client.post("/api/shifts/current/close", json={"counted_minor": 9_700})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert (body["counted_minor"], body["expected_minor"], body["variance_minor"]) == (
+        9_700,
+        10_000,
+        -300,
+    )
+    shift = db.execute(select(Shift)).scalar_one()
+    assert shift.closed_at is not None and shift.closing_counts is None
+
+
+def test_close_input_must_be_exactly_one_kind(client, db, clock):
+    setup(db, clock, client)
+    open_shift(client)
+    url = "/api/shifts/current/close"
+    for body in ({"counts": {"250": 1}, "counted_minor": 250}, {}):
+        r = client.post(url, json=body)
+        assert r.status_code == 422 and r.json()["error"]["code"] == "count_input_invalid"
+    for bad in (-1, 2**53):
+        r = client.post(url, json={"counted_minor": bad})
+        assert r.status_code == 422 and r.json()["error"]["code"] == "amount_invalid"
+    assert db.execute(select(Shift)).scalar_one().closed_at is None
+
+
 def test_close_without_denominations_409(client, db, clock):
     setup(db, clock, client, denominations=[])
     open_shift(client)

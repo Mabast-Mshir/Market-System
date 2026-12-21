@@ -16,6 +16,7 @@ export const API_ERROR_CODES = [
   "cannot_deactivate_self",
   "card_number",
   "cash_rounding_invalid",
+  "count_input_invalid",
   "category_exists",
   "category_too_deep",
   "denominations_invalid",

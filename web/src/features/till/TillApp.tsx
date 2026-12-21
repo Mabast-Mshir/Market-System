@@ -41,7 +41,7 @@ function useOnline(): boolean {
   return online;
 }
 
-function TillHeader({ device, cashier }: { device: Device | null; cashier: string | null }) {
+function TillHeader({ device, cashier, onSignOut }: { device: Device | null; cashier: string | null; onSignOut: (() => void) | null }) {
   const { t, i18n } = useTranslation();
   const now = useNow(15_000);
   const online = useOnline();
@@ -52,6 +52,9 @@ function TillHeader({ device, cashier }: { device: Device | null; cashier: strin
       <span className="till-header__cashier">{cashier ?? t("till.header.notSignedIn")}</span>
       <span className="till-header__spacer" />
       <time className="till-header__clock" data-testid="till-clock" dir="ltr" dateTime={now.toISOString()}>{clock}</time>
+      {onSignOut && (
+        <button type="button" className="btn btn--quiet till-header__signout" onClick={onSignOut}>{t("till.header.signOut")}</button>
+      )}
       <span role="img" aria-label={online ? t("till.header.online") : t("till.header.offline")}
         className={`till-dot ${online ? "till-dot--on" : "till-dot--off"}`} />
     </header>
@@ -181,7 +184,8 @@ export function TillApp() {
     <TillSessionContext.Provider value={session}>
       <ApprovalHost locked={state.locked}>
         <div className="till">
-          <TillHeader device={session.device} cashier={state.user?.display_name ?? null} />
+          <TillHeader device={session.device} cashier={state.user?.display_name ?? null}
+            onSignOut={state.user ? () => void state.signOut() : null} />
           <main className="till-main">
             <TillBody />
           </main>

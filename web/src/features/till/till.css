@@ -1,4 +1,6 @@
 /* The till app. Logical properties only (start/end, inline/block) so RTL needs no overrides. */
+.till, .till-dialog { font-size: 1.125rem; }
+.till .field__hint, .till .field__error, .till-dialog .field__hint, .till-dialog .field__error { font-size: inherit; }
 .till { min-block-size: 100vh; display: flex; flex-direction: column; background: var(--bg); }
 .till-header {
   display: flex;
@@ -8,9 +10,10 @@
   padding-inline: var(--space);
   background: var(--primary);
   color: var(--primary-text);
-  font-size: 1.1rem;
+  font-size: 1.25rem;
 }
 .till-header__code { font-size: 1.3rem; letter-spacing: 0.05em; }
+.till-header .btn--quiet { color: var(--primary-text); border-color: rgb(255 255 255 / 0.5); }
 .till-header__spacer { flex: 1; }
 .till-header__clock { font-variant-numeric: tabular-nums; }
 .till-dot { inline-size: 0.9rem; block-size: 0.9rem; border-radius: 50%; border: 2px solid var(--primary-text); }
@@ -27,9 +30,9 @@
 }
 .till-home { inline-size: min(100%, 44rem); display: grid; gap: var(--space); }
 .till-home .till-card { inline-size: 100%; }
-.till-btn { min-block-size: 56px; font-size: 1.1rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; text-decoration: none; }
+.till-btn { min-block-size: 56px; font-size: 1.125rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; text-decoration: none; }
 .till-login .till-btn, .till-open .till-btn, .till-close .till-btn { inline-size: 100%; }
-.till kbd { font-family: ui-monospace, monospace; padding-block: 0.1rem; padding-inline: 0.4rem; border: 1px solid var(--border); border-radius: 4px; background: #eef1f5; color: var(--text); }
+.till kbd { font-family: ui-monospace, monospace; font-size: 1.125rem; padding-block: 0.1rem; padding-inline: 0.4rem; border: 1px solid var(--border); border-radius: 4px; background: #eef1f5; color: var(--text); }
 .till-keys { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.5rem; }
 
 /* Keypad: big targets for touch; always left-to-right digits */

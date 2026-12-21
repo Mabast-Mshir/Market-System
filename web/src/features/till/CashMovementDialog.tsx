@@ -52,7 +52,7 @@ export function CashMovementDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog title={t("till.cash.title")} onClose={onClose}>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} className="till-dialog">
         <fieldset className="till-kinds">
           <legend>{t("till.cash.kind")}</legend>
           {KINDS.map((k) => (

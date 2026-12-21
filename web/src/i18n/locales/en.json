@@ -128,6 +128,7 @@
     "denominations_not_configured": "No cash denominations are set up. Add them in Checkout settings first.",
     "duplicate_line": "That item is already on the list",
     "float_input_invalid": "Give either an opening float or a cash count, not both and not neither",
+    "count_input_invalid": "Give either a cash count or the counted total, not both and not neither",
     "idempotency_conflict": "This request was already sent with different details. Start the action again.",
     "invalid_rate": "That tax rate is not valid",
     "invalid_timezone": "That time zone is not valid",
@@ -568,7 +569,8 @@
       "cashier": "Cashier",
       "notSignedIn": "Not signed in",
       "online": "Online",
-      "offline": "Offline"
+      "offline": "Offline",
+      "signOut": "Sign out"
     },
     "login": {
       "title": "Till sign-in",
@@ -630,7 +632,9 @@
       "variance": "Variance",
       "print": "Print slip",
       "done": "Done",
-      "closedAt": "Closed {{time}}"
+      "closedAt": "Closed {{time}}",
+      "amountHelp": "No cash denominations are set up. Enter the total you counted in the drawer.",
+      "amount": "Counted total"
     },
     "slip": {
       "title": "Shift slip",

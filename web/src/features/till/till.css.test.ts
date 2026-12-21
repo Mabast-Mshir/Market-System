@@ -15,4 +15,16 @@ describe("till layout", () => {
     expect(css).toMatch(/80mm/);
     expect(css).toMatch(/\.till-slip/);
   });
+  it("no text under 18px (1.125rem) on screen; the print slip is exempt", () => {
+    const screenCss = css.replace(/@media print\s*\{(?:[^{}]|\{[^{}]*\})*\}/g, "");
+    const sizes = [...screenCss.matchAll(/font-size:\s*([^;}]+)/g)].map((m) => m[1].trim());
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const v of sizes) {
+      if (v === "inherit") continue;
+      const m = /^([0-9.]+)(rem|px)$/.exec(v);
+      expect(m, `unsupported font-size ${v}`).not.toBeNull();
+      expect(Number(m![1]) * (m![2] === "rem" ? 16 : 1), v).toBeGreaterThanOrEqual(18);
+    }
+    expect(screenCss).toMatch(/\.till,[^{]*\{\s*font-size:\s*1\.125rem/);
+  });
 });

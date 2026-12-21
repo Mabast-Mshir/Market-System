@@ -71,6 +71,9 @@ export class FakeServer {
           };
         case "GET /api/shifts/current":
           return this.shift;
+        case "POST /api/auth/logout":
+          this.signedIn = false;
+          return undefined;
         case "POST /api/shifts/open":
           this.shift = { ...SHIFT };
           return this.shift;

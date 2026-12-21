@@ -25,7 +25,10 @@ class OpenShiftBody(BaseModel):
 
 
 class CloseShiftBody(BaseModel):
-    counts: dict[int, int]
+    """Exactly one of: a count per denomination, or the counted total (no denominations)."""
+
+    counts: dict[int, int] | None = None
+    counted_minor: int | None = None
 
 
 class CashMovementBody(BaseModel):
@@ -114,4 +117,6 @@ def cash_movement(body: CashMovementBody, ctx: TillCtx) -> CashMovement:
 
 @router.post("/current/close", response_model=ShiftOut)
 def close(body: CloseShiftBody, ctx: TillCtx) -> ShiftOut:
-    return shift_out(ctx, service.close_shift(ctx, counts=body.counts))
+    return shift_out(
+        ctx, service.close_shift(ctx, counts=body.counts, counted_minor=body.counted_minor)
+    )

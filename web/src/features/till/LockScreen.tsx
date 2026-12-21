@@ -33,7 +33,7 @@ export function LockScreen() {
 
   return (
     <Dialog title={t("till.lock.title")} onClose={() => {}}>
-      <form onSubmit={submit} className="till-lock">
+      <form onSubmit={submit} className="till-dialog till-lock">
         <p>{t("till.lock.signedInAs", { username: session.username })}</p>
         <PinField label={t("till.login.pin")} value={pin} onChange={setPin} keypad autoFocus />
         <div role="alert" className="form-error">{error}</div>
@@ -41,7 +41,7 @@ export function LockScreen() {
           <button type="submit" className="btn btn--primary till-btn" disabled={!PIN_PATTERN.test(pin) || mutation.isPending}>
             {mutation.isPending ? t("till.lock.unlocking") : t("till.lock.unlock")}
           </button>
-          <button type="button" className="btn till-btn" onClick={session.switchUser}>{t("till.lock.switchUser")}</button>
+          <button type="button" className="btn till-btn" onClick={() => void session.switchUser()}>{t("till.lock.switchUser")}</button>
         </div>
       </form>
     </Dialog>

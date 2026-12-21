@@ -18,7 +18,9 @@ export type TillSession = {
   restoring: boolean;
   login: (username: string, pin: string) => Promise<void>;
   lock: () => void;
-  switchUser: () => void;
+  /** Ends the till session on the server (errors ignored), then clears the username and user. */
+  switchUser: () => Promise<void>;
+  signOut: () => Promise<void>;
 };
 
 /**
@@ -68,7 +70,12 @@ export function useTillSessionState(enabled: boolean): Omit<TillSession, "device
   const lock = useCallback(() => {
     if (userRef.current) setLocked(true);
   }, []);
-  const switchUser = useCallback(() => {
+  const switchUser = useCallback(async () => {
+    try {
+      await apiFetch<void>("/api/auth/logout", { method: "POST" });
+    } catch {
+      // The screen must still be cleared for the next cashier; a stale session is only a cookie.
+    }
     setUser(null);
     setUsername("");
     setLocked(false);
@@ -76,7 +83,7 @@ export function useTillSessionState(enabled: boolean): Omit<TillSession, "device
   }, [queryClient]);
 
   const permissions = user?.permissions ?? [];
-  return { user, username, permissions, can: (p) => permissions.includes(p), locked, restoring, login, lock, switchUser };
+  return { user, username, permissions, can: (p) => permissions.includes(p), locked, restoring, login, lock, switchUser, signOut: switchUser };
 }
 
 /** Calls `onIdle` after `minutes` without key or pointer input. */

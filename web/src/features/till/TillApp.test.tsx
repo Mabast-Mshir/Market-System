@@ -29,6 +29,25 @@ async function signIn(user = userEvent) {
   await user.click(screen.getByRole("button", { name: "Sign in" }));
 }
 
+/** Signs in with a shift open, opens the cash dialog and makes its request answer 401 (the lock screen appears). */
+async function lockUp() {
+  server.signedIn = true;
+  server.shift = { ...SHIFT };
+  const view = renderTill();
+  await userEvent.click(await screen.findByRole("button", { name: "Cash movement" }));
+  const dlg = screen.getByRole("dialog", { name: "Cash movement" });
+  server.hook = (c) => {
+    if (c.path === "/api/shifts/current/cash-movements") throw new ApiError(401, "not_authenticated", "x");
+    return undefined;
+  };
+  await userEvent.type(within(dlg).getByLabelText("Amount"), "1");
+  await userEvent.type(within(dlg).getByLabelText("Reason"), "x");
+  await userEvent.click(within(dlg).getByRole("button", { name: "Record" }));
+  const lock = await screen.findByRole("dialog", { name: "Locked" });
+  server.hook = () => undefined;
+  return { ...view, lock };
+}
+
 describe("TillApp", () => {
   it("shows not-a-till screen on 404", async () => {
     server.notATill = true;
@@ -140,7 +159,28 @@ describe("TillApp", () => {
     const lock = await screen.findByRole("dialog", { name: "Locked" });
     await userEvent.click(within(lock).getByRole("button", { name: "Switch user" }));
     expect(await screen.findByLabelText("Username")).toHaveValue("");
+    expect(server.posts("/api/auth/logout")).toHaveLength(1);
     expect(screen.queryByRole("dialog", { name: "Locked" })).toBeNull();
+  });
+
+  it("Switch user still clears the screen when the logout call fails", async () => {
+    const { lock } = await lockUp();
+    server.hook = (c) => {
+      if (c.path === "/api/auth/logout") throw new ApiError(0, "network_error", "x");
+      return undefined;
+    };
+    await userEvent.click(within(lock).getByRole("button", { name: "Switch user" }));
+    expect(await screen.findByLabelText("Username")).toHaveValue("");
+  });
+
+  it("the header Sign out ends the session on the server and returns to sign-in", async () => {
+    server.signedIn = true;
+    server.shift = { ...SHIFT };
+    renderTill();
+    await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByLabelText("Username")).toHaveValue("");
+    expect(server.posts("/api/auth/logout")).toHaveLength(1);
+    expect(screen.queryByText("Mona")).toBeNull();
   });
 
   it("the PIN field of sign-in and lock screen is a numeric, non-autocompleting password field with a keypad", async () => {
@@ -173,6 +213,21 @@ describe("TillApp", () => {
     spies.forEach((s) => s.mockRestore());
   });
 
+  it("sign-in mutation has gcTime 0 while the request is pending", async () => {
+    let release!: () => void;
+    server.hook = (c) =>
+      c.path === "/api/till/login" ? new Promise<undefined>((r) => { release = () => r(undefined); }) : undefined;
+    const { queryClient } = renderTill();
+    await userEvent.type(await screen.findByLabelText("Username"), "mona");
+    await userEvent.type(pinField(), "1234");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(queryClient.getMutationCache().getAll()).toHaveLength(1));
+    expect(queryClient.getMutationCache().getAll()[0].options.gcTime).toBe(0);
+    expect(pinField()).toHaveValue("");
+    release();
+    await waitFor(() => expect(queryClient.getMutationCache().getAll()).toHaveLength(0));
+  });
+
   it("failed sign-in leaves no mutation holding the PIN and uses gcTime 0", async () => {
     const { queryClient } = renderTill();
     await userEvent.type(await screen.findByLabelText("Username"), "mona");
@@ -181,7 +236,50 @@ describe("TillApp", () => {
     await screen.findByRole("alert");
     const ms = queryClient.getMutationCache().getAll();
     expect(JSON.stringify(ms.map((m) => m.state.variables ?? null))).not.toContain("9999");
-    ms.forEach((m) => expect(m.options.gcTime).toBe(0));
+  });
+});
+
+describe("LockScreen PIN hygiene", () => {
+  it("has a numeric, non-autocompleting password field", async () => {
+    const { lock } = await lockUp();
+    const pin = within(lock).getByLabelText("PIN");
+    expect(pin).toHaveAttribute("type", "password");
+    expect(pin).toHaveAttribute("inputmode", "numeric");
+    expect(pin).toHaveAttribute("autocomplete", "off");
+  });
+
+  it("a wrong PIN shows the error and clears the field, leaving no mutation holding it", async () => {
+    const { lock, queryClient } = await lockUp();
+    await userEvent.type(within(lock).getByLabelText("PIN"), "9999");
+    await userEvent.click(within(lock).getByRole("button", { name: "Unlock" }));
+    expect(await within(lock).findByRole("alert")).toHaveTextContent("Invalid username or password");
+    expect(within(lock).getByLabelText("PIN")).toHaveValue("");
+    expect(screen.getByRole("dialog", { name: "Locked" })).toBeInTheDocument();
+    expect(JSON.stringify(queryClient.getMutationCache().getAll().map((m) => m.state.variables ?? null))).not.toContain("9999");
+  });
+
+  it("holds the PIN only in a gcTime 0 mutation while pending, and in no cache, storage, URL or console afterwards", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+    const { lock, queryClient } = await lockUp();
+    let release!: () => void;
+    server.hook = (c) =>
+      c.path === "/api/till/login" ? new Promise<undefined>((r) => { release = () => r(undefined); }) : undefined;
+    await userEvent.type(within(lock).getByLabelText("PIN"), "1234");
+    await userEvent.click(within(lock).getByRole("button", { name: "Unlock" }));
+    const pendingOnes = () => queryClient.getMutationCache().getAll().filter((m) => m.state.status === "pending");
+    await waitFor(() => expect(pendingOnes()).toHaveLength(1)); // the cash dialog's failed mutation is not pending
+    expect(pendingOnes()[0].options.gcTime).toBe(0);
+    expect(within(lock).getByLabelText("PIN")).toHaveValue("");
+    release();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Locked" })).toBeNull());
+    await waitFor(() => expect(pendingOnes()).toHaveLength(0));
+    const everything = JSON.stringify([
+      queryClient.getQueryCache().getAll().map((q) => [q.queryKey, q.state.data]),
+      Object.entries(localStorage), Object.entries(sessionStorage), window.location.href,
+      spies.map((s) => s.mock.calls),
+    ]);
+    expect(everything).not.toContain("1234");
+    spies.forEach((s) => s.mockRestore());
   });
 });
 

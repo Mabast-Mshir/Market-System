@@ -3,7 +3,9 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { ApiError, apiFetch } from "../../api/client";
+import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
+import { amountExample, parseMoney } from "../../lib/format";
 import { shiftKey, useTillSettings, type Shift } from "./api";
 import { countsBody, countsTotal } from "./counts";
 import { DenominationCounts } from "./DenominationCounts";
@@ -20,12 +22,14 @@ export function ShiftClose() {
   const queryClient = useQueryClient();
   const money = useTillMoney();
   const { device, user } = useTillSession();
+  const exponent = device.store.currency_exponent;
+  const [amount, setAmount] = useState("");
   const settings = useTillSettings(true);
   const [counts, setCounts] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Shift | null>(null);
   const mutation = useMutation({
-    mutationFn: (body: { counts: Record<string, number> }) =>
+    mutationFn: (body: { counts: Record<string, number> } | { counted_minor: number }) =>
       apiFetch<Shift>("/api/shifts/current/close", { method: "POST", json: body }),
   });
 
@@ -70,9 +74,17 @@ export function ShiftClose() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (countsTotal(denominations, counts) === null) return setError(t("errors.amount_invalid"));
+    let body: { counts: Record<string, number> } | { counted_minor: number };
+    if (denominations.length > 0) {
+      if (countsTotal(denominations, counts) === null) return setError(t("errors.amount_invalid"));
+      body = { counts: countsBody(denominations, counts) };
+    } else {
+      const minor = parseMoney(amount, exponent);
+      if (minor === null) return setError(t("till.amountInvalid", { example: amountExample(exponent) }));
+      body = { counted_minor: minor };
+    }
     try {
-      setResult(await mutation.mutateAsync({ counts: countsBody(denominations, counts) }));
+      setResult(await mutation.mutateAsync(body));
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 401)) setError(apiErrorText(err));
     }
@@ -82,7 +94,12 @@ export function ShiftClose() {
     <form className="till-card till-close" onSubmit={submit}>
       <h1>{t("till.close.title")}</h1>
       {denominations.length === 0 ? (
-        <p role="alert" className="form-error">{t("errors.denominations_not_configured")}</p>
+        <>
+          <p>{t("till.close.amountHelp")}</p>
+          <Field label={t("till.close.amount")} hint={amountExample(exponent)}>
+            {(p) => <input {...p} inputMode="decimal" autoComplete="off" dir="ltr" value={amount} onChange={(e) => setAmount(e.target.value)} />}
+          </Field>
+        </>
       ) : (
         <>
           <p>{t("till.close.help")}</p>
@@ -90,7 +107,7 @@ export function ShiftClose() {
         </>
       )}
       {error && <p role="alert" className="form-error">{error}</p>}
-      <button type="submit" className="btn btn--primary till-btn" disabled={denominations.length === 0 || mutation.isPending}>
+      <button type="submit" className="btn btn--primary till-btn" disabled={mutation.isPending}>
         {mutation.isPending ? t("till.close.submitting") : t("till.close.submit")}
       </button>
     </form>

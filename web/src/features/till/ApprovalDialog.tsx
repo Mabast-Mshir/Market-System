@@ -41,7 +41,7 @@ export function ApprovalDialog({ permission, onApproved, onCancel }: {
   const label = permission ? t(`permissions.${permission}`, { defaultValue: permission }) : null;
   return (
     <Dialog title={t("till.approval.title")} onClose={onCancel}>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} className="till-dialog">
         <p>{label ? t("till.approval.body", { permission: label }) : t("till.approval.bodyAny")}</p>
         <Field label={t("till.approval.username")}>
           {(p) => (

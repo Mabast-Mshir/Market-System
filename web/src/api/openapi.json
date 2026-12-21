@@ -537,18 +537,34 @@
         "type": "object"
       },
       "CloseShiftBody": {
+        "description": "Exactly one of: a count per denomination, or the counted total (no denominations).",
         "properties": {
+          "counted_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counted Minor"
+          },
           "counts": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Counts",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
           }
         },
-        "required": [
-          "counts"
-        ],
         "title": "CloseShiftBody",
         "type": "object"
       },
