@@ -214,30 +214,6 @@ def _add_line(
     session = ctx.session
     now = ctx.clock.now()
     lines = lines_of(session, basket.id)
-    mode = rounding_mode(ctx)
-    if product.unit_type == "each" and price_source == "price":
-        same = next(
-            (
-                ln
-                for ln in live_lines(lines)
-                if ln.product_id == product.id
-                and ln.price_source == "price"
-                and ln.unit_price_minor == unit_price_minor
-            ),
-            None,
-        )
-        if same is not None:  # the same item at the same price: one line, more of it
-            same.quantity = _quantity_ok("each", same.quantity + quantity)
-            same.amount_minor = _amount_ok(
-                rules.line_amount(
-                    unit_type="each",
-                    quantity=same.quantity,
-                    unit_price_minor=same.unit_price_minor,
-                    mode=mode,
-                )
-            )
-            session.flush()
-            return
     rate = current_rate_bp(session, product.tax_class_id, now)
     if rate is None:
         raise Conflict(
@@ -400,8 +376,15 @@ def set_quantity(ctx: Ctx, line_id: UUID, quantity: int) -> Basket:
     line = _line_for_edit(ctx, basket, line_id)
     if line.price_source == "label":
         raise Conflict("A label-priced line cannot change quantity", code="label_priced")
+    new_quantity = _quantity_ok(line.unit_type, quantity)
+    if new_quantity < line.quantity:  # taking items off is a void, with its record
+        raise Conflict(
+            "Lowering a quantity needs a void: void the line and scan again",
+            code="void_required",
+            details={"line_id": str(line.id)},
+        )
     before = _line_snapshot(line)
-    line.quantity = _quantity_ok(line.unit_type, quantity)
+    line.quantity = new_quantity
     line.amount_minor = _amount_ok(
         rules.line_amount(
             unit_type=line.unit_type,  # type: ignore[arg-type]
@@ -422,13 +405,21 @@ def set_quantity(ctx: Ctx, line_id: UUID, quantity: int) -> Basket:
     return basket
 
 
-def void_line(ctx: Ctx, line_id: UUID, reason: str | None) -> Basket:
-    clean = _reason(reason, required=False)
-    _, basket = _begin(ctx)
-    basket = _need_basket(basket)
-    line = _line_for_edit(ctx, basket, line_id)
+def _mark_voided(ctx: Ctx, shift: Shift, line: BasketLine, approved_by: UUID | None) -> None:
+    """Stamp a line as voided, with the till and shift it happened on (they never move)."""
     line.voided_at = ctx.clock.now()
     line.voided_by = _user(ctx)
+    line.voided_till_id = shift.till_id
+    line.voided_shift_id = shift.id
+    line.void_approved_by = approved_by
+
+
+def void_line(ctx: Ctx, line_id: UUID, reason: str | None) -> Basket:
+    clean = _reason(reason, required=False)
+    shift, basket = _begin(ctx)
+    basket = _need_basket(basket)
+    line = _line_for_edit(ctx, basket, line_id)
+    _mark_voided(ctx, shift, line, None)
     ctx.session.flush()
     audit.record(
         ctx,
@@ -496,10 +487,12 @@ def override_price(
 def void_basket(ctx: Ctx, reason: str, approval: ApprovalIn | None) -> None:
     clean = _reason(reason, required=True)
     approved_by = authorize(ctx, Permission.TILL_VOID_BASKET, approval)
-    _, basket = _begin(ctx)
+    shift, basket = _begin(ctx)
     basket = _need_basket(basket)
     lines = lines_of(ctx.session, basket.id)
     before = _snapshot(basket, lines, ctx)
+    for line in live_lines(lines):
+        _mark_voided(ctx, shift, line, approved_by)
     basket.status = "voided"
     basket.closed_at = ctx.clock.now()
     ctx.session.flush()

@@ -64,6 +64,8 @@ class LineOut(BaseModel):
     discount_minor: int
     voided_at: datetime | None
     voided_by: UUID | None
+    voided_till_id: UUID | None
+    voided_shift_id: UUID | None
     void_approved_by: UUID | None
     override_by: UUID | None
     override_approved_by: UUID | None

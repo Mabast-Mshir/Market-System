@@ -1147,6 +1147,10 @@ export interface components {
             voided_at: string | null;
             /** Voided By */
             voided_by: string | null;
+            /** Voided Shift Id */
+            voided_shift_id: string | null;
+            /** Voided Till Id */
+            voided_till_id: string | null;
         };
         /** LoginBody */
         LoginBody: {

@@ -69,6 +69,8 @@ def upgrade() -> None:
             amount_minor bigint NOT NULL CONSTRAINT basket_lines_amount CHECK (amount_minor >= 0),
             voided_at timestamptz,
             voided_by uuid REFERENCES users (id),
+            voided_till_id uuid REFERENCES tills (id),
+            voided_shift_id uuid REFERENCES shifts (id),
             void_approved_by uuid REFERENCES users (id),
             override_by uuid REFERENCES users (id),
             override_approved_by uuid REFERENCES users (id),

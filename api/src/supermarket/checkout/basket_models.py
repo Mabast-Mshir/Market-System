@@ -48,6 +48,8 @@ class BasketLine(Base):
     amount_minor: Mapped[int] = mapped_column(BigInteger)
     voided_at: Mapped[datetime | None]
     voided_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    voided_till_id: Mapped[UUID | None] = mapped_column(ForeignKey("tills.id"))
+    voided_shift_id: Mapped[UUID | None] = mapped_column(ForeignKey("shifts.id"))
     void_approved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     override_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     override_approved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))

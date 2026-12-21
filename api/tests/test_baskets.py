@@ -17,8 +17,9 @@ from sqlalchemy import select
 
 from supermarket.audit.models import AuditLog
 from supermarket.catalogue.barcodes import gtin_check_digit
-from supermarket.checkout.basket_models import Basket
+from supermarket.checkout.basket_models import Basket, BasketLine
 from supermarket.checkout.settings_service import CheckoutSettingsPatch, update_checkout_settings
+from supermarket.shifts.models import Shift
 
 WEIGHT_LAYOUT = {"pattern": "21IIIIIVVVVVC", "value_kind": "weight_g"}
 PRICE_LAYOUT = {"pattern": "22IIIIXVVVVVC", "value_kind": "price_minor"}
@@ -111,9 +112,10 @@ def test_scan_each_product_uses_current_price_and_tax_rate(client, db, clock):
     assert b["status"] == "open"
     basket = db.execute(select(Basket)).scalar_one()
     assert (basket.till_id, basket.created_by, basket.store_id) == (till.id, cashier.id, store.id)
-    # a second scan of the same product bumps the quantity of the live line
+    # one row per scan: a second scan of the same product is its own line
     b = scan(client, code).json()
-    assert [ln["quantity"] for ln in b["lines"]] == [2] and b["totals"]["amount_minor"] == 500
+    assert [ln["quantity"] for ln in b["lines"]] == [1, 1]
+    assert len({ln["id"] for ln in b["lines"]}) == 2 and b["totals"]["amount_minor"] == 500
     assert client.get("/api/baskets/current").json()["id"] == b["id"]
 
 
@@ -226,7 +228,7 @@ def test_add_product_quantity_bounds(client, db, clock):
         err(client.post(url, json={"product_id": str(pid), "quantity": q}), 422, "quantity_invalid")
     assert client.post(url, json={"product_id": str(each.id)}).json()["lines"][0]["quantity"] == 1
     r = client.post(url, json={"product_id": str(each.id), "quantity": 9_999})
-    err(r, 422, "quantity_invalid")  # 1 + 9,999 would pass the cap
+    assert r.status_code == 200 and len(r.json()["lines"]) == 2  # no merging into line one
     r = client.post(url, json={"product_id": str(wt.id), "quantity": 100_000})
     assert r.status_code == 200
     err(
@@ -247,6 +249,15 @@ def test_set_quantity(client, db, clock):
     assert b["lines"][0]["quantity"] == 4 and b["totals"]["amount_minor"] == 500
     err(client.patch(url, json={"quantity": 0}), 422, "quantity_invalid")
     err(client.patch(url, json={"quantity": 10_000}), 422, "quantity_invalid")
+    e = err(client.patch(url, json={"quantity": 3}), 409, "void_required")
+    assert e["details"] == {"line_id": line["id"]}
+    after = client.get("/api/baskets/current").json()
+    assert after["lines"][0]["quantity"] == 4 and after["totals"]["amount_minor"] == 500
+    assert client.patch(url, json={"quantity": 4}).status_code == 200  # unchanged is not lower
+    b = client.patch(url, json={"quantity": 6}).json()
+    assert b["lines"][0]["amount_minor"] == 750
+    rows = db.execute(select(AuditLog).where(AuditLog.action == "basket.set_quantity")).scalars()
+    assert len(list(rows)) == 3
     err(
         client.patch(
             "/api/baskets/current/lines/00000000-0000-0000-0000-000000000000",
@@ -517,3 +528,40 @@ def test_requires_till_session(client_as):
     c = client_as("manager")
     assert c.get("/api/baskets/current").status_code == 403
     assert c.get("/api/baskets/suspended").status_code == 403
+
+
+def test_void_keeps_the_till_and_shift_it_happened_on(client, db, clock):
+    store, till, *_ = setup(db, clock, client)
+    p = product(db, clock, store, "A", "1.00")
+    q = product(db, clock, store, "B", "2.00")
+    url = "/api/baskets/current/lines"
+    first = client.post(url, json={"product_id": str(p.id)}).json()["lines"][0]
+    client.post(url, json={"product_id": str(q.id)})
+    voided = client.post(f"{url}/{first['id']}/void", json={}).json()["lines"][0]
+    shift1 = db.execute(select(Shift)).scalar_one()
+    assert (voided["voided_till_id"], voided["voided_shift_id"]) == (str(till.id), str(shift1.id))
+    bid = client.post("/api/baskets/current/suspend").json()["id"]
+    other = second_till(db, clock, client, store)
+    r = other.post(f"/api/baskets/{bid}/resume")
+    assert r.status_code == 200, r.text
+    lines = {ln["sku"]: ln for ln in r.json()["lines"]}
+    assert lines["A"]["voided_till_id"] == str(till.id)
+    assert lines["A"]["voided_shift_id"] == str(shift1.id)
+    assert lines["B"]["voided_till_id"] is None and lines["B"]["voided_at"] is None
+    assert db.get(Basket, UUID(bid)).till_id != till.id
+
+
+def test_void_basket_stamps_live_lines(client, db, clock):
+    store, till, *_ = setup(db, clock, client)
+    sue = make_pin_user(db, clock, store, role_code="supervisor", username="sue")
+    p = product(db, clock, store, "A", "1.00")
+    client.post("/api/baskets/current/lines", json={"product_id": str(p.id)})
+    client.post(
+        "/api/baskets/current/void",
+        json={"reason": "x", "approval": {"username": "sue", "pin": "4821"}},
+    )
+    line = db.execute(select(BasketLine)).scalar_one()
+    shift = db.execute(select(Shift)).scalar_one()
+    assert line.voided_at is not None and line.voided_by is not None
+    assert (line.voided_till_id, line.voided_shift_id) == (till.id, shift.id)
+    assert line.void_approved_by == sue.id

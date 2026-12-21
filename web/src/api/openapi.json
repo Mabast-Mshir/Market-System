@@ -912,6 +912,30 @@
               }
             ],
             "title": "Voided By"
+          },
+          "voided_shift_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided Shift Id"
+          },
+          "voided_till_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided Till Id"
           }
         },
         "required": [
@@ -933,6 +957,8 @@
           "discount_minor",
           "voided_at",
           "voided_by",
+          "voided_till_id",
+          "voided_shift_id",
           "void_approved_by",
           "override_by",
           "override_approved_by",
