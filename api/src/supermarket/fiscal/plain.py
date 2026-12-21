@@ -1,0 +1,154 @@
+"""The plain (non-fiscal) receipt: a document the browser prints on a thermal printer."""
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from supermarket.auth.models import User
+from supermarket.checkout.sale_models import Sale, SaleLine, SalePayment
+from supermarket.checkout.settings_service import get_checkout_settings
+from supermarket.checkout.tills_models import Till
+from supermarket.core.context import Ctx
+from supermarket.core.errors import NotFound
+from supermarket.fiscal.document import ReceiptDoc, ReceiptLine, ReceiptPayment, TaxBand
+from supermarket.stores.models import Store
+
+
+def _header(session: Session, store: Store) -> dict[str, Any]:
+    header = dict(get_checkout_settings(session, store.id).receipt_header or {})
+    if not header.get("legal_name"):
+        header["legal_name"] = store.name
+    return header
+
+
+def _label(tenders: list[dict[str, Any]], code: str, locale: str) -> str:
+    for tender in tenders:
+        if tender.get("code") == code:
+            labels = tender.get("label") or {}
+            return labels.get(locale) or labels.get("en") or next(iter(labels.values()), code)
+    return code
+
+
+def _local(store: Store, at: datetime) -> str:
+    return at.astimezone(ZoneInfo(store.timezone)).isoformat()
+
+
+def _doc(
+    kind: str, store: Store, header: dict[str, Any], *, till_code: str, cashier: str, at: datetime
+) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "header": header,
+        "till_code": till_code,
+        "cashier": cashier,
+        "local_time": _local(store, at),
+        "currency_code": store.currency_code,
+        "currency_exponent": store.currency_exponent,
+        "locale": store.default_locale,
+    }
+
+
+class PlainReceiptModule:
+    def sale_receipt(self, session: Session, sale_id: UUID, *, copy: bool) -> ReceiptDoc:
+        sale = session.get(Sale, sale_id)
+        if sale is None:
+            raise NotFound("Sale not found")
+        store = session.get(Store, sale.store_id)
+        assert store is not None
+        till = session.get(Till, sale.till_id) if sale.till_id else None
+        cashier = session.get(User, sale.cashier_id)
+        lines = session.scalars(
+            select(SaleLine).where(SaleLine.sale_id == sale.id).order_by(SaleLine.position)
+        ).all()
+        pays = session.scalars(
+            select(SalePayment).where(SalePayment.sale_id == sale.id).order_by(SalePayment.id)
+        ).all()
+        tenders = get_checkout_settings(session, store.id).tenders
+        bands: dict[int, TaxBand] = {}
+        for ln in lines:
+            band = bands.setdefault(ln.tax_rate_bp, TaxBand(ln.tax_rate_bp, 0, 0))
+            band.amount_minor += ln.amount_minor
+            band.tax_minor += ln.tax_minor
+        base = _doc(
+            "sale",
+            store,
+            _header(session, store),
+            till_code=till.code if till else "",
+            cashier=cashier.display_name if cashier else "",
+            at=sale.occurred_at,
+        )
+        return ReceiptDoc(
+            **base,
+            receipt_code=sale.receipt_code,
+            lines=[
+                ReceiptLine(
+                    ln.name,
+                    ln.sku,
+                    ln.quantity,
+                    ln.unit_type,
+                    ln.unit_price_minor,
+                    ln.amount_minor,
+                    ln.discount_minor,
+                    ln.tax_rate_bp,
+                )
+                for ln in lines
+            ],
+            amount_minor=sale.amount_minor,
+            tax_minor=sale.tax_minor,
+            total_minor=sale.total_minor,
+            bands=sorted(bands.values(), key=lambda b: b.rate_bp),
+            payments=[
+                ReceiptPayment(
+                    p.method,
+                    _label(tenders, p.method, store.default_locale),
+                    p.amount_minor,
+                    p.reference,
+                )
+                for p in pays
+            ],
+            cash_tendered_minor=sale.cash_tendered_minor,
+            change_minor=sale.change_minor,
+            cash_rounding_minor=sale.cash_rounding_minor,
+            is_copy=copy,
+            is_manual=sale.is_manual,
+            barcode=sale.receipt_code,
+        )
+
+    def return_receipt(self, session: Session, return_id: UUID, *, copy: bool) -> ReceiptDoc:
+        raise NotImplementedError("Return receipts arrive with returns")
+
+    def no_sale_slip(self, ctx: Ctx, reason: str) -> ReceiptDoc:
+        assert ctx.store_id is not None and ctx.till_id is not None
+        session = ctx.session
+        store = session.get(Store, ctx.store_id)
+        assert store is not None
+        till = session.get(Till, ctx.till_id)
+        user = session.get(User, ctx.actor.user_id) if ctx.actor.user_id else None
+        base = _doc(
+            "no_sale",
+            store,
+            _header(session, store),
+            till_code=till.code if till else "",
+            cashier=user.display_name if user else "",
+            at=ctx.clock.now(),
+        )
+        return ReceiptDoc(
+            **base,
+            receipt_code="",
+            lines=[],
+            amount_minor=0,
+            tax_minor=0,
+            total_minor=0,
+            bands=[],
+            payments=[],
+            cash_tendered_minor=0,
+            change_minor=0,
+            cash_rounding_minor=0,
+            is_copy=False,
+            is_manual=False,
+            barcode="",
+        )

@@ -535,6 +535,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sales/{sale_id}/receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sale Receipt */
+        get: operations["sale_receipt_api_sales__sale_id__receipt_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/checkout": {
         parameters: {
             query?: never;
@@ -735,6 +752,23 @@ export interface paths {
         put?: never;
         /** Login */
         post: operations["login_api_till_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/till/no-sale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** No Sale */
+        post: operations["no_sale_api_till_no_sale_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1277,6 +1311,12 @@ export interface components {
          * @enum {string}
          */
         MovementType: "received" | "sold" | "customer_return" | "supplier_return" | "damaged" | "expired" | "unknown_loss" | "count_correction" | "transfer_in" | "transfer_out" | "opening_balance";
+        /** NoSaleBody */
+        NoSaleBody: {
+            approval?: components["schemas"]["ApprovalIn"] | null;
+            /** Reason */
+            reason: string;
+        };
         /** OpenShiftBody */
         OpenShiftBody: {
             /** Counts */
@@ -1402,6 +1442,88 @@ export interface components {
         QuantityBody: {
             /** Quantity */
             quantity: number;
+        };
+        /** ReceiptDoc */
+        ReceiptDoc: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Bands */
+            bands: components["schemas"]["TaxBand"][];
+            /** Barcode */
+            barcode: string;
+            /** Cash Rounding Minor */
+            cash_rounding_minor: number;
+            /** Cash Tendered Minor */
+            cash_tendered_minor: number;
+            /** Cashier */
+            cashier: string;
+            /** Change Minor */
+            change_minor: number;
+            /** Currency Code */
+            currency_code: string;
+            /** Currency Exponent */
+            currency_exponent: number;
+            /** Header */
+            header: {
+                [key: string]: unknown;
+            };
+            /** Is Copy */
+            is_copy: boolean;
+            /** Is Manual */
+            is_manual: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "sale" | "return" | "no_sale";
+            /** Lines */
+            lines: components["schemas"]["ReceiptLine"][];
+            /** Local Time */
+            local_time: string;
+            /** Locale */
+            locale: string;
+            /** Payments */
+            payments: components["schemas"]["ReceiptPayment"][];
+            /** Receipt Code */
+            receipt_code: string;
+            /** Tax Minor */
+            tax_minor: number;
+            /** Till Code */
+            till_code: string;
+            /** Total Minor */
+            total_minor: number;
+        };
+        /** ReceiptLine */
+        ReceiptLine: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Discount Minor */
+            discount_minor: number;
+            /** Name */
+            name: {
+                [key: string]: unknown;
+            };
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /** Tax Rate Bp */
+            tax_rate_bp: number;
+            /** Unit Price Minor */
+            unit_price_minor: number;
+            /** Unit Type */
+            unit_type: string;
+        };
+        /** ReceiptPayment */
+        ReceiptPayment: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Label */
+            label: string;
+            /** Method */
+            method: string;
+            /** Reference */
+            reference: string | null;
         };
         /** RowError */
         RowError: {
@@ -1623,6 +1745,15 @@ export interface components {
             prices_include_tax: boolean;
             /** Timezone */
             timezone: string;
+        };
+        /** TaxBand */
+        TaxBand: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Rate Bp */
+            rate_bp: number;
+            /** Tax Minor */
+            tax_minor: number;
         };
         /** TaxBandOut */
         TaxBandOut: {
@@ -2782,6 +2913,39 @@ export interface operations {
             };
         };
     };
+    sale_receipt_api_sales__sale_id__receipt_get: {
+        parameters: {
+            query?: {
+                copy?: boolean;
+            };
+            header?: never;
+            path: {
+                sale_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptDoc"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_settings_api_settings_checkout_get: {
         parameters: {
             query?: never;
@@ -3193,6 +3357,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    no_sale_api_till_no_sale_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoSaleBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptDoc"];
                 };
             };
             /** @description Validation Error */

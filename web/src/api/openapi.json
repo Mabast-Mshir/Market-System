@@ -1180,6 +1180,29 @@
         "title": "MovementType",
         "type": "string"
       },
+      "NoSaleBody": {
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "NoSaleBody",
+        "type": "object"
+      },
       "OpenShiftBody": {
         "properties": {
           "counts": {
@@ -1581,6 +1604,218 @@
           "quantity"
         ],
         "title": "QuantityBody",
+        "type": "object"
+      },
+      "ReceiptDoc": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/TaxBand"
+            },
+            "title": "Bands",
+            "type": "array"
+          },
+          "barcode": {
+            "title": "Barcode",
+            "type": "string"
+          },
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "cash_tendered_minor": {
+            "title": "Cash Tendered Minor",
+            "type": "integer"
+          },
+          "cashier": {
+            "title": "Cashier",
+            "type": "string"
+          },
+          "change_minor": {
+            "title": "Change Minor",
+            "type": "integer"
+          },
+          "currency_code": {
+            "title": "Currency Code",
+            "type": "string"
+          },
+          "currency_exponent": {
+            "title": "Currency Exponent",
+            "type": "integer"
+          },
+          "header": {
+            "additionalProperties": true,
+            "title": "Header",
+            "type": "object"
+          },
+          "is_copy": {
+            "title": "Is Copy",
+            "type": "boolean"
+          },
+          "is_manual": {
+            "title": "Is Manual",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "sale",
+              "return",
+              "no_sale"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "local_time": {
+            "title": "Local Time",
+            "type": "string"
+          },
+          "locale": {
+            "title": "Locale",
+            "type": "string"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptPayment"
+            },
+            "title": "Payments",
+            "type": "array"
+          },
+          "receipt_code": {
+            "title": "Receipt Code",
+            "type": "string"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "till_code": {
+            "title": "Till Code",
+            "type": "string"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "header",
+          "receipt_code",
+          "till_code",
+          "cashier",
+          "local_time",
+          "lines",
+          "amount_minor",
+          "tax_minor",
+          "total_minor",
+          "bands",
+          "payments",
+          "cash_tendered_minor",
+          "change_minor",
+          "cash_rounding_minor",
+          "currency_code",
+          "currency_exponent",
+          "locale",
+          "is_copy",
+          "is_manual",
+          "barcode"
+        ],
+        "title": "ReceiptDoc",
+        "type": "object"
+      },
+      "ReceiptLine": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "name": {
+            "additionalProperties": true,
+            "title": "Name",
+            "type": "object"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "tax_rate_bp": {
+            "title": "Tax Rate Bp",
+            "type": "integer"
+          },
+          "unit_price_minor": {
+            "title": "Unit Price Minor",
+            "type": "integer"
+          },
+          "unit_type": {
+            "title": "Unit Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sku",
+          "quantity",
+          "unit_type",
+          "unit_price_minor",
+          "amount_minor",
+          "discount_minor",
+          "tax_rate_bp"
+        ],
+        "title": "ReceiptLine",
+        "type": "object"
+      },
+      "ReceiptPayment": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "method",
+          "label",
+          "amount_minor",
+          "reference"
+        ],
+        "title": "ReceiptPayment",
         "type": "object"
       },
       "RowError": {
@@ -2148,6 +2383,29 @@
           "timezone"
         ],
         "title": "StoreOut",
+        "type": "object"
+      },
+      "TaxBand": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "rate_bp": {
+            "title": "Rate Bp",
+            "type": "integer"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rate_bp",
+          "amount_minor",
+          "tax_minor"
+        ],
+        "title": "TaxBand",
         "type": "object"
       },
       "TaxBandOut": {
@@ -3915,6 +4173,59 @@
         ]
       }
     },
+    "/api/sales/{sale_id}/receipt": {
+      "get": {
+        "operationId": "sale_receipt_api_sales__sale_id__receipt_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Sale Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "copy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Copy",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptDoc"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sale Receipt",
+        "tags": [
+          "receipts"
+        ]
+      }
+    },
     "/api/settings/checkout": {
       "get": {
         "operationId": "get_settings_api_settings_checkout_get",
@@ -4510,6 +4821,47 @@
         "summary": "Login",
         "tags": [
           "till"
+        ]
+      }
+    },
+    "/api/till/no-sale": {
+      "post": {
+        "operationId": "no_sale_api_till_no_sale_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoSaleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptDoc"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "No Sale",
+        "tags": [
+          "receipts"
         ]
       }
     },
