@@ -51,6 +51,19 @@ def _replay_or_conflict(ctx: Ctx, sale: Sale, basket_id: UUID) -> tuple[Sale, bo
     raise Conflict("This idempotency key was used for another sale", code="idempotency_conflict")
 
 
+def clean_tender_reference(conf: dict, method: str, reference: str | None) -> str | None:
+    """A non-cash tender's reference: required when the tender says so, never a card number.
+    Shared with returns, so a refund is held to the same rules as the payment."""
+    if reference is None or not reference.strip():
+        if conf.get("requires_reference"):
+            raise ValidationFailed(f"{method} needs a reference", code="reference_required")
+        return None
+    try:
+        return rules.clean_reference(reference)
+    except ValueError as exc:
+        raise ValidationFailed("Invalid reference", code=str(exc)) from exc
+
+
 def _resolve_tenders(
     ctx: Ctx, tenders: list[TenderBody]
 ) -> tuple[list[rules.TenderIn], list[str | None], int]:
@@ -70,18 +83,7 @@ def _resolve_tenders(
         if isinstance(t.amount_minor, bool) or not 0 < t.amount_minor <= MAX_AMOUNT_MINOR:
             raise ValidationFailed("Invalid tender amount", code="amount_invalid")
         is_cash = conf["kind"] == "cash"
-        ref: str | None = None
-        if not is_cash:
-            if t.reference is None or not t.reference.strip():
-                if conf.get("requires_reference"):
-                    raise ValidationFailed(
-                        f"{t.method} needs a reference", code="reference_required"
-                    )
-            else:
-                try:
-                    ref = rules.clean_reference(t.reference)
-                except ValueError as exc:
-                    raise ValidationFailed("Invalid reference", code=str(exc)) from exc
+        ref = None if is_cash else clean_tender_reference(conf, t.method, t.reference)
         inputs.append(rules.TenderIn(t.method, is_cash, t.amount_minor))
         refs.append(ref)
     if sum(t.amount_minor for t in inputs) > MAX_AMOUNT_MINOR:

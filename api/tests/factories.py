@@ -113,6 +113,15 @@ def purge_store(
             conn.execute(
                 text("delete from audit_log where entity_type = 'store' and entity_id = :sid"), p
             )
+            conn.execute(
+                text(
+                    "delete from return_lines where return_id in "
+                    "(select id from returns where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from returns where store_id = :s"), p)
+            conn.execute(text("delete from store_counters where store_id = :s"), p)
             for table in ("sale_payments", "sale_lines"):
                 conn.execute(
                     text(
@@ -228,6 +237,8 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from tills where store_id = :s", p),
             ("select count(*) from baskets where store_id = :s", p),
             ("select count(*) from sales where store_id = :s", p),
+            ("select count(*) from returns where store_id = :s", p),
+            ("select count(*) from store_counters where store_id = :s", p),
         ]
     queries += [("select count(*) from products where sku = :k", {"k": k}) for k in skus]
     queries += [("select count(*) from tax_classes where code = :k", {"k": k}) for k in tax_codes]

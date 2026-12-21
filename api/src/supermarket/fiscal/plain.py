@@ -9,12 +9,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from supermarket.auth.models import User
+from supermarket.catalogue.models import Product
 from supermarket.checkout.sale_models import Sale, SaleLine, SalePayment
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.checkout.tills_models import Till
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound
 from supermarket.fiscal.document import ReceiptDoc, ReceiptLine, ReceiptPayment, TaxBand
+from supermarket.returns.models import Return, ReturnLine
 from supermarket.stores.models import Store
 
 
@@ -119,7 +121,70 @@ class PlainReceiptModule:
         )
 
     def return_receipt(self, session: Session, return_id: UUID, *, copy: bool) -> ReceiptDoc:
-        raise NotImplementedError("Return receipts arrive with returns")
+        ret = session.get(Return, return_id)
+        if ret is None:
+            raise NotFound("Return not found")
+        store = session.get(Store, ret.store_id)
+        assert store is not None
+        till = session.get(Till, ret.till_id)
+        cashier = session.get(User, ret.created_by)
+        rows = session.execute(
+            select(ReturnLine, Product)
+            .join(Product, Product.id == ReturnLine.product_id)
+            .where(ReturnLine.return_id == ret.id)
+            .order_by(ReturnLine.id)
+        ).all()
+        tenders = get_checkout_settings(session, store.id).tenders
+        bands: dict[int, TaxBand] = {}
+        for ln, _ in rows:
+            band = bands.setdefault(ln.tax_rate_bp, TaxBand(ln.tax_rate_bp, 0, 0))
+            band.amount_minor += ln.refund_minor
+            band.tax_minor += ln.tax_minor
+        base = _doc(
+            "return",
+            store,
+            _header(session, store),
+            till_code=till.code if till else "",
+            cashier=cashier.display_name if cashier else "",
+            at=ret.occurred_at,
+        )
+        # What the cash drawer paid out (rounded) is the payment; the refund itself is the total.
+        paid = ret.refund_minor + ret.cash_rounding_minor if ret.is_cash else ret.refund_minor
+        return ReceiptDoc(
+            **base,
+            receipt_code=ret.receipt_code,
+            lines=[
+                ReceiptLine(
+                    product.name,
+                    product.sku,
+                    ln.quantity,
+                    product.unit_type,
+                    ln.unit_price_minor,
+                    ln.refund_minor,
+                    0,
+                    ln.tax_rate_bp,
+                )
+                for ln, product in rows
+            ],
+            amount_minor=ret.refund_minor,
+            tax_minor=ret.tax_minor,
+            total_minor=ret.refund_minor,
+            bands=sorted(bands.values(), key=lambda b: b.rate_bp),
+            payments=[
+                ReceiptPayment(
+                    ret.method,
+                    _label(tenders, ret.method, store.default_locale),
+                    paid,
+                    ret.reference,
+                )
+            ],
+            cash_tendered_minor=0,
+            change_minor=0,
+            cash_rounding_minor=ret.cash_rounding_minor,
+            is_copy=copy,
+            is_manual=False,
+            barcode=ret.receipt_code,
+        )
 
     def no_sale_slip(self, ctx: Ctx, reason: str) -> ReceiptDoc:
         assert ctx.store_id is not None and ctx.till_id is not None

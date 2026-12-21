@@ -140,8 +140,3 @@ def test_receipt_other_store_404(client, db, clock):
 def test_active_module_is_plain():
     assert isinstance(active_module(), PlainReceiptModule)
     assert isinstance(active_module(), FiscalModule)
-
-
-@pytest.mark.xfail(strict=True, raises=NotImplementedError)
-def test_return_receipt_is_task_9(db):
-    active_module().return_receipt(db, uuid4(), copy=False)

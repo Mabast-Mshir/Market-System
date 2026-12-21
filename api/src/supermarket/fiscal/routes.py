@@ -12,6 +12,7 @@ from supermarket.checkout.sale_service import get_sale
 from supermarket.core.context import Ctx
 from supermarket.core.errors import ValidationFailed
 from supermarket.fiscal import ReceiptDoc, active_module
+from supermarket.returns.service import get_return
 from supermarket.shifts.service import require_own_shift
 
 router = APIRouter(prefix="/api", tags=["receipts"])
@@ -40,6 +41,21 @@ def sale_receipt(sale_id: UUID, ctx: ReadCtx, copy: bool = False) -> ReceiptDoc:
             entity_type="sale",
             entity_id=sale.id,
             after={"receipt_code": sale.receipt_code},
+        )
+    return doc
+
+
+@router.get("/returns/{return_id}/receipt", response_model=ReceiptDoc)
+def return_receipt(return_id: UUID, ctx: ReadCtx, copy: bool = False) -> ReceiptDoc:
+    ret = get_return(ctx, return_id)  # store-scoped: another store's return is a 404
+    doc = active_module().return_receipt(ctx.session, ret.id, copy=copy)
+    if copy:
+        audit.record(
+            ctx,
+            action="receipt.reprint",
+            entity_type="return",
+            entity_id=ret.id,
+            after={"receipt_code": ret.receipt_code},
         )
     return doc
 

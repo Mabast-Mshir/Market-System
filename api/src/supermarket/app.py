@@ -24,6 +24,7 @@ from supermarket.fiscal.routes import router as receipts_router
 from supermarket.ops.routes import router as ops_router
 from supermarket.pricing.routes import router as prices_router
 from supermarket.pricing.tax_routes import router as tax_router
+from supermarket.returns.routes import router as returns_router
 from supermarket.shifts.routes import router as shifts_router
 from supermarket.stock.routes import router as stock_router
 
@@ -55,6 +56,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(shifts_router)
     app.include_router(baskets_router)
     app.include_router(sales_router)
+    app.include_router(returns_router)
     app.include_router(receipts_router)
     app.include_router(ops_router)
 

@@ -467,6 +467,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create */
+        post: operations["create_api_returns_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/returns/{return_id}/receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Return Receipt */
+        get: operations["return_receipt_api_returns__return_id__receipt_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/roles": {
         parameters: {
             query?: never;
@@ -544,6 +578,23 @@ export interface paths {
         };
         /** Sale Receipt */
         get: operations["sale_receipt_api_sales__sale_id__receipt_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sales/{sale_id}/returnable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returnable */
+        get: operations["returnable_api_sales__sale_id__returnable_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1524,6 +1575,141 @@ export interface components {
             method: string;
             /** Reference */
             reference: string | null;
+        };
+        /** ReturnBody */
+        ReturnBody: {
+            approval?: components["schemas"]["ApprovalIn"] | null;
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
+            /** Lines */
+            lines: components["schemas"]["ReturnLineBody"][];
+            /** Method */
+            method: string;
+            /** Reason */
+            reason?: string | null;
+            /** Reference */
+            reference?: string | null;
+            /** Sale Id */
+            sale_id?: string | null;
+        };
+        /** ReturnLineBody */
+        ReturnLineBody: {
+            /**
+             * Disposition
+             * @enum {string}
+             */
+            disposition: "sellable" | "waste";
+            /** Product Id */
+            product_id?: string | null;
+            /** Quantity */
+            quantity: number;
+            /** Sale Line Id */
+            sale_line_id?: string | null;
+        };
+        /** ReturnLineOut */
+        ReturnLineOut: {
+            /** Disposition */
+            disposition: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Refund Minor */
+            refund_minor: number;
+            /** Sale Line Id */
+            sale_line_id: string | null;
+            /** Tax Minor */
+            tax_minor: number;
+            /** Tax Rate Bp */
+            tax_rate_bp: number;
+            /** Unit Price Minor */
+            unit_price_minor: number;
+        };
+        /** ReturnOut */
+        ReturnOut: {
+            /** Approved By */
+            approved_by: string | null;
+            /**
+             * Business Day
+             * Format: date
+             */
+            business_day: string;
+            /** Cash Rounding Minor */
+            cash_rounding_minor: number;
+            /**
+             * Created By
+             * Format: uuid
+             */
+            created_by: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
+            /** Is Cash */
+            is_cash: boolean;
+            /** Lines */
+            lines: components["schemas"]["ReturnLineOut"][];
+            /** Method */
+            method: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Reason */
+            reason: string | null;
+            /** Receipt Code */
+            receipt_code: string;
+            /** Receipt Number */
+            receipt_number: number;
+            /** Reference */
+            reference: string | null;
+            /** Refund Minor */
+            refund_minor: number;
+            /** Sale Id */
+            sale_id: string | null;
+            /**
+             * Shift Id
+             * Format: uuid
+             */
+            shift_id: string;
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /** Tax Minor */
+            tax_minor: number;
+            /**
+             * Till Id
+             * Format: uuid
+             */
+            till_id: string;
+        };
+        /** ReturnableLineOut */
+        ReturnableLineOut: {
+            line: components["schemas"]["SaleLineOut"];
+            /** Remaining Quantity */
+            remaining_quantity: number;
+            /** Returned Quantity */
+            returned_quantity: number;
         };
         /** RowError */
         RowError: {
@@ -2792,6 +2978,72 @@ export interface operations {
             };
         };
     };
+    create_api_returns_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReturnBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReturnOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    return_receipt_api_returns__return_id__receipt_get: {
+        parameters: {
+            query?: {
+                copy?: boolean;
+            };
+            header?: never;
+            path: {
+                return_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptDoc"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_roles_api_roles_get: {
         parameters: {
             query?: never;
@@ -2933,6 +3185,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReceiptDoc"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    returnable_api_sales__sale_id__returnable_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sale_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReturnableLineOut"][];
                 };
             };
             /** @description Validation Error */
