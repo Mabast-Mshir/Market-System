@@ -13,6 +13,7 @@ from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 
 _CODE = re.compile(r"^[A-Z0-9]{1,8}$")
+RESERVED_CODE = "M"  # manual sale receipts are M-nnnnnn; a till coded M would collide
 
 
 def _fields(t: Till) -> dict:
@@ -41,6 +42,8 @@ def create_till(ctx: Ctx, *, code: str, name: str) -> Till:
     store_id = _require_store(ctx)
     if not _CODE.match(code):
         raise ValidationFailed("Invalid till code", code="till_code_invalid")
+    if code == RESERVED_CODE:  # manual sales are numbered M-000001
+        raise ValidationFailed("Till code M is reserved", code="till_code_reserved")
     exists = ctx.session.execute(
         select(Till.id).where(Till.store_id == store_id, Till.code == code)
     ).first()

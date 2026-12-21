@@ -60,14 +60,18 @@ When the system is back, a manager enters the slips on the back-office screen **
   note is required. It is how someone finds the paper slip later. No card number, ever.
 - The system uses the tax rate that was in force at the time of the sale, and puts the sale
   on the right business day for the Z report.
-- Each sale gets a number starting with **M-** (M-000001, M-000002 ...). Write it on the slip
-  and file the slips in that order.
-- If you send a slip twice by mistake, the system recognises it and does not count it twice.
-  If a slip was wrong, do not enter it again: ask the shift lead to handle it as a return.
+- Each sale gets a number starting with **M-** (M-000001, M-000002 ...). **Write that number
+  on the slip as soon as you have entered it.** Never enter a slip that already has an M-
+  number: the system cannot tell that a slip was typed in twice, and it would count the sale
+  twice.
+- If a slip was wrong, do not enter it again: ask the shift lead to handle it as a return.
+- If the note holds more than one number (slip number, approval code), separate them with
+  commas or words, for example "Slip 17, approval 481516, Amal". Digits run together or
+  split only by spaces can look like a card number, and the system will refuse the note.
 
-Manual sales appear in the Z report in their own "manual" line, so the shift lead can check
-the envelope against the report: the cash in the envelope should match the cash of the manual
-sales for that day.
+Check the envelope like this: **the cash in the envelope should equal the separate float plus
+the totals of the cash slips.** Do not compare it to the "manual" line of the Z report: that
+line is the total of all payment methods (cash and card), so it does not show manual cash.
 
 ## UPS and spare machine
 
@@ -75,8 +79,10 @@ sales for that day.
   ten minutes or more to finish the sale, close the shift and shut down cleanly. Test it
   every month by unplugging it from the wall for a moment.
 - Keep a **spare machine** (a laptop with a charged battery) with the browser already open
-  on the till address and, if you have one, a mobile hotspot. A spare machine lets you keep
-  selling on the system when only one till is broken, so paper slips are only for a full outage.
+  on the till address and, if you have one, a mobile hotspot. It works only if it was
+  **registered as a till in advance**: a manager does this on the Tills screen. A spare machine
+  lets you keep selling on the system when only one till is broken, so paper slips are only
+  for a full outage.
 - Keep a **pen, a pad of numbered slips and a few envelopes** in the drawer at all times.
 - If the whole shop loses power and the server does not start again, do not try to fix it
   alone: keep selling on paper and follow [backups and restore](backup-and-restore.md).

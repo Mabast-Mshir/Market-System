@@ -47,7 +47,7 @@ def upgrade() -> None:
         CREATE TABLE tills (
             id uuid PRIMARY KEY,
             store_id uuid NOT NULL REFERENCES stores (id),
-            code text NOT NULL CONSTRAINT tills_code_format CHECK (code ~ '^[A-Z0-9]{1,8}$'),
+            code text NOT NULL CONSTRAINT tills_code_format CHECK (code ~ '^[A-Z0-9]{1,8}$' AND code <> 'M'),
             name text NOT NULL,
             is_active boolean NOT NULL DEFAULT true,
             device_token_hash bytea UNIQUE,

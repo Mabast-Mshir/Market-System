@@ -188,14 +188,14 @@ def is_card_number(text: str) -> bool:
     return total % 10 == 0
 
 
-_DIGIT_RUN = re.compile(r"[0-9](?:[ -]?[0-9])*")
+_DIGIT_RUN = re.compile(r"[0-9](?:[\s./-]*[0-9])*")
 
 
 def contains_card_number(text: str) -> bool:
-    """True if free text holds a card-number-like digit run (spaces and dashes allowed
-    between digits): any 13 to 19 digit stretch of a run that passes the Luhn check."""
+    """True if free text holds a card-number-like digit run (whitespace, dots, slashes and
+    dashes allowed between digits): any 13 to 19 digit stretch of it that passes Luhn."""
     for match in _DIGIT_RUN.finditer(text):
-        digits = re.sub(r"[ -]", "", match.group())
+        digits = re.sub(r"[^0-9]", "", match.group())
         for size in range(13, 20):
             for start in range(len(digits) - size + 1):
                 if is_card_number(digits[start : start + size]):

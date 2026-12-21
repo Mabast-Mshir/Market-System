@@ -1099,6 +1099,7 @@
             "type": "array"
           },
           "note": {
+            "maxLength": 2000,
             "title": "Note",
             "type": "string"
           },

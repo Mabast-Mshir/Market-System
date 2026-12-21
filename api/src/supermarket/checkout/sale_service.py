@@ -321,7 +321,7 @@ class ManualSaleBody(BaseModel):
     till_id: UUID | None = None
     lines: list[ManualLineBody] = Field(min_length=1, max_length=200)
     tenders: list[TenderBody] = Field(max_length=10)
-    note: str
+    note: str = Field(max_length=2000)
 
 
 def _manual_replay_or_conflict(ctx: Ctx, sale: Sale) -> tuple[Sale, bool]:

@@ -1,17 +1,18 @@
 from datetime import date, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from conftest import login
 from factories import make_store, make_tax_class, make_till, make_user, sign_in, system_ctx
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from test_returns import staff
 from test_sales import add, card, cash, complete, err, product, setup
 from test_z_report import check_identity
 
 from supermarket.audit.models import AuditLog
 from supermarket.checkout.sale_models import Sale, SaleLine, SalePayment
-from supermarket.checkout.tills_models import TillCounter
+from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.pricing import tax_service
 from supermarket.pricing.models import TaxClass
@@ -434,6 +435,10 @@ def test_manual_sale_response_models_and_note_not_in_other_fields(client, db, cl
     ("text", "expected"),
     [
         ("4111 1111 1111 1111", True),
+        ("4111.1111.1111.1111", True),
+        ("4111  1111 1111 1111", True),
+        ("4111\n1111\n1111 1111", True),
+        ("4111/1111/1111/1111", True),
         ("card 4111-1111-1111-1111 paid", True),
         ("ref 9 4111111111111111", True),
         ("slip 20261218 0042", False),
@@ -446,3 +451,23 @@ def test_contains_card_number(text, expected):
     from supermarket.checkout import rules
 
     assert rules.contains_card_number(text) is expected
+
+
+def test_manual_sale_note_over_2000_is_422_at_the_schema(client, db, clock):
+    store, _, milk = shop(db, clock, client)
+    assert post(client, manual_body(clock, milk, note="x" * 2001)).status_code == 422
+    nothing_written(db, store)
+
+
+def test_till_code_m_is_reserved(client_as, db):
+    admin = client_as("admin")
+    r = admin.post("/api/tills", json={"code": "M", "name": "x"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "till_code_reserved"
+    assert admin.post("/api/tills", json={"code": "M1", "name": "x"}).status_code == 201
+    # the database refuses it too, and a PATCH cannot change a code
+    till_id = admin.get("/api/tills").json()[0]["id"]
+    admin.patch(f"/api/tills/{till_id}", json={"code": "M", "name": "y"})
+    assert db.get(Till, UUID(till_id)).code == "M1"
+    with pytest.raises(IntegrityError):
+        with db.begin_nested():
+            db.execute(text("update tills set code = 'M'"))
