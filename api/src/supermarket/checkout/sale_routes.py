@@ -5,16 +5,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 
-from supermarket.auth.deps import require_any, require_till
+from supermarket.auth.deps import require, require_any, require_till
 from supermarket.auth.permissions import Permission
 from supermarket.checkout import sale_service as service
 from supermarket.checkout.sale_models import Sale
-from supermarket.checkout.sale_service import TenderBody
+from supermarket.checkout.sale_service import ManualSaleBody, TenderBody
 from supermarket.core.context import Ctx
 
 router = APIRouter(prefix="/api", tags=["sales"])
 
 TillCtx = Annotated[Ctx, Depends(require_till(Permission.TILL_SELL), scope="function")]
+ManualCtx = Annotated[Ctx, Depends(require(Permission.SALES_MANUAL_ENTRY), scope="function")]
 ReadCtx = Annotated[
     Ctx,
     Depends(require_any(Permission.TILL_SELL, Permission.REPORTS_VIEW), scope="function"),
@@ -102,6 +103,14 @@ def complete(body: CompleteBody, ctx: TillCtx, response: Response) -> SaleOut:
         idempotency_key=body.idempotency_key,
         tenders=body.tenders,
     )
+    if not created:
+        response.status_code = 200
+    return sale_out(ctx, sale)
+
+
+@router.post("/sales/manual", response_model=SaleOut, status_code=201)
+def create_manual(body: ManualSaleBody, ctx: ManualCtx, response: Response) -> SaleOut:
+    sale, created = service.create_manual_sale(ctx, body)
     if not created:
         response.status_code = 200
     return sale_out(ctx, sale)

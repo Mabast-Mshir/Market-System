@@ -3,6 +3,7 @@
 Standard library only. No floats anywhere in money maths.
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -185,6 +186,21 @@ def is_card_number(text: str) -> bool:
                 d -= 9
         total += d
     return total % 10 == 0
+
+
+_DIGIT_RUN = re.compile(r"[0-9](?:[ -]?[0-9])*")
+
+
+def contains_card_number(text: str) -> bool:
+    """True if free text holds a card-number-like digit run (spaces and dashes allowed
+    between digits): any 13 to 19 digit stretch of a run that passes the Luhn check."""
+    for match in _DIGIT_RUN.finditer(text):
+        digits = re.sub(r"[ -]", "", match.group())
+        for size in range(13, 20):
+            for start in range(len(digits) - size + 1):
+                if is_card_number(digits[start : start + size]):
+                    return True
+    return False
 
 
 def clean_reference(text: str) -> str:

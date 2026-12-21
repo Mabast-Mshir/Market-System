@@ -1058,6 +1058,86 @@
         "title": "LoginBody",
         "type": "object"
       },
+      "ManualLineBody": {
+        "properties": {
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "unit_price_minor": {
+            "title": "Unit Price Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product_id",
+          "quantity",
+          "unit_price_minor"
+        ],
+        "title": "ManualLineBody",
+        "type": "object"
+      },
+      "ManualSaleBody": {
+        "properties": {
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ManualLineBody"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/TenderBody"
+            },
+            "maxItems": 10,
+            "title": "Tenders",
+            "type": "array"
+          },
+          "till_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Till Id"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "occurred_at",
+          "lines",
+          "tenders",
+          "note"
+        ],
+        "title": "ManualSaleBody",
+        "type": "object"
+      },
       "ManualSection": {
         "properties": {
           "count": {
@@ -5008,6 +5088,47 @@
           }
         },
         "summary": "By Receipt",
+        "tags": [
+          "sales"
+        ]
+      }
+    },
+    "/api/sales/manual": {
+      "post": {
+        "operationId": "create_manual_api_sales_manual_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualSaleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Manual",
         "tags": [
           "sales"
         ]

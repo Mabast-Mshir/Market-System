@@ -22,3 +22,12 @@ class Store(Base):
     prices_include_tax: Mapped[bool]
     default_locale: Mapped[str] = mapped_column(server_default="en")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class StoreCounter(Base):
+    """The next manual-sale number for a store (receipt codes M-000001, M-000002, ...)."""
+
+    __tablename__ = "store_counters"
+
+    store_id: Mapped[UUID] = mapped_column(primary_key=True)
+    next_manual_number: Mapped[int] = mapped_column(server_default="1")

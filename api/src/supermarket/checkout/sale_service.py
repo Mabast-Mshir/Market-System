@@ -10,13 +10,17 @@ Stock units: a line's `quantity` is pieces for `each` products and grams for `we
 which is also the unit Phase 1 stock balances use, so the SOLD movement is `-line.quantity`.
 """
 
+from datetime import datetime, timedelta
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
+from supermarket.catalogue.models import Product
 from supermarket.checkout import basket_service, rules
 from supermarket.checkout.basket_models import Basket
 from supermarket.checkout.sale_models import Sale, SaleLine, SalePayment
@@ -25,10 +29,12 @@ from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
+from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.shifts.models import Shift
 from supermarket.shifts.service import add_drawer_entry
 from supermarket.stock.rules import MovementType
 from supermarket.stock.service import record_movement
+from supermarket.stores.models import StoreCounter
 
 KEY_CONSTRAINT = "sales_idempotency_key_key"
 
@@ -136,6 +142,51 @@ def complete_basket(
     return sale, True
 
 
+def _add_payments(
+    session: Session,
+    sale_id: UUID,
+    inputs: list[rules.TenderIn],
+    refs: list[str | None],
+    settlement: rules.Settlement,
+) -> None:
+    """One row per non-cash tender, and one cash row holding the cash applied (not tendered)."""
+    for t, ref in zip(inputs, refs, strict=True):
+        if not t.is_cash:
+            session.add(
+                SalePayment(
+                    sale_id=sale_id,
+                    method=t.method,
+                    is_cash=False,
+                    amount_minor=t.amount_minor,
+                    reference=ref,
+                )
+            )
+    if any(t.is_cash for t in inputs):
+        session.add(
+            SalePayment(
+                sale_id=sale_id,
+                method="cash",
+                is_cash=True,
+                amount_minor=settlement.cash_applied_minor,
+            )
+        )
+
+
+def _sell_stock(ctx: Ctx, sale_id: UUID, items: list[tuple[UUID, int, int]]) -> None:
+    """items: (product_id, position, quantity). Sorted product order (then position): two
+    writers selling the same products in opposite orders must take the product and balance
+    locks in the same order, or they deadlock. One SOLD movement per line."""
+    for product_id, _position, quantity in sorted(items, key=lambda x: (x[0], x[1])):
+        record_movement(
+            ctx,
+            product_id=product_id,
+            movement_type=MovementType.SOLD,
+            quantity_delta=-quantity,
+            reason=None,
+            reference=("sale", sale_id),
+        )
+
+
 def _write(
     ctx: Ctx,
     shift: Shift,
@@ -219,43 +270,10 @@ def _write(
     for sl in sale_lines:
         sl.sale_id = sale.id
         session.add(sl)
-    paid_cash = False
-    for t, ref in zip(inputs, refs, strict=True):
-        if t.is_cash:
-            continue
-        session.add(
-            SalePayment(
-                sale_id=sale.id,
-                method=t.method,
-                is_cash=False,
-                amount_minor=t.amount_minor,
-                reference=ref,
-            )
-        )
-    if any(t.is_cash for t in inputs):
-        paid_cash = True
-        session.add(
-            SalePayment(
-                sale_id=sale.id,
-                method="cash",
-                is_cash=True,
-                amount_minor=settlement.cash_applied_minor,
-            )
-        )
+    _add_payments(session, sale.id, inputs, refs, settlement)
     session.flush()
-    # Sorted product order (then position): two tills selling the same products in opposite
-    # orders must take the product and balance locks in the same order, or they deadlock.
-    # One movement per line is kept, so each sale line maps to its own SOLD row.
-    for ln in sorted(lines, key=lambda x: (x.product_id, x.position)):
-        record_movement(
-            ctx,
-            product_id=ln.product_id,
-            movement_type=MovementType.SOLD,
-            quantity_delta=-ln.quantity,
-            reason=None,
-            reference=("sale", sale.id),
-        )
-    if paid_cash and settlement.cash_applied_minor > 0:
+    _sell_stock(ctx, sale.id, [(ln.product_id, ln.position, ln.quantity) for ln in lines])
+    if any(t.is_cash for t in inputs) and settlement.cash_applied_minor > 0:
         add_drawer_entry(
             ctx,
             shift,
@@ -281,6 +299,222 @@ def _write(
             "cash_rounding_minor": sale.cash_rounding_minor,
             "cash_tendered_minor": sale.cash_tendered_minor,
             "change_minor": sale.change_minor,
+            "lines": len(sale_lines),
+        },
+    )
+    return sale
+
+
+MANUAL_WINDOW = timedelta(days=14)
+NOTE_MAX = 500
+
+
+class ManualLineBody(BaseModel):
+    product_id: UUID
+    quantity: int
+    unit_price_minor: int
+
+
+class ManualSaleBody(BaseModel):
+    idempotency_key: UUID
+    occurred_at: AwareDatetime
+    till_id: UUID | None = None
+    lines: list[ManualLineBody] = Field(min_length=1, max_length=200)
+    tenders: list[TenderBody] = Field(max_length=10)
+    note: str
+
+
+def _manual_replay_or_conflict(ctx: Ctx, sale: Sale) -> tuple[Sale, bool]:
+    if sale.is_manual and sale.store_id == ctx.store_id:
+        return sale, False
+    raise Conflict("This idempotency key was used for another sale", code="idempotency_conflict")
+
+
+def _clean_note(text: str) -> str:
+    note = text.strip()
+    if not note:
+        raise ValidationFailed("A note is required", code="note_required")
+    if len(note) > NOTE_MAX:
+        raise ValidationFailed(f"The note is at most {NOTE_MAX} characters", code="note_invalid")
+    if rules.contains_card_number(note):
+        raise ValidationFailed("The note must not contain a card number", code="card_number")
+    return note
+
+
+def create_manual_sale(ctx: Ctx, body: ManualSaleBody) -> tuple[Sale, bool]:
+    """Type in a paper slip after the fact. Same idempotency, tender and stock rules as a till
+    sale, but no shift, basket, till counter or drawer entry (the cash was counted on paper)."""
+    assert ctx.store_id is not None
+    early = _by_key(ctx, body.idempotency_key)
+    if early is not None:
+        return _manual_replay_or_conflict(ctx, early)
+
+    now = ctx.clock.now()
+    if not now - MANUAL_WINDOW <= body.occurred_at <= now:
+        raise ValidationFailed(
+            "The sale must have happened in the last 14 days, and not in the future",
+            code="occurred_at_out_of_range",
+        )
+    note = _clean_note(body.note)
+    if body.till_id is not None and (
+        ctx.session.scalar(
+            select(Till.id).where(Till.id == body.till_id, Till.store_id == ctx.store_id)
+        )
+        is None
+    ):
+        raise NotFound("Till not found", code="till_not_found")
+
+    store = basket_service._store(ctx)
+    mode = basket_service.rounding_mode(ctx)
+    planned: list[tuple[int, ManualLineBody, Product, int, int, int]] = []
+    for position, ln in enumerate(body.lines, start=1):
+        product = ctx.session.get(Product, ln.product_id)
+        if product is None:
+            raise NotFound("Product not found", code="product_not_found")
+        quantity = basket_service._quantity_ok(product.unit_type, ln.quantity)
+        if (
+            isinstance(ln.unit_price_minor, bool)
+            or not 1 <= ln.unit_price_minor <= MAX_AMOUNT_MINOR
+        ):
+            raise ValidationFailed("Unit price out of range", code="amount_invalid")
+        amount = basket_service._amount_ok(
+            rules.line_amount(
+                unit_type=product.unit_type,  # type: ignore[arg-type]
+                quantity=quantity,
+                unit_price_minor=ln.unit_price_minor,
+                mode=mode,
+            )
+        )
+        rate = current_rate_bp(ctx.session, product.tax_class_id, body.occurred_at)
+        if rate is None:
+            raise Conflict(
+                f"{product.sku} has no tax rate at that time",
+                code="no_tax_rate",
+                details={"sku": product.sku},
+            )
+        planned.append((position, ln, product, quantity, amount, rate))
+    totals = rules.basket_totals(
+        [rules.TaxedLine(amount, rate) for *_, amount, rate in planned],
+        prices_include_tax=store.prices_include_tax,
+        mode=mode,
+    )
+    inputs, refs, increment = _resolve_tenders(ctx, body.tenders)
+    try:
+        settlement = rules.settle(totals.total_minor, inputs, increment)
+    except rules.TenderError as exc:
+        raise ValidationFailed("The tenders do not settle the sale", code=exc.code) from exc
+
+    try:
+        with ctx.session.begin_nested():
+            sale = _write_manual(
+                ctx, body, note, planned, totals, settlement, inputs, refs, mode, now
+            )
+    except IntegrityError as exc:
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
+            raise
+        found = _by_key(ctx, body.idempotency_key)
+        if found is None:
+            raise
+        return _manual_replay_or_conflict(ctx, found)
+    return sale, True
+
+
+def _write_manual(
+    ctx: Ctx,
+    body: ManualSaleBody,
+    note: str,
+    planned: list[tuple[int, ManualLineBody, Product, int, int, int]],
+    totals: rules.Totals,
+    settlement: rules.Settlement,
+    inputs: list[rules.TenderIn],
+    refs: list[str | None],
+    mode: rules.Rounding,
+    now: datetime,
+) -> Sale:
+    session = ctx.session
+    store = basket_service._store(ctx)
+    # Everything is validated: only now lock the store's counter (creating it if missing).
+    session.execute(
+        pg_insert(StoreCounter)
+        .values(store_id=store.id, next_manual_number=1)
+        .on_conflict_do_nothing(index_elements=["store_id"])
+    )
+    counter = session.execute(
+        select(StoreCounter)
+        .where(StoreCounter.store_id == store.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    number = counter.next_manual_number
+
+    sale_lines = [
+        SaleLine(
+            position=position,
+            product_id=product.id,
+            sku=product.sku,
+            name=dict(product.name),
+            unit_type=product.unit_type,
+            quantity=quantity,
+            unit_price_minor=ln.unit_price_minor,
+            original_price_minor=ln.unit_price_minor,
+            price_source="manual",
+            amount_minor=amount,
+            discount_minor=0,
+            tax_class_code=product.tax_class.code,
+            tax_rate_bp=rate,
+            tax_minor=rules.line_tax(
+                amount_minor=amount,
+                rate_bp=rate,
+                prices_include_tax=store.prices_include_tax,
+                mode=mode,
+            ),
+        )
+        for position, ln, product, quantity, amount, rate in planned
+    ]
+    assert sum(sl.tax_minor for sl in sale_lines) == totals.tax_minor
+    sale = Sale(
+        store_id=store.id,
+        till_id=body.till_id,
+        idempotency_key=body.idempotency_key,
+        receipt_code=f"M-{number:06d}",
+        business_day=rules.business_day(
+            body.occurred_at, store.timezone, store.business_day_cutoff
+        ),
+        occurred_at=body.occurred_at,
+        recorded_at=now,
+        cashier_id=basket_service._user(ctx),
+        amount_minor=totals.amount_minor,
+        tax_minor=totals.tax_minor,
+        total_minor=totals.total_minor,
+        discount_minor=0,
+        cash_rounding_minor=settlement.rounding_minor,
+        cash_tendered_minor=settlement.cash_tendered_minor,
+        change_minor=settlement.change_minor,
+        is_manual=True,
+        manual_note=note,
+    )
+    session.add(sale)
+    session.flush()  # a key collision surfaces here, before any stock or counter change
+    for sl in sale_lines:
+        sl.sale_id = sale.id
+        session.add(sl)
+    _add_payments(session, sale.id, inputs, refs, settlement)
+    session.flush()
+    _sell_stock(ctx, sale.id, [(sl.product_id, sl.position, sl.quantity) for sl in sale_lines])
+    counter.next_manual_number = number + 1
+    session.flush()
+    audit.record(
+        ctx,
+        action="sale.manual",
+        entity_type="sale",
+        entity_id=sale.id,
+        after={
+            "receipt_code": sale.receipt_code,
+            "total_minor": sale.total_minor,
+            "tax_minor": sale.tax_minor,
+            "cash_rounding_minor": sale.cash_rounding_minor,
+            "occurred_at": sale.occurred_at,
+            "note": note,
             "lines": len(sale_lines),
         },
     )
