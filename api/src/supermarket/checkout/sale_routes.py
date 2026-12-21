@@ -1,0 +1,117 @@
+from datetime import date, datetime
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel
+
+from supermarket.auth.deps import require_any, require_till
+from supermarket.auth.permissions import Permission
+from supermarket.checkout import sale_service as service
+from supermarket.checkout.sale_models import Sale
+from supermarket.checkout.sale_service import TenderBody
+from supermarket.core.context import Ctx
+
+router = APIRouter(prefix="/api", tags=["sales"])
+
+TillCtx = Annotated[Ctx, Depends(require_till(Permission.TILL_SELL), scope="function")]
+ReadCtx = Annotated[
+    Ctx,
+    Depends(require_any(Permission.TILL_SELL, Permission.REPORTS_VIEW), scope="function"),
+]
+
+
+class CompleteBody(BaseModel):
+    basket_id: UUID
+    idempotency_key: UUID
+    tenders: list[TenderBody]
+
+
+class SaleLineOut(BaseModel):
+    id: UUID
+    position: int
+    product_id: UUID
+    sku: str
+    name: dict[str, Any]
+    unit_type: str
+    quantity: int
+    unit_price_minor: int
+    original_price_minor: int
+    price_source: str
+    amount_minor: int
+    discount_minor: int
+    tax_class_code: str
+    tax_rate_bp: int
+    tax_minor: int
+
+
+class SalePaymentOut(BaseModel):
+    id: UUID
+    method: str
+    is_cash: bool
+    amount_minor: int
+    reference: str | None
+
+
+class SaleOut(BaseModel):
+    id: UUID
+    store_id: UUID
+    till_id: UUID | None
+    shift_id: UUID | None
+    basket_id: UUID | None
+    idempotency_key: UUID
+    receipt_code: str
+    receipt_number: int | None
+    business_day: date
+    occurred_at: datetime
+    recorded_at: datetime
+    cashier_id: UUID
+    amount_minor: int
+    tax_minor: int
+    total_minor: int
+    discount_minor: int
+    cash_rounding_minor: int
+    cash_tendered_minor: int
+    change_minor: int
+    is_manual: bool
+    manual_note: str | None
+    lines: list[SaleLineOut]
+    payments: list[SalePaymentOut]
+
+
+def sale_out(ctx: Ctx, sale: Sale) -> SaleOut:
+    cols = {c.key: getattr(sale, c.key) for c in Sale.__table__.columns}
+    return SaleOut(
+        **cols,
+        lines=[
+            SaleLineOut.model_validate(ln, from_attributes=True)
+            for ln in service.lines_of_sale(ctx, sale.id)
+        ],
+        payments=[
+            SalePaymentOut.model_validate(p, from_attributes=True)
+            for p in service.payments_of_sale(ctx, sale.id)
+        ],
+    )
+
+
+@router.post("/baskets/current/complete", response_model=SaleOut, status_code=201)
+def complete(body: CompleteBody, ctx: TillCtx, response: Response) -> SaleOut:
+    sale, created = service.complete_basket(
+        ctx,
+        basket_id=body.basket_id,
+        idempotency_key=body.idempotency_key,
+        tenders=body.tenders,
+    )
+    if not created:
+        response.status_code = 200
+    return sale_out(ctx, sale)
+
+
+@router.get("/sales/by-receipt/{code}", response_model=SaleOut)
+def by_receipt(code: str, ctx: ReadCtx) -> SaleOut:
+    return sale_out(ctx, service.find_by_receipt(ctx, code))
+
+
+@router.get("/sales/{sale_id}", response_model=SaleOut)
+def get_one(sale_id: UUID, ctx: ReadCtx) -> SaleOut:
+    return sale_out(ctx, service.get_sale(ctx, sale_id))
