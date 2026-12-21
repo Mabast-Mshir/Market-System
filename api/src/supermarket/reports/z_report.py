@@ -7,12 +7,18 @@ Read-only. Everything is aggregated in SQL with GROUP BY. Sign conventions:
 * The `cash` section reports drawer entries the way the drawer ledger stores them: money
   into the drawer is positive (floats, sales, paid_in), money out is negative (refunds,
   paid_out, pickups). `expected_minor` is their sum across the shifts.
+* Cash and shifts are selected by `shifts.business_day`; sales, returns and tenders by their
+  own `business_day`. A shift that is still selling after the cut-off puts those later cash
+  sales into the shift's day for `cash`, but into the next day for `sales` and `tenders`.
+  Each shift row carries `spans_cutoff` (closed_at, or now if open, is at or after the end of
+  its business day) and `shifts_spanning_cutoff` counts them, so the two sections can be
+  reconciled by hand.
 * `manual` (manual sales, which belong to no till) is only filled in for a store report;
   a till report returns zero for both fields.
 """
 
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -30,7 +36,7 @@ from supermarket.shifts.models import DrawerEntry, Shift
 from supermarket.stores.models import Store
 
 
-class TillRef(BaseModel):
+class ZTillRef(BaseModel):
     id: UUID
     code: str
 
@@ -92,6 +98,8 @@ class ShiftRow(BaseModel):
     expected_minor: int | None
     counted_minor: int | None
     variance_minor: int | None
+    # the shift ran past the end of its business day (closed_at, or now if open, >= the cut-off)
+    spans_cutoff: bool
 
 
 class ManualSection(BaseModel):
@@ -101,7 +109,7 @@ class ManualSection(BaseModel):
 
 class ZReport(BaseModel):
     business_day: date
-    till: TillRef | None
+    till: ZTillRef | None
     sales: SalesSection
     tax_bands: list[TaxBandOut]
     tenders: list[TenderOut]
@@ -111,6 +119,7 @@ class ZReport(BaseModel):
     shifts: list[ShiftRow]
     variance_minor: int
     open_shifts: int
+    shifts_spanning_cutoff: int
     manual: ManualSection
 
 
@@ -118,7 +127,14 @@ def _sum(column):  # noqa: ANN001, ANN202
     return func.coalesce(func.sum(column), 0)
 
 
-def z_report(session: Session, store_id: UUID, business_day: date, till_id: UUID | None) -> ZReport:
+def z_report(
+    session: Session,
+    store_id: UUID,
+    business_day: date,
+    till_id: UUID | None,
+    *,
+    now: datetime | None = None,
+) -> ZReport:
     store = session.get(Store, store_id)
     if store is None:
         raise NotFound("Store not found")
@@ -287,6 +303,9 @@ def z_report(session: Session, store_id: UUID, business_day: date, till_id: UUID
             .group_by(DrawerEntry.kind)
         ).all()
     )
+    now = now or datetime.now(UTC)
+    day_end = end  # business_day_end(business_day), computed for the voids above
+    spanning = 0
     shifts: list[ShiftRow] = []
     expected_total = variance_total = open_shifts = 0
     rows = session.execute(
@@ -306,6 +325,8 @@ def z_report(session: Session, store_id: UUID, business_day: date, till_id: UUID
             variance_total += shift.variance_minor or 0
         else:
             open_shifts += 1
+        spans = (shift.closed_at or now) >= day_end
+        spanning += spans
         shifts.append(
             ShiftRow(
                 id=shift.id,
@@ -316,6 +337,7 @@ def z_report(session: Session, store_id: UUID, business_day: date, till_id: UUID
                 expected_minor=shift.expected_minor if closed else None,
                 counted_minor=shift.counted_minor if closed else None,
                 variance_minor=shift.variance_minor if closed else None,
+                spans_cutoff=spans,
             )
         )
     cash = CashSection(
@@ -329,7 +351,7 @@ def z_report(session: Session, store_id: UUID, business_day: date, till_id: UUID
     )
     return ZReport(
         business_day=business_day,
-        till=TillRef(id=till.id, code=till.code) if till else None,
+        till=ZTillRef(id=till.id, code=till.code) if till else None,
         sales=sales,
         tax_bands=tax_bands,
         tenders=tenders,
@@ -339,5 +361,6 @@ def z_report(session: Session, store_id: UUID, business_day: date, till_id: UUID
         shifts=shifts,
         variance_minor=variance_total,
         open_shifts=open_shifts,
+        shifts_spanning_cutoff=spanning,
         manual=manual,
     )

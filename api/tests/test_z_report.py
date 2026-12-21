@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from uuid import uuid4
 
 import pytest
-from factories import make_store, make_till
+from factories import make_store, make_till, sign_in
 from sqlalchemy import select
 from test_baskets import second_till
 from test_returns import body, refund, sell, staff
@@ -251,3 +251,27 @@ def test_till_from_another_store_is_404(db, clock):
         z_report(db, mine.id, DAY, till.id)
     with pytest.raises(NotFound):
         z_report(db, mine.id, DAY, uuid4())
+
+
+def test_shift_spanning_cutoff_is_flagged_and_sale_lands_next_day(client, db, clock):
+    # the cut-off is 01:00 UTC on the 19th (04:00 in Baghdad); open the shift at 22:00 UTC
+    clock.set(clock.now().replace(hour=22))
+    store, till, _ = setup(db, clock, client)
+    milk = product(db, clock, store, "MILK", "2.50")
+    sell(client, milk, 1, [cash(250)])
+    clock.set(clock.now().replace(hour=0, minute=30) + timedelta(days=1))
+    sign_in(client, "amal")  # the till session idled out over the gap
+    sell(client, milk, 2, [cash(500)])
+    d1 = z_report(db, store.id, DAY, till.id, now=clock.now())
+    assert d1.shifts_spanning_cutoff == 0  # still before the cut-off
+    clock.set(clock.now().replace(hour=1, minute=30))
+    sign_in(client, "amal")
+    sell(client, milk, 4, [card(1000)])
+    d1 = z_report(db, store.id, DAY, till.id, now=clock.now())
+    d2 = z_report(db, store.id, DAY + timedelta(days=1), till.id, now=clock.now())
+    assert [s.spans_cutoff for s in d1.shifts] == [True] and d1.shifts_spanning_cutoff == 1
+    assert d2.shifts == []
+    assert {t.method: t.sales_minor for t in d2.tenders} == {"card": 1000}
+    assert {t.method: t.sales_minor for t in d1.tenders} == {"cash": 750}
+    # the cash section still follows the shift's day, which is the documented difference
+    assert d1.cash.sales_minor == 750

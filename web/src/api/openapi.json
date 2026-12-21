@@ -1103,7 +1103,7 @@
           "till": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/supermarket__auth__routes__TillRef"
+                "$ref": "#/components/schemas/TillRef"
               },
               {
                 "type": "null"
@@ -2856,6 +2856,10 @@
             "title": "Opened At",
             "type": "string"
           },
+          "spans_cutoff": {
+            "title": "Spans Cutoff",
+            "type": "boolean"
+          },
           "till_code": {
             "title": "Till Code",
             "type": "string"
@@ -2880,7 +2884,8 @@
           "closed_at",
           "expected_minor",
           "counted_minor",
-          "variance_minor"
+          "variance_minor",
+          "spans_cutoff"
         ],
         "title": "ShiftRow",
         "type": "object"
@@ -3177,6 +3182,29 @@
         "title": "TillPatch",
         "type": "object"
       },
+      "TillRef": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "title": "TillRef",
+        "type": "object"
+      },
       "TotalsOut": {
         "properties": {
           "amount_minor": {
@@ -3397,6 +3425,10 @@
             "title": "Shifts",
             "type": "array"
           },
+          "shifts_spanning_cutoff": {
+            "title": "Shifts Spanning Cutoff",
+            "type": "integer"
+          },
           "tax_bands": {
             "items": {
               "$ref": "#/components/schemas/TaxBandOut"
@@ -3414,7 +3446,7 @@
           "till": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/supermarket__reports__z_report__TillRef"
+                "$ref": "#/components/schemas/ZTillRef"
               },
               {
                 "type": "null"
@@ -3441,35 +3473,13 @@
           "shifts",
           "variance_minor",
           "open_shifts",
+          "shifts_spanning_cutoff",
           "manual"
         ],
         "title": "ZReport",
         "type": "object"
       },
-      "supermarket__auth__routes__TillRef": {
-        "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "code",
-          "name"
-        ],
-        "title": "TillRef",
-        "type": "object"
-      },
-      "supermarket__reports__z_report__TillRef": {
+      "ZTillRef": {
         "properties": {
           "code": {
             "title": "Code",
@@ -3485,7 +3495,7 @@
           "id",
           "code"
         ],
-        "title": "TillRef",
+        "title": "ZTillRef",
         "type": "object"
       }
     }
@@ -4728,6 +4738,7 @@
     },
     "/api/reports/z": {
       "get": {
+        "description": "Z report for a business day, one till or the whole store. Cash and shifts follow shifts.business_day; sales, refunds and tenders follow their own business_day, so a shift running past the cut-off can differ between the two: such shifts have spans_cutoff true and are counted in shifts_spanning_cutoff.",
         "operationId": "get_z_report_api_reports_z_get",
         "parameters": [
           {

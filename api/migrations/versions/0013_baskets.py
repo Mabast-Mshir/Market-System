@@ -43,6 +43,10 @@ def upgrade() -> None:
         "CREATE INDEX baskets_suspended_idx ON baskets (store_id, suspended_at) "
         "WHERE status = 'suspended'"
     )
+    op.execute(
+        "CREATE INDEX baskets_voided_idx ON baskets (store_id, closed_at) "
+        "WHERE status = 'voided'"
+    )
     grant_app("baskets", "SELECT, INSERT, UPDATE")
     op.execute(
         """
@@ -81,6 +85,10 @@ def upgrade() -> None:
         """
     )
     op.execute("CREATE INDEX basket_lines_basket_idx ON basket_lines (basket_id, position)")
+    op.execute(
+        "CREATE INDEX basket_lines_voided_idx ON basket_lines (voided_at) "
+        "WHERE voided_at IS NOT NULL"
+    )
     grant_app("basket_lines", "SELECT, INSERT, UPDATE")
 
 

@@ -474,7 +474,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Z Report */
+        /**
+         * Get Z Report
+         * @description Z report for a business day, one till or the whole store. Cash and shifts follow shifts.business_day; sales, refunds and tenders follow their own business_day, so a shift running past the cut-off can differ between the two: such shifts have spans_cutoff true and are counted in shifts_spanning_cutoff.
+         */
         get: operations["get_z_report_api_reports_z_get"];
         put?: never;
         post?: never;
@@ -1362,7 +1365,7 @@ export interface components {
             /** Role */
             role: string;
             store: components["schemas"]["StoreOut"];
-            till: components["schemas"]["supermarket__auth__routes__TillRef"] | null;
+            till: components["schemas"]["TillRef"] | null;
             /** Username */
             username: string;
         };
@@ -1997,6 +2000,8 @@ export interface components {
              * Format: date-time
              */
             opened_at: string;
+            /** Spans Cutoff */
+            spans_cutoff: boolean;
             /** Till Code */
             till_code: string;
             /** Variance Minor */
@@ -2112,6 +2117,15 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /** TillRef */
+        TillRef: {
+            /** Code */
+            code: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** TotalsOut */
         TotalsOut: {
             /** Amount Minor */
@@ -2184,26 +2198,19 @@ export interface components {
             sales: components["schemas"]["SalesSection"];
             /** Shifts */
             shifts: components["schemas"]["ShiftRow"][];
+            /** Shifts Spanning Cutoff */
+            shifts_spanning_cutoff: number;
             /** Tax Bands */
             tax_bands: components["schemas"]["TaxBandOut"][];
             /** Tenders */
             tenders: components["schemas"]["TenderOut"][];
-            till: components["schemas"]["supermarket__reports__z_report__TillRef"] | null;
+            till: components["schemas"]["ZTillRef"] | null;
             /** Variance Minor */
             variance_minor: number;
             voids: components["schemas"]["VoidsSection"];
         };
-        /** TillRef */
-        supermarket__auth__routes__TillRef: {
-            /** Code */
-            code: string;
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-        };
-        /** TillRef */
-        supermarket__reports__z_report__TillRef: {
+        /** ZTillRef */
+        ZTillRef: {
             /** Code */
             code: string;
             /**
