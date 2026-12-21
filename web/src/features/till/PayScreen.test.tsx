@@ -1,0 +1,299 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api/client";
+import { initI18n } from "../../i18n";
+import { FakeCheckout, TENDERS } from "./checkoutTestUtils";
+import { resetPaymentKey } from "./paymentKey";
+import { FakeBasket } from "./sellTestUtils";
+import { FakeServer, renderTill, SHIFT } from "./testUtils";
+
+vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
+import { apiFetch } from "../../api/client";
+const mocked = vi.mocked(apiFetch);
+
+beforeAll(() => initI18n("en"));
+let server: FakeServer;
+let basket: FakeBasket;
+let checkout: FakeCheckout;
+let print: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  resetPaymentKey();
+  server = new FakeServer();
+  server.attach(mocked);
+  server.signedIn = true;
+  server.shift = { ...SHIFT };
+  server.tenders = TENDERS;
+  basket = new FakeBasket();
+  checkout = new FakeCheckout();
+  checkout.attach(server, basket);
+  print = vi.spyOn(window, "print").mockImplementation(() => {});
+});
+afterEach(() => {
+  window.dispatchEvent(new Event("afterprint")); // the print root goes away when printing ends
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const key = (k: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key: k });
+async function scan(code: string) {
+  await userEvent.type(await screen.findByRole("textbox", { name: "Scan a barcode" }), `${code}{Enter}`);
+}
+async function openPay(code = "111") {
+  await scan(code);
+  await screen.findByText(code === "111" ? "Milk" : "Bread");
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Pay/ })).toBeEnabled());
+  key("F12");
+  return screen.findByRole("dialog", { name: "Payment" });
+}
+async function addTender(dlg: HTMLElement, name: string, amount: string, reference?: string) {
+  await userEvent.click(within(dlg).getByRole("button", { name }));
+  const field = within(dlg).getByLabelText("Amount");
+  await userEvent.clear(field);
+  await userEvent.type(field, amount);
+  if (reference !== undefined) await userEvent.type(within(dlg).getByLabelText("Reference"), reference);
+  await userEvent.click(within(dlg).getByRole("button", { name: "Add payment" }));
+}
+
+describe("PayScreen", () => {
+  it("retry after network error reuses idempotency key", async () => {
+    checkout.completeErrors = [new ApiError(0, "network_error", "x")];
+    renderTill();
+    const dlg = await openPay();
+    await addTender(dlg, "Cash", "5.00");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    expect(await within(dlg).findByText("Checking…")).toBeInTheDocument();
+    await waitFor(() => expect(checkout.completes).toHaveLength(2), { timeout: 3000 });
+    const [a, b] = checkout.completes;
+    expect(a.idempotency_key).toBeTruthy();
+    expect(b.idempotency_key).toBe(a.idempotency_key);
+    expect(Object.keys(a).sort()).toEqual(["basket_id", "idempotency_key", "tenders"]);
+    expect(b).toEqual(a);
+    expect(a.tenders).toEqual([{ method: "cash", amount_minor: 500 }]);
+    await screen.findByTestId("pay-change");
+  });
+
+  it("after 4 retries it offers a manual retry with the same key, and a 5xx counts as unknown", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    checkout.completeErrors = [
+      new ApiError(0, "network_error", "x"), new ApiError(502, "http_502", "x"), new ApiError(503, "http_503", "x"),
+      new ApiError(200, "invalid_response", "x"), new ApiError(504, "http_504", "x"),
+    ];
+    renderTill();
+    await user.type(await screen.findByRole("textbox", { name: "Scan a barcode" }), "111{Enter}");
+    await screen.findByText("Milk");
+    key("F12");
+    const dlg = await screen.findByRole("dialog", { name: "Payment" });
+    await user.click(within(dlg).getByRole("button", { name: "Cash" }));
+    await user.click(within(dlg).getByRole("button", { name: /^Exact/ }));
+    await user.click(within(dlg).getByRole("button", { name: "Add payment" }));
+    await user.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(4000);
+    const retry = await within(dlg).findByRole("button", { name: "Retry" });
+    expect(checkout.completes).toHaveLength(5);
+    await user.click(retry);
+    await screen.findByTestId("pay-change");
+    expect(checkout.completes).toHaveLength(6);
+    expect(new Set(checkout.completes.map((c) => c.idempotency_key)).size).toBe(1);
+  });
+
+  it("a refused payment shows the translated error and is not retried", async () => {
+    checkout.completeErrors = [new ApiError(422, "underpaid", "x")];
+    renderTill();
+    const dlg = await openPay();
+    await addTender(dlg, "Cash", "5.00");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent(/./);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(checkout.completes).toHaveLength(1);
+    expect(within(dlg).queryByText("Checking…")).toBeNull();
+  });
+
+  it("new basket gets new key", async () => {
+    renderTill();
+    let dlg = await openPay();
+    await addTender(dlg, "Cash", "5.00");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    await screen.findByTestId("pay-change");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+    window.dispatchEvent(new Event("afterprint")); // the printer is done: its receipt leaves the page
+    basket.id = "b2";
+    dlg = await openPay("333");
+    await addTender(dlg, "Cash", "5.00");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    await screen.findByTestId("pay-change");
+    expect(checkout.completes.map((c) => c.basket_id)).toEqual(["b1", "b2"]);
+    expect(checkout.completes[0].idempotency_key).not.toBe(checkout.completes[1].idempotency_key);
+  });
+
+  it("closing and reopening the same basket keeps its key", async () => {
+    checkout.completeErrors = [new ApiError(0, "network_error", "x"), new ApiError(0, "network_error", "x"), new ApiError(0, "network_error", "x"), new ApiError(0, "network_error", "x"), new ApiError(0, "network_error", "x")];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderTill();
+    await user.type(await screen.findByRole("textbox", { name: "Scan a barcode" }), "111{Enter}");
+    await screen.findByText("Milk");
+    key("F12");
+    let dlg = await screen.findByRole("dialog", { name: "Payment" });
+    await user.click(within(dlg).getByRole("button", { name: "Cash" }));
+    await user.click(within(dlg).getByRole("button", { name: /^Exact/ }));
+    await user.click(within(dlg).getByRole("button", { name: "Add payment" }));
+    await user.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    for (const ms of [500, 1000, 2000, 4000]) await vi.advanceTimersByTimeAsync(ms);
+    await within(dlg).findByRole("button", { name: "Retry" });
+    await user.click(within(dlg).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    key("F12");
+    dlg = await screen.findByRole("dialog", { name: "Payment" });
+    await user.click(within(dlg).getByRole("button", { name: "Cash" }));
+    await user.click(within(dlg).getByRole("button", { name: /^Exact/ }));
+    await user.click(within(dlg).getByRole("button", { name: "Add payment" }));
+    await user.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    await screen.findByTestId("pay-change");
+    expect(new Set(checkout.completes.map((c) => c.idempotency_key)).size).toBe(1);
+  });
+
+  it("card-number-looking reference blocked locally", async () => {
+    renderTill();
+    const dlg = await openPay();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Card" }));
+    await userEvent.clear(within(dlg).getByLabelText("Amount"));
+    await userEvent.type(within(dlg).getByLabelText("Amount"), "2.50");
+    await userEvent.type(within(dlg).getByLabelText("Reference"), "4539 1488 0343 6467");
+    expect(within(dlg).getByRole("alert")).toHaveTextContent("card number");
+    expect(within(dlg).getByRole("button", { name: "Add payment" })).toBeDisabled();
+    await userEvent.type(within(dlg).getByLabelText("Reference"), "{Enter}");
+    expect(within(dlg).queryByRole("list", { name: "Payments" })).toBeNull();
+    expect(within(dlg).getByRole("button", { name: "Complete sale" })).toBeDisabled();
+    expect(checkout.completes).toHaveLength(0);
+    await userEvent.clear(within(dlg).getByLabelText("Reference"));
+    await userEvent.type(within(dlg).getByLabelText("Reference"), "AUTH-77");
+    expect(within(dlg).queryByRole("alert")).toBeNull();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Add payment" }));
+    expect(within(dlg).getByRole("list", { name: "Payments" })).toHaveTextContent("AUTH-77");
+    expect(JSON.stringify(mocked.mock.calls)).not.toContain("4539");
+  });
+
+  it("a recorded tender that needs a reference cannot be added without one", async () => {
+    renderTill();
+    const dlg = await openPay();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Card" }));
+    await userEvent.clear(within(dlg).getByLabelText("Amount"));
+    await userEvent.type(within(dlg).getByLabelText("Amount"), "2.50");
+    expect(within(dlg).getByRole("button", { name: "Add payment" })).toBeDisabled();
+    await userEvent.type(within(dlg).getByLabelText("Reference"), "X1");
+    expect(within(dlg).getByRole("button", { name: "Add payment" })).toBeEnabled();
+  });
+
+  it("change shown in large figures after settle", async () => {
+    renderTill();
+    const dlg = await openPay();
+    await addTender(dlg, "Cash", "10.00");
+    expect(within(dlg).queryByTestId("pay-change")).toBeNull();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    const change = await screen.findByTestId("pay-change");
+    expect(change).toHaveTextContent("$7.50");
+    expect(change).toHaveClass("pay-figure--large");
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+    expect(checkout.receiptCalls).toEqual(["/api/sales/sale1/receipt"]);
+    const css = readFileSync("src/features/till/till.css", "utf8");
+    const rule = /\.pay-figure--large\s*\{[^}]*font-size:\s*([0-9.]+)rem/.exec(css);
+    expect(Number(rule?.[1])).toBeGreaterThanOrEqual(4);
+  });
+
+  it("split tender remaining updates", async () => {
+    basket.forcedTotal = 1000;
+    renderTill();
+    const dlg = await openPay();
+    expect(within(dlg).getByTestId("pay-remaining")).toHaveTextContent("$10.00");
+    await addTender(dlg, "Card", "4.00", "AUTH-1");
+    expect(within(dlg).getByTestId("pay-remaining")).toHaveTextContent("$6.00");
+    expect(within(dlg).getByRole("button", { name: "Complete sale" })).toBeDisabled();
+    await addTender(dlg, "Cash", "6.00");
+    expect(within(dlg).getByTestId("pay-remaining")).toHaveTextContent("$0.00");
+    expect(within(dlg).getByRole("button", { name: "Complete sale" })).toBeEnabled();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Remove Cash payment" }));
+    expect(within(dlg).getByTestId("pay-remaining")).toHaveTextContent("$6.00");
+    await addTender(dlg, "Cash", "6.00");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    await screen.findByTestId("pay-change");
+    expect(checkout.completes[0].tenders).toEqual([
+      { method: "card", amount_minor: 400, reference: "AUTH-1" },
+      { method: "cash", amount_minor: 600 },
+    ]);
+  });
+
+  it("cash quick amounts: exact, then round amounts from the denominations", async () => {
+    basket.forcedTotal = 1002; // the cash increment is 5: 10.00 is due in cash
+    server.denominations = [2000, 1000, 500];
+    renderTill();
+    const dlg = await openPay();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Cash" }));
+    const quick = within(dlg).getByRole("group", { name: "Quick amounts" });
+    expect(within(quick).getAllByRole("button").map((b) => b.textContent)).toEqual(["Exact $10.00", "$15.00", "$20.00"]);
+    await userEvent.click(within(quick).getByRole("button", { name: "$20.00" }));
+    expect(within(dlg).getByLabelText("Amount")).toHaveValue("20.00");
+  });
+
+  it("refuses more tenders than the server takes, and a non-cash tender above what is left", async () => {
+    basket.forcedTotal = 1000;
+    renderTill();
+    const dlg = await openPay();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Voucher" }));
+    await userEvent.clear(within(dlg).getByLabelText("Amount"));
+    await userEvent.type(within(dlg).getByLabelText("Amount"), "10.01");
+    expect(within(dlg).getByRole("button", { name: "Add payment" })).toBeDisabled();
+    for (let i = 0; i < 10; i++) {
+      await userEvent.click(within(dlg).getByRole("button", { name: "Voucher" }));
+      await userEvent.clear(within(dlg).getByLabelText("Amount"));
+      await userEvent.type(within(dlg).getByLabelText("Amount"), "0.50");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Add payment" }));
+    }
+    expect(within(dlg).getAllByRole("listitem")).toHaveLength(10);
+    for (const name of ["Cash", "Card", "Voucher"]) expect(within(dlg).getByRole("button", { name })).toBeDisabled();
+  });
+
+  it("pay is refused while scans are pending, and with an empty basket", async () => {
+    renderTill();
+    await screen.findByRole("textbox", { name: "Scan a barcode" });
+    key("F12");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await scan("111");
+    await screen.findByText("Milk");
+    let release!: () => void;
+    basket.scanGate = () => new Promise<void>((r) => (release = r));
+    await scan("333");
+    key("F12");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("status", { name: "Notice" })).toHaveTextContent("still being processed");
+    expect(screen.getByRole("button", { name: /^Pay/ })).toBeDisabled();
+    release();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Pay/ })).toBeEnabled());
+    key("F12");
+    expect(await screen.findByRole("dialog", { name: "Payment" })).toBeInTheDocument();
+  });
+
+  it("Reprint last prints a copy of the last sale", async () => {
+    renderTill();
+    const reprint = await screen.findByRole("button", { name: "Reprint last" });
+    expect(reprint).toBeDisabled();
+    const dlg = await openPay();
+    await addTender(dlg, "Cash", "5.00");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    await screen.findByTestId("pay-change");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(reprint).toBeEnabled();
+    print.mockClear();
+    await userEvent.click(reprint);
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+    expect(checkout.receiptCalls.at(-1)).toBe("/api/sales/sale1/receipt?copy=true");
+  });
+});

@@ -28,6 +28,7 @@ export class FakeServer {
   shift: Record<string, unknown> | null = null;
   denominations: number[] = [100, 25];
   idleMinutes = 5;
+  tenders: unknown[] = [];
   exponent = 2;
   /** Extra handlers run first; return undefined to fall through. */
   hook: (c: Call) => unknown | Promise<unknown> = () => undefined;
@@ -66,7 +67,7 @@ export class FakeServer {
         case "GET /api/settings/checkout":
           return {
             denominations: this.denominations, till_idle_lock_minutes: this.idleMinutes, blind_close: true,
-            tenders: [], cash_rounding_minor: 5, price_override_max_bp: 1000, refund_limit_minor: null,
+            tenders: this.tenders, cash_rounding_minor: 5, price_override_max_bp: 1000, refund_limit_minor: null,
             receipt_header: {}, scale_layouts: [], tax_rounding: "half_up",
           };
         case "GET /api/shifts/current":

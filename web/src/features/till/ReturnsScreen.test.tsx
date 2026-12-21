@@ -1,0 +1,185 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api/client";
+import { initI18n } from "../../i18n";
+import { FakeCheckout, TENDERS } from "./checkoutTestUtils";
+import { FakeBasket } from "./sellTestUtils";
+import { FakeServer, renderTill, SHIFT } from "./testUtils";
+
+vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
+import { apiFetch } from "../../api/client";
+const mocked = vi.mocked(apiFetch);
+
+beforeAll(() => initI18n("en"));
+let server: FakeServer;
+let checkout: FakeCheckout;
+let print: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  server = new FakeServer();
+  server.attach(mocked);
+  server.signedIn = true;
+  server.shift = { ...SHIFT };
+  server.tenders = TENDERS;
+  checkout = new FakeCheckout();
+  checkout.attach(server, new FakeBasket());
+  print = vi.spyOn(window, "print").mockImplementation(() => {});
+});
+afterEach(() => {
+  window.dispatchEvent(new Event("afterprint"));
+  vi.restoreAllMocks();
+});
+
+const key = (k: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key: k });
+async function openReturns() {
+  await screen.findByRole("textbox", { name: "Scan a barcode" });
+  key("F9");
+  return screen.findByRole("dialog", { name: "Returns" });
+}
+async function lookup(dlg: HTMLElement, code = "R0001") {
+  await userEvent.type(within(dlg).getByLabelText("Receipt code"), `${code}{Enter}`);
+  await within(dlg).findByRole("table", { name: "Sold items" });
+}
+const qty = (dlg: HTMLElement, name: string) => within(dlg).getByLabelText(`Quantity to return: ${name}`);
+
+describe("ReturnsScreen", () => {
+  it("returns cannot exceed remaining quantity", async () => {
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(within(dlg).getByText("3 left")).toBeInTheDocument();
+    await userEvent.type(qty(dlg, "Milk"), "5");
+    expect(within(dlg).getByRole("alert")).toHaveTextContent("Only 3 left to return");
+    expect(within(dlg).getByRole("button", { name: "Refund" })).toBeDisabled();
+    await userEvent.clear(qty(dlg, "Milk"));
+    await userEvent.type(qty(dlg, "Milk"), "3");
+    expect(within(dlg).queryByRole("alert")).toBeNull();
+    expect(within(dlg).getByRole("button", { name: "Refund" })).toBeEnabled();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(1));
+    expect(checkout.returnBodies[0]).toMatchObject({
+      sale_id: "sale1", method: "cash", lines: [{ sale_line_id: "sl1", quantity: 3, disposition: "sellable" }],
+    });
+    expect(checkout.returnBodies[0].idempotency_key).toMatch(/^[0-9a-f-]{36}$/);
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+    expect(checkout.receiptCalls).toEqual(["/api/returns/ret1/receipt"]);
+    expect(await within(dlg).findByTestId("return-refund")).toHaveTextContent("$5.00");
+  });
+
+  it("a weighed line is entered in kilograms and sent as grams; waste is a disposition", async () => {
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(within(dlg).getByText("1.500 kg left")).toBeInTheDocument();
+    await userEvent.type(qty(dlg, "Apples"), "1.6");
+    expect(within(dlg).getByRole("alert")).toHaveTextContent("Only 1.500 kg left");
+    await userEvent.clear(qty(dlg, "Apples"));
+    await userEvent.type(qty(dlg, "Apples"), "0.75");
+    await userEvent.selectOptions(within(dlg).getByLabelText("What happens to: Apples"), "waste");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(1));
+    expect(checkout.returnBodies[0].lines).toEqual([{ sale_line_id: "sl2", quantity: 750, disposition: "waste" }]);
+  });
+
+  it("an original tender is offered, with its reference, and a card-looking reference is blocked", async () => {
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    const method = within(dlg).getByLabelText("Refund method");
+    expect(within(method).getAllByRole("option").map((o) => o.textContent)).toEqual(["Cash", "Card"]);
+    await userEvent.selectOptions(method, "card");
+    const ref = within(dlg).getByLabelText("Reference");
+    expect(ref).toHaveValue("AUTH-77");
+    await userEvent.clear(ref);
+    await userEvent.type(ref, "4539148803436467");
+    expect(within(dlg).getByRole("alert")).toHaveTextContent("card number");
+    expect(within(dlg).getByRole("button", { name: "Refund" })).toBeDisabled();
+    await userEvent.clear(ref);
+    await userEvent.type(ref, "AUTH-78");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(1));
+    expect(checkout.returnBodies[0]).toMatchObject({ method: "card", reference: "AUTH-78" });
+    expect(JSON.stringify(checkout.returnBodies)).not.toContain("4539");
+  });
+
+  it("asks a supervisor and keeps the same key for the retry", async () => {
+    checkout.returnNeedsApproval = true;
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
+    await userEvent.type(within(approval).getByLabelText("Supervisor username"), "boss");
+    await userEvent.type(within(approval).getByLabelText("PIN"), "4321");
+    await userEvent.click(within(approval).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(2));
+    expect(checkout.returnBodies[1].approval).toEqual({ username: "boss", pin: "4321" });
+    expect(checkout.returnBodies[1].idempotency_key).toBe(checkout.returnBodies[0].idempotency_key);
+  });
+
+  it("an unknown outcome locks the form and a retry sends the same body and key", async () => {
+    checkout.returnErrors = [new ApiError(0, "network_error", "x")];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "2");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent("did not answer");
+    expect(qty(dlg, "Milk")).toBeDisabled();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(2));
+    expect(checkout.returnBodies[1]).toEqual(checkout.returnBodies[0]);
+    await within(dlg).findByTestId("return-refund");
+  });
+
+  it("shows the translated error when the receipt is unknown", async () => {
+    checkout.lookupError = new ApiError(404, "not_found", "x");
+    renderTill();
+    const dlg = await openReturns();
+    await userEvent.type(within(dlg).getByLabelText("Receipt code"), "NOPE{Enter}");
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent("Not found");
+  });
+
+  it("no-receipt return offers cash only", async () => {
+    renderTill();
+    const dlg = await openReturns();
+    await userEvent.click(within(dlg).getByRole("button", { name: "No receipt" }));
+    expect(within(dlg).queryByLabelText("Refund method")).toBeNull();
+    expect(within(dlg).getByText("Cash only")).toBeInTheDocument();
+    await userEvent.type(within(dlg).getByLabelText("Product name, SKU or barcode"), "milk");
+    await userEvent.click(await within(dlg).findByRole("button", { name: /Milk/ }));
+    expect(within(dlg).getByRole("button", { name: "Refund" })).toBeDisabled(); // a reason is required
+    await userEvent.type(within(dlg).getByLabelText("Reason"), "no receipt, damaged");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(1));
+    const body = checkout.returnBodies[0];
+    expect(body.method).toBe("cash");
+    expect(body).not.toHaveProperty("sale_id");
+    expect(body.reason).toBe("no receipt, damaged");
+    expect(body.lines).toEqual([{ product_id: "p1", quantity: 1, disposition: "sellable" }]);
+    expect(body.reference ?? null).toBeNull();
+  });
+});
+
+describe("NoSaleDialog", () => {
+  it("takes a reason, gets approval, then prints the slip", async () => {
+    checkout.noSaleNeedsApproval = true;
+    renderTill();
+    await screen.findByRole("textbox", { name: "Scan a barcode" });
+    key("F11");
+    const dlg = await screen.findByRole("dialog", { name: "No sale" });
+    expect(within(dlg).getByRole("button", { name: "Open drawer" })).toBeDisabled();
+    await userEvent.type(within(dlg).getByLabelText("Reason"), "change for a customer");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Open drawer" }));
+    const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
+    await userEvent.type(within(approval).getByLabelText("Supervisor username"), "boss");
+    await userEvent.type(within(approval).getByLabelText("PIN"), "4321");
+    await userEvent.click(within(approval).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+    expect(checkout.noSales).toHaveLength(2);
+    expect(checkout.noSales[1]).toMatchObject({ reason: "change for a customer", approval: { username: "boss", pin: "4321" } });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});

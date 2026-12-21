@@ -7,24 +7,29 @@ import { BasketView } from "./BasketView";
 import { SuspendDialog, VoidBasketDialog, VoidLineDialog } from "./BasketDialogs";
 import { OverrideDialog } from "./OverrideDialog";
 import { ProductSearchDialog } from "./ProductSearchDialog";
+import { NoSaleDialog } from "./NoSaleDialog";
+import { PayScreen } from "./PayScreen";
 import { QuantityDialog } from "./QuantityDialog";
+import { ReturnsScreen } from "./ReturnsScreen";
 import { ScanInput } from "./ScanInput";
 import { SuspendedList } from "./SuspendedList";
 import { UnknownBarcodePrompt } from "./UnknownBarcodePrompt";
-import { useBasket } from "./useBasket";
+import { fetchSaleReceipt } from "./checkoutApi";
+import { printDoc } from "./printDoc";
+import { useBasket, type BasketOut } from "./useBasket";
 import { useScanQueue } from "./useScanQueue";
 import { useTillSession } from "./useTillSession";
 import { WeightDialog } from "./WeightDialog";
 
-type PanelKind = "search" | "quantity" | "override" | "voidLine" | "suspend" | "resume" | "voidBasket";
+type PanelKind = "search" | "quantity" | "override" | "voidLine" | "suspend" | "resume" | "voidBasket" | "pay" | "returns" | "noSale";
 /** A dialog on screen. Line dialogs are about the line picked when they opened, whatever is selected later. */
-type Panel = { kind: PanelKind; lineId?: string };
+type Panel = { kind: PanelKind; lineId?: string; basket?: BasketOut };
 type Prompt =
   | { kind: "unknown"; code: string }
   | { kind: "weight"; productId: string; code: string }
   | { kind: "message"; text: string };
 
-// Keys Task 15 will take over (pay, returns, no-sale): swallowed so the browser does not act on them.
+// F1-F12 never reach the browser (F5 reload, F11 fullscreen); the ones with no till action just do nothing.
 const RESERVED = /^F([1-9]|1[0-2])$/;
 
 /** The selling screen: scan, basket, and the function-key actions. Money and totals come from the server only. */
@@ -38,6 +43,7 @@ export function SellScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [unsure, setUnsure] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [lastSaleId, setLastSaleId] = useState<string | null>(null);
   const resolvePrompt = useRef<(() => void) | null>(null);
 
   const lines = basket?.lines ?? [];
@@ -83,11 +89,12 @@ export function SellScreen() {
   const open = (kind: PanelKind, needsLine = false) => {
     if (needsLine && !selected) return;
     // These end or hide the basket: never while scans are still on their way to it.
-    if (scansPending && (kind === "suspend" || kind === "resume" || kind === "voidBasket")) {
+    if (scansPending && (kind === "suspend" || kind === "resume" || kind === "voidBasket" || kind === "pay")) {
       setNotice(t("till.sell.pendingScans"));
       return;
     }
-    setPanel({ kind, lineId: needsLine ? selected?.id : undefined });
+    if (kind === "pay" && (!basket || live.length === 0)) return;
+    setPanel({ kind, lineId: needsLine ? selected?.id : undefined, basket: kind === "pay" ? basket ?? undefined : undefined });
   };
 
   // A line dialog whose line was voided or removed elsewhere closes instead of acting on nothing.
@@ -134,6 +141,9 @@ export function SellScreen() {
     else if (e.key === "F6") open("override", true);
     else if (e.key === "F7") open("suspend");
     else if (e.key === "F8") open("resume");
+    else if (e.key === "F9") open("returns");
+    else if (e.key === "F11") open("noSale");
+    else if (e.key === "F12") open("pay");
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => keyHandler.current(e);
@@ -142,6 +152,14 @@ export function SellScreen() {
   }, []);
 
   const closePanel = () => setPanel(null);
+  async function reprintLast() {
+    if (!lastSaleId) return;
+    try {
+      printDoc(await fetchSaleReceipt(lastSaleId, true));
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) setNotice(apiErrorText(err));
+    }
+  }
   const pending = scansPending ? "sell-pending" : undefined;
   const addProduct = (productId: string, quantity: number) => api.addProduct.mutateAsync({ productId, quantity });
 
@@ -182,6 +200,18 @@ export function SellScreen() {
         <button type="button" className="btn till-btn" aria-keyshortcuts="F8" disabled={scansPending} aria-describedby={pending} onClick={() => open("resume")}>
           {t("till.keys.resume")} <kbd dir="ltr" aria-hidden="true">F8</kbd>
         </button>
+        <button type="button" className="btn btn--primary till-btn" aria-keyshortcuts="F12" disabled={live.length === 0 || scansPending} aria-describedby={pending} onClick={() => open("pay")}>
+          {t("till.keys.pay")} <kbd dir="ltr" aria-hidden="true">F12</kbd>
+        </button>
+        <button type="button" className="btn till-btn" aria-keyshortcuts="F9" onClick={() => open("returns")}>
+          {t("till.keys.returns")} <kbd dir="ltr" aria-hidden="true">F9</kbd>
+        </button>
+        <button type="button" className="btn till-btn" aria-keyshortcuts="F11" onClick={() => open("noSale")}>
+          {t("till.keys.noSale")} <kbd dir="ltr" aria-hidden="true">F11</kbd>
+        </button>
+        <button type="button" className="btn till-btn" disabled={!lastSaleId} onClick={() => void reprintLast()}>
+          {t("till.sell.reprint")}
+        </button>
         <button type="button" className="btn till-btn" disabled={live.length === 0 || scansPending} aria-describedby={pending} onClick={() => open("voidBasket")}>
           {t("till.sell.voidBasket.open")}
         </button>
@@ -210,6 +240,12 @@ export function SellScreen() {
       {panel?.kind === "voidBasket" && (
         <VoidBasketDialog onSubmit={(reason) => api.voidBasket.mutateAsync({ reason })} onClose={closePanel} />
       )}
+
+      {panel?.kind === "pay" && panel.basket && (
+        <PayScreen basket={panel.basket} onPaid={(sale) => setLastSaleId(sale.id)} onClose={closePanel} />
+      )}
+      {panel?.kind === "returns" && <ReturnsScreen onClose={closePanel} />}
+      {panel?.kind === "noSale" && <NoSaleDialog onClose={closePanel} />}
 
       {prompt?.kind === "unknown" && (
         <UnknownBarcodePrompt

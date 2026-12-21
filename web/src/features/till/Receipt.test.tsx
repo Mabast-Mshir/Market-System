@@ -1,0 +1,86 @@
+import { render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { initI18n } from "../../i18n";
+import { RECEIPT } from "./checkoutTestUtils";
+import { printDoc } from "./printDoc";
+import { Receipt, type ReceiptDoc } from "./Receipt";
+
+beforeAll(() => initI18n("en"));
+afterEach(() => {
+  window.dispatchEvent(new Event("afterprint"));
+  vi.restoreAllMocks();
+});
+const doc = (over: Partial<ReceiptDoc> = {}): ReceiptDoc => ({ ...(RECEIPT as ReceiptDoc), ...over });
+
+describe("Receipt", () => {
+  it("receipt renders tax bands and copy marker", () => {
+    render(<Receipt doc={doc({ is_copy: true })} />);
+    expect(screen.getByText("COPY")).toBeInTheDocument();
+    const bands = screen.getByRole("table", { name: "Tax bands" });
+    const rows = within(bands).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(3); // two bands and the tax total
+    expect(rows[0]).toHaveTextContent("0%");
+    expect(rows[0]).toHaveTextContent("$1.50");
+    expect(rows[1]).toHaveTextContent("5%");
+    expect(rows[1]).toHaveTextContent("$5.00");
+    expect(rows[1]).toHaveTextContent("$0.24");
+    expect(rows[2]).toHaveTextContent("Tax");
+    expect(rows[2]).toHaveTextContent("$0.24");
+    expect(screen.getByText("Main Store")).toBeInTheDocument();
+    expect(screen.getByText("Cash rounding")).toBeInTheDocument();
+    expect(screen.getByText("Change")).toBeInTheDocument();
+    expect(screen.getByText("R0001", { selector: ".receipt__code" })).toHaveAttribute("dir", "ltr");
+  });
+
+  it("has no copy marker on an original and a barcode drawn from the receipt code", () => {
+    const { container } = render(<Receipt doc={doc()} />);
+    expect(screen.queryByText("COPY")).toBeNull();
+    const svg = container.querySelector("svg.receipt__barcode");
+    expect(svg).not.toBeNull();
+    expect(svg!.querySelectorAll("rect, path").length).toBeGreaterThan(5);
+  });
+
+  it("shows what the server gave: no tax-inclusive subtotal row, a return and a no-sale title", () => {
+    const { rerender } = render(<Receipt doc={doc({ kind: "return" })} />);
+    expect(screen.getByText("RETURN")).toBeInTheDocument();
+    rerender(<Receipt doc={doc({ kind: "no_sale", lines: [], bands: [], payments: [], barcode: "", receipt_code: "" })} />);
+    expect(screen.getByText("NO SALE")).toBeInTheDocument();
+  });
+
+  it("follows the receipt locale for direction and labels, with numbers kept left to right", () => {
+    const { container } = render(<Receipt doc={doc({ locale: "ar", is_copy: true })} />);
+    const root = container.querySelector(".receipt")!;
+    expect(root).toHaveAttribute("dir", "rtl");
+    expect(root).toHaveAttribute("lang", "ar");
+    expect(screen.getByText("نسخة")).toBeInTheDocument();
+    expect(container.querySelector("bdi[dir='ltr']")).not.toBeNull();
+  });
+});
+
+describe("printDoc", () => {
+  it("renders the receipt into a hidden print root and prints", () => {
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    printDoc(doc({ locale: "ar" }));
+    expect(print).toHaveBeenCalledTimes(1);
+    const root = document.getElementById("receipt-print-root")!;
+    expect(root).not.toBeNull();
+    expect(root.querySelector(".receipt")).toHaveAttribute("dir", "rtl");
+    expect(root.textContent).toContain("R0001");
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.getElementById("receipt-print-root")).toBeNull();
+  });
+});
+
+describe("receipt.css", () => {
+  const css = readFileSync("src/features/till/receipt.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  it("receipt css sets 80mm page", () => {
+    expect(css).toMatch(/@page\s*\{\s*size:\s*80mm auto;\s*margin:\s*0/);
+    expect(css).toMatch(/72mm/);
+    expect(css).toMatch(/monospace/);
+  });
+  it("uses logical properties only", () => {
+    expect(css).not.toMatch(/(?<![-\w])(left|right)(?![-\w])/);
+    expect(css).not.toMatch(/-(left|right)\b/);
+  });
+});

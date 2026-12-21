@@ -7,6 +7,7 @@ export type FakeProduct = { id: string; name: string; unit: "each" | "weight"; p
 export class FakeBasket {
   lines: Array<Record<string, unknown>> = [];
   open = false;
+  id = "b1";
   seq = 0;
   suspended: Array<Record<string, unknown>> = [];
   /** Forces the totals (to prove the client never sums lines). */
@@ -35,12 +36,18 @@ export class FakeBasket {
     });
   }
 
+  /** The sale went through: the till has no basket now. */
+  finish() {
+    this.lines = [];
+    this.open = false;
+  }
+
   out(status = "open") {
     const live = this.lines.filter((l) => !l.voided_at);
     const sum = live.reduce((s, l) => s + (l.amount_minor as number), 0);
     const total = this.forcedTotal ?? sum;
     return {
-      id: "b1", status, lines: this.lines.map((l) => ({ ...l })),
+      id: this.id, status, lines: this.lines.map((l) => ({ ...l })),
       totals: { amount_minor: total, tax_minor: 0, total_minor: total, bands: [] },
       suspended_at: null, expires_at: null,
     };

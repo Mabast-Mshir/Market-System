@@ -3,6 +3,7 @@
 exports[`till layout uses logical properties: class names snapshot, nothing physical 1`] = `
 [
   "btn",
+  "btn--primary",
   "btn--quiet",
   "num",
   "scan",

@@ -18,6 +18,7 @@
   "dependencies": {
     "@tanstack/react-query": "^5.108.9",
     "i18next": "^27.2.15",
+    "jsbarcode": "^3.12.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^18.0.4",

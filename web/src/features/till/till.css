@@ -113,3 +113,25 @@
 .sell-results__item { inline-size: 100%; justify-content: space-between; }
 .sell-results__meta { color: var(--muted); }
 .sell-code { font-size: 1.75rem; margin-block: 0.5rem; }
+
+/* Payment, returns and no-sale */
+.dialog:has(.till-dialog--wide) { max-inline-size: 56rem; }
+.pay-figures { display: flex; flex-wrap: wrap; gap: var(--space); justify-content: space-between; }
+.pay-figure { display: grid; gap: 0.25rem; }
+.pay-figure__label { font-size: 1.25rem; font-weight: 700; }
+.pay-figure--big { font-size: 2.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pay-figure--large { font-size: 5rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.pay-tenders, .pay-quick { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.pay-form { display: grid; gap: 0.5rem; }
+.pay-form input { font-size: 1.5rem; min-block-size: 56px; padding-inline: 0.75rem; box-sizing: border-box; }
+.pay-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.pay-list li { display: flex; align-items: center; gap: 1rem; padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); font-size: 1.25rem; }
+.pay-list li > :first-child { flex: 1; }
+.pay-list__ref { color: var(--muted); }
+.pay-checking { font-weight: 700; font-size: 1.25rem; }
+.returns { display: grid; gap: var(--space); }
+.returns-find { display: flex; gap: 0.5rem; align-items: end; }
+.returns-find .field { flex: 1; }
+.returns-table select, .returns-qty { font-size: 1.125rem; min-block-size: 48px; box-sizing: border-box; }
+.returns-qty { inline-size: 7rem; margin-inline-end: 0.5rem; padding-inline: 0.5rem; }
+.returns-cash-only { margin: 0; font-weight: 700; }
