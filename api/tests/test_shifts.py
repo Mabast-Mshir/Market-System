@@ -319,3 +319,74 @@ def _ctx_for(client, db, clock, user):
 def test_requires_till_session(client_as):
     c = client_as("manager")
     assert c.get("/api/shifts/current").status_code == 403
+
+
+def test_locked_sale_waits_for_close_then_gets_no_shift(app_engine, owner_engine, clock):
+    import threading
+
+    from factories import purge_store
+    from sqlalchemy import func
+    from sqlalchemy.orm import Session
+
+    from supermarket.core.context import Actor, Ctx
+    from supermarket.shifts.service import (
+        add_drawer_entry,
+        close_shift,
+        open_shift,
+        require_own_shift,
+    )
+
+    store_id = None
+    try:
+        with Session(app_engine) as setup:
+            store = make_store(setup, clock, code="SHLK")
+            store_id = store.id
+            update_checkout_settings(
+                system_ctx(setup, clock, store.id), CheckoutSettingsPatch(denominations=[100])
+            )
+            till, _ = make_till(setup, clock, store)
+            user = make_pin_user(setup, clock, store, role_code="cashier", username="lk")
+            setup.commit()
+
+            def ctx_for(session):
+                return Ctx(
+                    session=session,
+                    clock=clock,
+                    actor=Actor(user.id, "lk", "till"),
+                    store_id=store.id,
+                    permissions=frozenset({"till.sell"}),
+                    till_id=till.id,
+                )
+
+            open_shift(ctx_for(setup), opening_float_minor=1000, counts=None)
+            setup.commit()
+            with Session(app_engine) as closer, Session(app_engine) as seller:
+                closer_ctx = ctx_for(closer)
+                require_own_shift(closer_ctx, lock=True)  # the close holds the lock
+                box: dict = {}
+
+                def sale():
+                    try:
+                        sctx = ctx_for(seller)
+                        shift = require_own_shift(sctx, lock=True)
+                        add_drawer_entry(sctx, shift, kind="sale", amount_minor=500)
+                        seller.commit()
+                    except Exception as exc:  # noqa: BLE001
+                        box["error"] = exc
+                        seller.rollback()
+
+                t = threading.Thread(target=sale, daemon=True)
+                t.start()
+                t.join(1)
+                assert t.is_alive(), "the sale should be waiting on the shift lock"
+                close_shift(closer_ctx, counts={100: 10})
+                closer.commit()
+                t.join(10)
+                assert not t.is_alive()
+                assert box["error"].code == "no_shift"
+            with Session(app_engine) as check:
+                kinds = check.execute(select(DrawerEntry.kind)).scalars().all()
+                assert kinds == ["float"]
+                assert check.execute(select(func.count()).select_from(Shift)).scalar_one() == 1
+    finally:
+        purge_store(owner_engine, store_id)

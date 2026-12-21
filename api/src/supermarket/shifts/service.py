@@ -60,18 +60,20 @@ def current_shift(ctx: Ctx) -> Shift | None:
     ).scalar_one_or_none()
 
 
-def require_own_shift(ctx: Ctx) -> Shift:
+def require_own_shift(ctx: Ctx, *, lock: bool = False) -> Shift:
+    """The open shift of this till, if it is the caller's.
+
+    Anything that writes drawer entries (sales, refunds, cash movements, close) must pass
+    lock=True: that takes the shift row FOR UPDATE (refreshed) and re-checks it is still open,
+    so a close cannot run between the check and the write.
+    """
     shift = current_shift(ctx)
     if shift is None:
         raise Conflict("No shift is open on this till", code="no_shift")
     if shift.user_id != ctx.actor.user_id:
         raise Conflict("The open shift belongs to another user", code="shift_not_yours")
-    return shift
-
-
-def _lock_own_shift(ctx: Ctx) -> Shift:
-    """require_own_shift, then lock the row and re-check it is still open."""
-    shift = require_own_shift(ctx)
+    if not lock:
+        return shift
     locked = ctx.session.execute(
         select(Shift)
         .where(Shift.id == shift.id)
@@ -91,6 +93,10 @@ def add_drawer_entry(
     amount_minor: int,
     reference: tuple[str, UUID] | None = None,
 ) -> None:
+    """Append a signed drawer row. The caller must hold the shift lock
+    (`require_own_shift(ctx, lock=True)`); a closed shift is refused with 409 no_shift."""
+    if shift.closed_at is not None:
+        raise Conflict("No shift is open on this till", code="no_shift")
     ctx.session.add(
         DrawerEntry(
             shift_id=shift.id,
@@ -187,7 +193,7 @@ def record_cash_movement(
         raise ValidationFailed("A reason of 1-200 characters is required", code="reason_invalid")
     # Before any lock of ours: the approval check locks the approver's row in its own session.
     approved_by = authorize(ctx, Permission.TILL_CASH_MOVEMENT, approval)
-    shift = _lock_own_shift(ctx)
+    shift = require_own_shift(ctx, lock=True)
     movement = CashMovement(
         shift_id=shift.id,
         kind=kind,
@@ -219,7 +225,7 @@ def record_cash_movement(
 
 
 def close_shift(ctx: Ctx, *, counts: dict[int, int]) -> Shift:
-    shift = _lock_own_shift(ctx)
+    shift = require_own_shift(ctx, lock=True)
     if _till_has_open_basket(ctx.session, shift.till_id):
         raise Conflict("The till has an open basket", code="basket_open")
     counted = _counts_total(ctx, counts)

@@ -147,6 +147,15 @@ def purge_store(
             conn.execute(text("delete from tax_classes where code = :c"), k)
         if store_id is not None:
             p = {"s": store_id}
+            for table in ("cash_movements", "drawer_entries"):
+                conn.execute(
+                    text(
+                        f"delete from {table} where shift_id in "
+                        "(select id from shifts where store_id = :s)"
+                    ),
+                    p,
+                )
+            conn.execute(text("delete from shifts where store_id = :s"), p)
             conn.execute(
                 text(
                     "delete from sessions where till_id in "
