@@ -113,6 +113,14 @@ def purge_store(
             conn.execute(
                 text("delete from audit_log where entity_type = 'store' and entity_id = :sid"), p
             )
+            conn.execute(
+                text(
+                    "delete from basket_lines where basket_id in "
+                    "(select id from baskets where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from baskets where store_id = :s"), p)
             conn.execute(text("delete from stock_movements where store_id = :s"), p)
             conn.execute(text("delete from stock_balances where store_id = :s"), p)
             conn.execute(text("delete from prices where store_id = :s"), p)
@@ -209,6 +217,7 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from stock_balances where store_id = :s", p),
             ("select count(*) from checkout_settings where store_id = :s", p),
             ("select count(*) from tills where store_id = :s", p),
+            ("select count(*) from baskets where store_id = :s", p),
         ]
     queries += [("select count(*) from products where sku = :k", {"k": k}) for k in skus]
     queries += [("select count(*) from tax_classes where code = :k", {"k": k}) for k in tax_codes]
@@ -230,3 +239,26 @@ def make_pin_user(db: Session, clock: Clock, store, *, pin: str = "4821", **kwar
     user = make_user(db, clock, store, **kwargs)
     auth.set_pin(system_ctx(db, clock, store.id), user.id, pin)
     return user
+
+
+PIN = "4821"
+
+
+def device(client, token: str) -> None:
+    """Present a registered till's device cookie."""
+    client.cookies.set("sm_till", token, path="/api")
+
+
+def pin_login(client, username: str, pin: str = PIN):
+    return client.post("/api/till/login", json={"username": username, "pin": pin})
+
+
+def sign_in(client, username: str, pin: str = PIN) -> None:
+    r = pin_login(client, username, pin)
+    assert r.status_code == 200, r.text
+
+
+def open_shift_api(client, amount: int = 100_000) -> dict:
+    r = client.post("/api/shifts/open", json={"opening_float_minor": amount})
+    assert r.status_code == 200, r.text
+    return r.json()

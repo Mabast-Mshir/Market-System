@@ -11,6 +11,7 @@ from supermarket.audit import service as audit
 from supermarket.auth.permissions import Permission
 from supermarket.checkout import rules
 from supermarket.checkout.approval import ApprovalIn, authorize
+from supermarket.checkout.basket_models import till_has_open_basket
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, PermissionDenied, ValidationFailed
@@ -49,8 +50,8 @@ def _counts_total(ctx: Ctx, counts: dict[int, int]) -> int:
 
 
 def _till_has_open_basket(session: Session, till_id: UUID) -> bool:
-    """True when the till has an open basket with live lines. Task 6 implements this."""
-    return False
+    """True when the till has an open basket with at least one live line."""
+    return till_has_open_basket(session, till_id)
 
 
 def current_shift(ctx: Ctx) -> Shift | None:

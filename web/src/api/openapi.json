@@ -1,6 +1,31 @@
 {
   "components": {
     "schemas": {
+      "AddLineBody": {
+        "properties": {
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "title": "AddLineBody",
+        "type": "object"
+      },
       "AdjustmentBody": {
         "properties": {
           "movement_type": {
@@ -59,6 +84,63 @@
           "code"
         ],
         "title": "BarcodeBody",
+        "type": "object"
+      },
+      "BasketOut": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "suspended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspended At"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/TotalsOut"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "lines",
+          "totals",
+          "suspended_at",
+          "expires_at"
+        ],
+        "title": "BasketOut",
         "type": "object"
       },
       "Body_import_csv_api_catalogue_import_post": {
@@ -678,6 +760,188 @@
         "title": "JobStatus",
         "type": "object"
       },
+      "LineOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "barcode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barcode"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "additionalProperties": true,
+            "title": "Name",
+            "type": "object"
+          },
+          "original_price_minor": {
+            "title": "Original Price Minor",
+            "type": "integer"
+          },
+          "override_approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Approved By"
+          },
+          "override_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override By"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "price_source": {
+            "title": "Price Source",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "tax_class_code": {
+            "title": "Tax Class Code",
+            "type": "string"
+          },
+          "tax_class_id": {
+            "format": "uuid",
+            "title": "Tax Class Id",
+            "type": "string"
+          },
+          "tax_rate_bp": {
+            "title": "Tax Rate Bp",
+            "type": "integer"
+          },
+          "unit_price_minor": {
+            "title": "Unit Price Minor",
+            "type": "integer"
+          },
+          "unit_type": {
+            "title": "Unit Type",
+            "type": "string"
+          },
+          "void_approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Approved By"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided At"
+          },
+          "voided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided By"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "product_id",
+          "sku",
+          "name",
+          "unit_type",
+          "tax_class_id",
+          "tax_class_code",
+          "tax_rate_bp",
+          "barcode",
+          "quantity",
+          "unit_price_minor",
+          "original_price_minor",
+          "price_source",
+          "amount_minor",
+          "discount_minor",
+          "voided_at",
+          "voided_by",
+          "void_approved_by",
+          "override_by",
+          "override_approved_by",
+          "override_reason",
+          "created_at"
+        ],
+        "title": "LineOut",
+        "type": "object"
+      },
       "LoginBody": {
         "properties": {
           "password": {
@@ -890,6 +1154,34 @@
           }
         },
         "title": "OpenShiftBody",
+        "type": "object"
+      },
+      "OverrideBody": {
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "unit_price_minor": {
+            "title": "Unit Price Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unit_price_minor",
+          "reason"
+        ],
+        "title": "OverrideBody",
         "type": "object"
       },
       "PasswordBody": {
@@ -1223,6 +1515,19 @@
         "title": "ProductPatch",
         "type": "object"
       },
+      "QuantityBody": {
+        "properties": {
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quantity"
+        ],
+        "title": "QuantityBody",
+        "type": "object"
+      },
       "RowError": {
         "properties": {
           "code": {
@@ -1256,6 +1561,19 @@
           "message"
         ],
         "title": "RowError",
+        "type": "object"
+      },
+      "ScanBody": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "ScanBody",
         "type": "object"
       },
       "SchedulePriceBody": {
@@ -1476,6 +1794,29 @@
         "title": "StoreOut",
         "type": "object"
       },
+      "TaxBandOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "rate_bp": {
+            "title": "Rate Bp",
+            "type": "integer"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rate_bp",
+          "amount_minor",
+          "tax_minor"
+        ],
+        "title": "TaxBandOut",
+        "type": "object"
+      },
       "TenderIn": {
         "additionalProperties": false,
         "properties": {
@@ -1624,6 +1965,37 @@
         "title": "TillRef",
         "type": "object"
       },
+      "TotalsOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/TaxBandOut"
+            },
+            "title": "Bands",
+            "type": "array"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "amount_minor",
+          "tax_minor",
+          "total_minor",
+          "bands"
+        ],
+        "title": "TotalsOut",
+        "type": "object"
+      },
       "UpdateUserBody": {
         "properties": {
           "display_name": {
@@ -1713,6 +2085,46 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VoidBasketBody": {
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "VoidBasketBody",
+        "type": "object"
+      },
+      "VoidLineBody": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "VoidLineBody",
         "type": "object"
       }
     }
@@ -1840,6 +2252,399 @@
         "summary": "Lookup Barcode",
         "tags": [
           "catalogue"
+        ]
+      }
+    },
+    "/api/baskets/current": {
+      "get": {
+        "operationId": "get_current_api_baskets_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BasketOut"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Current Api Baskets Current Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Current",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/lines": {
+      "post": {
+        "operationId": "add_line_api_baskets_current_lines_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddLineBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Line",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/lines/{line_id}": {
+      "patch": {
+        "operationId": "set_quantity_api_baskets_current_lines__line_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Line Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuantityBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Quantity",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/lines/{line_id}/override": {
+      "post": {
+        "operationId": "override_api_baskets_current_lines__line_id__override_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Line Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverrideBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Override",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/lines/{line_id}/void": {
+      "post": {
+        "operationId": "void_line_api_baskets_current_lines__line_id__void_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Line Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidLineBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Void Line",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/scan": {
+      "post": {
+        "operationId": "scan_api_baskets_current_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scan",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/suspend": {
+      "post": {
+        "operationId": "suspend_api_baskets_current_suspend_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Suspend",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/void": {
+      "post": {
+        "operationId": "void_basket_api_baskets_current_void_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidBasketBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Void Basket",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/suspended": {
+      "get": {
+        "operationId": "suspended_api_baskets_suspended_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BasketOut"
+                  },
+                  "title": "Response Suspended Api Baskets Suspended Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Suspended",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/{basket_id}/resume": {
+      "post": {
+        "operationId": "resume_api_baskets__basket_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "basket_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Basket Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume",
+        "tags": [
+          "baskets"
         ]
       }
     },

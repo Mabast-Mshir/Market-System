@@ -2,7 +2,15 @@ import json
 from datetime import timedelta
 
 import pytest
-from factories import make_pin_user, make_store, make_till, make_user, system_ctx
+from factories import (
+    device,
+    make_pin_user,
+    make_store,
+    make_till,
+    make_user,
+    pin_login,
+    system_ctx,
+)
 from fastapi import Depends
 from sqlalchemy import select
 
@@ -17,14 +25,6 @@ from supermarket.core.errors import PermissionDenied, ValidationFailed
 PIN = "4821"
 BAD = "9999"
 POLL = {"X-Background-Poll": "1"}
-
-
-def pin_login(client, username, pin=PIN):
-    return client.post("/api/till/login", json={"username": username, "pin": pin})
-
-
-def device(client, token):
-    client.cookies.set("sm_till", token, path="/api")
 
 
 def setup_till(db, clock, client, role="cashier", username="amal"):

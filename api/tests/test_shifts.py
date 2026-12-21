@@ -1,7 +1,15 @@
 from datetime import datetime
 
 import pytest
-from factories import make_pin_user, make_store, make_till, system_ctx
+from factories import (
+    device,
+    make_pin_user,
+    make_store,
+    make_till,
+    sign_in,
+    system_ctx,
+)
+from factories import open_shift_api as open_shift
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.exc import ProgrammingError
@@ -14,15 +22,6 @@ PIN = "4821"
 DENOMS = [250, 500, 1000, 5000, 10000, 25000, 50000]
 
 
-def device(c, token):
-    c.cookies.set("sm_till", token, path="/api")
-
-
-def pin_login(c, username):
-    r = c.post("/api/till/login", json={"username": username, "pin": PIN})
-    assert r.status_code == 200, r.text
-
-
 def setup(db, clock, client, *, denominations=DENOMS, blind_close=True):
     store = make_store(db, clock)
     update_checkout_settings(
@@ -32,14 +31,8 @@ def setup(db, clock, client, *, denominations=DENOMS, blind_close=True):
     till, token = make_till(db, clock, store)
     cashier = make_pin_user(db, clock, store, role_code="cashier", username="amal")
     device(client, token)
-    pin_login(client, "amal")
+    sign_in(client, "amal")
     return store, till, token, cashier
-
-
-def open_shift(client, amount=100_000):
-    r = client.post("/api/shifts/open", json={"opening_float_minor": amount})
-    assert r.status_code == 200, r.text
-    return r.json()
 
 
 def test_open_with_counts_totals_float(client, db, clock):
@@ -81,14 +74,14 @@ def test_one_open_shift_per_till_and_per_user(client, db, clock):
     make_pin_user(db, clock, store, role_code="cashier", username="bob")
     c2 = TestClient(client.app)
     device(c2, token)
-    pin_login(c2, "bob")
+    sign_in(c2, "bob")
     r = c2.post("/api/shifts/open", json={"opening_float_minor": 1})
     assert r.status_code == 409 and r.json()["error"]["code"] == "shift_open"
     # same user on another till
     _, token2 = make_till(db, clock, store, code="T2")
     c3 = TestClient(client.app)
     device(c3, token2)
-    pin_login(c3, "amal")
+    sign_in(c3, "amal")
     r = c3.post("/api/shifts/open", json={"opening_float_minor": 1})
     assert r.status_code == 409 and r.json()["error"]["code"] == "shift_open"
 
@@ -107,7 +100,7 @@ def test_blind_close_hides_expected_from_cashier_until_closed(client, db, clock)
     # manager opens a new shift on the same till and sees expected
     m = TestClient(client.app)
     device(m, token)
-    pin_login(m, "mona")
+    sign_in(m, "mona")
     open_shift(m, 5000)
     assert m.get("/api/shifts/current").json()["expected_minor"] == 5000
 
@@ -155,7 +148,7 @@ def test_supervisor_needs_no_approval_and_input_validation(client, db, clock):
     _supervisor(db, clock, store)
     c = TestClient(client.app)
     device(c, token)
-    pin_login(c, "sue")
+    sign_in(c, "sue")
     open_shift(c)
     url = "/api/shifts/current/cash-movements"
     ok = {"kind": "paid_in", "amount_minor": 500, "reason": "float top-up"}

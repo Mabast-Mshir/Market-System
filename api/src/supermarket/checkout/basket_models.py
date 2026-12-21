@@ -1,0 +1,71 @@
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import BigInteger, ForeignKey, exists, select
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, Session, mapped_column
+
+from supermarket.core.db import Base
+from supermarket.core.ids import uuid7
+
+
+class Basket(Base):
+    __tablename__ = "baskets"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"))
+    till_id: Mapped[UUID | None] = mapped_column(ForeignKey("tills.id"))
+    shift_id: Mapped[UUID | None] = mapped_column(ForeignKey("shifts.id"))
+    status: Mapped[str]  # open, suspended, completed or voided
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime]
+    suspended_at: Mapped[datetime | None]
+    suspended_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    expires_at: Mapped[datetime | None]
+    closed_at: Mapped[datetime | None]
+    sale_id: Mapped[UUID | None]
+
+
+class BasketLine(Base):
+    __tablename__ = "basket_lines"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    basket_id: Mapped[UUID] = mapped_column(ForeignKey("baskets.id"))
+    position: Mapped[int]
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"))
+    sku: Mapped[str]
+    name: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    unit_type: Mapped[str]
+    tax_class_id: Mapped[UUID] = mapped_column(ForeignKey("tax_classes.id"))
+    tax_class_code: Mapped[str]
+    tax_rate_bp: Mapped[int]
+    barcode: Mapped[str | None]
+    quantity: Mapped[int]
+    unit_price_minor: Mapped[int] = mapped_column(BigInteger)
+    original_price_minor: Mapped[int] = mapped_column(BigInteger)
+    price_source: Mapped[str]  # price, label or override
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    voided_at: Mapped[datetime | None]
+    voided_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    void_approved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    override_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    override_approved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    override_reason: Mapped[str | None]
+    created_at: Mapped[datetime]
+
+
+def till_has_open_basket(session: Session, till_id: UUID) -> bool:
+    """True when the till has an open basket with at least one live (non-voided) line."""
+    return bool(
+        session.scalar(
+            select(
+                exists().where(
+                    Basket.till_id == till_id,
+                    Basket.status == "open",
+                    BasketLine.basket_id == Basket.id,
+                    BasketLine.voided_at.is_(None),
+                )
+            )
+        )
+    )

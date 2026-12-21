@@ -10,6 +10,7 @@ from supermarket.auth.admin_routes import router as admin_router
 from supermarket.auth.routes import router as auth_router
 from supermarket.catalogue.import_routes import router as import_router
 from supermarket.catalogue.routes import router as catalogue_router
+from supermarket.checkout.basket_routes import router as baskets_router
 from supermarket.checkout.settings_routes import router as checkout_settings_router
 from supermarket.checkout.till_auth import router as till_auth_router
 from supermarket.checkout.tills_routes import router as tills_router
@@ -50,6 +51,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(tills_router)
     app.include_router(till_auth_router)
     app.include_router(shifts_router)
+    app.include_router(baskets_router)
     app.include_router(ops_router)
 
     @app.get("/api/health")
