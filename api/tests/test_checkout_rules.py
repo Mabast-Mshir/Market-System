@@ -182,3 +182,17 @@ def test_rules_module_imports_no_framework_modules():
         "assert not bad, bad\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_card_only_short_by_rounding_is_underpaid():
+    with pytest.raises(TenderError) as e:
+        settle(1130, [TenderIn("card", False, 1010)], 250)
+    assert e.value.code == "underpaid"
+
+
+def test_cash_rounding_only_with_cash_tender():
+    s = settle(1130, [TenderIn("card", False, 880), TenderIn("cash", True, 250)], 250)
+    assert (s.cash_applied_minor, s.rounding_minor, s.change_minor) == (250, 0, 0)
+    with pytest.raises(TenderError) as e:
+        settle(1130, [TenderIn("card", False, 1010), TenderIn("cash", True, 250)], 250)
+    assert e.value.code == "overpaid"

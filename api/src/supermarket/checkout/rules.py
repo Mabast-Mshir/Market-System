@@ -128,6 +128,10 @@ def settle(total_minor: int, tenders: Sequence[TenderIn], cash_increment_minor: 
     if non_cash > total_minor:
         raise TenderError("non_cash_over_total")
     remainder = total_minor - non_cash
+    if not any(t.is_cash for t in tenders):
+        if remainder > 0:
+            raise TenderError("underpaid")
+        return Settlement(non_cash, 0, 0, 0, 0)
     cash_applied = cash_due(remainder, cash_increment_minor)
     if cash_tendered < cash_applied:
         raise TenderError("underpaid")
