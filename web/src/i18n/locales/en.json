@@ -17,7 +17,9 @@
     "import": "Import",
     "stock": "Stock",
     "users": "Users",
-    "roles": "Roles"
+    "roles": "Roles",
+    "tills": "Tills",
+    "checkoutSettings": "Checkout settings"
   },
   "shell": {
     "signOut": "Sign out",
@@ -93,7 +95,25 @@
     "too_many_rows": "The file has too many rows",
     "malformed_csv": "The file is not valid CSV",
     "empty_file": "The file is empty",
-    "no_rows": "The file has a header but no rows"
+    "no_rows": "The file has a header but no rows",
+    "till_code_invalid": "The till code must be 1 to 8 capital letters or digits",
+    "till_code_reserved": "The code M is reserved for manual sales. Choose another till code.",
+    "till_code_taken": "That till code is already in use",
+    "not_a_till": "This computer is not registered as a till",
+    "tender_code_invalid": "A tender code must start with a lowercase letter and use only lowercase letters, digits or underscores (up to 20 characters)",
+    "tender_code_duplicate": "Two payment methods have the same code",
+    "tender_kind_invalid": "A payment method must be of kind cash or recorded",
+    "tender_cash_invalid": "There must be exactly one cash payment method, and its code must be cash",
+    "tax_rounding_invalid": "Choose half up or half even for tax rounding",
+    "cash_rounding_invalid": "Cash rounding must be at least the smallest currency unit",
+    "denominations_invalid": "Denominations must be positive and each one different",
+    "refund_limit_invalid": "The refund limit cannot be negative",
+    "price_override_invalid": "The price override limit must be between 0 and 10000 basis points",
+    "idle_lock_invalid": "The idle lock time must be between 1 and 240 minutes",
+    "receipt_header_invalid": "A receipt header line is too long (200 characters at most)",
+    "layout_invalid": "A scale layout is not valid. Check its pattern, kind and scale.",
+    "layout_overlap": "Two scale layouts start with the same two digits. Each layout needs its own prefix.",
+    "pin_invalid": "The PIN must be 4 to 8 digits"
   },
   "products": {
     "list": {
@@ -292,7 +312,14 @@
     "resetFor": "Reset password for {{username}}",
     "reset": "Reset password",
     "resetDone": "Password reset",
-    "notManageable": "You cannot manage an account whose role has more permissions than yours"
+    "notManageable": "You cannot manage an account whose role has more permissions than yours",
+    "setPin": "Set PIN",
+    "setPinNamed": "Set PIN for {{username}}",
+    "setPinFor": "Set PIN for {{username}}",
+    "pin": "PIN",
+    "pinHint": "4 to 8 digits",
+    "savePin": "Save PIN",
+    "pinSaved": "PIN saved for {{username}}"
   },
   "roles": {
     "title": "Roles and permissions",
@@ -336,6 +363,9 @@
     },
     "settings": {
       "manage": "Manage settings"
+    },
+    "tills": {
+      "manage": "Manage tills"
     }
   },
   "ops": {
@@ -364,5 +394,91 @@
     "supervisor": "Supervisor",
     "stock_clerk": "Stock clerk",
     "cashier": "Cashier"
+  },
+  "tills": {
+    "title": "Tills",
+    "new": "New till",
+    "loading": "Loading…",
+    "loadFailed": "Could not load tills",
+    "code": "Code",
+    "codeHint": "Up to 8 capital letters or digits",
+    "name": "Name",
+    "status": "Status",
+    "actions": "Actions",
+    "active": "Active",
+    "inactive": "Inactive",
+    "deviceRegisteredAt": "Computer registered",
+    "noDevice": "No computer registered",
+    "create": "Create till",
+    "cancel": "Cancel",
+    "save": "Save",
+    "rename": "Rename",
+    "renameNamed": "Rename {{code}}",
+    "activate": "Activate",
+    "activateNamed": "Activate {{code}}",
+    "deactivate": "Deactivate",
+    "deactivateNamed": "Deactivate {{code}}",
+    "useThis": "Use this computer as till {{code}}",
+    "confirmTitle": "Use this computer as till {{code}}?",
+    "confirmBody": "Any computer previously registered for this till stops working. Only continue if this is the computer that will run the till.",
+    "confirm": "Register this computer",
+    "thisBrowser": "This browser is now till {{code}}"
+  },
+  "checkout": {
+    "title": "Checkout settings",
+    "loading": "Loading…",
+    "save": "Save settings",
+    "saving": "Saving…",
+    "saved": "Settings saved",
+    "money": "Money",
+    "taxRounding": "Tax rounding",
+    "halfUp": "Half up",
+    "halfEven": "Half even",
+    "cashRounding": "Cash rounding",
+    "denominations": "Denominations",
+    "denominationsHint": "Separate with commas, for example 0.25, 0.50, 1",
+    "refundLimit": "Refund limit",
+    "refundLimitHint": "Leave empty for no limit",
+    "priceOverride": "Price override limit (basis points)",
+    "priceOverrideHint": "10000 = 100%",
+    "idleLock": "Idle lock (minutes)",
+    "blindClose": "Blind close (cashier does not see the expected total)",
+    "amountInvalid": "Enter amounts like {{example}}, without thousands separators and with no more decimals than the currency has",
+    "wholeInvalid": "Enter a whole number",
+    "tenders": "Payment methods",
+    "tenderCode": "Tender code {{n}}",
+    "tenderKind": "Tender kind {{n}}",
+    "tenderLabelEn": "Tender label (English) {{n}}",
+    "tenderLabelAr": "Tender label (Arabic) {{n}}",
+    "tenderReference": "Needs a reference {{n}}",
+    "requiresReference": "Needs a reference",
+    "kindCash": "Cash",
+    "kindRecorded": "Recorded",
+    "addTender": "Add tender",
+    "removeTender": "Remove tender {{n}}",
+    "layoutsTitle": "Scale labels",
+    "layoutsHint": "A pattern is 13 characters: a prefix 20 to 29, then I (item), V (value), X (ignored) and a final C (check digit).",
+    "layouts": {
+      "pattern": "Pattern {{n}}",
+      "kind": "Kind {{n}}",
+      "scale": "Scale {{n}}",
+      "sample": "Sample barcode {{n}}",
+      "weight": "Weight (grams)",
+      "price": "Price (minor units)",
+      "add": "Add layout",
+      "remove": "Remove layout {{n}}",
+      "itemCode": "Item code",
+      "noMatch": "This barcode does not start with this pattern's prefix",
+      "badCheckDigit": "The check digit is wrong",
+      "patternInvalid": "This pattern or scale is not valid"
+    },
+    "receiptHeader": "Receipt header",
+    "header": {
+      "legal_name": "Legal name",
+      "address": "Address",
+      "tax_id": "Tax ID",
+      "phone": "Phone",
+      "footer": "Footer"
+    }
   }
 }

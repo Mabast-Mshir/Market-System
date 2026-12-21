@@ -5,6 +5,8 @@ import { LoginPage } from "../features/auth/LoginPage";
 import { ImportPage } from "../features/import/ImportPage";
 import { ProductDetailPage } from "../features/products/ProductDetailPage";
 import { ProductListPage } from "../features/products/ProductListPage";
+import { CheckoutSettingsPage } from "../features/tills/CheckoutSettingsPage";
+import { TillsPage } from "../features/tills/TillsPage";
 import { RolesPage } from "../features/users/RolesPage";
 import { UsersPage } from "../features/users/UsersPage";
 import { StockPage } from "../features/stock/StockPage";
@@ -23,6 +25,8 @@ const PAGES: Record<string, ReactElement> = {
   "/stock": <StockPage />,
   "/users": <UsersPage />,
   "/roles": <RolesPage />,
+  "/tills": <TillsPage />,
+  "/settings/checkout": <CheckoutSettingsPage />,
 };
 
 export function App() {

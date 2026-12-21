@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMoney, formatQuantity } from "./format";
+import { formatMajor, formatMoney, formatQuantity, parseMoney } from "./format";
 
 describe("formatMoney", () => {
   it("formats exponent 2", () => {
@@ -39,5 +39,33 @@ describe("formatQuantity", () => {
   });
   it("shows each as a whole number", () => {
     expect(formatQuantity(12, "each", "en-US")).toBe("12");
+  });
+});
+
+describe("parseMoney", () => {
+  it("converts major units to minor units through the exponent", () => {
+    expect(parseMoney("0.25", 2)).toBe(25);
+    expect(parseMoney("12", 2)).toBe(1200);
+    expect(parseMoney("12.5", 2)).toBe(1250);
+    expect(parseMoney("250", 0)).toBe(250);
+    expect(parseMoney(" 1.250 ", 3)).toBe(1250);
+  });
+  it("rejects anything it cannot read exactly", () => {
+    for (const bad of ["", "abc", "-1", "1,5", "0.255", "1.5", "1e3", "٢٥", ".5", "1."]) {
+      expect(parseMoney(bad, bad === "1.5" ? 0 : 2), bad).toBeNull();
+    }
+    expect(parseMoney("9007199254740992", 0)).toBeNull();
+  });
+});
+
+describe("formatMajor", () => {
+  it("round-trips with parseMoney", () => {
+    expect(formatMajor(25, 2)).toBe("0.25");
+    expect(formatMajor(100, 2)).toBe("1.00");
+    expect(formatMajor(250, 0)).toBe("250");
+    expect(formatMajor(5, 3)).toBe("0.005");
+    for (const [m, e] of [[0, 2], [123456, 2], [7, 0], [1250, 3]] as const) {
+      expect(parseMoney(formatMajor(m, e), e)).toBe(m);
+    }
   });
 });
