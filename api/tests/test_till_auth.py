@@ -10,7 +10,7 @@ from supermarket.audit.models import AuditLog
 from supermarket.auth import service as auth
 from supermarket.auth.deps import require_till
 from supermarket.auth.models import RolePermission, User, UserSession
-from supermarket.auth.permissions import Permission
+from supermarket.auth.permissions import TILL_SESSION_PERMISSIONS, Permission
 from supermarket.checkout import tills_service
 from supermarket.core.errors import PermissionDenied, ValidationFailed
 
@@ -294,15 +294,58 @@ def test_set_pin_validation_and_r30(db, clock):
     auth.set_pin(ctx, target.id, "5678")  # a cashier is fine
 
 
-def test_set_pin_r30_also_binds_till_sessions(client, db, clock):
-    store, _, _, _ = setup_till(db, clock, client)
-    sup = make_pin_user(db, clock, store, role_code="supervisor", username="sue")
+def test_set_pin_r30_binds_till_sourced_actors(db, clock):
+    from supermarket.core.context import Actor, Ctx
+
+    store = make_store(db, clock)
+    sup = make_user(db, clock, store, role_code="supervisor")
     boss = make_user(db, clock, store, role_code="manager")
     db.add(RolePermission(role_code="supervisor", permission="users.manage"))
     db.flush()
-    assert pin_login(client, sup.username).status_code == 200
-    r = client.put(f"/api/users/{boss.id}/pin", json={"pin": "1234"})
-    assert r.status_code == 403 and r.json()["error"]["code"] == "role_not_assignable"
+    ctx = Ctx(
+        session=db,
+        clock=clock,
+        actor=Actor(sup.id, sup.username, "till"),
+        store_id=store.id,
+        permissions=auth.permissions_for_role(db, "supervisor"),
+    )
+    with pytest.raises(PermissionDenied) as e:
+        auth.set_pin(ctx, boss.id, "1234")
+    assert e.value.code == "role_not_assignable"
+
+
+def test_till_session_cannot_reach_back_office_api(client, db, clock):
+    store, _, _, _ = setup_till(db, clock, client)
+    make_pin_user(db, clock, store, role_code="admin", username="root")
+    target = make_user(db, clock, store, role_code="cashier")
+    assert pin_login(client, "root").status_code == 200
+    me = client.get("/api/auth/me").json()
+    assert set(me["permissions"]) == {str(p) for p in TILL_SESSION_PERMISSIONS}
+    assert "users.manage" not in me["permissions"]
+    for r in (
+        client.put(f"/api/users/{target.id}/pin", json={"pin": "1234"}),
+        client.get("/api/users"),
+        client.post(f"/api/users/{target.id}/password", json={"new_password": "x" * 12}),
+        client.get("/api/roles"),
+        client.put("/api/roles/cashier/permissions", json={"permissions": []}),
+        client.get("/api/tills"),
+    ):
+        assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
+
+
+def test_till_session_keeps_till_and_catalogue_permissions(probe, db, clock):
+    _, _, _, _ = setup_till(db, clock, probe)
+    pin_login(probe, "amal")
+    assert probe.get("/api/_till_probe").status_code == 200
+    assert "catalogue.view" in probe.get("/api/auth/me").json()["permissions"]
+    assert probe.get("/api/products").status_code in (200, 404)
+
+
+def test_login_routes_declare_a_response_model(client):
+    spec = client.get("/openapi.json").json()["paths"]
+    for path in ("/api/till/login", "/api/auth/login"):
+        schema = spec[path]["post"]["responses"]["200"]["content"]["application/json"]["schema"]
+        assert schema == {"$ref": "#/components/schemas/MeOut"}
 
 
 def test_set_pin_route(client_as, db, clock):

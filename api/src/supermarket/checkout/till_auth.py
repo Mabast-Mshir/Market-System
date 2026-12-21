@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -12,7 +12,7 @@ from supermarket.auth import service as auth
 from supermarket.auth.deps import TILL_COOKIE
 from supermarket.auth.models import User
 from supermarket.auth.permissions import Permission
-from supermarket.auth.routes import me_body, set_session_cookie
+from supermarket.auth.routes import MeOut, me_body, set_session_cookie
 from supermarket.checkout.tills_models import Till
 from supermarket.checkout.tills_service import till_for_device
 from supermarket.core.clock import Clock, get_clock
@@ -70,13 +70,14 @@ def till_login(
     return auth.LoginResult(ok=True, token=token, user=user), till
 
 
-@router.post("/login")
+@router.post("/login", response_model=MeOut)
 def login(
     body: PinLoginBody,
     request: Request,
+    response: Response,
     session: SessionDep,
     clock: Annotated[Clock, Depends(get_clock)],
-) -> JSONResponse:
+) -> MeOut | JSONResponse:
     settings = request.app.state.settings
     result, till = till_login(
         session,
@@ -93,6 +94,5 @@ def login(
             content=error_body("invalid_credentials", "Invalid username or PIN", None),
         )
     permissions = auth.permissions_for_role(session, result.user.role_code)
-    response = JSONResponse(content=me_body(session, result.user, permissions, till))
     set_session_cookie(response, result.token, settings)
-    return response
+    return me_body(session, result.user, permissions, till)

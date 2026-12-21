@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from supermarket.auth import service
-from supermarket.auth.permissions import Permission
+from supermarket.auth.permissions import TILL_SESSION_PERMISSIONS, Permission
 from supermarket.core.clock import Clock, get_clock
 from supermarket.core.context import Actor, Ctx
 from supermarket.core.db import SessionDep
@@ -36,12 +36,15 @@ def current_ctx(
         till_id = till.id
     if request.headers.get(BACKGROUND_POLL_HEADER) != "1":
         service.touch_session(session, clock, found)
+    permissions = service.permissions_for_role(session, user.role_code)
+    if till_id is not None:
+        permissions &= {str(p) for p in TILL_SESSION_PERMISSIONS}
     return Ctx(
         session=session,
         clock=clock,
         actor=Actor(user.id, user.username, "till" if till_id else "backoffice"),
         store_id=user.store_id,
-        permissions=service.permissions_for_role(session, user.role_code),
+        permissions=permissions,
         till_id=till_id,
         settings=settings,
     )

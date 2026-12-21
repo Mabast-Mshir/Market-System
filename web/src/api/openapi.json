@@ -563,6 +563,57 @@
         "title": "LoginBody",
         "type": "object"
       },
+      "MeOut": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "store": {
+            "$ref": "#/components/schemas/StoreOut"
+          },
+          "till": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TillRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "display_name",
+          "role",
+          "permissions",
+          "store",
+          "till"
+        ],
+        "title": "MeOut",
+        "type": "object"
+      },
       "MovementOut": {
         "properties": {
           "created_by": {
@@ -1121,6 +1172,54 @@
         "title": "StatusOut",
         "type": "object"
       },
+      "StoreOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "currency_code": {
+            "title": "Currency Code",
+            "type": "string"
+          },
+          "currency_exponent": {
+            "title": "Currency Exponent",
+            "type": "integer"
+          },
+          "default_locale": {
+            "title": "Default Locale",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prices_include_tax": {
+            "title": "Prices Include Tax",
+            "type": "boolean"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "currency_code",
+          "currency_exponent",
+          "default_locale",
+          "prices_include_tax",
+          "timezone"
+        ],
+        "title": "StoreOut",
+        "type": "object"
+      },
       "TenderIn": {
         "additionalProperties": false,
         "properties": {
@@ -1246,6 +1345,29 @@
         "title": "TillPatch",
         "type": "object"
       },
+      "TillRef": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "title": "TillRef",
+        "type": "object"
+      },
       "UpdateUserBody": {
         "properties": {
           "display_name": {
@@ -1362,7 +1484,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -1406,9 +1530,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Me Api Auth Me Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MeOut"
                 }
               }
             },
@@ -2643,7 +2765,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
               }
             },
             "description": "Successful Response"

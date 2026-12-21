@@ -80,8 +80,10 @@ def test_authorize_wrong_pin_counts_failure_on_approver(db, clock, world):
     ctx = till_ctx(db, clock, store, till, cashier)
     for n in range(1, 5):
         refused(ctx, approve(pin="9999"), "approval_invalid")
+        db.refresh(sup)  # counted by the approval's own session
         assert sup.failed_login_count == n
     refused(ctx, approve(pin="9999"), "approval_invalid")
+    db.refresh(sup)
     assert sup.locked_until == clock.now() + timedelta(minutes=15)
     # locked: even the right PIN is refused
     refused(ctx, approve(), "approval_invalid")
@@ -89,13 +91,70 @@ def test_authorize_wrong_pin_counts_failure_on_approver(db, clock, world):
     assert authorize(ctx, VOID, approve()) == sup.id
 
 
-def test_authorize_failure_is_committed_before_raising(db, clock, world, monkeypatch):
+def test_authorize_failure_persists_without_touching_callers_transaction(
+    app_engine, owner_engine, clock
+):
+    """A wrong PIN commits only the approver's counter; the caller's work stays pending."""
+    from factories import purge_store
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+
+    from supermarket.stores.models import Store
+
+    store_id = None
+    try:
+        with Session(app_engine) as setup:
+            store = make_store(setup, clock, code="APRV")
+            store_id = store.id
+            till, _ = make_till(setup, clock, store)
+            cashier = make_pin_user(setup, clock, store, role_code="cashier", username="cc")
+            sup = make_pin_user(setup, clock, store, role_code="supervisor", username="ss")
+            setup.commit()
+            sup_id = sup.id
+            ctx_args = (store.id, till.id, cashier.id, cashier.username)
+
+        def visible(sql, **p):
+            with app_engine.connect() as fresh:  # a fresh connection sees committed rows only
+                return fresh.execute(text(sql), p).scalar_one()
+
+        with Session(app_engine) as caller:
+            sid, tid, uid, uname = ctx_args
+            ctx = Ctx(
+                session=caller,
+                clock=clock,
+                actor=Actor(uid, uname, "till"),
+                store_id=sid,
+                permissions=frozenset({"till.sell"}),
+                till_id=tid,
+            )
+            # a pending write and a row lock held by the caller's transaction
+            caller.get(Store, sid).name = "Pending rename"
+            caller.flush()
+            caller.execute(text("select 1 from tills where id = :t for update"), {"t": tid})
+            refused(ctx, approve("ss", "9999"), "approval_invalid")
+            count = "select failed_login_count from users where id = :u"
+            assert visible(count, u=sup_id) == 1  # persisted on its own
+            assert visible("select name from stores where id = :s", s=sid) != "Pending rename"
+            # the caller's session is still usable and still owns its transaction + locks
+            assert caller.get(Store, sid).name == "Pending rename"
+            with app_engine.connect() as other:
+                locked = other.execute(
+                    text("select id from tills where id = :t for update skip locked"), {"t": tid}
+                ).first()
+            assert locked is None
+            caller.rollback()
+        assert visible("select name from stores where id = :s", s=sid) != "Pending rename"
+        assert visible(count, u=sup_id) == 1
+    finally:
+        purge_store(owner_engine, store_id)
+
+
+def test_authorize_never_commits_or_rolls_back_the_callers_session(db, clock, world, monkeypatch):
     store, till, cashier, _ = world
-    commits: list[int] = []
-    real = db.commit
-    monkeypatch.setattr(db, "commit", lambda: commits.append(1) or real())
+    monkeypatch.setattr(db, "commit", lambda: pytest.fail("commit"))
+    monkeypatch.setattr(db, "rollback", lambda: pytest.fail("rollback"))
     refused(till_ctx(db, clock, store, till, cashier), approve(pin="9999"), "approval_invalid")
-    assert commits == [1]  # the request's session rolls back on the raise; counters must stick
+    assert authorize(till_ctx(db, clock, store, till, cashier), VOID, approve()) is not None
 
 
 def test_authorize_unknown_or_pinless_approver_refused_with_one_verify(

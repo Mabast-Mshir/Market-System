@@ -766,6 +766,21 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** MeOut */
+        MeOut: {
+            /** Display Name */
+            display_name: string;
+            /** Id */
+            id: string;
+            /** Permissions */
+            permissions: string[];
+            /** Role */
+            role: string;
+            store: components["schemas"]["StoreOut"];
+            till: components["schemas"]["TillRef"] | null;
+            /** Username */
+            username: string;
+        };
         /** MovementOut */
         MovementOut: {
             /** Created By */
@@ -939,6 +954,25 @@ export interface components {
             /** Jobs */
             jobs: components["schemas"]["JobStatus"][];
         };
+        /** StoreOut */
+        StoreOut: {
+            /** Code */
+            code: string;
+            /** Currency Code */
+            currency_code: string;
+            /** Currency Exponent */
+            currency_exponent: number;
+            /** Default Locale */
+            default_locale: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Prices Include Tax */
+            prices_include_tax: boolean;
+            /** Timezone */
+            timezone: string;
+        };
         /** TenderIn */
         TenderIn: {
             /** Code */
@@ -986,6 +1020,15 @@ export interface components {
             is_active?: boolean | null;
             /** Name */
             name?: string | null;
+        };
+        /** TillRef */
+        TillRef: {
+            /** Code */
+            code: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** UpdateUserBody */
         UpdateUserBody: {
@@ -1039,7 +1082,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MeOut"];
                 };
             };
             /** @description Validation Error */
@@ -1086,9 +1129,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MeOut"];
                 };
             };
         };
@@ -1953,7 +1994,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MeOut"];
                 };
             };
             /** @description Validation Error */

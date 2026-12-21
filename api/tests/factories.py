@@ -149,6 +149,13 @@ def purge_store(
             p = {"s": store_id}
             conn.execute(
                 text(
+                    "delete from sessions where till_id in "
+                    "(select id from tills where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
                     "delete from till_counters where till_id in "
                     "(select id from tills where store_id = :s)"
                 ),

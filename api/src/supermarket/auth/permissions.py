@@ -40,6 +40,23 @@ _SUPERVISOR = _CASHIER | {
     P.REFUNDS_NO_RECEIPT,
 }
 
+# A PIN-only till session is a weak credential: it gets only these permissions, whatever
+# the role holds. Back-office work (users, roles, prices, stock, ...) needs a password session.
+TILL_SESSION_PERMISSIONS = frozenset(
+    {
+        P.TILL_SELL,
+        P.TILL_VOID_BASKET,
+        P.TILL_PRICE_OVERRIDE,
+        P.TILL_NO_SALE,
+        P.TILL_CASH_MOVEMENT,
+        P.REFUNDS_ISSUE,
+        P.REFUNDS_NO_RECEIPT,
+        P.REFUNDS_LARGE,
+        P.REPORTS_VIEW,
+        P.CATALOGUE_VIEW,
+    }
+)
+
 DEFAULT_ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
     "cashier": frozenset(_CASHIER),
     "supervisor": frozenset(_SUPERVISOR),
