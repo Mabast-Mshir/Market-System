@@ -71,6 +71,7 @@ def upgrade() -> None:
             voided_by uuid REFERENCES users (id),
             voided_till_id uuid REFERENCES tills (id),
             voided_shift_id uuid REFERENCES shifts (id),
+            voided_with_basket boolean NOT NULL DEFAULT false,
             void_approved_by uuid REFERENCES users (id),
             override_by uuid REFERENCES users (id),
             override_approved_by uuid REFERENCES users (id),

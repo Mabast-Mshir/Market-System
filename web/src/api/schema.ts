@@ -467,6 +467,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/z": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Z Report */
+        get: operations["get_z_report_api_reports_z_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/returns": {
         parameters: {
             query?: never;
@@ -1058,6 +1075,23 @@ export interface components {
              */
             shift_id: string;
         };
+        /** CashSection */
+        CashSection: {
+            /** Expected Minor */
+            expected_minor: number;
+            /** Floats Minor */
+            floats_minor: number;
+            /** Paid In Minor */
+            paid_in_minor: number;
+            /** Paid Out Minor */
+            paid_out_minor: number;
+            /** Pickups Minor */
+            pickups_minor: number;
+            /** Refunds Minor */
+            refunds_minor: number;
+            /** Sales Minor */
+            sales_minor: number;
+        };
         /** CategoryBody */
         CategoryBody: {
             /** Name */
@@ -1310,6 +1344,13 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** ManualSection */
+        ManualSection: {
+            /** Count */
+            count: number;
+            /** Total Minor */
+            total_minor: number;
+        };
         /** MeOut */
         MeOut: {
             /** Display Name */
@@ -1321,7 +1362,7 @@ export interface components {
             /** Role */
             role: string;
             store: components["schemas"]["StoreOut"];
-            till: components["schemas"]["TillRef"] | null;
+            till: components["schemas"]["supermarket__auth__routes__TillRef"] | null;
             /** Username */
             username: string;
         };
@@ -1575,6 +1616,19 @@ export interface components {
             method: string;
             /** Reference */
             reference: string | null;
+        };
+        /** RefundsSection */
+        RefundsSection: {
+            /** Cash Rounding Minor */
+            cash_rounding_minor: number;
+            /** Count */
+            count: number;
+            /** Total Minor */
+            total_minor: number;
+            /** With Receipt Minor */
+            with_receipt_minor: number;
+            /** Without Receipt Minor */
+            without_receipt_minor: number;
         };
         /** ReturnBody */
         ReturnBody: {
@@ -1849,6 +1903,21 @@ export interface components {
             /** Reference */
             reference: string | null;
         };
+        /** SalesSection */
+        SalesSection: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Cash Rounding Minor */
+            cash_rounding_minor: number;
+            /** Count */
+            count: number;
+            /** Discount Minor */
+            discount_minor: number;
+            /** Tax Minor */
+            tax_minor: number;
+            /** Total Minor */
+            total_minor: number;
+        };
         /** ScanBody */
         ScanBody: {
             /** Code */
@@ -1905,6 +1974,31 @@ export interface components {
              * Format: uuid
              */
             user_id: string;
+            /** Variance Minor */
+            variance_minor: number | null;
+        };
+        /** ShiftRow */
+        ShiftRow: {
+            /** Cashier */
+            cashier: string;
+            /** Closed At */
+            closed_at: string | null;
+            /** Counted Minor */
+            counted_minor: number | null;
+            /** Expected Minor */
+            expected_minor: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Till Code */
+            till_code: string;
             /** Variance Minor */
             variance_minor: number | null;
         };
@@ -1975,6 +2069,17 @@ export interface components {
              */
             requires_reference: boolean;
         };
+        /** TenderOut */
+        TenderOut: {
+            /** Method */
+            method: string;
+            /** Net Minor */
+            net_minor: number;
+            /** Refunds Minor */
+            refunds_minor: number;
+            /** Sales Minor */
+            sales_minor: number;
+        };
         /** TillCreate */
         TillCreate: {
             /** Code */
@@ -2006,15 +2111,6 @@ export interface components {
             is_active?: boolean | null;
             /** Name */
             name?: string | null;
-        };
-        /** TillRef */
-        TillRef: {
-            /** Code */
-            code: string;
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
         };
         /** TotalsOut */
         TotalsOut: {
@@ -2061,6 +2157,60 @@ export interface components {
         VoidLineBody: {
             /** Reason */
             reason?: string | null;
+        };
+        /** VoidsSection */
+        VoidsSection: {
+            /** Baskets Count */
+            baskets_count: number;
+            /** Baskets Minor */
+            baskets_minor: number;
+            /** Lines Count */
+            lines_count: number;
+            /** Lines Minor */
+            lines_minor: number;
+        };
+        /** ZReport */
+        ZReport: {
+            /**
+             * Business Day
+             * Format: date
+             */
+            business_day: string;
+            cash: components["schemas"]["CashSection"];
+            manual: components["schemas"]["ManualSection"];
+            /** Open Shifts */
+            open_shifts: number;
+            refunds: components["schemas"]["RefundsSection"];
+            sales: components["schemas"]["SalesSection"];
+            /** Shifts */
+            shifts: components["schemas"]["ShiftRow"][];
+            /** Tax Bands */
+            tax_bands: components["schemas"]["TaxBandOut"][];
+            /** Tenders */
+            tenders: components["schemas"]["TenderOut"][];
+            till: components["schemas"]["supermarket__reports__z_report__TillRef"] | null;
+            /** Variance Minor */
+            variance_minor: number;
+            voids: components["schemas"]["VoidsSection"];
+        };
+        /** TillRef */
+        supermarket__auth__routes__TillRef: {
+            /** Code */
+            code: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** TillRef */
+        supermarket__reports__z_report__TillRef: {
+            /** Code */
+            code: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
         };
     };
     responses: never;
@@ -2965,6 +3115,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PriceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_z_report_api_reports_z_get: {
+        parameters: {
+            query: {
+                business_day: string;
+                till_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZReport"];
                 };
             };
             /** @description Validation Error */

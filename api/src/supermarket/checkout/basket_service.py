@@ -405,8 +405,20 @@ def set_quantity(ctx: Ctx, line_id: UUID, quantity: int) -> Basket:
     return basket
 
 
-def _mark_voided(ctx: Ctx, shift: Shift, line: BasketLine, approved_by: UUID | None) -> None:
-    """Stamp a line as voided, with the till and shift it happened on (they never move)."""
+def _mark_voided(
+    ctx: Ctx,
+    shift: Shift,
+    line: BasketLine,
+    approved_by: UUID | None,
+    *,
+    with_basket: bool = False,
+) -> None:
+    """Stamp a line as voided, with the till and shift it happened on (they never move).
+
+    `with_basket` marks a line voided only because its whole basket was (the Z report counts
+    those under baskets, not as voided lines).
+    """
+    line.voided_with_basket = with_basket
     line.voided_at = ctx.clock.now()
     line.voided_by = _user(ctx)
     line.voided_till_id = shift.till_id
@@ -492,7 +504,7 @@ def void_basket(ctx: Ctx, reason: str, approval: ApprovalIn | None) -> None:
     lines = lines_of(ctx.session, basket.id)
     before = _snapshot(basket, lines, ctx)
     for line in live_lines(lines):
-        _mark_voided(ctx, shift, line, approved_by)
+        _mark_voided(ctx, shift, line, approved_by, with_basket=True)
     basket.status = "voided"
     basket.closed_at = ctx.clock.now()
     ctx.session.flush()

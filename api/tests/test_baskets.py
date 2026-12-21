@@ -565,3 +565,24 @@ def test_void_basket_stamps_live_lines(client, db, clock):
     assert line.voided_at is not None and line.voided_by is not None
     assert (line.voided_till_id, line.voided_shift_id) == (till.id, shift.id)
     assert line.void_approved_by == sue.id
+
+
+def test_voided_with_basket_flag_only_set_by_basket_void(client, db, clock):
+    store, *_ = setup(db, clock, client)
+    make_pin_user(db, clock, store, role_code="supervisor", username="sue")
+    a = product(db, clock, store, "A", "1.00")
+    b2 = product(db, clock, store, "B", "2.00")
+    url = "/api/baskets/current/lines"
+    first = client.post(url, json={"product_id": str(a.id)}).json()["lines"][0]
+    client.post(url, json={"product_id": str(b2.id)})
+    assert client.post(f"{url}/{first['id']}/void", json={}).status_code == 200
+    r = client.post(
+        "/api/baskets/current/void",
+        json={"reason": "x", "approval": {"username": "sue", "pin": "4821"}},
+    )
+    assert r.status_code == 204, r.text
+    flags = {
+        ln.sku: (ln.voided_at is not None, ln.voided_with_basket)
+        for ln in db.scalars(select(BasketLine))
+    }
+    assert flags == {"A": (True, False), "B": (True, True)}

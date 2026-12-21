@@ -256,6 +256,49 @@
         "title": "CashMovementOut",
         "type": "object"
       },
+      "CashSection": {
+        "properties": {
+          "expected_minor": {
+            "title": "Expected Minor",
+            "type": "integer"
+          },
+          "floats_minor": {
+            "title": "Floats Minor",
+            "type": "integer"
+          },
+          "paid_in_minor": {
+            "title": "Paid In Minor",
+            "type": "integer"
+          },
+          "paid_out_minor": {
+            "title": "Paid Out Minor",
+            "type": "integer"
+          },
+          "pickups_minor": {
+            "title": "Pickups Minor",
+            "type": "integer"
+          },
+          "refunds_minor": {
+            "title": "Refunds Minor",
+            "type": "integer"
+          },
+          "sales_minor": {
+            "title": "Sales Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "floats_minor",
+          "sales_minor",
+          "refunds_minor",
+          "paid_in_minor",
+          "paid_out_minor",
+          "pickups_minor",
+          "expected_minor"
+        ],
+        "title": "CashSection",
+        "type": "object"
+      },
       "CategoryBody": {
         "properties": {
           "name": {
@@ -1015,6 +1058,24 @@
         "title": "LoginBody",
         "type": "object"
       },
+      "ManualSection": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "total_minor"
+        ],
+        "title": "ManualSection",
+        "type": "object"
+      },
       "MeOut": {
         "properties": {
           "display_name": {
@@ -1042,7 +1103,7 @@
           "till": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/TillRef"
+                "$ref": "#/components/schemas/supermarket__auth__routes__TillRef"
               },
               {
                 "type": "null"
@@ -1818,6 +1879,39 @@
         "title": "ReceiptPayment",
         "type": "object"
       },
+      "RefundsSection": {
+        "properties": {
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          },
+          "with_receipt_minor": {
+            "title": "With Receipt Minor",
+            "type": "integer"
+          },
+          "without_receipt_minor": {
+            "title": "Without Receipt Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "with_receipt_minor",
+          "without_receipt_minor",
+          "total_minor",
+          "cash_rounding_minor"
+        ],
+        "title": "RefundsSection",
+        "type": "object"
+      },
       "ReturnBody": {
         "properties": {
           "approval": {
@@ -2507,6 +2601,44 @@
         "title": "SalePaymentOut",
         "type": "object"
       },
+      "SalesSection": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "amount_minor",
+          "tax_minor",
+          "total_minor",
+          "discount_minor",
+          "cash_rounding_minor"
+        ],
+        "title": "SalesSection",
+        "type": "object"
+      },
       "ScanBody": {
         "properties": {
           "code": {
@@ -2672,6 +2804,85 @@
           "variance_minor"
         ],
         "title": "ShiftOut",
+        "type": "object"
+      },
+      "ShiftRow": {
+        "properties": {
+          "cashier": {
+            "title": "Cashier",
+            "type": "string"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "counted_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counted Minor"
+          },
+          "expected_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Minor"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "till_code": {
+            "title": "Till Code",
+            "type": "string"
+          },
+          "variance_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variance Minor"
+          }
+        },
+        "required": [
+          "id",
+          "till_code",
+          "cashier",
+          "opened_at",
+          "closed_at",
+          "expected_minor",
+          "counted_minor",
+          "variance_minor"
+        ],
+        "title": "ShiftRow",
         "type": "object"
       },
       "StatusOut": {
@@ -2845,6 +3056,34 @@
         "title": "TenderIn",
         "type": "object"
       },
+      "TenderOut": {
+        "properties": {
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "net_minor": {
+            "title": "Net Minor",
+            "type": "integer"
+          },
+          "refunds_minor": {
+            "title": "Refunds Minor",
+            "type": "integer"
+          },
+          "sales_minor": {
+            "title": "Sales Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "sales_minor",
+          "refunds_minor",
+          "net_minor"
+        ],
+        "title": "TenderOut",
+        "type": "object"
+      },
       "TillCreate": {
         "properties": {
           "code": {
@@ -2936,29 +3175,6 @@
           }
         },
         "title": "TillPatch",
-        "type": "object"
-      },
-      "TillRef": {
-        "properties": {
-          "code": {
-            "title": "Code",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "code",
-          "name"
-        ],
-        "title": "TillRef",
         "type": "object"
       },
       "TotalsOut": {
@@ -3121,6 +3337,155 @@
           }
         },
         "title": "VoidLineBody",
+        "type": "object"
+      },
+      "VoidsSection": {
+        "properties": {
+          "baskets_count": {
+            "title": "Baskets Count",
+            "type": "integer"
+          },
+          "baskets_minor": {
+            "title": "Baskets Minor",
+            "type": "integer"
+          },
+          "lines_count": {
+            "title": "Lines Count",
+            "type": "integer"
+          },
+          "lines_minor": {
+            "title": "Lines Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lines_count",
+          "lines_minor",
+          "baskets_count",
+          "baskets_minor"
+        ],
+        "title": "VoidsSection",
+        "type": "object"
+      },
+      "ZReport": {
+        "properties": {
+          "business_day": {
+            "format": "date",
+            "title": "Business Day",
+            "type": "string"
+          },
+          "cash": {
+            "$ref": "#/components/schemas/CashSection"
+          },
+          "manual": {
+            "$ref": "#/components/schemas/ManualSection"
+          },
+          "open_shifts": {
+            "title": "Open Shifts",
+            "type": "integer"
+          },
+          "refunds": {
+            "$ref": "#/components/schemas/RefundsSection"
+          },
+          "sales": {
+            "$ref": "#/components/schemas/SalesSection"
+          },
+          "shifts": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftRow"
+            },
+            "title": "Shifts",
+            "type": "array"
+          },
+          "tax_bands": {
+            "items": {
+              "$ref": "#/components/schemas/TaxBandOut"
+            },
+            "title": "Tax Bands",
+            "type": "array"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/TenderOut"
+            },
+            "title": "Tenders",
+            "type": "array"
+          },
+          "till": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/supermarket__reports__z_report__TillRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "variance_minor": {
+            "title": "Variance Minor",
+            "type": "integer"
+          },
+          "voids": {
+            "$ref": "#/components/schemas/VoidsSection"
+          }
+        },
+        "required": [
+          "business_day",
+          "till",
+          "sales",
+          "tax_bands",
+          "tenders",
+          "refunds",
+          "voids",
+          "cash",
+          "shifts",
+          "variance_minor",
+          "open_shifts",
+          "manual"
+        ],
+        "title": "ZReport",
+        "type": "object"
+      },
+      "supermarket__auth__routes__TillRef": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "title": "TillRef",
+        "type": "object"
+      },
+      "supermarket__reports__z_report__TillRef": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code"
+        ],
+        "title": "TillRef",
         "type": "object"
       }
     }
@@ -4358,6 +4723,66 @@
         "summary": "Schedule Price",
         "tags": [
           "prices"
+        ]
+      }
+    },
+    "/api/reports/z": {
+      "get": {
+        "operationId": "get_z_report_api_reports_z_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "business_day",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Business Day",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "till_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Till Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Z Report",
+        "tags": [
+          "reports"
         ]
       }
     },

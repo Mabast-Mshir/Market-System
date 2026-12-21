@@ -50,6 +50,7 @@ class BasketLine(Base):
     voided_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     voided_till_id: Mapped[UUID | None] = mapped_column(ForeignKey("tills.id"))
     voided_shift_id: Mapped[UUID | None] = mapped_column(ForeignKey("shifts.id"))
+    voided_with_basket: Mapped[bool] = mapped_column(server_default="false")
     void_approved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     override_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     override_approved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
