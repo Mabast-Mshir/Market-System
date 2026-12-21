@@ -199,3 +199,18 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
     with owner_engine.connect() as conn:
         for sql, params in queries:
             assert conn.execute(text(sql), params).scalar() == 0, sql
+
+
+def make_till(db: Session, clock: Clock, store, code: str = "T1"):
+    """An active till with a registered device. Returns (till, raw device token)."""
+    from supermarket.checkout import tills_service
+
+    ctx = system_ctx(db, clock, store.id)
+    till = tills_service.create_till(ctx, code=code, name=f"Till {code}")
+    return till, tills_service.register_device(ctx, till.id)
+
+
+def make_pin_user(db: Session, clock: Clock, store, *, pin: str = "4821", **kwargs) -> User:
+    user = make_user(db, clock, store, **kwargs)
+    auth.set_pin(system_ctx(db, clock, store.id), user.id, pin)
+    return user

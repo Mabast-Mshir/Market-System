@@ -3,10 +3,11 @@ import re
 import secrets
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
+from supermarket.auth.models import UserSession
 from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
@@ -63,9 +64,17 @@ def update_till(
     before = _fields(till)
     if name is not None:
         till.name = name
+    was_active = till.is_active
     if is_active is not None:
         till.is_active = is_active
     ctx.session.flush()
+    if was_active and not till.is_active:
+        # A deactivated till must not keep signed-in cashiers: close its open sessions.
+        ctx.session.execute(
+            update(UserSession)
+            .where(UserSession.till_id == till.id, UserSession.revoked_at.is_(None))
+            .values(revoked_at=ctx.clock.now())
+        )
     audit.record(
         ctx,
         action="till.update",

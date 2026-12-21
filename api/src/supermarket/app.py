@@ -11,6 +11,7 @@ from supermarket.auth.routes import router as auth_router
 from supermarket.catalogue.import_routes import router as import_router
 from supermarket.catalogue.routes import router as catalogue_router
 from supermarket.checkout.settings_routes import router as checkout_settings_router
+from supermarket.checkout.till_auth import router as till_auth_router
 from supermarket.checkout.tills_routes import router as tills_router
 from supermarket.core.clock import Clock, SystemClock
 from supermarket.core.db import SessionDep, make_engine
@@ -46,6 +47,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(stock_router)
     app.include_router(checkout_settings_router)
     app.include_router(tills_router)
+    app.include_router(till_auth_router)
     app.include_router(ops_router)
 
     @app.get("/api/health")

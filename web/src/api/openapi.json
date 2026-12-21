@@ -706,6 +706,37 @@
         "title": "PermissionsBody",
         "type": "object"
       },
+      "PinBody": {
+        "properties": {
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pin"
+        ],
+        "title": "PinBody",
+        "type": "object"
+      },
+      "PinLoginBody": {
+        "properties": {
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "pin"
+        ],
+        "title": "PinLoginBody",
+        "type": "object"
+      },
       "PriceOut": {
         "properties": {
           "amount_minor": {
@@ -2595,6 +2626,45 @@
         ]
       }
     },
+    "/api/till/login": {
+      "post": {
+        "operationId": "login_api_till_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinLoginBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login",
+        "tags": [
+          "till"
+        ]
+      }
+    },
     "/api/tills": {
       "get": {
         "operationId": "list_tills_api_tills_get",
@@ -2918,6 +2988,52 @@
           }
         },
         "summary": "Reset Password",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/api/users/{user_id}/pin": {
+      "put": {
+        "operationId": "set_pin_api_users__user_id__pin_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Pin",
         "tags": [
           "administration"
         ]

@@ -1,4 +1,5 @@
 import hashlib
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import timedelta
@@ -53,8 +54,11 @@ def _actor_role(ctx: Ctx) -> str | None:
 
 
 def _is_signed_in_actor(ctx: Ctx) -> bool:
-    """CLI bootstrap and worker contexts are not signed-in users and are exempt."""
-    return ctx.actor.source == "backoffice" and ctx.actor.user_id is not None
+    """CLI bootstrap and worker contexts are not signed-in users and are exempt.
+
+    A till session is a signed-in user too: it must not be a way round the R30 checks.
+    """
+    return ctx.actor.source in ("backoffice", "till") and ctx.actor.user_id is not None
 
 
 def _refuse(role_code: str) -> PermissionDenied:
@@ -195,29 +199,39 @@ def _hash_token(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
-def login(
-    session: Session, clock: Clock, settings: Settings, *, username: str, password: str
-) -> LoginResult:
-    """Check credentials. Never raises for bad ones; the caller must commit the counters."""
+def verify_or_dummy(hashed: str | None, secret: str) -> bool:
+    """Verify against `hashed`, or run the same work against a dummy hash when there is none."""
+    if hashed is None:
+        verify_password(_dummy_hash(), secret)
+        return False
+    return verify_password(hashed, secret)
+
+
+def register_attempt(
+    session: Session,
+    clock: Clock,
+    *,
+    max_failures: int,
+    lockout_minutes: int,
+    user: User,
+    secret_ok: bool,
+    reset_on_success: bool = True,
+) -> bool:
+    """Apply the lockout rules to one credential check on `user`; True if it may proceed.
+
+    Shared by password login, PIN login and PIN approvals so they all feed one counter.
+    The caller must commit the counters (never raise before they are flushed and committed).
+    """
     now = clock.now()
-    user = session.execute(
-        select(User).where(User.username == username.strip().lower()).with_for_update()
-    ).scalar_one_or_none()
-    if user is None:
-        verify_password(_dummy_hash(), password)  # same work as a real check
-        return LoginResult(ok=False)
-    password_ok = verify_password(user.password_hash, password)
     if user.locked_until is not None and user.locked_until > now:
-        return LoginResult(ok=False)
+        return False
     if user.locked_until is not None:  # lockout elapsed: start counting afresh
         user.locked_until = None
         user.failed_login_count = 0
-    if not password_ok or not user.is_active:
-        if password_ok:
-            return LoginResult(ok=False)
+    if not secret_ok:
         user.failed_login_count += 1
-        if user.failed_login_count >= settings.login_max_failures:
-            user.locked_until = now + timedelta(minutes=settings.login_lockout_minutes)
+        if user.failed_login_count >= max_failures:
+            user.locked_until = now + timedelta(minutes=lockout_minutes)
             audit.record(
                 Ctx(
                     session=session,
@@ -231,9 +245,19 @@ def login(
                 after={"locked_until": user.locked_until},
             )
         session.flush()
-        return LoginResult(ok=False)
-    user.failed_login_count = 0
-    user.locked_until = None
+        return False
+    if not user.is_active:
+        return False
+    if reset_on_success:
+        user.failed_login_count = 0
+        user.locked_until = None
+    return True
+
+
+def new_session(
+    session: Session, clock: Clock, settings: Settings, user: User, *, till_id: UUID | None = None
+) -> str:
+    now = clock.now()
     token = secrets.token_urlsafe(32)
     session.add(
         UserSession(
@@ -242,16 +266,74 @@ def login(
             created_at=now,
             last_seen_at=now,
             expires_at=now + timedelta(hours=settings.session_absolute_hours),
+            till_id=till_id,
         )
     )
     session.flush()
-    return LoginResult(ok=True, token=token, user=user)
+    return token
+
+
+def login(
+    session: Session, clock: Clock, settings: Settings, *, username: str, password: str
+) -> LoginResult:
+    """Check credentials. Never raises for bad ones; the caller must commit the counters."""
+    user = session.execute(
+        select(User).where(User.username == username.strip().lower()).with_for_update()
+    ).scalar_one_or_none()
+    if user is None:
+        verify_password(_dummy_hash(), password)  # same work as a real check
+        return LoginResult(ok=False)
+    password_ok = verify_password(user.password_hash, password)
+    if not register_attempt(
+        session,
+        clock,
+        max_failures=settings.login_max_failures,
+        lockout_minutes=settings.login_lockout_minutes,
+        user=user,
+        secret_ok=password_ok,
+    ):
+        return LoginResult(ok=False)
+    return LoginResult(ok=True, token=new_session(session, clock, settings, user), user=user)
 
 
 def _find_session(session: Session, token: str) -> UserSession | None:
     return session.execute(
         select(UserSession).where(UserSession.token_hash == _hash_token(token))
     ).scalar_one_or_none()
+
+
+def idle_limit(session: Session, settings: Settings, found: UserSession, user: User) -> timedelta:
+    """Till sessions lock after the store's till idle setting; others use session_idle_minutes."""
+    if found.till_id is not None:
+        from supermarket.checkout.settings_service import get_checkout_settings
+
+        return timedelta(
+            minutes=get_checkout_settings(session, user.store_id).till_idle_lock_minutes
+        )
+    return timedelta(minutes=settings.session_idle_minutes)
+
+
+def authenticate_session(
+    session: Session, clock: Clock, settings: Settings, token: str
+) -> tuple[User, UserSession]:
+    """Validate a session (revocation, both expiries, active user) without sliding it."""
+    now = clock.now()
+    found = _find_session(session, token)
+    if found is None or found.revoked_at is not None or now >= found.expires_at:
+        raise NotAuthenticated("Authentication required")
+    user = session.get(User, found.user_id)
+    if user is None or not user.is_active:
+        raise NotAuthenticated("Authentication required")
+    if now - found.last_seen_at > idle_limit(session, settings, found, user):
+        raise NotAuthenticated("Authentication required")
+    return user, found
+
+
+def touch_session(session: Session, clock: Clock, found: UserSession) -> None:
+    now = clock.now()
+    if now - found.last_seen_at >= LAST_SEEN_GRANULARITY:
+        found.last_seen_at = now
+        session.flush()
 
 
 def authenticate(
@@ -262,21 +344,9 @@ def authenticate(
     `touch=False` (background polls, R37d) authenticates and enforces both expiries but
     does not slide last_seen_at, so an idle screen that polls still times out.
     """
-    now = clock.now()
-    found = _find_session(session, token)
-    if (
-        found is None
-        or found.revoked_at is not None
-        or now >= found.expires_at
-        or now - found.last_seen_at > timedelta(minutes=settings.session_idle_minutes)
-    ):
-        raise NotAuthenticated("Authentication required")
-    user = session.get(User, found.user_id)
-    if user is None or not user.is_active:
-        raise NotAuthenticated("Authentication required")
-    if touch and now - found.last_seen_at >= LAST_SEEN_GRANULARITY:
-        found.last_seen_at = now
-        session.flush()
+    user, found = authenticate_session(session, clock, settings, token)
+    if touch:
+        touch_session(session, clock, found)
     return user
 
 
@@ -416,6 +486,30 @@ def reset_password(ctx: Ctx, user_id: UUID, *, new_password: str) -> None:
         entity_type="user",
         entity_id=user.id,
         after={"sessions_revoked": revoked},
+    )
+
+
+_PIN = re.compile(r"^[0-9]{4,8}$")  # explicit range: \d would accept other scripts' digits
+
+
+def valid_pin(pin: str) -> bool:
+    return _PIN.fullmatch(pin) is not None
+
+
+def set_pin(ctx: Ctx, user_id: UUID, pin: str) -> None:
+    """Set a user's till PIN (4-8 ASCII digits). The PIN is never logged or audited."""
+    if not valid_pin(pin):
+        raise ValidationFailed("The PIN must be 4 to 8 digits", code="pin_invalid")
+    user = _get_user(ctx, user_id)
+    _ensure_assignable(ctx, user.role_code)  # R30
+    user.pin_hash = hash_password(pin)
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        action="user.set_pin",
+        entity_type="user",
+        entity_id=user.id,
+        after={"has_pin": True},
     )
 
 

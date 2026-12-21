@@ -47,6 +47,10 @@ class PasswordBody(BaseModel):
     new_password: str
 
 
+class PinBody(BaseModel):
+    pin: str
+
+
 class PermissionsBody(BaseModel):
     permissions: list[str]
 
@@ -95,6 +99,12 @@ def update_user(user_id: UUID, body: UpdateUserBody, ctx: UsersCtx) -> dict:
 @router.post("/users/{user_id}/password", status_code=204)
 def reset_password(user_id: UUID, body: PasswordBody, ctx: UsersCtx) -> Response:
     service.reset_password(ctx, user_id, new_password=body.new_password)
+    return Response(status_code=204)
+
+
+@router.put("/users/{user_id}/pin", status_code=204)
+def set_pin(user_id: UUID, body: PinBody, ctx: UsersCtx) -> Response:
+    service.set_pin(ctx, user_id, body.pin)
     return Response(status_code=204)
 
 

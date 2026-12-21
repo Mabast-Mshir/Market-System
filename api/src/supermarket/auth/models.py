@@ -30,6 +30,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(unique=True)  # stored lowercase
     display_name: Mapped[str]
     password_hash: Mapped[str]
+    pin_hash: Mapped[str | None]  # Argon2id of the till PIN; NULL = no PIN
     role_code: Mapped[str] = mapped_column(ForeignKey("roles.code"))
     is_active: Mapped[bool] = mapped_column(server_default=text("true"))
     failed_login_count: Mapped[int] = mapped_column(server_default=text("0"))
@@ -48,3 +49,4 @@ class UserSession(Base):
     last_seen_at: Mapped[datetime]
     expires_at: Mapped[datetime]
     revoked_at: Mapped[datetime | None]
+    till_id: Mapped[UUID | None] = mapped_column(ForeignKey("tills.id"))

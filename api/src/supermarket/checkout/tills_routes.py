@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 
-from supermarket.auth.deps import require
+from supermarket.auth.deps import TILL_COOKIE, require
 from supermarket.auth.permissions import Permission
 from supermarket.checkout import tills_service as service
 from supermarket.checkout.tills_models import Till
@@ -16,7 +16,6 @@ from supermarket.stores.models import Store
 
 router = APIRouter(tags=["tills"])
 
-TILL_COOKIE = "sm_till"
 TEN_YEARS = 10 * 365 * 24 * 3600
 
 ManageCtx = Annotated[Ctx, Depends(require(Permission.TILLS_MANAGE), scope="function")]
