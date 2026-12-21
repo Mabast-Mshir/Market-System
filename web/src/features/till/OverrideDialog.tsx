@@ -5,16 +5,16 @@ import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { amountExample, parseMoney } from "../../lib/format";
+import { LineSummary } from "./BasketView";
 import type { BasketLine } from "./useBasket";
 import { useTillSession } from "./useTillSession";
 
 /** A new unit price for one line (F6), with a reason; a supervisor approves if the server says so. */
-export function OverrideDialog({ line: _line, onSubmit, onClose }: {
+export function OverrideDialog({ line, onSubmit, onClose }: {
   line: BasketLine;
   onSubmit: (unitPriceMinor: number, reason: string) => Promise<unknown>;
   onClose: () => void;
 }) {
-  void _line;
   const { t } = useTranslation();
   const { device, can } = useTillSession();
   const exponent = device.store.currency_exponent;
@@ -44,6 +44,7 @@ export function OverrideDialog({ line: _line, onSubmit, onClose }: {
   return (
     <Dialog title={t("till.sell.override.title")} onClose={onClose}>
       <form onSubmit={submit} className="till-dialog">
+        <LineSummary line={line} />
         <Field label={t("till.sell.override.price")} hint={amountExample(exponent)}>
           {(p) => (
             <input {...p} data-autofocus inputMode="decimal" autoComplete="off" dir="ltr" value={price}

@@ -25,7 +25,8 @@ export function useBasket() {
   const replace = (out: BasketOut | null | undefined) =>
     queryClient.setQueryData<BasketOut | null>(basketKey, out && out.status === "open" ? out : null);
   const useReplacing = <V,>(fn: (v: V) => Promise<BasketOut | null | undefined>) =>
-    useMutation({ gcTime: 0, mutationFn: fn, onSuccess: replace });
+    // A refetch started before this change must not land after it and bring back the old basket.
+    useMutation({ gcTime: 0, mutationFn: fn, onMutate: () => queryClient.cancelQueries({ queryKey: basketKey }), onSuccess: replace });
 
   const scan = useReplacing((code: string) =>
     apiFetch<BasketOut>(`${BASE}/current/scan`, {

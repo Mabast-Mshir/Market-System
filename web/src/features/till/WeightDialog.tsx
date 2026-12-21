@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, ApprovalCancelled } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
@@ -7,8 +7,12 @@ import { apiErrorText } from "../../lib/errors";
 import { parseKgToGrams, parseKgUnbounded } from "./weight";
 
 /** The weight in kg (up to 3 decimals), sent as integer grams from 1 g to 100 kg. */
-export function WeightDialog({ title, initial = "", minGrams, submitLabel, onSubmit, onClose }: {
+export function WeightDialog({ title, summary, code, initial = "", minGrams, submitLabel, onSubmit, onClose }: {
   title?: string;
+  /** What is being weighed or changed (shown above the field). */
+  summary?: ReactNode;
+  /** The scanned code that led here. */
+  code?: string;
   initial?: string;
   /** Raising only: a smaller weight shows the void guidance instead of being sent. */
   minGrams?: number;
@@ -52,6 +56,8 @@ export function WeightDialog({ title, initial = "", minGrams, submitLabel, onSub
   return (
     <Dialog title={title ?? t("till.sell.weight.title")} onClose={onClose}>
       <form onSubmit={submit} className="till-dialog">
+        {code && <p>{t("till.sell.weight.scanned")} <strong dir="ltr">{code}</strong></p>}
+        {summary}
         <Field label={t("till.sell.weight.label")} hint={t("till.sell.weight.hint")} error={fieldError ?? undefined}>
           {(p) => (
             <input {...p} data-autofocus inputMode="decimal" autoComplete="off" dir="ltr" value={text}

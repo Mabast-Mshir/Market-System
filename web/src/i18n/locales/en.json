@@ -691,7 +691,7 @@
         "amount": "Amount"
       },
       "waiting": "{{n}} scans waiting",
-      "unsure": "Check the last item — scan it again if it is missing.",
+      "unsure": "Check barcode {{code}} — scan it again only if it is missing.",
       "noPrice": "This product has no price right now. Call a supervisor.",
       "cannotSell": "Cannot sell this item",
       "ok": "OK",
@@ -716,7 +716,8 @@
         "label": "Weight (kg)",
         "hint": "For example 1.250",
         "submit": "Add",
-        "invalid": "Enter a weight from 0.001 to 100 kg, with up to 3 decimals."
+        "invalid": "Enter a weight from 0.001 to 100 kg, with up to 3 decimals.",
+        "scanned": "Scanned barcode:"
       },
       "quantity": {
         "title": "Change quantity",
@@ -750,6 +751,20 @@
         "basketOpen": "This till already has a basket open. Suspend or finish it first.",
         "itemCount_one": "{{count}} item",
         "itemCount_other": "{{count}} items"
+      },
+      "unsureTitle": "Scans to check",
+      "dismiss": "Dismiss",
+      "pendingScans": "Scans are still being processed. Wait for them to finish first.",
+      "lineGone": "That line was changed or voided, so the window was closed.",
+      "voidLine": {
+        "title": "Void line",
+        "reason": "Reason (optional)",
+        "submit": "Void line",
+        "reasons": {
+          "mistake": "Scanned by mistake",
+          "customerChanged": "Customer changed their mind",
+          "damaged": "Damaged"
+        }
       }
     }
   }

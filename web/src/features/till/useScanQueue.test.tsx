@@ -142,4 +142,29 @@ describe("useScanQueue", () => {
     expect(sent).toEqual(["A", "B"]);
     expect(onUnknownOutcome).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ["502", new ApiError(502, "http_502", "x")],
+    ["503", new ApiError(503, "http_503", "x")],
+    ["504", new ApiError(504, "http_504", "x")],
+    ["an unreadable 2xx body", new ApiError(200, "invalid_response", "x")],
+  ])("treats %s as an unknown outcome: no re-send, no prompt", async (_n, error) => {
+    const sent: string[] = [];
+    const { result, onUnknownOutcome, onFailure } = setup(async (c) => {
+      sent.push(c);
+      if (c === "A") throw error;
+    });
+    act(() => ["A", "B"].forEach((c) => result.current.push(c)));
+    await flush();
+    expect(sent).toEqual(["A", "B"]);
+    expect(onUnknownOutcome).toHaveBeenCalledWith("A");
+    expect(onFailure).not.toHaveBeenCalled();
+  });
+
+  it("a 500 or a 409 still opens a prompt", async () => {
+    const { result, onFailure } = setup(async () => { throw new ApiError(500, "internal_error", "x"); });
+    act(() => result.current.push("A"));
+    await flush();
+    expect(onFailure).toHaveBeenCalledTimes(1);
+  });
 });

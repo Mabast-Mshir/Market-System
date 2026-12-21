@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, ApprovalCancelled } from "../../api/client";
+import { ApiError } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { apiErrorText } from "../../lib/errors";
 import { BasketView } from "./BasketView";
-import { SuspendDialog, VoidBasketDialog } from "./BasketDialogs";
+import { SuspendDialog, VoidBasketDialog, VoidLineDialog } from "./BasketDialogs";
 import { OverrideDialog } from "./OverrideDialog";
 import { ProductSearchDialog } from "./ProductSearchDialog";
 import { QuantityDialog } from "./QuantityDialog";
@@ -16,10 +16,12 @@ import { useScanQueue } from "./useScanQueue";
 import { useTillSession } from "./useTillSession";
 import { WeightDialog } from "./WeightDialog";
 
-type Panel = "search" | "quantity" | "override" | "suspend" | "resume" | "voidBasket";
+type PanelKind = "search" | "quantity" | "override" | "voidLine" | "suspend" | "resume" | "voidBasket";
+/** A dialog on screen. Line dialogs are about the line picked when they opened, whatever is selected later. */
+type Panel = { kind: PanelKind; lineId?: string };
 type Prompt =
   | { kind: "unknown"; code: string }
-  | { kind: "weight"; productId: string }
+  | { kind: "weight"; productId: string; code: string }
   | { kind: "message"; text: string };
 
 // Keys Task 15 will take over (pay, returns, no-sale): swallowed so the browser does not act on them.
@@ -34,6 +36,7 @@ export function SellScreen() {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [unsure, setUnsure] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const resolvePrompt = useRef<(() => void) | null>(null);
 
@@ -56,16 +59,16 @@ export function SellScreen() {
   const queue = useScanQueue({
     locked,
     send: (code) => api.scan.mutateAsync(code),
-    onUnknownOutcome: () => {
+    onUnknownOutcome: (code) => {
       void api.refetch();
-      setNotice(t("till.sell.unsure"));
+      setUnsure((u) => [...u, code]);
     },
     onFailure: (code, err) =>
       new Promise<void>((resolve) => {
         resolvePrompt.current = resolve;
         const details = (err instanceof ApiError ? err.details : null) as { code?: string; product_id?: string } | null;
         if (err instanceof ApiError && err.code === "unknown_barcode") setPrompt({ kind: "unknown", code: details?.code ?? code });
-        else if (err instanceof ApiError && err.code === "weight_required" && details?.product_id) setPrompt({ kind: "weight", productId: details.product_id });
+        else if (err instanceof ApiError && err.code === "weight_required" && details?.product_id) setPrompt({ kind: "weight", productId: details.product_id, code });
         else if (err instanceof ApiError && err.code === "no_price") setPrompt({ kind: "message", text: t("till.sell.noPrice") });
         else setPrompt({ kind: "message", text: apiErrorText(err) });
       }),
@@ -76,26 +79,46 @@ export function SellScreen() {
     queue.push(code);
   }
 
-  async function run(action: () => Promise<unknown>) {
-    setNotice(null);
-    try {
-      await action();
-    } catch (err) {
-      if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) return;
-      setNotice(apiErrorText(err));
-    }
-  }
-
-  const voidSelected = () => selected && run(() => api.voidLine.mutateAsync({ lineId: selected.id }));
-  const open = (p: Panel, needsLine = false) => {
+  const scansPending = queue.waiting > 0 || queue.busy;
+  const open = (kind: PanelKind, needsLine = false) => {
     if (needsLine && !selected) return;
-    setPanel(p);
+    // These end or hide the basket: never while scans are still on their way to it.
+    if (scansPending && (kind === "suspend" || kind === "resume" || kind === "voidBasket")) {
+      setNotice(t("till.sell.pendingScans"));
+      return;
+    }
+    setPanel({ kind, lineId: needsLine ? selected?.id : undefined });
   };
+
+  // A line dialog whose line was voided or removed elsewhere closes instead of acting on nothing.
+  const panelLine = panel?.lineId ? lines.find((l) => l.id === panel.lineId) ?? null : null;
+  const panelLost = panel?.lineId !== undefined && (!panelLine || panelLine.voided_at !== null);
+  useEffect(() => {
+    if (!panelLost) return;
+    if (panel?.kind !== "voidLine") setNotice(t("till.sell.lineGone"));
+    setPanel(null);
+  }, [panelLost, panel?.kind, t]);
+
+  // A reload would silently drop scans that are still queued, or an open basket.
+  const guard = scansPending || live.length > 0;
+  useEffect(() => {
+    if (!guard) return;
+    const on = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", on);
+    return () => window.removeEventListener("beforeunload", on);
+  }, [guard]);
 
   // ---- keyboard ----------------------------------------------------------------------
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
   keyHandler.current = (e) => {
+    // Function keys never reach the browser (F5 reload, F11 fullscreen), dialog or not; F10 is TillHome's.
+    const fkey = e.key !== "F10" && RESERVED.test(e.key);
+    if (fkey) e.preventDefault();
     if (document.querySelector('[role="dialog"]') || e.ctrlKey || e.altKey || e.metaKey) return; // dialogs own the keyboard (Escape included)
+    if (fkey && e.repeat) return; // a held key must not act twice
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
       if (live.length === 0) return;
@@ -104,11 +127,10 @@ export function SellScreen() {
       setSelectedId(live[next].id);
       return;
     }
-    if (e.key === "F10" || !RESERVED.test(e.key)) return; // F10 belongs to the cash movement dialog
-    e.preventDefault(); // never let F5 reload or F11 go fullscreen under the cashier
+    if (!fkey) return;
     if (e.key === "F2") open("search");
     else if (e.key === "F3") open("quantity", true);
-    else if (e.key === "F4") void voidSelected();
+    else if (e.key === "F4") open("voidLine", true);
     else if (e.key === "F6") open("override", true);
     else if (e.key === "F7") open("suspend");
     else if (e.key === "F8") open("resume");
@@ -120,6 +142,7 @@ export function SellScreen() {
   }, []);
 
   const closePanel = () => setPanel(null);
+  const pending = scansPending ? "sell-pending" : undefined;
   const addProduct = (productId: string, quantity: number) => api.addProduct.mutateAsync({ productId, quantity });
 
   return (
@@ -128,7 +151,16 @@ export function SellScreen() {
       <p role="status" aria-label={t("till.sell.notice")} className={notice ? "sell-notice" : "sell-notice sell-notice--empty"}>
         {notice}
       </p>
+      {unsure.length > 0 && (
+        <div role="alert" aria-label={t("till.sell.unsureTitle")} className="sell-notice sell-notice--alert">
+          <ul>
+            {unsure.map((c, i) => <li key={i}>{t("till.sell.unsure", { code: c })}</li>)}
+          </ul>
+          <button type="button" className="btn till-btn" onClick={() => setUnsure([])}>{t("till.sell.dismiss")}</button>
+        </div>
+      )}
       {queue.waiting > 0 && <p className="sell-waiting">{t("till.sell.waiting", { n: queue.waiting })}</p>}
+      {scansPending && <p id="sell-pending" className="sell-waiting">{t("till.sell.pendingScans")}</p>}
       {api.error && !basket && <p role="alert" className="form-error">{apiErrorText(api.error)}</p>}
       <BasketView basket={basket} selectedId={selected?.id ?? null} onSelect={setSelectedId} />
       <div className="toolbar sell-actions">
@@ -138,37 +170,44 @@ export function SellScreen() {
         <button type="button" className="btn till-btn" aria-keyshortcuts="F3" disabled={!selected} onClick={() => open("quantity", true)}>
           {t("till.keys.quantity")} <kbd dir="ltr" aria-hidden="true">F3</kbd>
         </button>
-        <button type="button" className="btn till-btn" aria-keyshortcuts="F4" disabled={!selected} onClick={() => void voidSelected()}>
+        <button type="button" className="btn till-btn" aria-keyshortcuts="F4" disabled={!selected} onClick={() => open("voidLine", true)}>
           {t("till.keys.voidLine")} <kbd dir="ltr" aria-hidden="true">F4</kbd>
         </button>
         <button type="button" className="btn till-btn" aria-keyshortcuts="F6" disabled={!selected} onClick={() => open("override", true)}>
           {t("till.keys.priceOverride")} <kbd dir="ltr" aria-hidden="true">F6</kbd>
         </button>
-        <button type="button" className="btn till-btn" aria-keyshortcuts="F7" disabled={live.length === 0} onClick={() => open("suspend")}>
+        <button type="button" className="btn till-btn" aria-keyshortcuts="F7" disabled={live.length === 0 || scansPending} aria-describedby={pending} onClick={() => open("suspend")}>
           {t("till.keys.suspend")} <kbd dir="ltr" aria-hidden="true">F7</kbd>
         </button>
-        <button type="button" className="btn till-btn" aria-keyshortcuts="F8" onClick={() => open("resume")}>
+        <button type="button" className="btn till-btn" aria-keyshortcuts="F8" disabled={scansPending} aria-describedby={pending} onClick={() => open("resume")}>
           {t("till.keys.resume")} <kbd dir="ltr" aria-hidden="true">F8</kbd>
         </button>
-        <button type="button" className="btn till-btn" disabled={live.length === 0} onClick={() => open("voidBasket")}>
+        <button type="button" className="btn till-btn" disabled={live.length === 0 || scansPending} aria-describedby={pending} onClick={() => open("voidBasket")}>
           {t("till.sell.voidBasket.open")}
         </button>
       </div>
 
-      {panel === "search" && <ProductSearchDialog onAdd={addProduct} onClose={closePanel} />}
-      {panel === "quantity" && selected && (
-        <QuantityDialog line={selected} onSubmit={(quantity) => api.setQuantity.mutateAsync({ lineId: selected.id, quantity })} onClose={closePanel} />
+      {panel?.kind === "search" && <ProductSearchDialog onAdd={addProduct} onClose={closePanel} />}
+      {panel?.kind === "quantity" && panelLine && !panelLost && (
+        <QuantityDialog line={panelLine} onSubmit={(quantity) => api.setQuantity.mutateAsync({ lineId: panelLine.id, quantity })} onClose={closePanel} />
       )}
-      {panel === "override" && selected && (
+      {panel?.kind === "override" && panelLine && !panelLost && (
         <OverrideDialog
-          line={selected}
-          onSubmit={(unitPriceMinor, reason) => api.override.mutateAsync({ lineId: selected.id, unitPriceMinor, reason })}
+          line={panelLine}
+          onSubmit={(unitPriceMinor, reason) => api.override.mutateAsync({ lineId: panelLine.id, unitPriceMinor, reason })}
           onClose={closePanel}
         />
       )}
-      {panel === "suspend" && <SuspendDialog onConfirm={() => api.suspend.mutateAsync()} onClose={closePanel} />}
-      {panel === "resume" && <SuspendedList onResume={(id) => api.resume.mutateAsync(id)} onClose={closePanel} />}
-      {panel === "voidBasket" && (
+      {panel?.kind === "voidLine" && panelLine && !panelLost && (
+        <VoidLineDialog
+          line={panelLine}
+          onSubmit={(reason) => api.voidLine.mutateAsync({ lineId: panelLine.id, ...(reason ? { reason } : {}) })}
+          onClose={closePanel}
+        />
+      )}
+      {panel?.kind === "suspend" && <SuspendDialog onConfirm={() => api.suspend.mutateAsync()} onClose={closePanel} />}
+      {panel?.kind === "resume" && <SuspendedList onResume={(id) => api.resume.mutateAsync(id)} onClose={closePanel} />}
+      {panel?.kind === "voidBasket" && (
         <VoidBasketDialog onSubmit={(reason) => api.voidBasket.mutateAsync({ reason })} onClose={closePanel} />
       )}
 
@@ -184,7 +223,7 @@ export function SellScreen() {
         />
       )}
       {prompt?.kind === "weight" && (
-        <WeightDialog onSubmit={async (grams) => { await addProduct(prompt.productId, grams); closePrompt(); }} onClose={closePrompt} />
+        <WeightDialog code={prompt.code} onSubmit={async (grams) => { await addProduct(prompt.productId, grams); closePrompt(); }} onClose={closePrompt} />
       )}
       {prompt?.kind === "message" && (
         <Dialog title={t("till.sell.cannotSell")} onClose={closePrompt}>

@@ -5,6 +5,7 @@ import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { formatMajor } from "../../lib/format";
+import { LineSummary } from "./BasketView";
 import type { BasketLine } from "./useBasket";
 import { WeightDialog } from "./WeightDialog";
 import { parseCount } from "./weight";
@@ -27,7 +28,7 @@ export function QuantityDialog({ line, onSubmit, onClose }: {
   if (line.unit_type === "weight") {
     return (
       <WeightDialog
-        title={t("till.sell.quantity.title")} submitLabel={t("till.sell.quantity.submit")}
+        title={t("till.sell.quantity.title")} summary={<LineSummary line={line} />} submitLabel={t("till.sell.quantity.submit")}
         initial={formatMajor(line.quantity, 3).replace(/\.?0+$/, "")} minGrams={line.quantity}
         onSubmit={async (grams) => { await onSubmit(grams); onClose(); }} onClose={onClose}
       />
@@ -64,6 +65,7 @@ export function QuantityDialog({ line, onSubmit, onClose }: {
   return (
     <Dialog title={t("till.sell.quantity.title")} onClose={onClose}>
       <form onSubmit={submit} className="till-dialog">
+        <LineSummary line={line} />
         <Field label={t("till.sell.quantity.label")} error={fieldError ?? undefined}>
           {(p) => (
             <input {...p} data-autofocus inputMode="numeric" autoComplete="off" dir="ltr" value={text}

@@ -68,3 +68,18 @@ export function BasketView({ basket, selectedId, onSelect }: {
     </>
   );
 }
+
+/** The line a dialog is about: name, quantity and current unit price, so nobody acts blind. */
+export function LineSummary({ line }: { line: BasketLine }) {
+  const { i18n } = useTranslation();
+  const money = useTillMoney();
+  return (
+    <p className="sell-line">
+      <strong>{displayName(line.name as Record<string, string>, i18n.language)}</strong>
+      {" · "}
+      <bdi dir="ltr">{lineQuantity(line, i18n.language)}</bdi>
+      {" × "}
+      <bdi dir="ltr">{money(line.unit_price_minor)}</bdi>
+    </p>
+  );
+}

@@ -30,6 +30,7 @@ async function scan(code: string) {
 }
 const lastRows = () => screen.getAllByRole("row").slice(1);
 const calls = (method: string, path: string) => server.calls.filter((c) => c.method === method && c.path === path);
+const idle = () => waitFor(() => expect(screen.getByRole("button", { name: /^Suspend/ })).toBeEnabled());
 const key = (k: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key: k });
 
 describe("SellScreen", () => {
@@ -133,6 +134,9 @@ describe("SellScreen", () => {
     key("ArrowUp");
     await waitFor(() => expect(rows[0]).toHaveAttribute("aria-selected", "true"));
     key("F4");
+    const confirm = await screen.findByRole("dialog", { name: "Void line" });
+    expect(confirm).toHaveTextContent("Milk");
+    await userEvent.click(within(confirm).getByRole("button", { name: "Void line" }));
     await waitFor(() => expect(calls("POST", "/api/baskets/current/lines/l1/void")).toHaveLength(1));
     const voided = (await within(table).findByText("Milk")).closest("tr")!;
     expect(voided.className).toMatch(/voided/);
@@ -167,7 +171,125 @@ describe("SellScreen", () => {
     key("Escape");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     key("F4");
+    const confirm = await screen.findByRole("dialog", { name: "Void line" });
+    await userEvent.type(within(confirm).getByLabelText("Reason (optional)"), "wrong item{Enter}");
     await waitFor(() => expect(calls("POST", "/api/baskets/current/lines/l1/void")).toHaveLength(1));
+    expect(calls("POST", "/api/baskets/current/lines/l1/void")[0].json).toEqual({ reason: "wrong item" });
+  });
+
+  it("holding F4 opens one confirm step and voids at most one line", async () => {
+    renderTill();
+    await scan("111");
+    await scan("333");
+    await screen.findByText("Bread");
+    key("F4");
+    await screen.findByRole("dialog", { name: "Void line" });
+    for (let i = 0; i < 5; i++) fireEvent.keyDown(document.body, { key: "F4", repeat: true });
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    for (let i = 0; i < 5; i++) fireEvent.keyDown(document.body, { key: "F4", repeat: true }); // still held
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls("POST", "/api/baskets/current/lines/l2/void")).toHaveLength(1);
+    expect(calls("POST", "/api/baskets/current/lines/l1/void")).toHaveLength(0);
+  });
+
+  it("F5 and the other function keys are prevented even with a dialog open; reload is guarded while scans are pending", async () => {
+    renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    key("F2");
+    await screen.findByRole("dialog", { name: "Find a product" });
+    for (const k of ["F5", "F11", "F12", "F1"]) {
+      const ev = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
+      act(() => void document.activeElement!.dispatchEvent(ev));
+      expect(ev.defaultPrevented, k).toBe(true);
+    }
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload); // a basket is open
+    expect(unload.defaultPrevented).toBe(true);
+  });
+
+  it("an empty till does not guard reload", async () => {
+    renderTill();
+    await scanBox();
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(false);
+  });
+
+  it("an F6 override goes to the line picked, even if scans land while the dialog is open", async () => {
+    renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    basket.scanGate = () => gate;
+    await scan("333"); // held open on the server
+    key("F6");
+    const dlg = await screen.findByRole("dialog", { name: "Override price" });
+    expect(dlg).toHaveTextContent("Milk");
+    expect(dlg).toHaveTextContent("$2.50");
+    await userEvent.type(within(dlg).getByLabelText("New unit price"), "1.00");
+    await userEvent.type(within(dlg).getByLabelText("Reason"), "damaged");
+    release(); // the scan lands: l2 becomes the newest line
+    await waitFor(() => expect(basket.lines).toHaveLength(2));
+    await userEvent.click(within(dlg).getByRole("button", { name: "Override" }));
+    await waitFor(() => expect(calls("POST", "/api/baskets/current/lines/l1/override")).toHaveLength(1));
+    expect(calls("POST", "/api/baskets/current/lines/l2/override")).toHaveLength(0);
+  });
+
+  it("an F3 quantity change goes to the line picked, even if scans land while the dialog is open", async () => {
+    renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    basket.scanGate = () => gate;
+    await scan("333");
+    key("F3");
+    const dlg = await screen.findByRole("dialog", { name: "Change quantity" });
+    expect(dlg).toHaveTextContent("Milk");
+    release();
+    await waitFor(() => expect(basket.lines).toHaveLength(2));
+    const field = within(dlg).getByLabelText("Quantity");
+    await userEvent.clear(field);
+    await userEvent.type(field, "3{Enter}");
+    await waitFor(() => expect(calls("PATCH", "/api/baskets/current/lines/l1")).toHaveLength(1));
+    expect(calls("PATCH", "/api/baskets/current/lines/l2")).toHaveLength(0);
+  });
+
+  it("a line dialog closes with a message when its line is voided elsewhere", async () => {
+    const { queryClient } = renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    key("F3");
+    await screen.findByRole("dialog", { name: "Change quantity" });
+    basket.lines[0].voided_at = "2026-12-21T09:00:00Z";
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ["basket", "current"] }); });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("status", { name: "Notice" })).toHaveTextContent("changed or voided");
+  });
+
+  it("suspend, resume and void basket are refused while scans are pending", async () => {
+    renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    basket.scanGate = () => gate;
+    await scan("333");
+    key("F7");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("status", { name: "Notice" })).toHaveTextContent("still being processed");
+    key("F8");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    for (const name of [/^Suspend/, /^Resume/, "Void basket"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    release();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Suspend/ })).toBeEnabled());
+    key("F7");
+    expect(await screen.findByRole("dialog", { name: "Suspend basket" })).toBeInTheDocument();
   });
 
   it("function keys call preventDefault; F9, F11 and F12 do nothing; keys are inert behind a dialog", async () => {
@@ -297,6 +419,7 @@ describe("SellScreen", () => {
     renderTill();
     await scan("111");
     await screen.findByText("Milk");
+    await idle();
     key("F7");
     const confirm = await screen.findByRole("dialog", { name: "Suspend basket" });
     await userEvent.click(within(confirm).getByRole("button", { name: "Suspend" }));
@@ -316,6 +439,8 @@ describe("SellScreen", () => {
   it("resume taken basket shows translated message", async () => {
     renderTill();
     await scan("111");
+    await screen.findByText("Milk");
+    await idle();
     key("F7");
     await userEvent.click(within(await screen.findByRole("dialog", { name: "Suspend basket" })).getByRole("button", { name: "Suspend" }));
     await waitFor(() => expect(screen.queryByText("Milk")).toBeNull());
@@ -331,6 +456,8 @@ describe("SellScreen", () => {
   it("resume with a basket already open tells the cashier to suspend or finish it first", async () => {
     renderTill();
     await scan("111");
+    await screen.findByText("Milk");
+    await idle();
     key("F7");
     await userEvent.click(within(await screen.findByRole("dialog", { name: "Suspend basket" })).getByRole("button", { name: "Suspend" }));
     await waitFor(() => expect(screen.queryByText("Milk")).toBeNull());
@@ -341,16 +468,46 @@ describe("SellScreen", () => {
     expect(await within(list).findByRole("alert")).toHaveTextContent("Suspend or finish it first");
   });
 
-  it("a network error on a scan is not re-sent: the basket is refetched and the cashier told", async () => {
+  it("a network error on a scan is not re-sent: the basket is refetched and the cashier told which barcode", async () => {
     renderTill();
     await scan("111");
     await screen.findByText("Milk");
     basket.failNext = new ApiError(0, "network_error", "x");
     const before = calls("GET", "/api/baskets/current").length;
     await scan("333");
-    expect(await screen.findByRole("status", { name: "Notice" })).toHaveTextContent("Check the last item — scan it again if it is missing.");
+    const alert = await screen.findByRole("alert", { name: "Scans to check" });
+    expect(alert).toHaveTextContent("Check barcode 333 — scan it again only if it is missing.");
     await waitFor(() => expect(calls("GET", "/api/baskets/current").length).toBeGreaterThan(before));
-    expect(basket.scanned).toEqual(["111"]); // the failed one never reached the fake's handler again
+    expect(basket.scanned).toEqual(["111"]);
+  });
+
+  it("the check notice lists every unsure barcode, survives later scans and goes only when dismissed", async () => {
+    renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    basket.failNext = new ApiError(503, "http_503", "x");
+    await scan("333");
+    await screen.findByRole("alert", { name: "Scans to check" });
+    basket.failNext = new ApiError(200, "invalid_response", "x");
+    await new Promise((r) => setTimeout(r, 60));
+    await scan("555");
+    await waitFor(() => expect(screen.getByRole("alert", { name: "Scans to check" })).toHaveTextContent("555"));
+    await scan("111");
+    await waitFor(() => expect(screen.getAllByText("Milk")).toHaveLength(2));
+    const alert = screen.getByRole("alert", { name: "Scans to check" });
+    expect(within(alert).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Check barcode 333 — scan it again only if it is missing.",
+      "Check barcode 555 — scan it again only if it is missing.",
+    ]);
+    await userEvent.click(within(alert).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert", { name: "Scans to check" })).toBeNull();
+  });
+
+  it("the weigh prompt after a scan shows the scanned code", async () => {
+    renderTill();
+    await scan("222");
+    const weigh = await screen.findByRole("dialog", { name: "Weigh the item" });
+    expect(within(weigh).getByText("222")).toHaveAttribute("dir", "ltr");
   });
 
   it("a scan that gets a 401 is re-sent after unlock", async () => {

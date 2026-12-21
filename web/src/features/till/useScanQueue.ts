@@ -20,7 +20,12 @@ type Options = {
  * unlock; an unknown outcome is never re-sent. Empty input and a repeat of the previous code
  * within 50 ms are ignored.
  */
-export function useScanQueue(options: Options): { push: (raw: string) => void; waiting: number } {
+/** No answer, or an answer that may come after the server committed the scan: never re-send these. */
+export function isUnknownOutcome(e: unknown): boolean {
+  return e instanceof ApiError && (e.status === 0 || e.status >= 502 || e.code === "invalid_response");
+}
+
+export function useScanQueue(options: Options): { push: (raw: string) => void; waiting: number; busy: boolean } {
   const opts = useRef(options);
   opts.current = options;
   const queue = useRef<string[]>([]);
@@ -29,10 +34,12 @@ export function useScanQueue(options: Options): { push: (raw: string) => void; w
   const dead = useRef(false);
   const last = useRef<{ code: string; at: number } | null>(null);
   const [waiting, setWaiting] = useState(0);
+  const [busy, setBusy] = useState(false);
 
   const pump = useCallback(async () => {
     if (running.current) return;
     running.current = true;
+    setBusy(true);
     try {
       while (queue.current.length > 0 && !dead.current) {
         if (opts.current.locked) {
@@ -51,7 +58,7 @@ export function useScanQueue(options: Options): { push: (raw: string) => void; w
             stalled.current = true;
             break;
           }
-          if (e instanceof ApiError && e.status === 0) {
+          if (isUnknownOutcome(e)) {
             opts.current.onUnknownOutcome(code);
             continue;
           }
@@ -60,6 +67,7 @@ export function useScanQueue(options: Options): { push: (raw: string) => void; w
       }
     } finally {
       running.current = false;
+      setBusy(false);
     }
   }, []);
 
@@ -92,5 +100,5 @@ export function useScanQueue(options: Options): { push: (raw: string) => void; w
     };
   }, []);
 
-  return { push, waiting };
+  return { push, waiting, busy };
 }
