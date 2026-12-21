@@ -30,6 +30,7 @@ export const API_ERROR_CODES = [
   "invalid_amount",
   "invalid_barcode",
   "invalid_category",
+  "import_conflict",
   "invalid_cursor",
   "invalid_delta",
   "invalid_limit",

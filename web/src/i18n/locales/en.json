@@ -170,7 +170,8 @@
     "overpaid": "The payments are more than the total",
     "negative_count": "A count cannot be negative",
     "unknown_denomination": "That denomination is not in the settings",
-    "reference_invalid": "That reference is not valid"
+    "reference_invalid": "That reference is not valid",
+    "import_conflict": "The catalogue changed while importing. Nothing was imported; try again."
   },
   "products": {
     "list": {
