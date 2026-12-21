@@ -88,6 +88,7 @@ def export_csv(ctx: ViewCtx) -> Response:
             Product.category_id,
             Product.unit_type,
             Product.status,
+            Product.plu,
             TaxClass.code.label("tax_code"),
         )
         .join(TaxClass, TaxClass.id == Product.tax_class_id)
@@ -107,6 +108,7 @@ def export_csv(ctx: ViewCtx) -> Response:
             unit_type=p.unit_type,
             tax_class=p.tax_code,
             barcodes=barcodes.get(p.id, []),
+            plu=p.plu,
             price_minor=prices[p.id].amount_minor if p.id in prices else None,
             status=p.status,
         )

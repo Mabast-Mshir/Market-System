@@ -134,6 +134,8 @@
       "saved": "Saved",
       "sku": "SKU",
       "brand": "Brand",
+      "plu": "PLU",
+      "pluHint": "Scale item code, 1 to 6 digits",
       "category": "Category",
       "noCategory": "No category",
       "unitType": "Unit type",

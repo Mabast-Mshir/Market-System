@@ -551,6 +551,17 @@
             "title": "Name",
             "type": "object"
           },
+          "plu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plu"
+          },
           "sku": {
             "title": "Sku",
             "type": "string"
@@ -626,6 +637,17 @@
               }
             ],
             "title": "Name"
+          },
+          "plu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plu"
           },
           "status": {
             "anyOf": [

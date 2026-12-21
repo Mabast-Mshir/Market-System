@@ -692,3 +692,22 @@ def test_unit_type_change_refused_once_stock_has_moved(setup, db, clock):
     # sending the same unit type is no change, so the rest of the patch still applies
     r = admin.patch(url, json={"unit_type": "weight", "brand": "Other"})
     assert r.status_code == 200 and r.json()["brand"] == "Other"
+
+
+def test_plu_round_trip_and_uniqueness(setup, db):
+    admin, _ = setup
+    a = admin.post("/api/products", json=body("A", plu="00123", unit_type="weight"))
+    assert a.status_code == 201, a.text
+    assert a.json()["plu"] == "123"
+    assert admin.get(f"/api/products/{a.json()['id']}").json()["plu"] == "123"
+    assert admin.post("/api/products", json=body("N")).json()["plu"] is None
+    err(admin.post("/api/products", json=body("B", plu="123")), 409, "plu_taken")
+    b = admin.post("/api/products", json=body("B")).json()
+    err(admin.patch(f"/api/products/{b['id']}", json={"plu": "0123"}), 409, "plu_taken")
+    err(admin.patch(f"/api/products/{b['id']}", json={"plu": "12x"}), 422, "plu_invalid")
+    ok = admin.patch(f"/api/products/{b['id']}", json={"plu": "7"})
+    assert ok.status_code == 200 and ok.json()["plu"] == "7"
+    cleared = admin.patch(f"/api/products/{b['id']}", json={"plu": None})
+    assert cleared.json()["plu"] is None
+    audit = db.scalars(select(AuditLog).where(AuditLog.action == "product.updated")).all()
+    assert any(row.after["plu"] is None and row.before["plu"] == "7" for row in audit)

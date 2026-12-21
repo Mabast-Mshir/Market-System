@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from supermarket.catalogue.barcodes import InvalidBarcode, display_barcode, normalise_barcode
+from supermarket.checkout.scale import normalise_plu
 from supermarket.core.errors import ValidationFailed
 from supermarket.core.money import InvalidAmount, format_amount, parse_amount
 
@@ -20,7 +21,16 @@ MAX_ERRORS = 1000
 MAX_CATEGORY_DEPTH = 6
 UNIT_TYPES = frozenset({"each", "weight"})
 STATUSES = frozenset({"active", "discontinued"})
-_FIXED_HEADERS = ("category", "brand", "unit_type", "tax_class", "barcodes", "price", "status")
+_FIXED_HEADERS = (
+    "category",
+    "brand",
+    "unit_type",
+    "tax_class",
+    "barcodes",
+    "plu",
+    "price",
+    "status",
+)
 _LOCALE = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")  # same rule as the catalogue service
 _DELIMITERS = (",", ";", "\t")
 
@@ -45,6 +55,7 @@ class ProductRow:
     barcodes: list[str] | None = None
     price_minor: int | None = None
     status: str | None = None
+    plu: str | None = None
 
 
 @dataclass
@@ -65,6 +76,7 @@ class ExportRow:
     barcodes: list[str]
     price_minor: int | None
     status: str
+    plu: str | None = None
 
 
 def decode_csv_bytes(data: bytes) -> str:
@@ -98,6 +110,7 @@ def _sniff_delimiter(text: str) -> str:
 class _Seen:
     skus: set[str] = field(default_factory=set)
     barcodes: set[str] = field(default_factory=set)
+    plus: dict[str, int] = field(default_factory=dict)  # normalised PLU -> first line
 
 
 class _Errors:
@@ -232,6 +245,7 @@ def _parse_row(
         errors.add(line, "name", "required", "Name is required")
     category = _category(values.get("category"), line, errors)
     barcodes = _barcodes(values.get("barcodes"), line, errors, seen)
+    plu = _plu(values.get("plu"), line, errors, seen)
     price = None
     if values.get("price"):
         try:
@@ -251,6 +265,7 @@ def _parse_row(
         unit_type=unit_type,
         tax_class=values.get("tax_class") or None,
         barcodes=barcodes,
+        plu=plu,
         price_minor=price,
         status=status,
     )
@@ -279,6 +294,26 @@ def _category(value: str | None, line: int, errors: _Errors) -> list[str] | None
         )
         return None
     return segments
+
+
+def _plu(value: str | None, line: int, errors: _Errors, seen: _Seen) -> str | None:
+    if not value:
+        return None
+    try:
+        plu = normalise_plu(value)
+    except ValueError:
+        errors.add(line, "plu", "invalid_plu", f"Invalid PLU {value[:40]!r} (1 to 6 digits)")
+        return None
+    if plu in seen.plus:
+        errors.add(
+            line,
+            "plu",
+            "duplicate_plu",
+            f"PLU {plu} is also on line {seen.plus[plu]}",
+        )
+        return None
+    seen.plus[plu] = line
+    return plu
 
 
 def _barcodes(value: str | None, line: int, errors: _Errors, seen: _Seen) -> list[str] | None:
@@ -334,6 +369,7 @@ def write_product_csv(
             r.unit_type,
             r.tax_class,
             "|".join(display_barcode(c) for c in r.barcodes),
+            r.plu or "",
             price,
             r.status,
         ]

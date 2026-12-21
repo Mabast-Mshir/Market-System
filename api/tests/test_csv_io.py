@@ -172,13 +172,14 @@ def test_round_trip_export_then_parse():
             category_path=["Food", "Dairy"],
             brand="Acme",
             barcodes=["00036000291452", "SHELF-1"],
+            plu="42",
             price_minor=1250,
         ),
         product_export_row(sku="A2", names={"en": "Tea"}, unit_type="weight", price_minor=0),
     ]
     text = export(rows, locales=["en", "ar"])
     assert text.splitlines()[0] == (
-        "sku,name,name:ar,category,brand,unit_type,tax_class,barcodes,price,status"
+        "sku,name,name:ar,category,brand,unit_type,tax_class,barcodes,plu,price,status"
     )
     parsed = parse(text)
     assert parsed.errors == []
@@ -194,6 +195,7 @@ def test_round_trip_export_then_parse():
             ["00036000291452", "SHELF-1"],
             1250,
             "active",
+            "42",
         ),
         ProductRow(3, "A2", {"en": "Tea"}, None, None, "weight", "STD", None, 0, "active"),
     ]

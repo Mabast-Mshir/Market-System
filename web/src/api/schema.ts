@@ -644,6 +644,8 @@ export interface components {
             name: {
                 [key: string]: string;
             };
+            /** Plu */
+            plu?: string | null;
             /** Sku */
             sku: string;
             /**
@@ -673,6 +675,8 @@ export interface components {
             name?: {
                 [key: string]: string;
             } | null;
+            /** Plu */
+            plu?: string | null;
             /** Status */
             status?: ("active" | "discontinued") | null;
             /** Tax Class Code */

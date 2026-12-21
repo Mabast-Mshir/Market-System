@@ -260,6 +260,19 @@ describe("product form", () => {
     );
   });
 
+  it("edits the PLU as a left-to-right numeric field and sends only it", async () => {
+    backend((_path, init) => (init?.method === "PATCH" ? product({ plu: "123" }) : undefined));
+    renderAt("/products/p1", routes, EDITOR);
+    const plu = await screen.findByLabelText("PLU");
+    expect(plu).toHaveAttribute("dir", "ltr");
+    expect(plu).toHaveAttribute("inputmode", "numeric");
+    await userEvent.type(plu, "123");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocked).toHaveBeenCalledWith("/api/products/p1", { method: "PATCH", json: { plu: "123" } }),
+    );
+  });
+
   it("creates a product in create mode and requires nothing it cannot send", async () => {
     backend((_path, init) => (init?.method === "POST" ? product({ id: "p9" }) : undefined));
     renderAt("/products/new", routes, EDITOR);
@@ -269,7 +282,7 @@ describe("product form", () => {
     await waitFor(() =>
       expect(mocked).toHaveBeenCalledWith("/api/products", {
         method: "POST",
-        json: { sku: "NEW1", name: { en: "Bread" }, brand: null, category_id: null, unit_type: "each", tax_class_code: "STD", status: "active" },
+        json: { sku: "NEW1", name: { en: "Bread" }, brand: null, plu: null, category_id: null, unit_type: "each", tax_class_code: "STD", status: "active" },
       }),
     );
   });
