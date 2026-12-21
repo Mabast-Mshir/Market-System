@@ -222,3 +222,130 @@ def test_approval_http_wrong_pin_is_403_without_pin_in_body(client, db, clock, w
     assert "7777" not in r.text
     r = client.post("/api/_guarded", json={"username": "sue", "pin": PIN})
     assert r.json() == {"approved_by": str(sup.id)}
+
+
+# --- locking: the approval runs on a second connection --------------------------------
+
+
+@pytest.fixture
+def committed(app_engine, owner_engine, clock):
+    """Committed store/till/cashier/supervisor (visible to other connections), purged after."""
+    from factories import purge_store
+    from sqlalchemy.orm import Session
+
+    store_id = None
+    try:
+        with Session(app_engine) as setup:
+            store = make_store(setup, clock, code="APRV")
+            store_id = store.id
+            till, _ = make_till(setup, clock, store)
+            cashier = make_pin_user(setup, clock, store, role_code="cashier", username="cc")
+            sup = make_pin_user(setup, clock, store, role_code="supervisor", username="ss")
+            setup.commit()
+            yield {
+                "store": store.id,
+                "till": till.id,
+                "cashier": cashier.id,
+                "sup": sup.id,
+            }
+    finally:
+        purge_store(owner_engine, store_id)
+
+
+def _caller_ctx(caller, clock, w):
+    return Ctx(
+        session=caller,
+        clock=clock,
+        actor=Actor(w["cashier"], "cc", "till"),
+        store_id=w["store"],
+        permissions=frozenset({"till.sell"}),
+        till_id=w["till"],
+    )
+
+
+def _authorize_in_thread(ctx, approval, timeout=10):
+    """Run authorize in a thread; a regression that hangs fails instead of blocking the suite."""
+    import threading
+
+    box: dict = {}
+
+    def run():
+        try:
+            box["result"] = authorize(ctx, VOID, approval)
+        except Exception as exc:  # noqa: BLE001
+            box["error"] = exc
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(timeout)
+    assert not t.is_alive(), "authorize hung on a lock"
+    return box
+
+
+def _failed(app_engine, user_id):
+    from sqlalchemy import text
+
+    with app_engine.connect() as c:
+        return c.execute(
+            text("select failed_login_count from users where id = :u"), {"u": user_id}
+        ).scalar_one()
+
+
+def test_authorize_not_blocked_by_callers_fk_row_on_approver(app_engine, clock, committed):
+    """The caller inserted a row referencing the approver (FOR KEY SHARE on users): no conflict."""
+    from sqlalchemy.orm import Session
+
+    from supermarket.auth.models import UserSession
+
+    w = committed
+    with Session(app_engine) as caller:
+        now = clock.now()
+        caller.add(
+            UserSession(
+                token_hash=b"x" * 32,
+                user_id=w["sup"],
+                created_at=now,
+                last_seen_at=now,
+                expires_at=now + timedelta(hours=1),
+            )
+        )
+        caller.flush()
+        box = _authorize_in_thread(_caller_ctx(caller, clock, w), approve("ss", "9999"))
+        assert isinstance(box.get("error"), PermissionDenied)
+        assert box["error"].code == "approval_invalid"
+        assert _failed(app_engine, w["sup"]) == 1
+        caller.rollback()
+
+
+def test_authorize_refuses_within_lock_timeout_when_caller_locks_approver(
+    app_engine, clock, committed
+):
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+
+    w = committed
+    with Session(app_engine) as caller:
+        caller.execute(text("select 1 from users where id = :u for update"), {"u": w["sup"]})
+        box = _authorize_in_thread(_caller_ctx(caller, clock, w), approve("ss", PIN))
+        assert isinstance(box.get("error"), PermissionDenied)
+        assert box["error"].code == "approval_invalid"
+        assert _failed(app_engine, w["sup"]) == 0  # could not be counted; refused, not hung
+        # the caller's session is untouched and still usable
+        assert caller.execute(text("select 1")).scalar_one() == 1
+        caller.rollback()
+
+
+def test_authorize_self_approval_takes_no_lock_and_counts_nothing(app_engine, clock, committed):
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+
+    w = committed
+    with Session(app_engine) as caller:
+        # even with the caller holding the row lock, resolving "self" must not wait on it
+        caller.execute(text("select 1 from users where id = :u for update"), {"u": w["cashier"]})
+        box = _authorize_in_thread(
+            _caller_ctx(caller, clock, w), approve("cc", "9999"), timeout=1.5
+        )
+        assert box["error"].code == "approval_invalid"
+        assert _failed(app_engine, w["cashier"]) == 0
+        caller.rollback()

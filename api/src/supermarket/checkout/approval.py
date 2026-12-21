@@ -2,8 +2,10 @@
 
 from uuid import UUID
 
+from psycopg.errors import LockNotAvailable
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from supermarket.auth import service as auth
@@ -37,8 +39,10 @@ def authorize(ctx: Ctx, permission: Permission, approval: ApprovalIn | None) -> 
 
     It never commits or rolls back the caller's session: a failed attempt is recorded in its
     own short-lived session, so the counter survives the request's rollback. The PIN is never
-    logged, audited or echoed. A successful approval does not reset the approver's failure counter;
-    only their own login does.
+    logged, audited or echoed. Callers must not hold a FOR UPDATE / FOR NO KEY UPDATE lock on
+    the approver's users row (the attempt would time out and be refused after 2 s); plain
+    inserts referencing the approver are fine. A successful approval does not reset the
+    approver's failure counter; only their own login does.
     """
     if ctx.till_id is None:
         raise PermissionDenied("This needs a till session", code="till_required")
@@ -51,17 +55,29 @@ def authorize(ctx: Ctx, permission: Permission, approval: ApprovalIn | None) -> 
             details={"permission": str(permission)},
         )
     max_failures, lockout_minutes = _lockout(ctx)
+    username = approval.username.strip().lower()
     # A separate short-lived session on the same engine: the failed attempt (and any lock) is
-    # committed on its own, and the caller's transaction is never committed, rolled back or
+    # committed on its own; the caller's transaction is never committed, rolled back or
     # have its locks released.
     with Session(ctx.session.get_bind()) as own:
-        approver = own.execute(
-            select(User).where(User.username == approval.username.strip().lower()).with_for_update()
-        ).scalar_one_or_none()
+        # Resolve the approver WITHOUT locking, so a refusal that changes nothing takes no lock.
+        found = own.execute(
+            select(User.id, User.pin_hash).where(User.username == username)
+        ).one_or_none()
         # One Argon2 verify whether or not the approver exists or has a PIN.
-        pin_ok = auth.verify_or_dummy(approver.pin_hash if approver else None, approval.pin)
-        approver_id: UUID | None = None
-        if approver is not None and approver.id != ctx.actor.user_id:
+        pin_ok = auth.verify_or_dummy(found.pin_hash if found else None, approval.pin)
+        if found is None or found.id == ctx.actor.user_id:
+            raise _invalid()  # unknown approver, or approving oneself: nothing to count
+        try:
+            # FOR NO KEY UPDATE does not conflict with the FOR KEY SHARE the caller's own
+            # inserts take on this row (FKs to users); the timeout bounds any other conflict.
+            own.execute(text("SET LOCAL lock_timeout = '2s'"))
+            approver = own.execute(
+                select(User)
+                .where(User.id == found.id)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            ).scalar_one()
             allowed = auth.register_attempt(
                 own,
                 ctx.clock,
@@ -71,13 +87,21 @@ def authorize(ctx: Ctx, permission: Permission, approval: ApprovalIn | None) -> 
                 secret_ok=pin_ok,
                 reset_on_success=False,
             )
-            if (
-                allowed
+            approver_id = (
+                approver.id
+                if allowed
                 and approver.store_id == ctx.store_id
                 and str(permission) in auth.permissions_for_role(own, approver.role_code)
-            ):
-                approver_id = approver.id
-        own.commit()  # only writes something when a counter changed
+                else None
+            )
+            own.commit()  # only writes something when a counter changed
+        except OperationalError as exc:
+            if not isinstance(exc.orig, LockNotAvailable):
+                raise
+            # The approver's row is locked by someone else (possibly the caller itself). The
+            # attempt cannot be counted, which is acceptable: refuse rather than hang.
+            own.rollback()
+            raise _invalid() from None
     if approver_id is None:
         raise _invalid()
     return approver_id
