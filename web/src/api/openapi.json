@@ -85,6 +85,215 @@
         "title": "CategoryBody",
         "type": "object"
       },
+      "CheckoutSettingsOut": {
+        "properties": {
+          "blind_close": {
+            "title": "Blind Close",
+            "type": "boolean"
+          },
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "denominations": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Denominations",
+            "type": "array"
+          },
+          "price_override_max_bp": {
+            "title": "Price Override Max Bp",
+            "type": "integer"
+          },
+          "receipt_header": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Receipt Header",
+            "type": "object"
+          },
+          "refund_limit_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund Limit Minor"
+          },
+          "scale_layouts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Scale Layouts",
+            "type": "array"
+          },
+          "tax_rounding": {
+            "title": "Tax Rounding",
+            "type": "string"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/TenderIn"
+            },
+            "title": "Tenders",
+            "type": "array"
+          },
+          "till_idle_lock_minutes": {
+            "title": "Till Idle Lock Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tax_rounding",
+          "cash_rounding_minor",
+          "denominations",
+          "tenders",
+          "refund_limit_minor",
+          "price_override_max_bp",
+          "blind_close",
+          "till_idle_lock_minutes",
+          "receipt_header",
+          "scale_layouts"
+        ],
+        "title": "CheckoutSettingsOut",
+        "type": "object"
+      },
+      "CheckoutSettingsPatch": {
+        "additionalProperties": false,
+        "description": "Only the fields that are sent change; `refund_limit_minor: null` clears the limit.",
+        "properties": {
+          "blind_close": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blind Close"
+          },
+          "cash_rounding_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Rounding Minor"
+          },
+          "denominations": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denominations"
+          },
+          "price_override_max_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Override Max Bp"
+          },
+          "receipt_header": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Header"
+          },
+          "refund_limit_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund Limit Minor"
+          },
+          "scale_layouts": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale Layouts"
+          },
+          "tax_rounding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Rounding"
+          },
+          "tenders": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TenderIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenders"
+          },
+          "till_idle_lock_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Till Idle Lock Minutes"
+          }
+        },
+        "title": "CheckoutSettingsPatch",
+        "type": "object"
+      },
       "CreateTaxClassBody": {
         "properties": {
           "code": {
@@ -138,6 +347,80 @@
           "role_code"
         ],
         "title": "CreateUserBody",
+        "type": "object"
+      },
+      "DeviceOut": {
+        "properties": {
+          "store": {
+            "$ref": "#/components/schemas/DeviceStore"
+          },
+          "till": {
+            "$ref": "#/components/schemas/DeviceTill"
+          }
+        },
+        "required": [
+          "till",
+          "store"
+        ],
+        "title": "DeviceOut",
+        "type": "object"
+      },
+      "DeviceStore": {
+        "properties": {
+          "currency_code": {
+            "title": "Currency Code",
+            "type": "string"
+          },
+          "currency_exponent": {
+            "title": "Currency Exponent",
+            "type": "integer"
+          },
+          "default_locale": {
+            "title": "Default Locale",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "currency_code",
+          "currency_exponent",
+          "default_locale"
+        ],
+        "title": "DeviceStore",
+        "type": "object"
+      },
+      "DeviceTill": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "title": "DeviceTill",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -805,6 +1088,131 @@
           "jobs"
         ],
         "title": "StatusOut",
+        "type": "object"
+      },
+      "TenderIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Label",
+            "type": "object"
+          },
+          "requires_reference": {
+            "default": false,
+            "title": "Requires Reference",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "kind",
+          "label"
+        ],
+        "title": "TenderIn",
+        "type": "object"
+      },
+      "TillCreate": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "TillCreate",
+        "type": "object"
+      },
+      "TillOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "device_registered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Registered At"
+          },
+          "has_device": {
+            "title": "Has Device",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "is_active",
+          "has_device",
+          "device_registered_at"
+        ],
+        "title": "TillOut",
+        "type": "object"
+      },
+      "TillPatch": {
+        "properties": {
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "TillPatch",
         "type": "object"
       },
       "UpdateUserBody": {
@@ -1782,6 +2190,66 @@
         ]
       }
     },
+    "/api/settings/checkout": {
+      "get": {
+        "operationId": "get_settings_api_settings_checkout_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "put_settings_api_settings_checkout_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/api/stock": {
       "get": {
         "operationId": "list_stock_api_stock_get",
@@ -2103,6 +2571,185 @@
         "summary": "Schedule Rate",
         "tags": [
           "tax"
+        ]
+      }
+    },
+    "/api/till/device": {
+      "get": {
+        "operationId": "till_device_api_till_device_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Till Device",
+        "tags": [
+          "tills"
+        ]
+      }
+    },
+    "/api/tills": {
+      "get": {
+        "operationId": "list_tills_api_tills_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TillOut"
+                  },
+                  "title": "Response List Tills Api Tills Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Tills",
+        "tags": [
+          "tills"
+        ]
+      },
+      "post": {
+        "operationId": "create_till_api_tills_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TillCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TillOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Till",
+        "tags": [
+          "tills"
+        ]
+      }
+    },
+    "/api/tills/{till_id}": {
+      "patch": {
+        "operationId": "patch_till_api_tills__till_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "till_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Till Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TillPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TillOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Till",
+        "tags": [
+          "tills"
+        ]
+      }
+    },
+    "/api/tills/{till_id}/register-device": {
+      "post": {
+        "operationId": "register_device_api_tills__till_id__register_device_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "till_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Till Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Device",
+        "tags": [
+          "tills"
         ]
       }
     },

@@ -149,6 +149,15 @@ def purge_store(
             p = {"s": store_id}
             conn.execute(
                 text(
+                    "delete from till_counters where till_id in "
+                    "(select id from tills where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from tills where store_id = :s"), p)
+            conn.execute(text("delete from checkout_settings where store_id = :s"), p)
+            conn.execute(
+                text(
                     "delete from sessions where user_id in "
                     "(select id from users where store_id = :s)"
                 ),
@@ -157,6 +166,13 @@ def purge_store(
             conn.execute(text("delete from users where store_id = :s"), p)
             conn.execute(text("delete from stores where id = :s"), p)
         if store_code is not None:
+            conn.execute(
+                text(
+                    "delete from checkout_settings where store_id in "
+                    "(select id from stores where code = :c)"
+                ),
+                {"c": store_code},
+            )
             conn.execute(text("delete from stores where code = :c"), {"c": store_code})
 
 
@@ -175,6 +191,8 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from prices where store_id = :s", p),
             ("select count(*) from stock_movements where store_id = :s", p),
             ("select count(*) from stock_balances where store_id = :s", p),
+            ("select count(*) from checkout_settings where store_id = :s", p),
+            ("select count(*) from tills where store_id = :s", p),
         ]
     queries += [("select count(*) from products where sku = :k", {"k": k}) for k in skus]
     queries += [("select count(*) from tax_classes where code = :k", {"k": k}) for k in tax_codes]

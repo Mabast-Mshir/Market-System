@@ -314,6 +314,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_settings_checkout_get"];
+        /** Put Settings */
+        put: operations["put_settings_api_settings_checkout_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stock": {
         parameters: {
             query?: never;
@@ -394,6 +412,75 @@ export interface paths {
         put?: never;
         /** Schedule Rate */
         post: operations["schedule_rate_api_tax_classes__code__rates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/till/device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Till Device */
+        get: operations["till_device_api_till_device_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Tills */
+        get: operations["list_tills_api_tills_get"];
+        put?: never;
+        /** Create Till */
+        post: operations["create_till_api_tills_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tills/{till_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Till */
+        patch: operations["patch_till_api_tills__till_id__patch"];
+        trace?: never;
+    };
+    "/api/tills/{till_id}/register-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register Device */
+        post: operations["register_device_api_tills__till_id__register_device_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -491,6 +578,63 @@ export interface components {
             /** Parent Id */
             parent_id?: string | null;
         };
+        /** CheckoutSettingsOut */
+        CheckoutSettingsOut: {
+            /** Blind Close */
+            blind_close: boolean;
+            /** Cash Rounding Minor */
+            cash_rounding_minor: number;
+            /** Denominations */
+            denominations: number[];
+            /** Price Override Max Bp */
+            price_override_max_bp: number;
+            /** Receipt Header */
+            receipt_header: {
+                [key: string]: string;
+            };
+            /** Refund Limit Minor */
+            refund_limit_minor: number | null;
+            /** Scale Layouts */
+            scale_layouts: {
+                [key: string]: unknown;
+            }[];
+            /** Tax Rounding */
+            tax_rounding: string;
+            /** Tenders */
+            tenders: components["schemas"]["TenderIn"][];
+            /** Till Idle Lock Minutes */
+            till_idle_lock_minutes: number;
+        };
+        /**
+         * CheckoutSettingsPatch
+         * @description Only the fields that are sent change; `refund_limit_minor: null` clears the limit.
+         */
+        CheckoutSettingsPatch: {
+            /** Blind Close */
+            blind_close?: boolean | null;
+            /** Cash Rounding Minor */
+            cash_rounding_minor?: number | null;
+            /** Denominations */
+            denominations?: number[] | null;
+            /** Price Override Max Bp */
+            price_override_max_bp?: number | null;
+            /** Receipt Header */
+            receipt_header?: {
+                [key: string]: string;
+            } | null;
+            /** Refund Limit Minor */
+            refund_limit_minor?: number | null;
+            /** Scale Layouts */
+            scale_layouts?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Tax Rounding */
+            tax_rounding?: string | null;
+            /** Tenders */
+            tenders?: components["schemas"]["TenderIn"][] | null;
+            /** Till Idle Lock Minutes */
+            till_idle_lock_minutes?: number | null;
+        };
         /** CreateTaxClassBody */
         CreateTaxClassBody: {
             /** Code */
@@ -510,6 +654,39 @@ export interface components {
             role_code: string;
             /** Username */
             username: string;
+        };
+        /** DeviceOut */
+        DeviceOut: {
+            store: components["schemas"]["DeviceStore"];
+            till: components["schemas"]["DeviceTill"];
+        };
+        /** DeviceStore */
+        DeviceStore: {
+            /** Currency Code */
+            currency_code: string;
+            /** Currency Exponent */
+            currency_exponent: number;
+            /** Default Locale */
+            default_locale: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** DeviceTill */
+        DeviceTill: {
+            /** Code */
+            code: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -715,6 +892,54 @@ export interface components {
         StatusOut: {
             /** Jobs */
             jobs: components["schemas"]["JobStatus"][];
+        };
+        /** TenderIn */
+        TenderIn: {
+            /** Code */
+            code: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: {
+                [key: string]: string;
+            };
+            /**
+             * Requires Reference
+             * @default false
+             */
+            requires_reference: boolean;
+        };
+        /** TillCreate */
+        TillCreate: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+        };
+        /** TillOut */
+        TillOut: {
+            /** Code */
+            code: string;
+            /** Device Registered At */
+            device_registered_at: string | null;
+            /** Has Device */
+            has_device: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Name */
+            name: string;
+        };
+        /** TillPatch */
+        TillPatch: {
+            /** Is Active */
+            is_active?: boolean | null;
+            /** Name */
+            name?: string | null;
         };
         /** UpdateUserBody */
         UpdateUserBody: {
@@ -1391,6 +1616,59 @@ export interface operations {
             };
         };
     };
+    get_settings_api_settings_checkout_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutSettingsOut"];
+                };
+            };
+        };
+    };
+    put_settings_api_settings_checkout_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckoutSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckoutSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_stock_api_stock_get: {
         parameters: {
             query?: {
@@ -1577,6 +1855,145 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    till_device_api_till_device_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceOut"];
+                };
+            };
+        };
+    };
+    list_tills_api_tills_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TillOut"][];
+                };
+            };
+        };
+    };
+    create_till_api_tills_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TillCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TillOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_till_api_tills__till_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                till_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TillPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TillOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_device_api_tills__till_id__register_device_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                till_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

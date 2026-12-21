@@ -48,3 +48,14 @@ def require(*perms: Permission) -> Callable[..., Ctx]:
         return ctx
 
     return dependency
+
+
+def require_any(*perms: Permission) -> Callable[..., Ctx]:
+    def dependency(ctx: CtxDep) -> Ctx:
+        if not any(p in ctx.permissions for p in perms):
+            raise PermissionDenied(
+                "Permission denied", details={"missing_any_of": [str(p) for p in perms]}
+            )
+        return ctx
+
+    return dependency

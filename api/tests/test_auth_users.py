@@ -99,9 +99,20 @@ def test_bootstrap_creates_store_and_admin(db, clock):
     assert admin.username == "admin"
 
 
+SUPERVISOR_TILL = {
+    "till.sell",
+    "till.void_basket",
+    "till.price_override",
+    "till.no_sale",
+    "till.cash_movement",
+    "refunds.issue",
+    "refunds.no_receipt",
+}
+MANAGER_ONLY_TILL = {"refunds.large", "reports.view", "sales.manual_entry"}
+
 EXPECTED_ROLE_PERMISSIONS = {
-    "cashier": {"catalogue.view"},
-    "supervisor": {"catalogue.view", "stock.view"},
+    "cashier": {"catalogue.view", "till.sell"},
+    "supervisor": {"catalogue.view", "stock.view", *SUPERVISOR_TILL},
     "stock_clerk": {"catalogue.view", "stock.view", "stock.record_waste"},
     "manager": {
         "catalogue.view",
@@ -112,6 +123,8 @@ EXPECTED_ROLE_PERMISSIONS = {
         "stock.record_waste",
         "stock.adjust",
         "audit.view",
+        *SUPERVISOR_TILL,
+        *MANAGER_ONLY_TILL,
     },
     "admin": {
         "catalogue.view",
@@ -126,6 +139,9 @@ EXPECTED_ROLE_PERMISSIONS = {
         "roles.manage",
         "audit.view",
         "settings.manage",
+        *SUPERVISOR_TILL,
+        *MANAGER_ONLY_TILL,
+        "tills.manage",
     },
 }
 

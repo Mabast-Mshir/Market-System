@@ -20,3 +20,4 @@ class Ctx:
     actor: Actor
     store_id: UUID | None
     permissions: frozenset[str] = field(default_factory=frozenset)
+    till_id: UUID | None = None
