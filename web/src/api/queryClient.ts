@@ -1,14 +1,27 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { ApiError } from "./client";
 
-let onSessionExpired: () => void = () => {};
+type Registered = { fn: () => void; priority: number };
+const handlers: Registered[] = [];
 
-/** AuthProvider registers what happens when any query or mutation gets a 401. */
-export function setSessionExpiredHandler(fn: () => void): () => void {
-  onSessionExpired = fn;
+/**
+ * Registers what happens when any query or mutation gets a 401. The highest priority wins
+ * (the latest of equals): AuthProvider uses 0, the till app 10, so the till shows its lock
+ * screen instead of the back-office sign-out. Returns the function that unregisters.
+ */
+export function setSessionExpiredHandler(fn: () => void, priority = 0): () => void {
+  const entry = { fn, priority };
+  handlers.push(entry);
   return () => {
-    if (onSessionExpired === fn) onSessionExpired = () => {};
+    const i = handlers.indexOf(entry);
+    if (i !== -1) handlers.splice(i, 1);
   };
+}
+
+function onSessionExpired() {
+  let best: Registered | undefined;
+  for (const h of handlers) if (!best || h.priority >= best.priority) best = h;
+  best?.fn();
 }
 
 function handle(err: unknown) {

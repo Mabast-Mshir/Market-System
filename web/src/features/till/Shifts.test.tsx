@@ -1,0 +1,245 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api/client";
+import { initI18n } from "../../i18n";
+import { FakeServer, renderTill, SHIFT } from "./testUtils";
+
+vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
+import { apiFetch } from "../../api/client";
+const mocked = vi.mocked(apiFetch);
+
+beforeAll(() => initI18n("en"));
+let server: FakeServer;
+beforeEach(() => {
+  server = new FakeServer();
+  server.attach(mocked);
+  server.signedIn = true;
+});
+
+const count = (name: string | RegExp) => screen.getByLabelText(name);
+
+describe("ShiftOpen", () => {
+  it("open float by denominations totals correctly (exponent 2)", async () => {
+    server.denominations = [2000, 500, 25];
+    renderTill();
+    await userEvent.type(await screen.findByLabelText("Count of 20.00"), "3");
+    await userEvent.type(count("Count of 5.00"), "1");
+    await userEvent.type(count("Count of 0.25"), "7");
+    // 3*2000 + 1*500 + 7*25 = 6675 minor units
+    expect(screen.getByTestId("count-total")).toHaveTextContent("$66.75");
+    await userEvent.click(screen.getByRole("button", { name: "Open shift" }));
+    await waitFor(() => expect(server.posts("/api/shifts/open")).toHaveLength(1));
+    expect(server.posts("/api/shifts/open")[0].json).toEqual({ counts: { "2000": 3, "500": 1, "25": 7 } });
+  });
+
+  it("open float by denominations totals correctly (exponent 0)", async () => {
+    server.exponent = 0;
+    server.denominations = [1000, 250, 50];
+    renderTill();
+    await userEvent.type(await screen.findByLabelText("Count of 1000"), "2");
+    await userEvent.type(count("Count of 250"), "3");
+    await userEvent.type(count("Count of 50"), "1");
+    expect(screen.getByTestId("count-total")).toHaveTextContent("$2,800");
+    await userEvent.click(screen.getByRole("button", { name: "Open shift" }));
+    await waitFor(() => expect(server.posts("/api/shifts/open")).toHaveLength(1));
+    expect(server.posts("/api/shifts/open")[0].json).toEqual({ counts: { "1000": 2, "250": 3, "50": 1 } });
+  });
+
+  it("does not lose precision on large counts (integer arithmetic)", async () => {
+    server.denominations = [1, 5];
+    renderTill();
+    await userEvent.type(await screen.findByLabelText("Count of 0.01"), "999999");
+    await userEvent.type(count("Count of 0.05"), "999999");
+    expect(screen.getByTestId("count-total")).toHaveTextContent("$59,999.94");
+  });
+
+  it("rejects a non-integer or negative count", async () => {
+    renderTill();
+    const field = await screen.findByLabelText("Count of 1.00");
+    await userEvent.type(field, "2.5-1");
+    expect(field).toHaveValue("251");
+  });
+
+  it("single amount, exponent 2: 100.50 sends 10050", async () => {
+    server.denominations = [];
+    renderTill();
+    await userEvent.type(await screen.findByLabelText("Opening float"), "100.50");
+    await userEvent.click(screen.getByRole("button", { name: "Open shift" }));
+    await waitFor(() => expect(server.posts("/api/shifts/open")).toHaveLength(1));
+    expect(server.posts("/api/shifts/open")[0].json).toEqual({ opening_float_minor: 10050 });
+  });
+
+  it("single amount, exponent 0: 1500 sends 1500 and decimals are refused", async () => {
+    server.denominations = [];
+    server.exponent = 0;
+    renderTill();
+    const field = await screen.findByLabelText("Opening float");
+    await userEvent.type(field, "15.5");
+    await userEvent.click(screen.getByRole("button", { name: "Open shift" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter an amount");
+    expect(server.posts("/api/shifts/open")).toHaveLength(0);
+    await userEvent.clear(field);
+    await userEvent.type(field, "1500");
+    await userEvent.click(screen.getByRole("button", { name: "Open shift" }));
+    await waitFor(() => expect(server.posts("/api/shifts/open")).toHaveLength(1));
+    expect(server.posts("/api/shifts/open")[0].json).toEqual({ opening_float_minor: 1500 });
+  });
+
+  it("shows a translated server error", async () => {
+    server.hook = (c) => {
+      if (c.path === "/api/shifts/open") throw new ApiError(409, "shift_open", "x");
+      return undefined;
+    };
+    renderTill();
+    await userEvent.type(await screen.findByLabelText("Count of 1.00"), "1");
+    await userEvent.click(screen.getByRole("button", { name: "Open shift" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("A shift is already open");
+  });
+});
+
+describe("ShiftClose", () => {
+  beforeEach(() => {
+    server.shift = { ...SHIFT };
+  });
+  const startClose = async () => {
+    renderTill();
+    await userEvent.click(await screen.findByRole("button", { name: "Close shift" }));
+    return screen.findByLabelText("Count of 1.00");
+  };
+
+  it("close count does not show expected before submit", async () => {
+    // a supervisor's /current may carry the expected figure even under blind close; the UI never shows it
+    server.shift = { ...SHIFT, expected_minor: 12345 };
+    await startClose();
+    expect(screen.queryByText(/123\.45/)).toBeNull();
+    expect(screen.queryByText(/Expected/i)).toBeNull();
+    expect(JSON.stringify(server.calls)).not.toContain("expected");
+    await userEvent.type(screen.getByLabelText("Count of 1.00"), "120");
+    expect(screen.queryByText(/123\.45/)).toBeNull();
+    expect(screen.queryByText(/Expected/i)).toBeNull();
+  });
+
+  it("sends the counts, then shows expected, counted and variance and a printable slip", async () => {
+    server.denominations = [100, 25];
+    await startClose();
+    await userEvent.type(screen.getByLabelText("Count of 1.00"), "120");
+    await userEvent.click(screen.getByRole("button", { name: "Close shift" }));
+    await waitFor(() => expect(server.posts("/api/shifts/current/close")).toHaveLength(1));
+    expect(server.posts("/api/shifts/current/close")[0].json).toEqual({ counts: { "100": 120, "25": 0 } });
+    const result = await screen.findByRole("region", { name: "Shift result" });
+    expect(within(result).getByText("Expected")).toBeInTheDocument();
+    expect(result).toHaveTextContent("$123.45");
+    expect(result).toHaveTextContent("$120.00");
+    expect(result).toHaveTextContent("-$3.45");
+    const slip = document.querySelector(".till-slip") as HTMLElement;
+    expect(slip).not.toBeNull();
+    for (const text of ["T01", "Mona", "Opening float", "$100.00", "Expected", "Counted", "Variance"]) {
+      expect(slip).toHaveTextContent(text);
+    }
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    await userEvent.click(within(result).getByRole("button", { name: "Print slip" }));
+    expect(print).toHaveBeenCalled();
+    print.mockRestore();
+  });
+
+  it("with no denominations configured explains that the count cannot be taken", async () => {
+    server.denominations = [];
+    renderTill();
+    await userEvent.click(await screen.findByRole("button", { name: "Close shift" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("No cash denominations are set up");
+    expect(screen.getByRole("button", { name: "Close shift" })).toBeDisabled();
+  });
+
+  it("shows a translated error when the till has an open basket", async () => {
+    server.hook = (c) => {
+      if (c.path === "/api/shifts/current/close") throw new ApiError(409, "basket_open", "x");
+      return undefined;
+    };
+    await startClose();
+    await userEvent.type(screen.getByLabelText("Count of 1.00"), "1");
+    await userEvent.click(screen.getByRole("button", { name: "Close shift" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/basket/i);
+  });
+});
+
+describe("CashMovementDialog", () => {
+  beforeEach(() => {
+    server.shift = { ...SHIFT };
+  });
+  async function openDialog() {
+    renderTill();
+    await userEvent.click(await screen.findByRole("button", { name: "Cash movement" }));
+    return screen.getByRole("dialog", { name: "Cash movement" });
+  }
+
+  it("needs an amount and a reason, then posts the movement", async () => {
+    const d = await openDialog();
+    const record = within(d).getByRole("button", { name: "Record" });
+    expect(record).toBeDisabled();
+    await userEvent.click(within(d).getByRole("radio", { name: "Paid out" }));
+    await userEvent.type(within(d).getByLabelText("Amount"), "12.50");
+    expect(record).toBeDisabled();
+    await userEvent.type(within(d).getByLabelText("Reason"), "  Milk delivery ");
+    await userEvent.click(record);
+    await waitFor(() => expect(server.posts("/api/shifts/current/cash-movements")).toHaveLength(1));
+    expect(server.posts("/api/shifts/current/cash-movements")[0].json).toEqual({
+      kind: "paid_out", amount_minor: 1250, reason: "Milk delivery", approval: undefined,
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("F10 opens it", async () => {
+    renderTill();
+    await screen.findByRole("button", { name: "Cash movement" });
+    await userEvent.keyboard("{F10}");
+    expect(await screen.findByRole("dialog", { name: "Cash movement" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks a supervisor when the server requires approval, and retries once with it", async () => {
+    server.hook = (c) => {
+      if (c.path === "/api/shifts/current/cash-movements" && !(c.json as { approval?: unknown }).approval) {
+        throw new ApiError(403, "approval_required", "x", { permission: "till.cash_movement" });
+      }
+      return undefined;
+    };
+    const d = await openDialog();
+    expect(within(d).getByText(/supervisor/i)).toBeInTheDocument(); // the cashier lacks till.cash_movement in /me
+    await userEvent.type(within(d).getByLabelText("Amount"), "5");
+    await userEvent.type(within(d).getByLabelText("Reason"), "float");
+    await userEvent.click(within(d).getByRole("button", { name: "Record" }));
+    const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
+    await userEvent.type(within(approval).getByLabelText("Supervisor username"), "sam");
+    await userEvent.type(within(approval).getByLabelText("PIN"), "5678");
+    await userEvent.click(within(approval).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const posts = server.posts("/api/shifts/current/cash-movements");
+    expect(posts).toHaveLength(2);
+    expect(posts[1].json).toMatchObject({ kind: "paid_in", amount_minor: 500, approval: { username: "sam", pin: "5678" } });
+  });
+
+  it("cancelling the approval keeps the movement dialog open without an error", async () => {
+    server.hook = (c) => {
+      if (c.path === "/api/shifts/current/cash-movements") throw new ApiError(403, "approval_required", "x", { permission: "till.cash_movement" });
+      return undefined;
+    };
+    const d = await openDialog();
+    await userEvent.type(within(d).getByLabelText("Amount"), "5");
+    await userEvent.type(within(d).getByLabelText("Reason"), "float");
+    await userEvent.click(within(d).getByRole("button", { name: "Record" }));
+    const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
+    await userEvent.click(within(approval).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Supervisor approval" })).toBeNull());
+    expect(screen.getByRole("dialog", { name: "Cash movement" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("refuses an amount with too many decimals", async () => {
+    const d = await openDialog();
+    await userEvent.type(within(d).getByLabelText("Amount"), "1.234");
+    await userEvent.type(within(d).getByLabelText("Reason"), "x");
+    expect(within(d).getByRole("button", { name: "Record" })).toBeDisabled();
+  });
+});

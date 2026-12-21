@@ -1,0 +1,69 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from supermarket.auth.admin_routes import router as admin_router
+from supermarket.auth.routes import router as auth_router
+from supermarket.catalogue.import_routes import router as import_router
+from supermarket.catalogue.routes import router as catalogue_router
+from supermarket.checkout.basket_routes import router as baskets_router
+from supermarket.checkout.sale_routes import router as sales_router
+from supermarket.checkout.settings_routes import router as checkout_settings_router
+from supermarket.checkout.till_auth import router as till_auth_router
+from supermarket.checkout.tills_routes import router as tills_router
+from supermarket.core.clock import Clock, SystemClock
+from supermarket.core.db import SessionDep, make_engine
+from supermarket.core.error_handlers import register_error_handlers
+from supermarket.core.settings import Settings
+from supermarket.core.upload_limit import UploadLimitMiddleware
+from supermarket.ops.routes import router as ops_router
+from supermarket.pricing.routes import router as prices_router
+from supermarket.pricing.tax_routes import router as tax_router
+from supermarket.shifts.routes import router as shifts_router
+from supermarket.stock.routes import router as stock_router
+
+
+def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
+    engine = make_engine(settings.database_url)  # lazy: no connection yet
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        engine.dispose()
+
+    app = FastAPI(title="Supermarket", lifespan=lifespan)
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.clock = clock or SystemClock()
+    register_error_handlers(app)
+    app.add_middleware(UploadLimitMiddleware, path="/api/catalogue/import")
+    app.include_router(auth_router)
+    app.include_router(admin_router)
+    app.include_router(tax_router)
+    app.include_router(catalogue_router)
+    app.include_router(import_router)
+    app.include_router(prices_router)
+    app.include_router(stock_router)
+    app.include_router(checkout_settings_router)
+    app.include_router(tills_router)
+    app.include_router(till_auth_router)
+    app.include_router(shifts_router)
+    app.include_router(baskets_router)
+    app.include_router(sales_router)
+    app.include_router(ops_router)
+
+    @app.get("/api/health")
+    def health(session: SessionDep) -> JSONResponse:
+        try:
+            session.execute(text("select 1"))
+        except SQLAlchemyError:
+            return JSONResponse(
+                status_code=503, content={"status": "degraded", "database": "unavailable"}
+            )
+        return JSONResponse(content={"status": "ok", "database": "ok"})
+
+    return app

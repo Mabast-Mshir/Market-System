@@ -1,0 +1,22 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`till layout uses logical properties: class names snapshot, nothing physical 1`] = `
+[
+  "btn",
+  "center-note",
+  "till",
+  "till-btn",
+  "till-card",
+  "till-dot",
+  "till-dot--on",
+  "till-header",
+  "till-header__cashier",
+  "till-header__clock",
+  "till-header__code",
+  "till-header__spacer",
+  "till-home",
+  "till-keys",
+  "till-main",
+  "toolbar",
+]
+`;

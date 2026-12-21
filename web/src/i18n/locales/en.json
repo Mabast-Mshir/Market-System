@@ -424,6 +424,21 @@
     },
     "tills": {
       "manage": "Manage tills"
+    },
+    "till": {
+      "sell": "Sell at the till",
+      "void_basket": "Void a basket",
+      "price_override": "Override a price",
+      "no_sale": "Open the drawer without a sale",
+      "cash_movement": "Cash movements"
+    },
+    "refunds": {
+      "issue": "Issue refunds",
+      "no_receipt": "Refund without a receipt",
+      "large": "Large refunds"
+    },
+    "reports": {
+      "view": "View reports"
     }
   },
   "ops": {
@@ -537,6 +552,123 @@
       "tax_id": "Tax ID",
       "phone": "Phone",
       "footer": "Footer"
+    }
+  },
+  "till": {
+    "notATill": {
+      "title": "This computer is not registered as a till",
+      "body": "Ask a manager to register this computer in the back office.",
+      "back": "Back to the back office"
+    },
+    "loading": "Loading the till…",
+    "loadFailed": "Could not load the till",
+    "retry": "Try again",
+    "header": {
+      "till": "Till",
+      "cashier": "Cashier",
+      "notSignedIn": "Not signed in",
+      "online": "Online",
+      "offline": "Offline"
+    },
+    "login": {
+      "title": "Till sign-in",
+      "username": "Username",
+      "pin": "PIN",
+      "submit": "Sign in",
+      "submitting": "Signing in…"
+    },
+    "lock": {
+      "title": "Locked",
+      "signedInAs": "Signed in as {{username}}. Enter your PIN to continue.",
+      "unlock": "Unlock",
+      "unlocking": "Unlocking…",
+      "switchUser": "Switch user"
+    },
+    "keypad": {
+      "label": "Numeric keypad",
+      "digit": "Digit {{n}}",
+      "delete": "Delete",
+      "clear": "Clear"
+    },
+    "approval": {
+      "title": "Supervisor approval",
+      "body": "A supervisor must approve this: {{permission}}",
+      "bodyAny": "A supervisor must approve this.",
+      "username": "Supervisor username",
+      "approve": "Approve",
+      "approving": "Checking…",
+      "cancel": "Cancel"
+    },
+    "home": {
+      "shift": "Shift",
+      "openedAt": "Opened {{time}}",
+      "float": "Opening float {{amount}}",
+      "cashMovement": "Cash movement",
+      "closeShift": "Close shift",
+      "keys": "Keys",
+      "selling": "The selling screen is coming next."
+    },
+    "open": {
+      "title": "Open shift",
+      "float": "Opening float",
+      "submit": "Open shift",
+      "submitting": "Opening…",
+      "total": "Total",
+      "count": "Count of {{denomination}}",
+      "countHelp": "Count the notes and coins in the drawer.",
+      "amountHelp": "No cash denominations are set up. Enter the opening float as an amount."
+    },
+    "close": {
+      "title": "Close shift",
+      "help": "Count the notes and coins in the drawer and enter how many of each.",
+      "submit": "Close shift",
+      "submitting": "Closing…",
+      "noDenominations": "Closing needs cash denominations. Ask a manager to add them in Checkout settings.",
+      "resultTitle": "Shift result",
+      "expected": "Expected",
+      "counted": "Counted",
+      "variance": "Variance",
+      "print": "Print slip",
+      "done": "Done",
+      "closedAt": "Closed {{time}}"
+    },
+    "slip": {
+      "title": "Shift slip",
+      "till": "Till",
+      "cashier": "Cashier",
+      "opened": "Opened",
+      "closed": "Closed",
+      "float": "Opening float",
+      "expected": "Expected",
+      "counted": "Counted",
+      "variance": "Variance"
+    },
+    "cash": {
+      "title": "Cash movement",
+      "kind": "Type",
+      "paid_in": "Paid in",
+      "paid_out": "Paid out",
+      "pickup": "Pickup",
+      "amount": "Amount",
+      "reason": "Reason",
+      "submit": "Record",
+      "submitting": "Recording…",
+      "cancel": "Cancel",
+      "needsApproval": "Your sign-in cannot do this alone; a supervisor will be asked to approve."
+    },
+    "amountInvalid": "Enter an amount such as {{example}}",
+    "keys": {
+      "search": "Search",
+      "quantity": "Quantity",
+      "voidLine": "Void line",
+      "priceOverride": "Price override",
+      "suspend": "Suspend",
+      "resume": "Resume",
+      "returns": "Returns",
+      "cashMovement": "Cash movement",
+      "noSale": "No sale",
+      "pay": "Pay",
+      "cancelDialog": "Cancel dialog"
     }
   }
 }
