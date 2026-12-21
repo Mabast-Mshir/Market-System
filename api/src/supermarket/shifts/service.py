@@ -1,0 +1,243 @@
+"""Shifts, the cash drawer ledger and cash movements."""
+
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from supermarket.audit import service as audit
+from supermarket.auth.permissions import Permission
+from supermarket.checkout import rules
+from supermarket.checkout.approval import ApprovalIn, authorize
+from supermarket.checkout.settings_service import get_checkout_settings
+from supermarket.core.context import Ctx
+from supermarket.core.errors import Conflict, NotFound, PermissionDenied, ValidationFailed
+from supermarket.core.money import MAX_AMOUNT_MINOR
+from supermarket.shifts.models import CashMovement, DrawerEntry, Shift
+from supermarket.stores.models import Store
+
+MOVEMENT_KINDS = ("paid_in", "paid_out", "pickup")
+REASON_MAX = 200
+
+
+def _till(ctx: Ctx) -> UUID:
+    if ctx.till_id is None:
+        raise PermissionDenied("This needs a till session", code="till_required")
+    return ctx.till_id
+
+
+def _user(ctx: Ctx) -> UUID:
+    if ctx.actor.user_id is None:
+        raise PermissionDenied("This needs a signed-in user", code="till_required")
+    return ctx.actor.user_id
+
+
+def _counts_total(ctx: Ctx, counts: dict[int, int]) -> int:
+    assert ctx.store_id is not None
+    denominations = list(get_checkout_settings(ctx.session, ctx.store_id).denominations)
+    if not denominations:
+        raise Conflict("No denominations are configured", code="denominations_not_configured")
+    try:
+        total = rules.count_total(counts, denominations)
+    except ValueError as exc:
+        raise ValidationFailed(str(exc), code=str(exc)) from exc
+    if total > MAX_AMOUNT_MINOR:
+        raise ValidationFailed("Amount too large", code="amount_invalid")
+    return total
+
+
+def _till_has_open_basket(session: Session, till_id: UUID) -> bool:
+    """True when the till has an open basket with live lines. Task 6 implements this."""
+    return False
+
+
+def current_shift(ctx: Ctx) -> Shift | None:
+    """The open shift of this till."""
+    return ctx.session.execute(
+        select(Shift).where(Shift.till_id == _till(ctx), Shift.closed_at.is_(None))
+    ).scalar_one_or_none()
+
+
+def require_own_shift(ctx: Ctx) -> Shift:
+    shift = current_shift(ctx)
+    if shift is None:
+        raise Conflict("No shift is open on this till", code="no_shift")
+    if shift.user_id != ctx.actor.user_id:
+        raise Conflict("The open shift belongs to another user", code="shift_not_yours")
+    return shift
+
+
+def _lock_own_shift(ctx: Ctx) -> Shift:
+    """require_own_shift, then lock the row and re-check it is still open."""
+    shift = require_own_shift(ctx)
+    locked = ctx.session.execute(
+        select(Shift)
+        .where(Shift.id == shift.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    if locked.closed_at is not None:
+        raise Conflict("No shift is open on this till", code="no_shift")
+    return locked
+
+
+def add_drawer_entry(
+    ctx: Ctx,
+    shift: Shift,
+    *,
+    kind: str,
+    amount_minor: int,
+    reference: tuple[str, UUID] | None = None,
+) -> None:
+    ctx.session.add(
+        DrawerEntry(
+            shift_id=shift.id,
+            kind=kind,
+            amount_minor=amount_minor,
+            reference_type=reference[0] if reference else None,
+            reference_id=reference[1] if reference else None,
+            created_at=ctx.clock.now(),
+        )
+    )
+    ctx.session.flush()
+
+
+def expected_cash(session: Session, shift_id: UUID) -> int:
+    total = session.execute(
+        select(func.coalesce(func.sum(DrawerEntry.amount_minor), 0)).where(
+            DrawerEntry.shift_id == shift_id
+        )
+    ).scalar_one()
+    return int(total)
+
+
+def _snapshot(shift: Shift) -> dict[str, Any]:
+    return {
+        "till_id": str(shift.till_id),
+        "user_id": str(shift.user_id),
+        "business_day": shift.business_day.isoformat(),
+        "opening_float_minor": shift.opening_float_minor,
+        "closed_at": shift.closed_at.isoformat() if shift.closed_at else None,
+        "counted_minor": shift.counted_minor,
+        "expected_minor": shift.expected_minor,
+        "variance_minor": shift.variance_minor,
+    }
+
+
+def open_shift(
+    ctx: Ctx, *, opening_float_minor: int | None, counts: dict[int, int] | None
+) -> Shift:
+    till_id, user_id = _till(ctx), _user(ctx)
+    if (opening_float_minor is None) == (counts is None):
+        raise ValidationFailed(
+            "Give either opening_float_minor or counts", code="float_input_invalid"
+        )
+    if counts is not None:
+        amount = _counts_total(ctx, counts)
+    else:
+        assert opening_float_minor is not None
+        amount = opening_float_minor
+        if not 0 <= amount <= MAX_AMOUNT_MINOR:
+            raise ValidationFailed("Invalid opening float", code="amount_invalid")
+    session = ctx.session
+    taken = session.execute(
+        select(Shift.id).where(
+            Shift.closed_at.is_(None), (Shift.till_id == till_id) | (Shift.user_id == user_id)
+        )
+    ).first()
+    if taken is not None:
+        raise Conflict("A shift is already open", code="shift_open")
+    store = session.get(Store, ctx.store_id)
+    if store is None:
+        raise NotFound("Store not found")
+    now = ctx.clock.now()
+    shift = Shift(
+        store_id=store.id,
+        till_id=till_id,
+        user_id=user_id,
+        business_day=rules.business_day(now, store.timezone, store.business_day_cutoff),
+        opened_at=now,
+        opening_float_minor=amount,
+        opening_counts={str(k): v for k, v in counts.items()} if counts is not None else None,
+    )
+    try:
+        with session.begin_nested():  # a concurrent open trips the partial unique indexes
+            session.add(shift)
+            session.flush()
+    except IntegrityError:
+        raise Conflict("A shift is already open", code="shift_open") from None
+    add_drawer_entry(ctx, shift, kind="float", amount_minor=amount)
+    audit.record(
+        ctx, action="shift.open", entity_type="shift", entity_id=shift.id, after=_snapshot(shift)
+    )
+    return shift
+
+
+def record_cash_movement(
+    ctx: Ctx, *, kind: str, amount_minor: int, reason: str, approval: ApprovalIn | None
+) -> CashMovement:
+    if kind not in MOVEMENT_KINDS:
+        raise ValidationFailed("Invalid cash movement kind", code="movement_kind_invalid")
+    if not 0 < amount_minor <= MAX_AMOUNT_MINOR:
+        raise ValidationFailed("Invalid amount", code="amount_invalid")
+    reason = reason.strip()
+    if not 1 <= len(reason) <= REASON_MAX:
+        raise ValidationFailed("A reason of 1-200 characters is required", code="reason_invalid")
+    # Before any lock of ours: the approval check locks the approver's row in its own session.
+    approved_by = authorize(ctx, Permission.TILL_CASH_MOVEMENT, approval)
+    shift = _lock_own_shift(ctx)
+    movement = CashMovement(
+        shift_id=shift.id,
+        kind=kind,
+        amount_minor=amount_minor,
+        reason=reason,
+        created_by=_user(ctx),
+        approved_by=approved_by,
+        created_at=ctx.clock.now(),
+    )
+    ctx.session.add(movement)
+    ctx.session.flush()
+    add_drawer_entry(
+        ctx,
+        shift,
+        kind=kind,
+        amount_minor=amount_minor if kind == "paid_in" else -amount_minor,
+        reference=("cash_movement", movement.id),
+    )
+    audit.record(
+        ctx,
+        action=f"cash.{kind}",
+        entity_type="cash_movement",
+        entity_id=movement.id,
+        after={"shift_id": str(shift.id), "kind": kind, "amount_minor": amount_minor},
+        reason=reason,
+        approved_by=approved_by,
+    )
+    return movement
+
+
+def close_shift(ctx: Ctx, *, counts: dict[int, int]) -> Shift:
+    shift = _lock_own_shift(ctx)
+    if _till_has_open_basket(ctx.session, shift.till_id):
+        raise Conflict("The till has an open basket", code="basket_open")
+    counted = _counts_total(ctx, counts)
+    expected = expected_cash(ctx.session, shift.id)  # after the lock: no movement can slip in
+    before = _snapshot(shift)
+    shift.closed_at = ctx.clock.now()
+    shift.closed_by = _user(ctx)
+    shift.closing_counts = {str(k): v for k, v in counts.items()}
+    shift.counted_minor = counted
+    shift.expected_minor = expected
+    shift.variance_minor = counted - expected
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        action="shift.close",
+        entity_type="shift",
+        entity_id=shift.id,
+        before=before,
+        after=_snapshot(shift),
+    )
+    return shift

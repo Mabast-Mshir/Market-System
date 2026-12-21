@@ -332,6 +332,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/shifts/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Current */
+        get: operations["get_current_api_shifts_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shifts/current/cash-movements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cash Movement */
+        post: operations["cash_movement_api_shifts_current_cash_movements_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shifts/current/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close */
+        post: operations["close_api_shifts_current_close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shifts/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open Shift */
+        post: operations["open_shift_api_shifts_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stock": {
         parameters: {
             query?: never;
@@ -590,6 +658,16 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * ApprovalIn
+         * @description A supervisor's credentials; reused by every guarded request body.
+         */
+        ApprovalIn: {
+            /** Pin */
+            pin: string;
+            /** Username */
+            username: string;
+        };
         /** BarcodeBody */
         BarcodeBody: {
             /** Code */
@@ -602,6 +680,50 @@ export interface components {
              * Format: binary
              */
             file: string;
+        };
+        /** CashMovementBody */
+        CashMovementBody: {
+            /** Amount Minor */
+            amount_minor: number;
+            approval?: components["schemas"]["ApprovalIn"] | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "paid_in" | "paid_out" | "pickup";
+            /** Reason */
+            reason: string;
+        };
+        /** CashMovementOut */
+        CashMovementOut: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Approved By */
+            approved_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Created By
+             * Format: uuid
+             */
+            created_by: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Shift Id
+             * Format: uuid
+             */
+            shift_id: string;
         };
         /** CategoryBody */
         CategoryBody: {
@@ -668,6 +790,13 @@ export interface components {
             tenders?: components["schemas"]["TenderIn"][] | null;
             /** Till Idle Lock Minutes */
             till_idle_lock_minutes?: number | null;
+        };
+        /** CloseShiftBody */
+        CloseShiftBody: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
         };
         /** CreateTaxClassBody */
         CreateTaxClassBody: {
@@ -818,6 +947,15 @@ export interface components {
          * @enum {string}
          */
         MovementType: "received" | "sold" | "customer_return" | "supplier_return" | "damaged" | "expired" | "unknown_loss" | "count_correction" | "transfer_in" | "transfer_out" | "opening_balance";
+        /** OpenShiftBody */
+        OpenShiftBody: {
+            /** Counts */
+            counts?: {
+                [key: string]: number;
+            } | null;
+            /** Opening Float Minor */
+            opening_float_minor?: number | null;
+        };
         /** PasswordBody */
         PasswordBody: {
             /** New Password */
@@ -948,6 +1086,44 @@ export interface components {
             effective_from?: string | null;
             /** Rate Percent */
             rate_percent: string;
+        };
+        /** ShiftOut */
+        ShiftOut: {
+            /**
+             * Business Day
+             * Format: date
+             */
+            business_day: string;
+            /** Closed At */
+            closed_at: string | null;
+            /** Counted Minor */
+            counted_minor: number | null;
+            /** Expected Minor */
+            expected_minor: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Opening Float Minor */
+            opening_float_minor: number;
+            /**
+             * Till Id
+             * Format: uuid
+             */
+            till_id: string;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Variance Minor */
+            variance_minor: number | null;
         };
         /** StatusOut */
         StatusOut: {
@@ -1743,6 +1919,125 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CheckoutSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_current_api_shifts_current_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftOut"] | null;
+                };
+            };
+        };
+    };
+    cash_movement_api_shifts_current_cash_movements_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CashMovementBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CashMovementOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_api_shifts_current_close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseShiftBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_shift_api_shifts_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenShiftBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftOut"];
                 };
             };
             /** @description Validation Error */

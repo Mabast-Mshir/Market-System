@@ -29,6 +29,25 @@
         "title": "AdjustmentBody",
         "type": "object"
       },
+      "ApprovalIn": {
+        "description": "A supervisor's credentials; reused by every guarded request body.",
+        "properties": {
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "pin"
+        ],
+        "title": "ApprovalIn",
+        "type": "object"
+      },
       "BarcodeBody": {
         "properties": {
           "code": {
@@ -55,6 +74,104 @@
           "file"
         ],
         "title": "Body_import_csv_api_catalogue_import_post",
+        "type": "object"
+      },
+      "CashMovementBody": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "paid_in",
+              "paid_out",
+              "pickup"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "amount_minor",
+          "reason"
+        ],
+        "title": "CashMovementBody",
+        "type": "object"
+      },
+      "CashMovementOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "shift_id": {
+            "format": "uuid",
+            "title": "Shift Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "shift_id",
+          "kind",
+          "amount_minor",
+          "reason",
+          "created_by",
+          "approved_by",
+          "created_at"
+        ],
+        "title": "CashMovementOut",
         "type": "object"
       },
       "CategoryBody": {
@@ -292,6 +409,22 @@
           }
         },
         "title": "CheckoutSettingsPatch",
+        "type": "object"
+      },
+      "CloseShiftBody": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          }
+        },
+        "required": [
+          "counts"
+        ],
+        "title": "CloseShiftBody",
         "type": "object"
       },
       "CreateTaxClassBody": {
@@ -728,6 +861,37 @@
         "title": "MovementType",
         "type": "string"
       },
+      "OpenShiftBody": {
+        "properties": {
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
+          },
+          "opening_float_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Float Minor"
+          }
+        },
+        "title": "OpenShiftBody",
+        "type": "object"
+      },
       "PasswordBody": {
         "properties": {
           "new_password": {
@@ -1154,6 +1318,98 @@
           "rate_percent"
         ],
         "title": "ScheduleRateBody",
+        "type": "object"
+      },
+      "ShiftOut": {
+        "properties": {
+          "business_day": {
+            "format": "date",
+            "title": "Business Day",
+            "type": "string"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "counted_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counted Minor"
+          },
+          "expected_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Minor"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "opening_float_minor": {
+            "title": "Opening Float Minor",
+            "type": "integer"
+          },
+          "till_id": {
+            "format": "uuid",
+            "title": "Till Id",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          },
+          "variance_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variance Minor"
+          }
+        },
+        "required": [
+          "id",
+          "till_id",
+          "user_id",
+          "business_day",
+          "opened_at",
+          "opening_float_minor",
+          "closed_at",
+          "expected_minor",
+          "counted_minor",
+          "variance_minor"
+        ],
+        "title": "ShiftOut",
         "type": "object"
       },
       "StatusOut": {
@@ -2400,6 +2656,158 @@
         "summary": "Put Settings",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/shifts/current": {
+      "get": {
+        "operationId": "get_current_api_shifts_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ShiftOut"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Current Api Shifts Current Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Current",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/shifts/current/cash-movements": {
+      "post": {
+        "operationId": "cash_movement_api_shifts_current_cash_movements_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashMovementBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashMovementOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cash Movement",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/shifts/current/close": {
+      "post": {
+        "operationId": "close_api_shifts_current_close_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseShiftBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/shifts/open": {
+      "post": {
+        "operationId": "open_shift_api_shifts_open_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenShiftBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Shift",
+        "tags": [
+          "shifts"
         ]
       }
     },

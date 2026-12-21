@@ -21,6 +21,7 @@ from supermarket.core.upload_limit import UploadLimitMiddleware
 from supermarket.ops.routes import router as ops_router
 from supermarket.pricing.routes import router as prices_router
 from supermarket.pricing.tax_routes import router as tax_router
+from supermarket.shifts.routes import router as shifts_router
 from supermarket.stock.routes import router as stock_router
 
 
@@ -48,6 +49,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(checkout_settings_router)
     app.include_router(tills_router)
     app.include_router(till_auth_router)
+    app.include_router(shifts_router)
     app.include_router(ops_router)
 
     @app.get("/api/health")
