@@ -55,6 +55,15 @@ def test_layout_validation():
         {"pattern": "21IIIIIVVVVVC", "value_kind": "bogus"},
         {"pattern": "21IIIIIVVVVVC", "value_kind": "weight_g", "value_scale": 0},
         {"value_kind": "weight_g"},
+        {"pattern": "21IIIIIVVVVVC"},
+        {"pattern": 123, "value_kind": "weight_g"},
+        {"pattern": None, "value_kind": "weight_g"},
+        {"pattern": "21IIIIIVVVVVC", "value_kind": "weight_g", "value_scale": "10"},
+        {"pattern": "21IIIIIVVVVVC", "value_kind": "weight_g", "value_scale": 1.5},
+        {"pattern": "21IIIIIVVVVVC", "value_kind": "weight_g", "value_scale": True},
+        {"pattern": "21IIIIIVVVVVC", "value_kind": "weight_g", "value_scale": None},
+        "21IIIIIVVVVVC",
+        None,
     ]:
         with pytest.raises(ValueError, match="layout_invalid"):
             parse_layouts([bad])

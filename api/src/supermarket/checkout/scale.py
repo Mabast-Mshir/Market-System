@@ -35,7 +35,8 @@ class ScaleRead:
 def _validate(layout: ScaleLayout) -> None:
     pattern = layout.pattern
     if (
-        len(pattern) != 13
+        not isinstance(pattern, str)
+        or len(pattern) != 13
         or not pattern.isascii()
         or not _PATTERN.fullmatch(pattern)
         or layout.value_kind not in _VALUE_KINDS
@@ -54,6 +55,8 @@ def _validate(layout: ScaleLayout) -> None:
 def parse_layouts(raw: list[dict]) -> list[ScaleLayout]:
     layouts: list[ScaleLayout] = []
     for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("layout_invalid")
         try:
             layout = ScaleLayout(
                 pattern=item["pattern"],
