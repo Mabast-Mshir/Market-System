@@ -11,7 +11,13 @@ from supermarket.core.context import Ctx
 from supermarket.core.errors import ValidationFailed
 from supermarket.pricing import promotion_service as service
 from supermarket.pricing.promotion_models import Promotion
-from supermarket.pricing.promotion_service import PreviewIn, PreviewOut, PromotionIn, Status
+from supermarket.pricing.promotion_service import (
+    PreviewIn,
+    PreviewOut,
+    PromotionIn,
+    Status,
+    SummaryOut,
+)
 from supermarket.pricing.promotions import Kind
 
 router = APIRouter(prefix="/api/promotions", tags=["promotions"])
@@ -31,18 +37,6 @@ class CategoryTargetOut(BaseModel):
     type: Literal["category"] = "category"
     category_id: UUID
     name: dict[str, str]
-
-
-class SummaryOut(BaseModel):
-    """The values the web needs to describe the promotion ("3 for 5.00", "10% off")."""
-
-    kind: Kind
-    x: int | None
-    y: int | None
-    percent_bp: int | None
-    amount_minor: int | None
-    price_minor: int | None
-    min_spend_minor: int | None
 
 
 class PromotionOut(BaseModel):
@@ -112,7 +106,7 @@ def promotion_out(p: Promotion, targets: list[service.TargetRow], now: datetime)
         ended_early_at=p.ended_early_at,
         status=service.status_at(p, now),
         targets=_targets(targets),
-        summary=SummaryOut(kind=p.kind, **values),  # type: ignore[arg-type]
+        summary=service.summary_of(p),
     )
 
 

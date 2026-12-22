@@ -610,6 +610,10 @@
             "title": "Scale Layouts",
             "type": "array"
           },
+          "shelf_label_sheet": {
+            "title": "Shelf Label Sheet",
+            "type": "string"
+          },
           "tax_rounding": {
             "title": "Tax Rounding",
             "type": "string"
@@ -639,7 +643,8 @@
           "scale_layouts",
           "markdown_prefix",
           "markdown_max_bp",
-          "markdown_label_size"
+          "markdown_label_size",
+          "shelf_label_sheet"
         ],
         "title": "CheckoutSettingsOut",
         "type": "object"
@@ -768,6 +773,17 @@
             ],
             "title": "Scale Layouts"
           },
+          "shelf_label_sheet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shelf Label Sheet"
+          },
           "tax_rounding": {
             "anyOf": [
               {
@@ -872,6 +888,38 @@
           "expected_total_minor"
         ],
         "title": "CompleteBody",
+        "type": "object"
+      },
+      "ContentIn": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "product_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Product Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "product_ids"
+        ],
+        "title": "ContentIn",
         "type": "object"
       },
       "CreateTaxClassBody": {
@@ -1181,6 +1229,146 @@
           "detail"
         ],
         "title": "JobStatus",
+        "type": "object"
+      },
+      "LabelContent": {
+        "properties": {
+          "barcode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barcode"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "member_price_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Price Minor"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Minor"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "promotion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LabelPromotion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "unit_price_text_kind": {
+            "enum": [
+              "per_kg",
+              "each"
+            ],
+            "title": "Unit Price Text Kind",
+            "type": "string"
+          },
+          "unit_type": {
+            "enum": [
+              "each",
+              "weight"
+            ],
+            "title": "Unit Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "unit_type",
+          "price_minor",
+          "unit_price_text_kind",
+          "barcode",
+          "promotion",
+          "member_price_minor",
+          "content_hash"
+        ],
+        "title": "LabelContent",
+        "type": "object"
+      },
+      "LabelPageOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LabelContent"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "LabelPageOut",
+        "type": "object"
+      },
+      "LabelPromotion": {
+        "properties": {
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SummaryOut"
+          }
+        },
+        "required": [
+          "summary",
+          "ends_at"
+        ],
+        "title": "LabelPromotion",
         "type": "object"
       },
       "LineOut": {
@@ -2585,6 +2773,59 @@
           "quantity_grams"
         ],
         "title": "PrintLabelOut",
+        "type": "object"
+      },
+      "PrintedBody": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PrintedIn"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PrintedBody",
+        "type": "object"
+      },
+      "PrintedIn": {
+        "additionalProperties": false,
+        "properties": {
+          "content_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "content_hash"
+        ],
+        "title": "PrintedIn",
+        "type": "object"
+      },
+      "PrintedOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "PrintedOut",
         "type": "object"
       },
       "ProductInput": {
@@ -7948,6 +8189,175 @@
         "summary": "Put Settings",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/shelf-labels/content": {
+      "post": {
+        "operationId": "content_api_shelf_labels_content_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LabelContent"
+                  },
+                  "title": "Response Content Api Shelf Labels Content Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Content",
+        "tags": [
+          "shelf labels"
+        ]
+      }
+    },
+    "/api/shelf-labels/out-of-date": {
+      "get": {
+        "operationId": "out_of_date_api_shelf_labels_out_of_date_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "at",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "At"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Out Of Date",
+        "tags": [
+          "shelf labels"
+        ]
+      }
+    },
+    "/api/shelf-labels/printed": {
+      "post": {
+        "operationId": "printed_api_shelf_labels_printed_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrintedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Printed",
+        "tags": [
+          "shelf labels"
         ]
       }
     },

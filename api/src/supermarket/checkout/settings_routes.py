@@ -34,6 +34,7 @@ class CheckoutSettingsOut(BaseModel):
     markdown_prefix: str
     markdown_max_bp: int
     markdown_label_size: str
+    shelf_label_sheet: str
 
 
 def settings_out(row: CheckoutSettings) -> CheckoutSettingsOut:

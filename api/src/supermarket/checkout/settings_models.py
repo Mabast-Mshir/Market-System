@@ -38,4 +38,5 @@ class CheckoutSettings(Base):
     markdown_prefix: Mapped[str] = mapped_column(CHAR(2), server_default="29")
     markdown_max_bp: Mapped[int] = mapped_column(server_default="9000")
     markdown_label_size: Mapped[str] = mapped_column(server_default="58x40")
+    shelf_label_sheet: Mapped[str] = mapped_column(server_default="a4_3x8")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

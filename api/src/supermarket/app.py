@@ -26,6 +26,7 @@ from supermarket.pricing.markdown_routes import router as markdowns_router
 from supermarket.pricing.price_list_routes import router as price_lists_router
 from supermarket.pricing.promotion_routes import router as promotions_router
 from supermarket.pricing.routes import router as prices_router
+from supermarket.pricing.shelf_label_routes import router as shelf_labels_router
 from supermarket.pricing.tax_routes import router as tax_router
 from supermarket.reports.routes import router as reports_router
 from supermarket.returns.routes import router as returns_router
@@ -57,6 +58,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(price_lists_router)
     app.include_router(promotions_router)
     app.include_router(markdowns_router)
+    app.include_router(shelf_labels_router)
     app.include_router(stock_router)
     app.include_router(checkout_settings_router)
     app.include_router(tills_router)

@@ -94,6 +94,23 @@ class PreviewIn(BaseModel):
     is_member: StrictBool = False
 
 
+class SummaryOut(BaseModel):
+    """The values the web needs to describe the promotion ("3 for 5.00", "10% off")."""
+
+    kind: Kind
+    x: int | None
+    y: int | None
+    percent_bp: int | None
+    amount_minor: int | None
+    price_minor: int | None
+    min_spend_minor: int | None
+
+
+def summary_of(p: Promotion | PromoRule) -> SummaryOut:
+    values = {field: getattr(p, field) for field in VALUE_FIELDS}
+    return SummaryOut(kind=p.kind, **values)  # type: ignore[arg-type]
+
+
 class ApplicationOut(BaseModel):
     promotion_id: UUID
     discount_minor: int

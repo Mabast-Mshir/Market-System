@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import insert, select
+from sqlalchemy import ColumnElement, insert, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -203,6 +203,16 @@ def cancel_price(ctx: Ctx, price_id: UUID) -> Price:
     return price
 
 
+def in_force(store_id: UUID, at: datetime) -> tuple[ColumnElement[bool], ...]:
+    """What makes a price row one that applies in the store at `at` (the latest of them wins)."""
+    return (
+        Price.store_id == store_id,
+        Price.cancelled_at.is_(None),
+        Price.effective_from <= at,
+        (Price.effective_to.is_(None)) | (Price.effective_to > at),
+    )
+
+
 def current_prices(
     session: Session, store_id: UUID, product_ids: Sequence[UUID], at: datetime
 ) -> dict[UUID, Price]:
@@ -211,13 +221,7 @@ def current_prices(
         return {}
     stmt = (
         select(Price)
-        .where(
-            Price.store_id == store_id,
-            Price.product_id.in_(list(product_ids)),
-            Price.cancelled_at.is_(None),
-            Price.effective_from <= at,
-            (Price.effective_to.is_(None)) | (Price.effective_to > at),
-        )
+        .where(Price.product_id.in_(list(product_ids)), *in_force(store_id, at))
         .ext(distinct_on(Price.product_id))
         .order_by(
             Price.product_id,

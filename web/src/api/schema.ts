@@ -867,6 +867,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/shelf-labels/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Content */
+        post: operations["content_api_shelf_labels_content_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shelf-labels/out-of-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Out Of Date */
+        get: operations["out_of_date_api_shelf_labels_out_of_date_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shelf-labels/printed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Printed */
+        post: operations["printed_api_shelf_labels_printed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/shifts/current": {
         parameters: {
             query?: never;
@@ -1481,6 +1532,8 @@ export interface components {
             scale_layouts: {
                 [key: string]: unknown;
             }[];
+            /** Shelf Label Sheet */
+            shelf_label_sheet: string;
             /** Tax Rounding */
             tax_rounding: string;
             /** Tenders */
@@ -1517,6 +1570,8 @@ export interface components {
             scale_layouts?: {
                 [key: string]: unknown;
             }[] | null;
+            /** Shelf Label Sheet */
+            shelf_label_sheet?: string | null;
             /** Tax Rounding */
             tax_rounding?: string | null;
             /** Tenders */
@@ -1552,6 +1607,13 @@ export interface components {
             idempotency_key: string;
             /** Tenders */
             tenders: components["schemas"]["TenderBody"][];
+        };
+        /** ContentIn */
+        ContentIn: {
+            /** At */
+            at?: string | null;
+            /** Product Ids */
+            product_ids: string[];
         };
         /** CreateTaxClassBody */
         CreateTaxClassBody: {
@@ -1666,6 +1728,53 @@ export interface components {
             name: string;
             /** Stale */
             stale: boolean;
+        };
+        /** LabelContent */
+        LabelContent: {
+            /** Barcode */
+            barcode: string | null;
+            /** Content Hash */
+            content_hash: string;
+            /** Member Price Minor */
+            member_price_minor: number | null;
+            /** Name */
+            name: string;
+            /** Price Minor */
+            price_minor: number | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            promotion: components["schemas"]["LabelPromotion"] | null;
+            /** Sku */
+            sku: string;
+            /**
+             * Unit Price Text Kind
+             * @enum {string}
+             */
+            unit_price_text_kind: "per_kg" | "each";
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** LabelPageOut */
+        LabelPageOut: {
+            /** Items */
+            items: components["schemas"]["LabelContent"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** LabelPromotion */
+        LabelPromotion: {
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            summary: components["schemas"]["SummaryOut"];
         };
         /**
          * LineOut
@@ -2189,6 +2298,26 @@ export interface components {
             quantity_grams: number | null;
             /** Use By */
             use_by: string | null;
+        };
+        /** PrintedBody */
+        PrintedBody: {
+            /** Items */
+            items: components["schemas"]["PrintedIn"][];
+        };
+        /** PrintedIn */
+        PrintedIn: {
+            /** Content Hash */
+            content_hash: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+        };
+        /** PrintedOut */
+        PrintedOut: {
+            /** Count */
+            count: number;
         };
         /** ProductInput */
         ProductInput: {
@@ -5022,6 +5151,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CheckoutSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    content_api_shelf_labels_content_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelContent"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    out_of_date_api_shelf_labels_out_of_date_get: {
+        parameters: {
+            query?: {
+                at?: string | null;
+                category_id?: string | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    printed_api_shelf_labels_printed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrintedBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrintedOut"];
                 };
             };
             /** @description Validation Error */

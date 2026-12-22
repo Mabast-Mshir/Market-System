@@ -118,6 +118,11 @@ def targets(rule: PromoRule, line: PromoLine) -> bool:
     )
 
 
+def applies_to_unit(kind: Kind, unit_type: Literal["each", "weight"]) -> bool:
+    """Whether a promotion of this kind can discount a product sold that way at all."""
+    return unit_type == "each" or kind not in _EACH_ONLY_KINDS
+
+
 def _value_present(rule: PromoRule) -> bool:
     match rule.kind:
         case "percent_off" | "buy_x_get_y":
@@ -193,7 +198,7 @@ def _item_discounts(
         if s.available > 0
         and s.line.eligible
         and targets(rule, s.line)
-        and not (rule.kind in _EACH_ONLY_KINDS and s.line.unit_type != "each")
+        and applies_to_unit(rule.kind, s.line.unit_type)
     ]
     if rule.kind in _BUNDLE_KINDS:
         return _bundle_discounts(rule, candidates, mode)

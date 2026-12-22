@@ -20,6 +20,8 @@ HEADER_MAX = 200
 _INT_MAX = 2**31 - 1
 _MARKDOWN_PREFIX = re.compile(r"2[0-9]", re.ASCII)
 MARKDOWN_LABEL_SIZES = ("58x40", "50x30", "40x30")
+# A4 sheets, columns x rows: 70x37, 70x42.4, 99.1x38.1 and 48.5x25.4 mm labels.
+SHELF_LABEL_SHEETS = ("a4_3x8", "a4_3x7", "a4_2x7", "a4_4x10")
 
 
 class TenderIn(BaseModel):
@@ -49,6 +51,7 @@ class CheckoutSettingsPatch(BaseModel):
     markdown_prefix: str | None = None
     markdown_max_bp: int | None = None
     markdown_label_size: str | None = None
+    shelf_label_sheet: str | None = None
 
 
 _FIELDS = tuple(CheckoutSettingsPatch.model_fields)
@@ -124,6 +127,8 @@ def _validate(values: dict[str, Any]) -> None:
         and values["markdown_label_size"] not in MARKDOWN_LABEL_SIZES
     ):
         raise _bad("markdown_label_size_invalid", "markdown_label_size must be a known size")
+    if "shelf_label_sheet" in values and values["shelf_label_sheet"] not in SHELF_LABEL_SHEETS:
+        raise _bad("shelf_label_sheet_invalid", "shelf_label_sheet must be a known sheet")
 
 
 def _check_markdown_prefix(row: CheckoutSettings, values: dict[str, Any]) -> None:

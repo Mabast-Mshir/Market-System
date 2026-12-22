@@ -154,6 +154,8 @@
     "markdown_prefix_invalid": "The sticker prefix must be 20 to 29",
     "markdown_used": "This reduced sticker has already been sold",
     "markdown_void": "This reduced sticker was cancelled",
+    "product_unknown": "Some products do not exist. Reload the list.",
+    "shelf_label_sheet_invalid": "Choose a label sheet from the list",
     "basket_changed": "The basket changed. Check it and try again.",
     "basket_empty": "The basket is empty",
     "basket_expired": "This basket has expired. Start a new one.",

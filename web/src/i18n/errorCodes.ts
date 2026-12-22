@@ -154,4 +154,6 @@ export const API_ERROR_CODES = [
   "markdown_prefix_invalid",
   "markdown_used",
   "markdown_void",
+  "product_unknown",
+  "shelf_label_sheet_invalid",
 ] as const;
