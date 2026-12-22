@@ -201,8 +201,9 @@ def _world(app_engine, clock, code):
         )
         p = make_product(s, clock, store, sku=f"{code}-A")
         set_price(s, clock, store, p, "1.00")
+        # a card code too: clearing it on delete changes a key column (fix round 2)
         member = customers.create_customer(
-            ctx, customers.CustomerIn(name="Race", phone="07700900999")
+            ctx, customers.CustomerIn(name="Race", phone="07700900999", card_code=f"{code}CARD")
         )
         loyalty.adjust_points(ctx, member.id, 100, "opening balance", uuid4())
         who = []
@@ -512,6 +513,8 @@ def test_adjust_view_and_export_points(client, db, clock, client_as):
     again = adj(-1, key=key)
     assert (again.status_code, again.json()) == (200, r.json())
     err(adj(-2, key=key), 409, "idempotency_conflict")
+    err(adj(-1, "another reason", key=key), 409, "idempotency_conflict")
+    assert adj(-1, " typo ", key=key).status_code == 200  # the cleaned reason matches
     assert len(db.scalars(select(AuditLog).where(AuditLog.action == "loyalty.adjust")).all()) == 1
     row = db.scalar(select(AuditLog).where(AuditLog.action == "loyalty.adjust"))
     assert (row.entity_id, row.before, row.after, row.reason) == (

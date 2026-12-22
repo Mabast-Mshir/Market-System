@@ -180,8 +180,12 @@ def _by_key(session: Session, key: UUID) -> LoyaltyEntry | None:
     ).scalar_one_or_none()
 
 
-def _replay(entry: LoyaltyEntry, customer_id: UUID, points: int) -> LoyaltyEntry:
-    if entry.customer_id == customer_id and entry.points == points:
+def _replay(entry: LoyaltyEntry, customer_id: UUID, points: int, reason: str) -> LoyaltyEntry:
+    if (
+        entry.customer_id == customer_id
+        and entry.points == points
+        and entry.reason == (reason or "").strip()
+    ):
         return entry
     raise Conflict(
         "This idempotency key was used for another adjustment", code="idempotency_conflict"
@@ -196,7 +200,7 @@ def adjust_points(
     balance below zero; a positive one may lift a negative balance."""
     early = _by_key(ctx.session, idempotency_key)
     if early is not None:
-        return _replay(early, customer_id, points), False
+        return _replay(early, customer_id, points, reason), False
     if isinstance(points, bool) or points == 0 or abs(points) > POINTS_MAX:
         raise ValidationFailed("Give a non-zero number of points", code="points_invalid")
     clean = (reason or "").strip()
@@ -205,7 +209,8 @@ def adjust_points(
             f"A reason of 1 to {REASON_MAX} characters is required", code="reason_invalid"
         )
     refuse_card_text(clean)
-    # FOR NO KEY UPDATE, like delete_customer (R27): no deadlock with a sale's FK key share.
+    # FOR NO KEY UPDATE, like delete_customer (R27): no deadlock with a sale's FK key share
+    # (an adjustment never changes the customer row).
     customer = ctx.session.execute(
         select(Customer)
         .where(Customer.id == customer_id)
@@ -216,7 +221,7 @@ def adjust_points(
         raise NotFound("Customer not found")
     raced = _by_key(ctx.session, idempotency_key)  # a retry that committed while we waited
     if raced is not None:
-        return _replay(raced, customer_id, points), False
+        return _replay(raced, customer_id, points, reason), False
     if customer.deleted_at is not None:
         raise Conflict("The customer was deleted", code="customer_deleted")
     now = ctx.clock.now()
@@ -256,7 +261,7 @@ def adjust_points(
         found = _by_key(ctx.session, idempotency_key)  # another request committed it first
         if found is None:
             raise
-        return _replay(found, customer_id, points), False
+        return _replay(found, customer_id, points, reason), False
     return entry, True
 
 

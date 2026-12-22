@@ -203,9 +203,12 @@ def _masked(code: str | None) -> str | None:
 def get_customer(session: Session, customer_id: UUID, *, lock: bool = False) -> Customer:
     stmt = select(Customer).where(Customer.id == customer_id)
     if lock:
-        # FOR NO KEY UPDATE: these writes never change the key, so a sale inserting a row that
-        # references the customer (FOR KEY SHARE via the foreign key) while it holds the
-        # member's points account is not blocked, and cannot deadlock with us (R27).
+        # FOR NO KEY UPDATE (R27): a sale inserting a row that references the customer takes
+        # FOR KEY SHARE on it (the foreign key) while holding the member's points account, and
+        # is not blocked by this lock. Changing card_code (a UNIQUE column, so a key column to
+        # Postgres) upgrades the lock to FOR UPDATE, which does block it: delete_customer
+        # therefore takes the points account lock before that UPDATE, and update_customer,
+        # which can change card_code, takes no account lock at all, so neither forms a cycle.
         stmt = stmt.with_for_update(key_share=True).execution_options(populate_existing=True)
     customer = session.execute(stmt).scalar_one_or_none()
     if customer is None:
@@ -449,6 +452,9 @@ def delete_customer(ctx: Ctx, customer_id: UUID, reason: str) -> Customer:
     customer = _live(ctx.session, customer_id, lock=True)
     card_before = customer.card_code
     now = ctx.clock.now()
+    # The points account first (lock order: customer, then account), before clearing
+    # card_code: that UPDATE upgrades our row lock and would block a sale's FK key share.
+    expired = loyalty.expire_balance(ctx.session, customer.id, now)
     customer.name = None
     customer.phone = None
     customer.phone_digits = None
@@ -459,7 +465,6 @@ def delete_customer(ctx: Ctx, customer_id: UUID, reason: str) -> Customer:
     customer.deleted_at = now
     customer.updated_at = now
     ctx.session.flush()
-    expired = loyalty.expire_balance(ctx.session, customer.id, now)
     audit.record(
         ctx,
         action="customer.delete",
