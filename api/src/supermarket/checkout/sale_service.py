@@ -129,8 +129,11 @@ def complete_basket(
     lines = basket_service.live_lines(basket_service.lines_of(ctx.session, basket.id))
     if not lines:
         raise ValidationFailed("The basket is empty", code="basket_empty")
-    # No member can be attached yet, so members-only promotions never apply.
-    priced = price_lines(ctx, lines, at=ctx.clock.now(), is_member=False)
+    # One moment for the whole sale: it is priced at, and stamped with, the same `now`, so
+    # repricing the stored sale at its occurred_at gives the same result. No member can be
+    # attached yet, so members-only promotions never apply.
+    now = ctx.clock.now()
+    priced = price_lines(ctx, lines, at=now, is_member=False)
     totals = priced.totals
     if totals.total_minor != expected_total_minor:
         raise Conflict(
@@ -146,7 +149,9 @@ def complete_basket(
 
     try:
         with ctx.session.begin_nested():
-            sale = _write(ctx, shift, basket, priced, settlement, inputs, refs, idempotency_key)
+            sale = _write(
+                ctx, shift, basket, priced, settlement, inputs, refs, idempotency_key, now
+            )
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
             raise
@@ -212,7 +217,9 @@ def _write(
     inputs: list[rules.TenderIn],
     refs: list[str | None],
     key: UUID,
+    now: datetime,
 ) -> Sale:
+    """`now` is the moment the basket was priced at; the sale is stamped with it."""
     session = ctx.session
     totals = priced.totals
     lines = [p.line for p in priced.lines]
@@ -220,7 +227,6 @@ def _write(
     mode = basket_service.rounding_mode(ctx)
     till = session.get(Till, shift.till_id)
     assert till is not None
-    now = ctx.clock.now()
     # Counter lock: after the shift and basket locks, only once everything is validated.
     counter = session.execute(
         select(TillCounter)
@@ -315,6 +321,7 @@ def _write(
         entity_id=sale.id,
         after={
             "receipt_code": sale.receipt_code,
+            "occurred_at": sale.occurred_at,  # the moment the sale was priced at
             "total_minor": sale.total_minor,
             "tax_minor": sale.tax_minor,
             "discount_minor": sale.discount_minor,

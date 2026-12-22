@@ -1,6 +1,7 @@
 """Promotions at completion: net amounts, discount rows, the total check, receipts, returns, Z."""
 
 from datetime import date, timedelta
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,7 +13,8 @@ from test_returns import refund, staff
 from test_sales import add, cash, complete, err, nothing_written, product, setup
 
 from supermarket.audit.models import AuditLog
-from supermarket.checkout.sale_models import SaleDiscount
+from supermarket.checkout import sale_service
+from supermarket.checkout.sale_models import Sale, SaleDiscount
 from supermarket.fiscal import active_module
 from supermarket.pricing import promotion_service as promos
 from supermarket.reports.z_report import z_report
@@ -280,3 +282,30 @@ def test_replay_with_same_key_ignores_expected_total(client, db, clock):
 def test_sale_discounts_insert_only_for_sm_app(db, verb):
     with pytest.raises(ProgrammingError, match="permission denied"):
         db.execute(text(verb.format(t="sale_discounts")))
+
+
+def test_sale_is_priced_and_stamped_at_one_moment(client, db, clock):
+    # The clock moves past the promotion's end right after the basket is priced: the sale must
+    # still be stamped with the moment it was priced at, so occurred_at and its discount rows
+    # agree (repricing the stored sale at occurred_at gives the same result).
+    store, _, _ = setup(db, clock, client)
+    p = product(db, clock, store, "SODA", "2.00")
+    ends_at = clock.now() + timedelta(minutes=1)
+    off = promo(db, clock, store, "amount_off", products=[p], amount_minor=50, ends_at=ends_at)
+    b = add(client, p)
+    clock.advance(timedelta(seconds=59))
+    real = sale_service.price_lines
+
+    def priced_then_tick(*args, **kwargs):
+        out = real(*args, **kwargs)
+        clock.advance(timedelta(seconds=2))  # now past ends_at
+        return out
+
+    with patch.object(sale_service, "price_lines", priced_then_tick):
+        r = complete(client, b, [cash(150)], expected=150)
+    assert r.status_code == 201, r.text
+    sale = db.get(Sale, UUID(r.json()["id"]))
+    assert sale.occurred_at < ends_at
+    assert [(d.promotion_id, d.discount_minor) for d in discounts(db)] == [(off.id, 50)]
+    after = db.scalar(select(AuditLog.after).where(AuditLog.action == "sale.complete"))
+    assert after["occurred_at"] == sale.occurred_at.isoformat()
