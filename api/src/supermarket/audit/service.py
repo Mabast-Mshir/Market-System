@@ -30,6 +30,7 @@ def entry_values(
     before: dict | None = None,
     after: dict | None = None,
     reason: str | None = None,
+    approved_by: UUID | None = None,
 ) -> dict[str, Any]:
     """The column values of one audit row; shared by `record` and the bulk path."""
     return {
@@ -45,6 +46,8 @@ def entry_values(
         "before": _jsonable(before),
         "after": _jsonable(after),
         "reason": reason,
+        "till_id": ctx.till_id,
+        "approved_by": approved_by,
     }
 
 
@@ -57,6 +60,7 @@ def record(
     before: dict | None = None,
     after: dict | None = None,
     reason: str | None = None,
+    approved_by: UUID | None = None,
 ) -> UUID:
     values = entry_values(
         ctx,
@@ -66,6 +70,7 @@ def record(
         before=before,
         after=after,
         reason=reason,
+        approved_by=approved_by,
     )
     ctx.session.add(AuditLog(**values))
     ctx.session.flush()

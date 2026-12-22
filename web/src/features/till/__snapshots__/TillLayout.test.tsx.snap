@@ -1,0 +1,36 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`till layout uses logical properties: class names snapshot, nothing physical 1`] = `
+[
+  "btn",
+  "btn--primary",
+  "btn--quiet",
+  "num",
+  "scan",
+  "sell",
+  "sell-actions",
+  "sell-notice",
+  "sell-notice--empty",
+  "sell-table",
+  "sell-table__empty",
+  "sell-total",
+  "sell-total__amount",
+  "sell-total__label",
+  "till",
+  "till-btn",
+  "till-card",
+  "till-dot",
+  "till-dot--on",
+  "till-header",
+  "till-header__cashier",
+  "till-header__clock",
+  "till-header__code",
+  "till-header__signout",
+  "till-header__spacer",
+  "till-home",
+  "till-home--sell",
+  "till-keys",
+  "till-main",
+  "toolbar",
+]
+`;

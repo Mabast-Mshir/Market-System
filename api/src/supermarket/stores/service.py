@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
+from supermarket.checkout.settings_models import CheckoutSettings
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound, ValidationFailed
 from supermarket.stores.models import Store
@@ -43,6 +44,8 @@ def create_store(
         default_locale=default_locale,
     )
     ctx.session.add(store)
+    ctx.session.flush()
+    ctx.session.add(CheckoutSettings(store_id=store.id))
     ctx.session.flush()
     audit.record(
         ctx,

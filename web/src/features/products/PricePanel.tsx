@@ -6,13 +6,8 @@ import { useAuth } from "../../app/auth";
 import { Field } from "../../components/Field";
 import { localInputToIso } from "../../lib/datetime";
 import { apiErrorText } from "../../lib/errors";
-import { formatMoney } from "../../lib/format";
+import { amountExample, formatMoney } from "../../lib/format";
 import type { Price, Prices } from "./types";
-
-/** An amount as the shelf shows it, in the store's own number of decimals (no grouping). */
-export function amountExample(exponent: number): string {
-  return ({ 0: "1500", 2: "12.50", 3: "1.250" } as Record<number, string>)[exponent] ?? "12.50";
-}
 
 export function PricePanel({ productId }: { productId: string }) {
   const { t, i18n } = useTranslation();

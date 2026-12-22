@@ -1,0 +1,147 @@
+/* The till app. Logical properties only (start/end, inline/block) so RTL needs no overrides. */
+.till, .till-dialog { font-size: 1.125rem; }
+.till .field__hint, .till .field__error, .till-dialog .field__hint, .till-dialog .field__error { font-size: inherit; }
+.till { min-block-size: 100vh; display: flex; flex-direction: column; background: var(--bg); }
+.till-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding-block: 0.5rem;
+  padding-inline: var(--space);
+  background: var(--primary);
+  color: var(--primary-text);
+  font-size: 1.25rem;
+}
+.till-header__code { font-size: 1.3rem; letter-spacing: 0.05em; }
+.till-header .btn--quiet { color: var(--primary-text); border-color: rgb(255 255 255 / 0.5); }
+.till-header__spacer { flex: 1; }
+.till-header__clock { font-variant-numeric: tabular-nums; }
+.till-dot { inline-size: 0.9rem; block-size: 0.9rem; border-radius: 50%; border: 2px solid var(--primary-text); }
+.till-dot--on { background: #2fbf71; }
+.till-dot--off { background: var(--danger); }
+
+.till-main { flex: 1; display: grid; place-items: start center; padding: var(--space); }
+.till-card {
+  inline-size: min(100%, 34rem);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: calc(var(--space) * 1.5);
+}
+.till-home { inline-size: min(100%, 44rem); display: grid; gap: var(--space); }
+.till-home .till-card { inline-size: 100%; }
+.till-btn { min-block-size: 56px; font-size: 1.125rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; text-decoration: none; }
+.till-login .till-btn, .till-open .till-btn, .till-close .till-btn { inline-size: 100%; }
+.till kbd { font-family: ui-monospace, monospace; font-size: 1.125rem; padding-block: 0.1rem; padding-inline: 0.4rem; border: 1px solid var(--border); border-radius: 4px; background: #eef1f5; color: var(--text); }
+.till-keys { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.5rem; }
+
+/* Keypad: big targets for touch; always left-to-right digits */
+.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-block-end: var(--space); }
+.keypad__key {
+  min-block-size: 64px;
+  font: inherit;
+  font-size: 1.6rem;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.keypad__key:hover { background: #eef1f5; }
+.keypad__key:active { background: #dde3ea; }
+.keypad__key--aux { color: var(--muted); }
+
+.till-counts { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0 var(--space); }
+.till-counts__total { grid-column: 1 / -1; font-size: 1.3rem; margin-block: 0.5rem var(--space); }
+.till-kinds { border: 0; padding: 0; margin-block-end: var(--space); }
+.till-kinds legend { font-weight: 600; padding-inline: 0; }
+.till-result__figures { display: grid; gap: 0.5rem; margin-block: 0 var(--space); }
+.till-result__figures div { display: flex; justify-content: space-between; font-size: 1.3rem; }
+.till-result__figures dt, .till-result__figures dd { margin: 0; }
+.till-result__off { color: var(--danger); font-weight: 700; }
+.till-notatill { margin-block-start: 3rem; text-align: center; }
+
+/* The shift slip is for the 80 mm receipt printer only. */
+.till-slip { display: none; }
+.till-slip__row { display: flex; justify-content: space-between; gap: 0.5rem; }
+.till-slip dt, .till-slip dd { margin: 0; }
+
+/* Every print rule is scoped to body.printing-shift-slip, which ShiftClose sets only while it prints.
+   Only the slip and the boxes that hold it are laid out, so the slip is in normal flow at the top of
+   the page: a named page does not apply to an absolutely positioned box (Chromium then prints on
+   its default paper). */
+@page shift-slip { size: 80mm 297mm; margin: 4mm }
+@media print {
+  body.printing-shift-slip { margin: 0; background: #fff; }
+  body.printing-shift-slip *:not(:has(.till-slip)):not(.till-slip):not(.till-slip *) { display: none !important; }
+  body.printing-shift-slip :has(.till-slip) {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    min-block-size: 0 !important;
+    background: none !important;
+  }
+  body.printing-shift-slip .till-slip {
+    page: shift-slip;
+    display: block;
+    inline-size: 72mm;
+    font-family: ui-monospace, monospace;
+    font-size: 11pt;
+    line-height: 1.3;
+    color: #000;
+    background: #fff;
+  }
+  body.printing-shift-slip .till-slip h2 { font-size: 13pt; margin-block: 0 2mm; text-align: center; }
+}
+
+/* The selling screen */
+.till-home--sell { inline-size: min(100%, 72rem); }
+.sell { display: grid; gap: var(--space); }
+.scan { display: grid; gap: 0.25rem; }
+.scan label { font-weight: 600; }
+.scan input { font-size: 1.5rem; min-block-size: 56px; padding-inline: 0.75rem; inline-size: 100%; box-sizing: border-box; }
+.sell-notice { margin: 0; padding: 0.5rem 0.75rem; border-radius: var(--radius); background: #fff4d6; border: 1px solid #e0b84d; }
+.sell-notice--empty { display: none; }
+.sell-waiting { margin: 0; font-weight: 700; }
+.sell-table { inline-size: 100%; border-collapse: collapse; background: var(--surface); font-size: 1.25rem; }
+.sell-table th, .sell-table td { padding-block: 0.6rem; padding-inline: 0.75rem; text-align: start; border-block-end: 1px solid var(--border); }
+.sell-table .num { text-align: end; font-variant-numeric: tabular-nums; }
+.sell-table__empty { color: var(--muted); text-align: center; }
+.sell-row { cursor: pointer; }
+.sell-row--selected { background: #dbeafe; outline: 3px solid var(--primary); outline-offset: -3px; }
+.sell-row--voided { text-decoration: line-through; color: var(--muted); cursor: default; }
+.sell-row__mark { text-decoration: none; display: inline-block; font-weight: 700; color: var(--danger); }
+.sell-total { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: var(--space); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.sell-total__label { font-size: 1.5rem; font-weight: 700; }
+.sell-total__amount { font-size: 3rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sell-total__tax { font-size: 1.125rem; color: var(--muted); }
+.sell-actions { flex-wrap: wrap; }
+.sell-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; max-block-size: 50vh; overflow: auto; }
+.sell-results__item { inline-size: 100%; justify-content: space-between; }
+.sell-results__meta { color: var(--muted); }
+.sell-code { font-size: 1.75rem; margin-block: 0.5rem; }
+
+/* Payment, returns and no-sale */
+.dialog:has(.till-dialog--wide) { max-inline-size: 56rem; }
+.pay-figures { display: flex; flex-wrap: wrap; gap: var(--space); justify-content: space-between; }
+.pay-figure { display: grid; gap: 0.25rem; }
+.pay-figure__label { font-size: 1.25rem; font-weight: 700; }
+.pay-figure--big { font-size: 2.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pay-figure--large { font-size: 5rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.pay-tenders, .pay-quick { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.pay-form { display: grid; gap: 0.5rem; }
+.pay-form input { font-size: 1.5rem; min-block-size: 56px; padding-inline: 0.75rem; box-sizing: border-box; }
+.pay-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.pay-list li { display: flex; align-items: center; gap: 1rem; padding: 0.5rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); font-size: 1.25rem; }
+.pay-list li > :first-child { flex: 1; }
+.pay-list__ref { color: var(--muted); }
+.pay-checking { font-weight: 700; font-size: 1.25rem; }
+.returns { display: grid; gap: var(--space); }
+.returns-find { display: flex; gap: 0.5rem; align-items: end; }
+.returns-find .field { flex: 1; }
+.returns-table select, .returns-qty { font-size: 1.125rem; min-block-size: 48px; box-sizing: border-box; }
+.returns-qty { inline-size: 7rem; margin-inline-end: 0.5rem; padding-inline: 0.5rem; }
+.returns-cash-only { margin: 0; font-weight: 700; }

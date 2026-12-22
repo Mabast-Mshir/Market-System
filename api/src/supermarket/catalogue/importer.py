@@ -26,6 +26,7 @@ from supermarket.catalogue.import_writer import (
 from supermarket.catalogue.models import Barcode, Category, Product
 from supermarket.catalogue.service import (
     LOCALE_PATTERN,
+    PLU_INDEX,
     SKU_INDEX,
     SKU_PATTERN,
     constraint_name,
@@ -93,6 +94,7 @@ def _validate(
                 Product.unit_type,
                 Product.tax_class_id,
                 Product.status,
+                Product.plu,
             ).where(func.lower(Product.sku).in_(chunk))
         ):
             existing[p.sku.lower()] = Existing(*p)
@@ -104,6 +106,14 @@ def _validate(
             select(Barcode.code, Barcode.product_id).where(Barcode.code.in_(chunk))
         ):
             owners[code] = owner
+
+    plu_owners: dict[str, UUID] = {}
+    plus = [r.plu for r in rows if r.plu]
+    for chunk in _chunks(plus):
+        for plu, owner in session.execute(
+            select(Product.plu, Product.id).where(Product.plu.in_(chunk))
+        ):
+            plu_owners[plu] = owner
 
     categories = (
         _category_map(ctx, store.default_locale) if any(r.category_path for r in rows) else {}
@@ -134,6 +144,11 @@ def _validate(
                 if value is None:
                     fail(row, column, "required_for_new", f"{column} is required for a new product")
                     ok = False
+        if row.plu is not None:
+            plu_owner = plu_owners.get(row.plu)
+            if plu_owner is not None and (ex is None or plu_owner != ex.id):
+                fail(row, "plu", "plu_taken", f"PLU {row.plu} belongs to another product")
+                ok = False
         for code in row.barcodes or []:
             owner = owners.get(code)
             if owner is not None and (ex is None or owner != ex.id):
@@ -231,6 +246,7 @@ def import_products(ctx: Ctx, data: bytes, *, dry_run: bool) -> ImportReport:
 
 _CONSTRAINT_CONFLICTS = {
     SKU_INDEX: ("A product with one of these SKUs was created meanwhile", "sku_taken"),
+    PLU_INDEX: ("One of these PLUs was assigned meanwhile", "plu_taken"),
     "barcodes_pkey": ("One of these barcodes was registered meanwhile", "barcode_taken"),
 }
 

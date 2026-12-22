@@ -5,6 +5,7 @@ import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
+import { PinDialog } from "./PinDialog";
 import { MIN_PASSWORD_LENGTH, roleLabel, type AdminRole, type AdminUser } from "./types";
 
 function useRoles() {
@@ -213,12 +214,14 @@ export function UsersPage() {
   const roles = useRoles();
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [pinUser, setPinUser] = useState<AdminUser | null>(null);
+  const [pinSaved, setPinSaved] = useState<string | null>(null);
   const unlock = useMutation({
     mutationFn: (id: string) => apiFetch(`/api/users/${id}`, { method: "PATCH", json: { unlock: true } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["users"] }),
   });
   const roleList = roles.data ?? [];
-  const { me } = useAuth();
+  const { me, can } = useAuth();
   // Mirrors the API rule (role_not_assignable): you cannot act on an account whose role holds
   // permissions you lack. Unknown roles are left to the server to decide.
   const manageable = (u: AdminUser) => {
@@ -241,6 +244,7 @@ export function UsersPage() {
       </div>
       {creating && <CreateUserForm roles={roleList} onDone={() => setCreating(false)} />}
       {roles.isError && <p role="alert" className="form-error">{apiErrorText(roles.error)}</p>}
+      {pinSaved && <p role="status" className="form-note">{t("users.pinSaved", { username: pinSaved })}</p>}
       {unlock.isError && <p role="alert" className="form-error">{apiErrorText(unlock.error)}</p>}
       {users.isPending && <p role="status">{t("users.loading")}</p>}
       {users.isError && <p role="alert" className="form-error">{t("users.loadFailed")}</p>}
@@ -273,6 +277,15 @@ export function UsersPage() {
                       onClick={() => setEditingId(u.id)}>
                       {t("users.edit")}
                     </button>{" "}
+                    {can("users.manage") && (
+                      <>
+                        <button type="button" className="btn btn--link" aria-label={t("users.setPinNamed", { username: u.username })}
+                          disabled={!manageable(u)} title={manageable(u) ? undefined : t("users.notManageable")}
+                          onClick={() => { setPinSaved(null); setPinUser(u); }}>
+                          {t("users.setPin")}
+                        </button>{" "}
+                      </>
+                    )}
                     {u.locked && (
                       <button type="button" className="btn btn--link" disabled={unlock.isPending || !manageable(u)}
                         title={manageable(u) ? undefined : t("users.notManageable")}
@@ -287,6 +300,10 @@ export function UsersPage() {
             </tbody>
           </table>
         </>
+      )}
+      {pinUser && (
+        <PinDialog key={pinUser.id} user={pinUser} onClose={() => setPinUser(null)}
+          onDone={() => { setPinSaved(pinUser.username); setPinUser(null); }} />
       )}
       {editing && <EditUserPanel key={editing.id} user={editing} roles={roleList} onClose={() => setEditingId(null)} />}
     </section>

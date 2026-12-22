@@ -113,6 +113,34 @@ def purge_store(
             conn.execute(
                 text("delete from audit_log where entity_type = 'store' and entity_id = :sid"), p
             )
+            conn.execute(
+                text(
+                    "delete from return_lines where return_id in "
+                    "(select id from returns where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from returns where store_id = :s"), p)
+            conn.execute(text("delete from store_counters where store_id = :s"), p)
+            for table in ("sale_payments", "sale_lines"):
+                conn.execute(
+                    text(
+                        f"delete from {table} where sale_id in "
+                        "(select id from sales where store_id = :s)"
+                    ),
+                    p,
+                )
+            # baskets.sale_id references sales and sales.basket_id references baskets: unlink
+            conn.execute(text("update baskets set sale_id = null where store_id = :s"), p)
+            conn.execute(text("delete from sales where store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from basket_lines where basket_id in "
+                    "(select id from baskets where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from baskets where store_id = :s"), p)
             conn.execute(text("delete from stock_movements where store_id = :s"), p)
             conn.execute(text("delete from stock_balances where store_id = :s"), p)
             conn.execute(text("delete from prices where store_id = :s"), p)
@@ -147,6 +175,31 @@ def purge_store(
             conn.execute(text("delete from tax_classes where code = :c"), k)
         if store_id is not None:
             p = {"s": store_id}
+            for table in ("cash_movements", "drawer_entries"):
+                conn.execute(
+                    text(
+                        f"delete from {table} where shift_id in "
+                        "(select id from shifts where store_id = :s)"
+                    ),
+                    p,
+                )
+            conn.execute(text("delete from shifts where store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from sessions where till_id in "
+                    "(select id from tills where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
+                    "delete from till_counters where till_id in "
+                    "(select id from tills where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from tills where store_id = :s"), p)
+            conn.execute(text("delete from checkout_settings where store_id = :s"), p)
             conn.execute(
                 text(
                     "delete from sessions where user_id in "
@@ -157,6 +210,13 @@ def purge_store(
             conn.execute(text("delete from users where store_id = :s"), p)
             conn.execute(text("delete from stores where id = :s"), p)
         if store_code is not None:
+            conn.execute(
+                text(
+                    "delete from checkout_settings where store_id in "
+                    "(select id from stores where code = :c)"
+                ),
+                {"c": store_code},
+            )
             conn.execute(text("delete from stores where code = :c"), {"c": store_code})
 
 
@@ -175,9 +235,53 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from prices where store_id = :s", p),
             ("select count(*) from stock_movements where store_id = :s", p),
             ("select count(*) from stock_balances where store_id = :s", p),
+            ("select count(*) from checkout_settings where store_id = :s", p),
+            ("select count(*) from tills where store_id = :s", p),
+            ("select count(*) from baskets where store_id = :s", p),
+            ("select count(*) from sales where store_id = :s", p),
+            ("select count(*) from returns where store_id = :s", p),
+            ("select count(*) from store_counters where store_id = :s", p),
         ]
     queries += [("select count(*) from products where sku = :k", {"k": k}) for k in skus]
     queries += [("select count(*) from tax_classes where code = :k", {"k": k}) for k in tax_codes]
     with owner_engine.connect() as conn:
         for sql, params in queries:
             assert conn.execute(text(sql), params).scalar() == 0, sql
+
+
+def make_till(db: Session, clock: Clock, store, code: str = "T1"):
+    """An active till with a registered device. Returns (till, raw device token)."""
+    from supermarket.checkout import tills_service
+
+    ctx = system_ctx(db, clock, store.id)
+    till = tills_service.create_till(ctx, code=code, name=f"Till {code}")
+    return till, tills_service.register_device(ctx, till.id)
+
+
+def make_pin_user(db: Session, clock: Clock, store, *, pin: str = "4821", **kwargs) -> User:
+    user = make_user(db, clock, store, **kwargs)
+    auth.set_pin(system_ctx(db, clock, store.id), user.id, pin)
+    return user
+
+
+PIN = "4821"
+
+
+def device(client, token: str) -> None:
+    """Present a registered till's device cookie."""
+    client.cookies.set("sm_till", token, path="/api")
+
+
+def pin_login(client, username: str, pin: str = PIN):
+    return client.post("/api/till/login", json={"username": username, "pin": pin})
+
+
+def sign_in(client, username: str, pin: str = PIN) -> None:
+    r = pin_login(client, username, pin)
+    assert r.status_code == 200, r.text
+
+
+def open_shift_api(client, amount: int = 100_000) -> dict:
+    r = client.post("/api/shifts/open", json={"opening_float_minor": amount})
+    assert r.status_code == 200, r.text
+    return r.json()

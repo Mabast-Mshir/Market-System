@@ -1,0 +1,302 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { useAuth } from "../../app/auth";
+import { Field } from "../../components/Field";
+import { apiErrorText } from "../../lib/errors";
+import { amountExample, formatMajor, formatMoney, parseMoney } from "../../lib/format";
+import {
+  saveCheckoutSettings, settingsKey, useCheckoutSettings,
+  type CheckoutSettings, type CheckoutSettingsPatch, type Tender,
+} from "./api";
+import { parseLayouts, readScaleBarcode } from "./scale";
+
+const HEADER_KEYS = ["legal_name", "address", "tax_id", "phone", "footer"] as const;
+
+type LayoutRow = { pattern: string; value_kind: string; value_scale: string; sample: string };
+
+const WHOLE = /^[0-9]+$/;
+
+/** JSON with sorted keys, so two equal values compare equal whatever their key order. */
+function canonical(v: unknown): string {
+  return JSON.stringify(v, (_k, x) =>
+    x && typeof x === "object" && !Array.isArray(x)
+      ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : x,
+  );
+}
+
+function Preview({ index, row, exponent, currency, locale }: {
+  index: number; row: LayoutRow; exponent: number; currency: string; locale: string;
+}) {
+  const { t } = useTranslation();
+  if (row.sample.trim() === "") return null;
+  let body;
+  try {
+    const [layout] = parseLayouts([{ pattern: row.pattern, value_kind: row.value_kind, value_scale: Number(row.value_scale) }]);
+    const read = readScaleBarcode(row.sample, [layout]);
+    if (!read.ok) {
+      body = <span>{t(read.reason === "check_digit" ? "checkout.layouts.badCheckDigit" : "checkout.layouts.noMatch")}</span>;
+    } else {
+      const value = read.value_kind === "weight_g"
+        ? `${read.value} g`
+        : formatMoney(read.value, exponent, currency, locale);
+      body = (
+        <span>
+          {t("checkout.layouts.itemCode")}: <span dir="ltr">{read.item_code}</span> · {value}
+        </span>
+      );
+    }
+  } catch {
+    body = <span>{t("checkout.layouts.patternInvalid")}</span>;
+  }
+  return <p className="form-note" data-testid={`scale-preview-${index}`} aria-live="polite">{body}</p>;
+}
+
+function SettingsForm({ initial }: { initial: CheckoutSettings }) {
+  const { t, i18n } = useTranslation();
+  const { me } = useAuth();
+  const qc = useQueryClient();
+  const exponent = me?.store.currency_exponent ?? 2;
+  const currency = me?.store.currency_code ?? "";
+  const major = (minor: number) => formatMajor(minor, exponent);
+
+  const [taxRounding, setTaxRounding] = useState(initial.tax_rounding);
+  const [cashRounding, setCashRounding] = useState(major(initial.cash_rounding_minor));
+  const [denoms, setDenoms] = useState(initial.denominations.map(major).join(", "));
+  const [refund, setRefund] = useState(initial.refund_limit_minor === null ? "" : major(initial.refund_limit_minor));
+  const [override, setOverride] = useState(String(initial.price_override_max_bp));
+  const [idle, setIdle] = useState(String(initial.till_idle_lock_minutes));
+  const [blind, setBlind] = useState(initial.blind_close);
+  const [header, setHeader] = useState<Record<string, string>>({ ...initial.receipt_header });
+  const [tenders, setTenders] = useState<Tender[]>(initial.tenders.map((x) => ({ ...x, label: { ...x.label } })));
+  const [layouts, setLayouts] = useState<LayoutRow[]>(
+    initial.scale_layouts.map((l) => ({
+      pattern: String(l.pattern ?? ""),
+      value_kind: String(l.value_kind ?? "weight_g"),
+      value_scale: String(l.value_scale ?? 1),
+      sample: "",
+    })),
+  );
+  const [base, setBase] = useState(initial); // the values as last loaded or saved
+  const [showErrors, setShowErrors] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  const mutation = useMutation({
+    mutationFn: saveCheckoutSettings,
+    onSuccess: (data) => {
+      qc.setQueryData(settingsKey, data);
+      setBase(data);
+      setSaved(true);
+    },
+  });
+
+  const moneyError = t("checkout.amountInvalid", { example: amountExample(exponent) });
+  const wholeError = t("checkout.wholeInvalid");
+
+  // What the form holds now, parsed; and only the fields that differ from `base`.
+  const errors: Record<string, string> = {};
+  const next: CheckoutSettingsPatch = {};
+  const cashMinor = parseMoney(cashRounding, exponent);
+  if (cashMinor === null) errors.cash = moneyError;
+  else next.cash_rounding_minor = cashMinor;
+  const denomList: number[] = [];
+  for (const piece of denoms.split(/[,\s]+/).filter(Boolean)) {
+    const v = parseMoney(piece, exponent);
+    if (v === null) errors.denoms = moneyError;
+    else denomList.push(v);
+  }
+  if (!errors.denoms) next.denominations = denomList;
+  if (refund.trim() === "") next.refund_limit_minor = null;
+  else {
+    const v = parseMoney(refund, exponent);
+    if (v === null) errors.refund = moneyError;
+    else next.refund_limit_minor = v;
+  }
+  if (WHOLE.test(override.trim())) next.price_override_max_bp = Number(override);
+  else errors.override = wholeError;
+  if (WHOLE.test(idle.trim())) next.till_idle_lock_minutes = Number(idle);
+  else errors.idle = wholeError;
+  if (layouts.some((l) => !WHOLE.test(l.value_scale.trim()))) errors.layouts = wholeError;
+  else {
+    next.scale_layouts = layouts.map((l) => ({
+      pattern: l.pattern.trim(),
+      value_kind: l.value_kind,
+      value_scale: Number(l.value_scale),
+    }));
+  }
+  next.tax_rounding = taxRounding;
+  next.blind_close = blind;
+  next.tenders = tenders;
+  next.receipt_header = Object.fromEntries(
+    HEADER_KEYS.map((k) => [k, (header[k] ?? "").trim()] as const).filter(([, v]) => v !== ""),
+  );
+
+  const before: CheckoutSettingsPatch = {
+    ...base,
+    scale_layouts: base.scale_layouts.map((l) => ({ pattern: l.pattern, value_kind: l.value_kind, value_scale: l.value_scale ?? 1 })),
+    receipt_header: Object.fromEntries(Object.entries(base.receipt_header).filter(([, v]) => v !== "")),
+  };
+  const patch: CheckoutSettingsPatch = {};
+  for (const key of Object.keys(next) as (keyof CheckoutSettingsPatch)[]) {
+    if (canonical(next[key]) !== canonical(before[key])) (patch as Record<string, unknown>)[key] = next[key];
+  }
+  const hasErrors = Object.keys(errors).length > 0;
+  const shown = showErrors ? errors : {};
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    setSaved(false);
+    setShowErrors(true);
+    if (hasErrors) return;
+    mutation.mutate(patch); // only what changed: the server applies just the fields it is sent
+  }
+
+  const setTender = (i: number, patch: Partial<Tender>) =>
+    setTenders((all) => all.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const setLayout = (i: number, patch: Partial<LayoutRow>) =>
+    setLayouts((all) => all.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+
+  return (
+    <form onSubmit={submit} noValidate aria-label={t("checkout.title")}>
+      <fieldset className="panel">
+        <legend>{t("checkout.money")}</legend>
+        <Field label={t("checkout.taxRounding")}>
+          {(p) => (
+            <select {...p} value={taxRounding} onChange={(e) => setTaxRounding(e.target.value)}>
+              <option value="half_up">{t("checkout.halfUp")}</option>
+              <option value="half_even">{t("checkout.halfEven")}</option>
+            </select>
+          )}
+        </Field>
+        <Field label={t("checkout.cashRounding")} error={shown.cash}>
+          {(p) => <input {...p} dir="ltr" inputMode="decimal" value={cashRounding} onChange={(e) => setCashRounding(e.target.value)} />}
+        </Field>
+        <Field label={t("checkout.denominations")} hint={t("checkout.denominationsHint")} error={shown.denoms}>
+          {(p) => <input {...p} dir="ltr" inputMode="decimal" value={denoms} onChange={(e) => setDenoms(e.target.value)} />}
+        </Field>
+        <Field label={t("checkout.refundLimit")} hint={t("checkout.refundLimitHint")} error={shown.refund}>
+          {(p) => <input {...p} dir="ltr" inputMode="decimal" value={refund} onChange={(e) => setRefund(e.target.value)} />}
+        </Field>
+        <Field label={t("checkout.priceOverride")} hint={t("checkout.priceOverrideHint")} error={shown.override}>
+          {(p) => <input {...p} dir="ltr" inputMode="numeric" value={override} onChange={(e) => setOverride(e.target.value)} />}
+        </Field>
+        <Field label={t("checkout.idleLock")} error={shown.idle}>
+          {(p) => <input {...p} dir="ltr" inputMode="numeric" value={idle} onChange={(e) => setIdle(e.target.value)} />}
+        </Field>
+        <label className="check">
+          <input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} />
+          {t("checkout.blindClose")}
+        </label>
+      </fieldset>
+
+      <fieldset className="panel">
+        <legend>{t("checkout.tenders")}</legend>
+        {tenders.map((x, i) => {
+          const n = i + 1;
+          return (
+            <div key={i} className="panel">
+              <Field label={t("checkout.tenderCode", { n })}>
+                {(p) => <input {...p} dir="ltr" value={x.code} onChange={(e) => setTender(i, { code: e.target.value })} />}
+              </Field>
+              <Field label={t("checkout.tenderKind", { n })}>
+                {(p) => (
+                  <select {...p} value={x.kind} onChange={(e) => setTender(i, { kind: e.target.value })}>
+                    <option value="cash">{t("checkout.kindCash")}</option>
+                    <option value="recorded">{t("checkout.kindRecorded")}</option>
+                  </select>
+                )}
+              </Field>
+              <Field label={t("checkout.tenderLabelEn", { n })}>
+                {(p) => <input {...p} dir="auto" value={x.label.en ?? ""} onChange={(e) => setTender(i, { label: { ...x.label, en: e.target.value } })} />}
+              </Field>
+              <Field label={t("checkout.tenderLabelAr", { n })}>
+                {(p) => <input {...p} dir="auto" value={x.label.ar ?? ""} onChange={(e) => setTender(i, { label: { ...x.label, ar: e.target.value } })} />}
+              </Field>
+              <label className="check">
+                <input type="checkbox" checked={x.requires_reference ?? false}
+                  aria-label={t("checkout.tenderReference", { n })}
+                  onChange={(e) => setTender(i, { requires_reference: e.target.checked })} />
+                {t("checkout.requiresReference")}
+              </label>
+              <button type="button" className="btn btn--link" onClick={() => setTenders((all) => all.filter((_, j) => j !== i))}>
+                {t("checkout.removeTender", { n })}
+              </button>
+            </div>
+          );
+        })}
+        <button type="button" className="btn"
+          onClick={() => setTenders((all) => [...all, { code: "", kind: "recorded", label: { en: "", ar: "" }, requires_reference: false }])}>
+          {t("checkout.addTender")}
+        </button>
+      </fieldset>
+
+      <fieldset className="panel">
+        <legend>{t("checkout.layoutsTitle")}</legend>
+        <p className="form-note">{t("checkout.layoutsHint")}</p>
+        {shown.layouts && <p role="alert" className="form-error">{shown.layouts}</p>}
+        {layouts.map((l, i) => {
+          const n = i + 1;
+          return (
+            <div key={i} className="panel">
+              <Field label={t("checkout.layouts.pattern", { n })}>
+                {(p) => <input {...p} dir="ltr" value={l.pattern} onChange={(e) => setLayout(i, { pattern: e.target.value })} />}
+              </Field>
+              <Field label={t("checkout.layouts.kind", { n })}>
+                {(p) => (
+                  <select {...p} value={l.value_kind} onChange={(e) => setLayout(i, { value_kind: e.target.value })}>
+                    <option value="weight_g">{t("checkout.layouts.weight")}</option>
+                    <option value="price_minor">{t("checkout.layouts.price")}</option>
+                  </select>
+                )}
+              </Field>
+              <Field label={t("checkout.layouts.scale", { n })}>
+                {(p) => <input {...p} dir="ltr" inputMode="numeric" value={l.value_scale} onChange={(e) => setLayout(i, { value_scale: e.target.value })} />}
+              </Field>
+              <Field label={t("checkout.layouts.sample", { n })}>
+                {(p) => <input {...p} dir="ltr" inputMode="numeric" value={l.sample} onChange={(e) => setLayout(i, { sample: e.target.value })} />}
+              </Field>
+              <Preview index={i} row={l} exponent={exponent} currency={currency} locale={i18n.language} />
+              <button type="button" className="btn btn--link" onClick={() => setLayouts((all) => all.filter((_, j) => j !== i))}>
+                {t("checkout.layouts.remove", { n })}
+              </button>
+            </div>
+          );
+        })}
+        <button type="button" className="btn"
+          onClick={() => setLayouts((all) => [...all, { pattern: "21IIIIIVVVVVC", value_kind: "weight_g", value_scale: "1", sample: "" }])}>
+          {t("checkout.layouts.add")}
+        </button>
+      </fieldset>
+
+      <fieldset className="panel">
+        <legend>{t("checkout.receiptHeader")}</legend>
+        {HEADER_KEYS.map((k) => (
+          <Field key={k} label={t(`checkout.header.${k}`)}>
+            {(p) => <input {...p} dir="auto" maxLength={200} value={header[k] ?? ""} onChange={(e) => setHeader((h) => ({ ...h, [k]: e.target.value }))} />}
+          </Field>
+        ))}
+      </fieldset>
+
+      {mutation.isError && <p role="alert" className="form-error">{apiErrorText(mutation.error)}</p>}
+      {saved && <p role="status" className="form-note">{t("checkout.saved")}</p>}
+      <button type="submit" className="btn btn--primary"
+        disabled={mutation.isPending || (!hasErrors && Object.keys(patch).length === 0)}>
+        {mutation.isPending ? t("checkout.saving") : t("checkout.save")}
+      </button>
+    </form>
+  );
+}
+
+export function CheckoutSettingsPage() {
+  const { t } = useTranslation();
+  const settings = useCheckoutSettings();
+  return (
+    <section aria-labelledby="checkout-title">
+      <h1 id="checkout-title">{t("checkout.title")}</h1>
+      {settings.isPending && <p role="status">{t("checkout.loading")}</p>}
+      {settings.isError && <p role="alert" className="form-error">{apiErrorText(settings.error)}</p>}
+      {settings.isSuccess && <SettingsForm initial={settings.data} />}
+    </section>
+  );
+}

@@ -9,6 +9,8 @@ export type Store = {
   default_locale: string;
   prices_include_tax: boolean;
   timezone: string;
+  /** "HH:MM" in the store's local time; the business day starts then. */
+  business_day_cutoff?: string;
 };
 
 /** Shape of GET /api/auth/me (the route returns a bare dict, so it is not in schema.ts). */

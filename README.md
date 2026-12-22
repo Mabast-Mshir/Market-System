@@ -56,3 +56,9 @@ bash scripts/e2e.sh
 Proves Phase 1 end to end against the real stack. The script starts the development database, recreates `sm_e2e`, migrates it, creates the store, an administrator, a manager and a stock clerk, starts the API (port 8000) and the built web client (port 4173), runs every Playwright spec (including `web/e2e/phase1.spec.ts`, which uses no mocks and imports `web/e2e/fixtures/products.csv`), then takes an encrypted backup and runs `restore-check` on it. It prints `PHASE 1 ACCEPTANCE OK` only if every step passed.
 
 Passwords and the backup key are generated fresh on each run, passed only through environment variables, and removed with the temporary directory on exit; the script stops only the processes it started. It needs Docker, `openssl`, `curl`, Node, npm and uv, and free ports 8000 and 4173. `phase1.spec.ts` is skipped by a plain `npx playwright test` because it needs this stack (it runs only when `E2E_ADMIN_PASSWORD` is set).
+
+## Operations guides
+
+- [Setting up a till](docs/operations/till-setup.md): registering the browser, kiosk printing, drawer, scanner, scale, PINs and the daily routine.
+- [Selling on paper when the system is down](docs/operations/manual-sale-procedure.md): the paper slips, typed in later on the Manual sales page.
+- [Installing the server](docs/operations/install.md) and [backup and restore](docs/operations/backup-and-restore.md).

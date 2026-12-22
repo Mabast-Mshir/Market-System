@@ -1,6 +1,31 @@
 {
   "components": {
     "schemas": {
+      "AddLineBody": {
+        "properties": {
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "title": "AddLineBody",
+        "type": "object"
+      },
       "AdjustmentBody": {
         "properties": {
           "movement_type": {
@@ -29,6 +54,25 @@
         "title": "AdjustmentBody",
         "type": "object"
       },
+      "ApprovalIn": {
+        "description": "A supervisor's credentials; reused by every guarded request body.",
+        "properties": {
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "pin"
+        ],
+        "title": "ApprovalIn",
+        "type": "object"
+      },
       "BarcodeBody": {
         "properties": {
           "code": {
@@ -40,6 +84,63 @@
           "code"
         ],
         "title": "BarcodeBody",
+        "type": "object"
+      },
+      "BasketOut": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "suspended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspended At"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/TotalsOut"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "lines",
+          "totals",
+          "suspended_at",
+          "expires_at"
+        ],
+        "title": "BasketOut",
         "type": "object"
       },
       "Body_import_csv_api_catalogue_import_post": {
@@ -55,6 +156,153 @@
           "file"
         ],
         "title": "Body_import_csv_api_catalogue_import_post",
+        "type": "object"
+      },
+      "CashMovementBody": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "paid_in",
+              "paid_out",
+              "pickup"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "kind",
+          "amount_minor",
+          "reason"
+        ],
+        "title": "CashMovementBody",
+        "type": "object"
+      },
+      "CashMovementOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "shift_id": {
+            "format": "uuid",
+            "title": "Shift Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "shift_id",
+          "kind",
+          "amount_minor",
+          "reason",
+          "created_by",
+          "approved_by",
+          "created_at"
+        ],
+        "title": "CashMovementOut",
+        "type": "object"
+      },
+      "CashSection": {
+        "properties": {
+          "expected_minor": {
+            "title": "Expected Minor",
+            "type": "integer"
+          },
+          "floats_minor": {
+            "title": "Floats Minor",
+            "type": "integer"
+          },
+          "paid_in_minor": {
+            "title": "Paid In Minor",
+            "type": "integer"
+          },
+          "paid_out_minor": {
+            "title": "Paid Out Minor",
+            "type": "integer"
+          },
+          "pickups_minor": {
+            "title": "Pickups Minor",
+            "type": "integer"
+          },
+          "refunds_minor": {
+            "title": "Refunds Minor",
+            "type": "integer"
+          },
+          "sales_minor": {
+            "title": "Sales Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "floats_minor",
+          "sales_minor",
+          "refunds_minor",
+          "paid_in_minor",
+          "paid_out_minor",
+          "pickups_minor",
+          "expected_minor"
+        ],
+        "title": "CashSection",
         "type": "object"
       },
       "CategoryBody": {
@@ -83,6 +331,276 @@
           "name"
         ],
         "title": "CategoryBody",
+        "type": "object"
+      },
+      "CheckoutSettingsOut": {
+        "properties": {
+          "blind_close": {
+            "title": "Blind Close",
+            "type": "boolean"
+          },
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "denominations": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Denominations",
+            "type": "array"
+          },
+          "price_override_max_bp": {
+            "title": "Price Override Max Bp",
+            "type": "integer"
+          },
+          "receipt_header": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Receipt Header",
+            "type": "object"
+          },
+          "refund_limit_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund Limit Minor"
+          },
+          "scale_layouts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Scale Layouts",
+            "type": "array"
+          },
+          "tax_rounding": {
+            "title": "Tax Rounding",
+            "type": "string"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/TenderIn"
+            },
+            "title": "Tenders",
+            "type": "array"
+          },
+          "till_idle_lock_minutes": {
+            "title": "Till Idle Lock Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tax_rounding",
+          "cash_rounding_minor",
+          "denominations",
+          "tenders",
+          "refund_limit_minor",
+          "price_override_max_bp",
+          "blind_close",
+          "till_idle_lock_minutes",
+          "receipt_header",
+          "scale_layouts"
+        ],
+        "title": "CheckoutSettingsOut",
+        "type": "object"
+      },
+      "CheckoutSettingsPatch": {
+        "additionalProperties": false,
+        "description": "Only the fields that are sent change; `refund_limit_minor: null` clears the limit.",
+        "properties": {
+          "blind_close": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blind Close"
+          },
+          "cash_rounding_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Rounding Minor"
+          },
+          "denominations": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denominations"
+          },
+          "price_override_max_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Override Max Bp"
+          },
+          "receipt_header": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Header"
+          },
+          "refund_limit_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund Limit Minor"
+          },
+          "scale_layouts": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale Layouts"
+          },
+          "tax_rounding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Rounding"
+          },
+          "tenders": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TenderIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenders"
+          },
+          "till_idle_lock_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Till Idle Lock Minutes"
+          }
+        },
+        "title": "CheckoutSettingsPatch",
+        "type": "object"
+      },
+      "CloseShiftBody": {
+        "description": "Exactly one of: a count per denomination, or the counted total (no denominations).",
+        "properties": {
+          "counted_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counted Minor"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
+          }
+        },
+        "title": "CloseShiftBody",
+        "type": "object"
+      },
+      "CompleteBody": {
+        "properties": {
+          "basket_id": {
+            "format": "uuid",
+            "title": "Basket Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/TenderBody"
+            },
+            "maxItems": 10,
+            "title": "Tenders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "basket_id",
+          "idempotency_key",
+          "tenders"
+        ],
+        "title": "CompleteBody",
         "type": "object"
       },
       "CreateTaxClassBody": {
@@ -138,6 +656,138 @@
           "role_code"
         ],
         "title": "CreateUserBody",
+        "type": "object"
+      },
+      "DeviceOut": {
+        "properties": {
+          "store": {
+            "$ref": "#/components/schemas/DeviceStore"
+          },
+          "till": {
+            "$ref": "#/components/schemas/DeviceTill"
+          }
+        },
+        "required": [
+          "till",
+          "store"
+        ],
+        "title": "DeviceOut",
+        "type": "object"
+      },
+      "DeviceStore": {
+        "properties": {
+          "currency_code": {
+            "title": "Currency Code",
+            "type": "string"
+          },
+          "currency_exponent": {
+            "title": "Currency Exponent",
+            "type": "integer"
+          },
+          "default_locale": {
+            "title": "Default Locale",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "currency_code",
+          "currency_exponent",
+          "default_locale"
+        ],
+        "title": "DeviceStore",
+        "type": "object"
+      },
+      "DeviceTill": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "title": "DeviceTill",
+        "type": "object"
+      },
+      "DrawerSection": {
+        "description": "Drawer openings that moved no money: no-sales and till receipt reprints (ruling F-2).",
+        "properties": {
+          "no_sales": {
+            "title": "No Sales",
+            "type": "integer"
+          },
+          "reprints": {
+            "title": "Reprints",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "no_sales",
+          "reprints"
+        ],
+        "title": "DrawerSection",
+        "type": "object"
+      },
+      "ForceCloseBody": {
+        "description": "A blind count: exactly one of counts or counted_minor, and why the shift was left open.",
+        "properties": {
+          "counted_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counted Minor"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ForceCloseBody",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -262,6 +912,214 @@
         "title": "JobStatus",
         "type": "object"
       },
+      "LineOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "barcode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barcode"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "additionalProperties": true,
+            "title": "Name",
+            "type": "object"
+          },
+          "original_price_minor": {
+            "title": "Original Price Minor",
+            "type": "integer"
+          },
+          "override_approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Approved By"
+          },
+          "override_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override By"
+          },
+          "override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Reason"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "price_source": {
+            "title": "Price Source",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "tax_class_code": {
+            "title": "Tax Class Code",
+            "type": "string"
+          },
+          "tax_class_id": {
+            "format": "uuid",
+            "title": "Tax Class Id",
+            "type": "string"
+          },
+          "tax_rate_bp": {
+            "title": "Tax Rate Bp",
+            "type": "integer"
+          },
+          "unit_price_minor": {
+            "title": "Unit Price Minor",
+            "type": "integer"
+          },
+          "unit_type": {
+            "title": "Unit Type",
+            "type": "string"
+          },
+          "void_approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Approved By"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided At"
+          },
+          "voided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided By"
+          },
+          "voided_shift_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided Shift Id"
+          },
+          "voided_till_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided Till Id"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "product_id",
+          "sku",
+          "name",
+          "unit_type",
+          "tax_class_id",
+          "tax_class_code",
+          "tax_rate_bp",
+          "barcode",
+          "quantity",
+          "unit_price_minor",
+          "original_price_minor",
+          "price_source",
+          "amount_minor",
+          "discount_minor",
+          "voided_at",
+          "voided_by",
+          "voided_till_id",
+          "voided_shift_id",
+          "void_approved_by",
+          "override_by",
+          "override_approved_by",
+          "override_reason",
+          "created_at"
+        ],
+        "title": "LineOut",
+        "type": "object"
+      },
       "LoginBody": {
         "properties": {
           "password": {
@@ -278,6 +1136,156 @@
           "password"
         ],
         "title": "LoginBody",
+        "type": "object"
+      },
+      "ManualLineBody": {
+        "properties": {
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "unit_price_minor": {
+            "title": "Unit Price Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product_id",
+          "quantity",
+          "unit_price_minor"
+        ],
+        "title": "ManualLineBody",
+        "type": "object"
+      },
+      "ManualSaleBody": {
+        "properties": {
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ManualLineBody"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "note": {
+            "maxLength": 2000,
+            "title": "Note",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/TenderBody"
+            },
+            "maxItems": 10,
+            "title": "Tenders",
+            "type": "array"
+          },
+          "till_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Till Id"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "occurred_at",
+          "lines",
+          "tenders",
+          "note"
+        ],
+        "title": "ManualSaleBody",
+        "type": "object"
+      },
+      "ManualSection": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "total_minor"
+        ],
+        "title": "ManualSection",
+        "type": "object"
+      },
+      "MeOut": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "store": {
+            "$ref": "#/components/schemas/StoreOut"
+          },
+          "till": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TillRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "display_name",
+          "role",
+          "permissions",
+          "store",
+          "till"
+        ],
+        "title": "MeOut",
         "type": "object"
       },
       "MovementOut": {
@@ -394,6 +1402,143 @@
         "title": "MovementType",
         "type": "string"
       },
+      "NoSaleBody": {
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "reason"
+        ],
+        "title": "NoSaleBody",
+        "type": "object"
+      },
+      "OpenShiftBody": {
+        "properties": {
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
+          },
+          "opening_float_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Float Minor"
+          }
+        },
+        "title": "OpenShiftBody",
+        "type": "object"
+      },
+      "OpenShiftOut": {
+        "description": "An open shift as a supervisor sees it before a force close: no expected cash (blind).",
+        "properties": {
+          "business_day": {
+            "format": "date",
+            "title": "Business Day",
+            "type": "string"
+          },
+          "cashier": {
+            "title": "Cashier",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "till_code": {
+            "title": "Till Code",
+            "type": "string"
+          },
+          "till_id": {
+            "format": "uuid",
+            "title": "Till Id",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "till_id",
+          "till_code",
+          "user_id",
+          "cashier",
+          "business_day",
+          "opened_at"
+        ],
+        "title": "OpenShiftOut",
+        "type": "object"
+      },
+      "OverrideBody": {
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "unit_price_minor": {
+            "title": "Unit Price Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unit_price_minor",
+          "reason"
+        ],
+        "title": "OverrideBody",
+        "type": "object"
+      },
       "PasswordBody": {
         "properties": {
           "new_password": {
@@ -421,6 +1566,37 @@
           "permissions"
         ],
         "title": "PermissionsBody",
+        "type": "object"
+      },
+      "PinBody": {
+        "properties": {
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pin"
+        ],
+        "title": "PinBody",
+        "type": "object"
+      },
+      "PinLoginBody": {
+        "properties": {
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "pin"
+        ],
+        "title": "PinLoginBody",
         "type": "object"
       },
       "PriceOut": {
@@ -551,6 +1727,17 @@
             "title": "Name",
             "type": "object"
           },
+          "plu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plu"
+          },
           "sku": {
             "title": "Sku",
             "type": "string"
@@ -627,6 +1814,17 @@
             ],
             "title": "Name"
           },
+          "plu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plu"
+          },
           "status": {
             "anyOf": [
               {
@@ -672,6 +1870,639 @@
         "title": "ProductPatch",
         "type": "object"
       },
+      "QuantityBody": {
+        "properties": {
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quantity"
+        ],
+        "title": "QuantityBody",
+        "type": "object"
+      },
+      "ReceiptDoc": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/TaxBand"
+            },
+            "title": "Bands",
+            "type": "array"
+          },
+          "barcode": {
+            "title": "Barcode",
+            "type": "string"
+          },
+          "cash_due_minor": {
+            "default": 0,
+            "title": "Cash Due Minor",
+            "type": "integer"
+          },
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "cash_tendered_minor": {
+            "title": "Cash Tendered Minor",
+            "type": "integer"
+          },
+          "cashier": {
+            "title": "Cashier",
+            "type": "string"
+          },
+          "change_minor": {
+            "title": "Change Minor",
+            "type": "integer"
+          },
+          "currency_code": {
+            "title": "Currency Code",
+            "type": "string"
+          },
+          "currency_exponent": {
+            "title": "Currency Exponent",
+            "type": "integer"
+          },
+          "header": {
+            "additionalProperties": true,
+            "title": "Header",
+            "type": "object"
+          },
+          "is_copy": {
+            "title": "Is Copy",
+            "type": "boolean"
+          },
+          "is_manual": {
+            "title": "Is Manual",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "sale",
+              "return",
+              "no_sale"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "local_time": {
+            "title": "Local Time",
+            "type": "string"
+          },
+          "locale": {
+            "title": "Locale",
+            "type": "string"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptPayment"
+            },
+            "title": "Payments",
+            "type": "array"
+          },
+          "receipt_code": {
+            "title": "Receipt Code",
+            "type": "string"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "till_code": {
+            "title": "Till Code",
+            "type": "string"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "header",
+          "receipt_code",
+          "till_code",
+          "cashier",
+          "local_time",
+          "lines",
+          "amount_minor",
+          "tax_minor",
+          "total_minor",
+          "bands",
+          "payments",
+          "cash_tendered_minor",
+          "change_minor",
+          "cash_rounding_minor",
+          "currency_code",
+          "currency_exponent",
+          "locale",
+          "is_copy",
+          "is_manual",
+          "barcode"
+        ],
+        "title": "ReceiptDoc",
+        "type": "object"
+      },
+      "ReceiptLine": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "name": {
+            "additionalProperties": true,
+            "title": "Name",
+            "type": "object"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "tax_rate_bp": {
+            "title": "Tax Rate Bp",
+            "type": "integer"
+          },
+          "unit_price_minor": {
+            "title": "Unit Price Minor",
+            "type": "integer"
+          },
+          "unit_type": {
+            "title": "Unit Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sku",
+          "quantity",
+          "unit_type",
+          "unit_price_minor",
+          "amount_minor",
+          "discount_minor",
+          "tax_rate_bp"
+        ],
+        "title": "ReceiptLine",
+        "type": "object"
+      },
+      "ReceiptPayment": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "method",
+          "label",
+          "amount_minor",
+          "reference"
+        ],
+        "title": "ReceiptPayment",
+        "type": "object"
+      },
+      "ReceiptPrintBody": {
+        "description": "A till asks to print a receipt; a copy needs `approval` unless the actor holds no-sale.",
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ReceiptPrintBody",
+        "type": "object"
+      },
+      "RefundsSection": {
+        "properties": {
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          },
+          "with_receipt_minor": {
+            "title": "With Receipt Minor",
+            "type": "integer"
+          },
+          "without_receipt_minor": {
+            "title": "Without Receipt Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "with_receipt_minor",
+          "without_receipt_minor",
+          "total_minor",
+          "cash_rounding_minor"
+        ],
+        "title": "RefundsSection",
+        "type": "object"
+      },
+      "ReturnBody": {
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReturnLineBody"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "sale_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Id"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "lines",
+          "method"
+        ],
+        "title": "ReturnBody",
+        "type": "object"
+      },
+      "ReturnLineBody": {
+        "properties": {
+          "disposition": {
+            "enum": [
+              "sellable",
+              "waste"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sale_line_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Line Id"
+          }
+        },
+        "required": [
+          "quantity",
+          "disposition"
+        ],
+        "title": "ReturnLineBody",
+        "type": "object"
+      },
+      "ReturnLineOut": {
+        "properties": {
+          "disposition": {
+            "title": "Disposition",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "refund_minor": {
+            "title": "Refund Minor",
+            "type": "integer"
+          },
+          "sale_line_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Line Id"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "tax_rate_bp": {
+            "title": "Tax Rate Bp",
+            "type": "integer"
+          },
+          "unit_price_minor": {
+            "title": "Unit Price Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "sale_line_id",
+          "product_id",
+          "quantity",
+          "unit_price_minor",
+          "refund_minor",
+          "tax_rate_bp",
+          "tax_minor",
+          "disposition"
+        ],
+        "title": "ReturnLineOut",
+        "type": "object"
+      },
+      "ReturnOut": {
+        "properties": {
+          "approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "business_day": {
+            "format": "date",
+            "title": "Business Day",
+            "type": "string"
+          },
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "is_cash": {
+            "title": "Is Cash",
+            "type": "boolean"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReturnLineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "receipt_code": {
+            "title": "Receipt Code",
+            "type": "string"
+          },
+          "receipt_number": {
+            "title": "Receipt Number",
+            "type": "integer"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "refund_minor": {
+            "title": "Refund Minor",
+            "type": "integer"
+          },
+          "sale_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Id"
+          },
+          "shift_id": {
+            "format": "uuid",
+            "title": "Shift Id",
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "title": "Store Id",
+            "type": "string"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "till_id": {
+            "format": "uuid",
+            "title": "Till Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "store_id",
+          "till_id",
+          "shift_id",
+          "sale_id",
+          "idempotency_key",
+          "receipt_code",
+          "receipt_number",
+          "business_day",
+          "occurred_at",
+          "created_by",
+          "approved_by",
+          "refund_minor",
+          "tax_minor",
+          "method",
+          "is_cash",
+          "reference",
+          "cash_rounding_minor",
+          "reason",
+          "lines"
+        ],
+        "title": "ReturnOut",
+        "type": "object"
+      },
+      "ReturnableLineOut": {
+        "properties": {
+          "line": {
+            "$ref": "#/components/schemas/SaleLineOut"
+          },
+          "remaining_quantity": {
+            "title": "Remaining Quantity",
+            "type": "integer"
+          },
+          "returned_quantity": {
+            "title": "Returned Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "line",
+          "returned_quantity",
+          "remaining_quantity"
+        ],
+        "title": "ReturnableLineOut",
+        "type": "object"
+      },
       "RowError": {
         "properties": {
           "code": {
@@ -705,6 +2536,358 @@
           "message"
         ],
         "title": "RowError",
+        "type": "object"
+      },
+      "SaleLineOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "additionalProperties": true,
+            "title": "Name",
+            "type": "object"
+          },
+          "original_price_minor": {
+            "title": "Original Price Minor",
+            "type": "integer"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "price_source": {
+            "title": "Price Source",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "tax_class_code": {
+            "title": "Tax Class Code",
+            "type": "string"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "tax_rate_bp": {
+            "title": "Tax Rate Bp",
+            "type": "integer"
+          },
+          "unit_price_minor": {
+            "title": "Unit Price Minor",
+            "type": "integer"
+          },
+          "unit_type": {
+            "title": "Unit Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "product_id",
+          "sku",
+          "name",
+          "unit_type",
+          "quantity",
+          "unit_price_minor",
+          "original_price_minor",
+          "price_source",
+          "amount_minor",
+          "discount_minor",
+          "tax_class_code",
+          "tax_rate_bp",
+          "tax_minor"
+        ],
+        "title": "SaleLineOut",
+        "type": "object"
+      },
+      "SaleOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "basket_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basket Id"
+          },
+          "business_day": {
+            "format": "date",
+            "title": "Business Day",
+            "type": "string"
+          },
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "cash_tendered_minor": {
+            "title": "Cash Tendered Minor",
+            "type": "integer"
+          },
+          "cashier_id": {
+            "format": "uuid",
+            "title": "Cashier Id",
+            "type": "string"
+          },
+          "change_minor": {
+            "title": "Change Minor",
+            "type": "integer"
+          },
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "is_manual": {
+            "title": "Is Manual",
+            "type": "boolean"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SaleLineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "manual_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Note"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/SalePaymentOut"
+            },
+            "title": "Payments",
+            "type": "array"
+          },
+          "receipt_code": {
+            "title": "Receipt Code",
+            "type": "string"
+          },
+          "receipt_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Number"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "shift_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shift Id"
+          },
+          "store_id": {
+            "format": "uuid",
+            "title": "Store Id",
+            "type": "string"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "till_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Till Id"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "store_id",
+          "till_id",
+          "shift_id",
+          "basket_id",
+          "idempotency_key",
+          "receipt_code",
+          "receipt_number",
+          "business_day",
+          "occurred_at",
+          "recorded_at",
+          "cashier_id",
+          "amount_minor",
+          "tax_minor",
+          "total_minor",
+          "discount_minor",
+          "cash_rounding_minor",
+          "cash_tendered_minor",
+          "change_minor",
+          "is_manual",
+          "manual_note",
+          "lines",
+          "payments"
+        ],
+        "title": "SaleOut",
+        "type": "object"
+      },
+      "SalePaymentOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_cash": {
+            "title": "Is Cash",
+            "type": "boolean"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "id",
+          "method",
+          "is_cash",
+          "amount_minor",
+          "reference"
+        ],
+        "title": "SalePaymentOut",
+        "type": "object"
+      },
+      "SalesSection": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "amount_minor",
+          "tax_minor",
+          "total_minor",
+          "discount_minor",
+          "cash_rounding_minor"
+        ],
+        "title": "SalesSection",
+        "type": "object"
+      },
+      "ScanBody": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "ScanBody",
         "type": "object"
       },
       "SchedulePriceBody": {
@@ -769,6 +2952,182 @@
         "title": "ScheduleRateBody",
         "type": "object"
       },
+      "ShiftOut": {
+        "properties": {
+          "business_day": {
+            "format": "date",
+            "title": "Business Day",
+            "type": "string"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "counted_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counted Minor"
+          },
+          "expected_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Minor"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "opening_float_minor": {
+            "title": "Opening Float Minor",
+            "type": "integer"
+          },
+          "till_id": {
+            "format": "uuid",
+            "title": "Till Id",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          },
+          "variance_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variance Minor"
+          }
+        },
+        "required": [
+          "id",
+          "till_id",
+          "user_id",
+          "business_day",
+          "opened_at",
+          "opening_float_minor",
+          "closed_at",
+          "expected_minor",
+          "counted_minor",
+          "variance_minor"
+        ],
+        "title": "ShiftOut",
+        "type": "object"
+      },
+      "ShiftRow": {
+        "properties": {
+          "cashier": {
+            "title": "Cashier",
+            "type": "string"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "counted_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counted Minor"
+          },
+          "expected_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Minor"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "spans_cutoff": {
+            "title": "Spans Cutoff",
+            "type": "boolean"
+          },
+          "till_code": {
+            "title": "Till Code",
+            "type": "string"
+          },
+          "variance_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variance Minor"
+          }
+        },
+        "required": [
+          "id",
+          "till_code",
+          "cashier",
+          "opened_at",
+          "closed_at",
+          "expected_minor",
+          "counted_minor",
+          "variance_minor",
+          "spans_cutoff"
+        ],
+        "title": "ShiftRow",
+        "type": "object"
+      },
       "StatusOut": {
         "properties": {
           "jobs": {
@@ -783,6 +3142,341 @@
           "jobs"
         ],
         "title": "StatusOut",
+        "type": "object"
+      },
+      "StoreOut": {
+        "properties": {
+          "business_day_cutoff": {
+            "title": "Business Day Cutoff",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "currency_code": {
+            "title": "Currency Code",
+            "type": "string"
+          },
+          "currency_exponent": {
+            "title": "Currency Exponent",
+            "type": "integer"
+          },
+          "default_locale": {
+            "title": "Default Locale",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prices_include_tax": {
+            "title": "Prices Include Tax",
+            "type": "boolean"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "currency_code",
+          "currency_exponent",
+          "default_locale",
+          "prices_include_tax",
+          "timezone",
+          "business_day_cutoff"
+        ],
+        "title": "StoreOut",
+        "type": "object"
+      },
+      "TaxBand": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "rate_bp": {
+            "title": "Rate Bp",
+            "type": "integer"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rate_bp",
+          "amount_minor",
+          "tax_minor"
+        ],
+        "title": "TaxBand",
+        "type": "object"
+      },
+      "TaxBandOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "rate_bp": {
+            "title": "Rate Bp",
+            "type": "integer"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rate_bp",
+          "amount_minor",
+          "tax_minor"
+        ],
+        "title": "TaxBandOut",
+        "type": "object"
+      },
+      "TenderBody": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "method",
+          "amount_minor"
+        ],
+        "title": "TenderBody",
+        "type": "object"
+      },
+      "TenderIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Label",
+            "type": "object"
+          },
+          "requires_reference": {
+            "default": false,
+            "title": "Requires Reference",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "kind",
+          "label"
+        ],
+        "title": "TenderIn",
+        "type": "object"
+      },
+      "TenderOut": {
+        "properties": {
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "net_minor": {
+            "title": "Net Minor",
+            "type": "integer"
+          },
+          "refunds_minor": {
+            "title": "Refunds Minor",
+            "type": "integer"
+          },
+          "sales_minor": {
+            "title": "Sales Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "sales_minor",
+          "refunds_minor",
+          "net_minor"
+        ],
+        "title": "TenderOut",
+        "type": "object"
+      },
+      "TillCreate": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "TillCreate",
+        "type": "object"
+      },
+      "TillOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "device_registered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Registered At"
+          },
+          "has_device": {
+            "title": "Has Device",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "is_active",
+          "has_device",
+          "device_registered_at"
+        ],
+        "title": "TillOut",
+        "type": "object"
+      },
+      "TillPatch": {
+        "properties": {
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "TillPatch",
+        "type": "object"
+      },
+      "TillRef": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "title": "TillRef",
+        "type": "object"
+      },
+      "TotalsOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/TaxBandOut"
+            },
+            "title": "Bands",
+            "type": "array"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "amount_minor",
+          "tax_minor",
+          "total_minor",
+          "bands"
+        ],
+        "title": "TotalsOut",
         "type": "object"
       },
       "UpdateUserBody": {
@@ -875,6 +3569,181 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "VoidBasketBody": {
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "VoidBasketBody",
+        "type": "object"
+      },
+      "VoidLineBody": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "VoidLineBody",
+        "type": "object"
+      },
+      "VoidsSection": {
+        "properties": {
+          "baskets_count": {
+            "title": "Baskets Count",
+            "type": "integer"
+          },
+          "baskets_minor": {
+            "title": "Baskets Minor",
+            "type": "integer"
+          },
+          "lines_count": {
+            "title": "Lines Count",
+            "type": "integer"
+          },
+          "lines_minor": {
+            "title": "Lines Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lines_count",
+          "lines_minor",
+          "baskets_count",
+          "baskets_minor"
+        ],
+        "title": "VoidsSection",
+        "type": "object"
+      },
+      "ZReport": {
+        "properties": {
+          "business_day": {
+            "format": "date",
+            "title": "Business Day",
+            "type": "string"
+          },
+          "cash": {
+            "$ref": "#/components/schemas/CashSection"
+          },
+          "drawer": {
+            "$ref": "#/components/schemas/DrawerSection"
+          },
+          "manual": {
+            "$ref": "#/components/schemas/ManualSection"
+          },
+          "open_shifts": {
+            "title": "Open Shifts",
+            "type": "integer"
+          },
+          "refunds": {
+            "$ref": "#/components/schemas/RefundsSection"
+          },
+          "sales": {
+            "$ref": "#/components/schemas/SalesSection"
+          },
+          "shifts": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftRow"
+            },
+            "title": "Shifts",
+            "type": "array"
+          },
+          "shifts_spanning_cutoff": {
+            "title": "Shifts Spanning Cutoff",
+            "type": "integer"
+          },
+          "tax_bands": {
+            "items": {
+              "$ref": "#/components/schemas/TaxBandOut"
+            },
+            "title": "Tax Bands",
+            "type": "array"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/TenderOut"
+            },
+            "title": "Tenders",
+            "type": "array"
+          },
+          "till": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ZTillRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "variance_minor": {
+            "title": "Variance Minor",
+            "type": "integer"
+          },
+          "voids": {
+            "$ref": "#/components/schemas/VoidsSection"
+          }
+        },
+        "required": [
+          "business_day",
+          "till",
+          "sales",
+          "tax_bands",
+          "tenders",
+          "refunds",
+          "voids",
+          "drawer",
+          "cash",
+          "shifts",
+          "variance_minor",
+          "open_shifts",
+          "shifts_spanning_cutoff",
+          "manual"
+        ],
+        "title": "ZReport",
+        "type": "object"
+      },
+      "ZTillRef": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code"
+        ],
+        "title": "ZTillRef",
+        "type": "object"
       }
     }
   },
@@ -901,7 +3770,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -945,9 +3816,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Me Api Auth Me Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MeOut"
                 }
               }
             },
@@ -1001,6 +3870,440 @@
         "summary": "Lookup Barcode",
         "tags": [
           "catalogue"
+        ]
+      }
+    },
+    "/api/baskets/current": {
+      "get": {
+        "operationId": "get_current_api_baskets_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BasketOut"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Current Api Baskets Current Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Current",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/complete": {
+      "post": {
+        "operationId": "complete_api_baskets_current_complete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Complete",
+        "tags": [
+          "sales"
+        ]
+      }
+    },
+    "/api/baskets/current/lines": {
+      "post": {
+        "operationId": "add_line_api_baskets_current_lines_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddLineBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Line",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/lines/{line_id}": {
+      "patch": {
+        "operationId": "set_quantity_api_baskets_current_lines__line_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Line Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuantityBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Quantity",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/lines/{line_id}/override": {
+      "post": {
+        "operationId": "override_api_baskets_current_lines__line_id__override_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Line Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverrideBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Override",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/lines/{line_id}/void": {
+      "post": {
+        "operationId": "void_line_api_baskets_current_lines__line_id__void_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "line_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Line Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidLineBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Void Line",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/scan": {
+      "post": {
+        "operationId": "scan_api_baskets_current_scan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScanBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scan",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/suspend": {
+      "post": {
+        "operationId": "suspend_api_baskets_current_suspend_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Suspend",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/void": {
+      "post": {
+        "operationId": "void_basket_api_baskets_current_void_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidBasketBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Void Basket",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/suspended": {
+      "get": {
+        "operationId": "suspended_api_baskets_suspended_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BasketOut"
+                  },
+                  "title": "Response Suspended Api Baskets Suspended Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Suspended",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/{basket_id}/resume": {
+      "post": {
+        "operationId": "resume_api_baskets__basket_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "basket_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Basket Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume",
+        "tags": [
+          "baskets"
         ]
       }
     },
@@ -1680,6 +4983,222 @@
         ]
       }
     },
+    "/api/reports/z": {
+      "get": {
+        "description": "Z report for a business day, one till or the whole store. Cash and shifts follow shifts.business_day; sales, refunds and tenders follow their own business_day, so a shift running past the cut-off can differ between the two: such shifts have spans_cutoff true and are counted in shifts_spanning_cutoff.",
+        "operationId": "get_z_report_api_reports_z_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "business_day",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Business Day",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "till_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Till Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Z Report",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/returns": {
+      "post": {
+        "operationId": "create_api_returns_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReturnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create",
+        "tags": [
+          "returns"
+        ]
+      }
+    },
+    "/api/returns/{return_id}/receipt": {
+      "get": {
+        "operationId": "return_receipt_api_returns__return_id__receipt_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "return_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Return Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "copy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Copy",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptDoc"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Return Receipt",
+        "tags": [
+          "receipts"
+        ]
+      },
+      "post": {
+        "operationId": "print_return_receipt_api_returns__return_id__receipt_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "return_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Return Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "copy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Copy",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptPrintBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptDoc"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Print Return Receipt",
+        "tags": [
+          "receipts"
+        ]
+      }
+    },
     "/api/roles": {
       "get": {
         "operationId": "list_roles_api_roles_get",
@@ -1757,6 +5276,581 @@
         "summary": "Set Permissions",
         "tags": [
           "administration"
+        ]
+      }
+    },
+    "/api/sales/by-receipt/{code}": {
+      "get": {
+        "operationId": "by_receipt_api_sales_by_receipt__code__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "By Receipt",
+        "tags": [
+          "sales"
+        ]
+      }
+    },
+    "/api/sales/manual": {
+      "post": {
+        "operationId": "create_manual_api_sales_manual_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualSaleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Manual",
+        "tags": [
+          "sales"
+        ]
+      }
+    },
+    "/api/sales/{sale_id}": {
+      "get": {
+        "operationId": "get_one_api_sales__sale_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get One",
+        "tags": [
+          "sales"
+        ]
+      }
+    },
+    "/api/sales/{sale_id}/receipt": {
+      "get": {
+        "operationId": "sale_receipt_api_sales__sale_id__receipt_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Sale Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "copy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Copy",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptDoc"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sale Receipt",
+        "tags": [
+          "receipts"
+        ]
+      },
+      "post": {
+        "operationId": "print_sale_receipt_api_sales__sale_id__receipt_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Sale Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "copy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Copy",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptPrintBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptDoc"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Print Sale Receipt",
+        "tags": [
+          "receipts"
+        ]
+      }
+    },
+    "/api/sales/{sale_id}/returnable": {
+      "get": {
+        "operationId": "returnable_api_sales__sale_id__returnable_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Sale Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReturnableLineOut"
+                  },
+                  "title": "Response Returnable Api Sales  Sale Id  Returnable Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Returnable",
+        "tags": [
+          "returns"
+        ]
+      }
+    },
+    "/api/settings/checkout": {
+      "get": {
+        "operationId": "get_settings_api_settings_checkout_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "operationId": "put_settings_api_settings_checkout_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/shifts/current": {
+      "get": {
+        "operationId": "get_current_api_shifts_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ShiftOut"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Current Api Shifts Current Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Current",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/shifts/current/cash-movements": {
+      "post": {
+        "operationId": "cash_movement_api_shifts_current_cash_movements_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashMovementBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashMovementOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cash Movement",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/shifts/current/close": {
+      "post": {
+        "operationId": "close_api_shifts_current_close_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseShiftBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/shifts/open": {
+      "get": {
+        "operationId": "open_shifts_api_shifts_open_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OpenShiftOut"
+                  },
+                  "title": "Response Open Shifts Api Shifts Open Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Open Shifts",
+        "tags": [
+          "shifts"
+        ]
+      },
+      "post": {
+        "operationId": "open_shift_api_shifts_open_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenShiftBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Shift",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/shifts/{shift_id}/force-close": {
+      "post": {
+        "operationId": "force_close_api_shifts__shift_id__force_close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shift_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Shift Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForceCloseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Force Close",
+        "tags": [
+          "shifts"
         ]
       }
     },
@@ -2084,6 +6178,269 @@
         ]
       }
     },
+    "/api/till/device": {
+      "get": {
+        "operationId": "till_device_api_till_device_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Till Device",
+        "tags": [
+          "tills"
+        ]
+      }
+    },
+    "/api/till/login": {
+      "post": {
+        "operationId": "login_api_till_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinLoginBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login",
+        "tags": [
+          "till"
+        ]
+      }
+    },
+    "/api/till/no-sale": {
+      "post": {
+        "operationId": "no_sale_api_till_no_sale_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoSaleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptDoc"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "No Sale",
+        "tags": [
+          "receipts"
+        ]
+      }
+    },
+    "/api/tills": {
+      "get": {
+        "operationId": "list_tills_api_tills_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TillOut"
+                  },
+                  "title": "Response List Tills Api Tills Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Tills",
+        "tags": [
+          "tills"
+        ]
+      },
+      "post": {
+        "operationId": "create_till_api_tills_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TillCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TillOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Till",
+        "tags": [
+          "tills"
+        ]
+      }
+    },
+    "/api/tills/{till_id}": {
+      "patch": {
+        "operationId": "patch_till_api_tills__till_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "till_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Till Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TillPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TillOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Till",
+        "tags": [
+          "tills"
+        ]
+      }
+    },
+    "/api/tills/{till_id}/register-device": {
+      "post": {
+        "operationId": "register_device_api_tills__till_id__register_device_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "till_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Till Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TillOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Device",
+        "tags": [
+          "tills"
+        ]
+      }
+    },
     "/api/users": {
       "get": {
         "operationId": "list_users_api_users_get",
@@ -2247,6 +6604,52 @@
           }
         },
         "summary": "Reset Password",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/api/users/{user_id}/pin": {
+      "put": {
+        "operationId": "set_pin_api_users__user_id__pin_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Pin",
         "tags": [
           "administration"
         ]

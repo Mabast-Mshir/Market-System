@@ -27,6 +27,7 @@ def test_login_sets_httponly_cookie_and_me(client, db, clock):
     me = client.get("/api/auth/me").json()
     assert me["role"] == "manager" and "prices.edit" in me["permissions"]
     assert me["store"]["currency_exponent"] == 2
+    assert me["store"]["business_day_cutoff"] == "04:00"
 
 
 def test_wrong_password_and_unknown_user_identical(client, db, clock):

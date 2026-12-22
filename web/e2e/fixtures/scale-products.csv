@@ -1,0 +1,4 @@
+sku,name,name:ar,category,brand,unit_type,tax_class,barcodes,plu,price,status
+BAN-KG,Bananas,موز,Produce,,weight,STD,,101,2000,active
+CHE-KG,White cheese (loose),جبنة بيضاء (فرط),Deli,,weight,STD,,202,12000,active
+SOAP-1,Hand soap,صابون يدين,Household,Dettol,each,STD,6261000000030,,1000,active

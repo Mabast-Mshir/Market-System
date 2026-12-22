@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from supermarket.audit import service as audit
 from supermarket.catalogue.barcodes import InvalidBarcode, display_barcode, normalise_barcode
 from supermarket.catalogue.models import Barcode, Category, Product
+from supermarket.checkout.scale import normalise_plu
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.ids import uuid7
@@ -28,6 +29,7 @@ MAX_CATEGORY_DEPTH = 6
 CATEGORY_PATH_SEPARATOR = ">"
 MAX_PAGE = 200
 SKU_INDEX = "products_sku_lower_key"
+PLU_INDEX = "products_plu_key"
 NIL_UUID = UUID(int=0)
 
 UnitType = Literal["each", "weight"]
@@ -38,6 +40,7 @@ class ProductInput(BaseModel):
     sku: str
     name: dict[str, str]
     brand: str | None = None
+    plu: str | None = None
     category_id: UUID | None = None
     unit_type: UnitType
     tax_class_code: str
@@ -51,6 +54,7 @@ class ProductPatch(BaseModel):
 
     name: dict[str, str] | None = None
     brand: str | None = None
+    plu: str | None = None
     category_id: UUID | None = None
     unit_type: UnitType | None = None
     tax_class_code: str | None = None
@@ -120,6 +124,15 @@ def _tax_class(session: Session, code: str) -> TaxClass:
     return tax_class
 
 
+def _clean_plu(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        return normalise_plu(value.strip())
+    except ValueError as exc:
+        raise ValidationFailed("PLU must be 1 to 6 digits", code="plu_invalid") from exc
+
+
 def _check_category(session: Session, category_id: UUID | None) -> None:
     if category_id is not None and session.get(Category, category_id) is None:
         raise ValidationFailed("Unknown category", code="unknown_category")
@@ -130,6 +143,7 @@ def product_snapshot(
     sku: str,
     name: dict[str, str],
     brand: str | None,
+    plu: str | None,
     category_id: UUID | None,
     unit_type: str,
     tax_class_code: str,
@@ -140,6 +154,7 @@ def product_snapshot(
         "sku": sku,
         "name": name,
         "brand": brand,
+        "plu": plu,
         "category_id": category_id,
         "unit_type": unit_type,
         "tax_class_code": tax_class_code,
@@ -152,6 +167,7 @@ def _snapshot(p: Product) -> dict[str, Any]:
         sku=p.sku,
         name=p.name,
         brand=p.brand,
+        plu=p.plu,
         category_id=p.category_id,
         unit_type=p.unit_type,
         tax_class_code=p.tax_class.code,
@@ -182,6 +198,7 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
         )
     names = _clean_names(data.name, locale)
     brand = _clean_text(data.brand) or None if data.brand is not None else None
+    plu = _clean_plu(data.plu)
     tax_class = _tax_class(ctx.session, data.tax_class_code)
     _check_category(ctx.session, data.category_id)
     now = ctx.clock.now()
@@ -190,6 +207,7 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
         sku=sku,
         name=names,
         brand=brand,
+        plu=plu,
         category_id=data.category_id,
         unit_type=data.unit_type,
         tax_class_id=tax_class.id,
@@ -204,6 +222,8 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
     except IntegrityError as exc:
         if constraint_name(exc) == SKU_INDEX:
             raise Conflict(f"SKU {sku} is already in use", code="sku_taken") from exc
+        if constraint_name(exc) == PLU_INDEX:
+            raise Conflict(f"PLU {plu} is already in use", code="plu_taken") from exc
         raise
     ctx.session.refresh(product)
     audit.record(
@@ -265,6 +285,15 @@ def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
         product.status = patch.status
     product.search_text = build_search_text(product.sku, product.name, product.brand)
     product.updated_at = ctx.clock.now()
+    if "plu" in sent:
+        plu = _clean_plu(patch.plu)
+        try:
+            with ctx.session.begin_nested():  # a savepoint keeps the session usable on conflict
+                product.plu = plu
+        except IntegrityError as exc:
+            if constraint_name(exc) == PLU_INDEX:
+                raise Conflict(f"PLU {plu} is already in use", code="plu_taken") from exc
+            raise
     ctx.session.flush()
     ctx.session.refresh(product)
     audit.record(

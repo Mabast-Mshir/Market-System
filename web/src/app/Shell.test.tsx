@@ -58,6 +58,20 @@ describe("Shell", () => {
     expect(within(nav).queryByRole("link", { name: "Products" })).toBeNull();
   });
 
+  it("nav hides tills for non-admin", () => {
+    renderShell(["catalogue.view", "stock.view"]);
+    const nav = screen.getByRole("navigation");
+    expect(within(nav).queryByRole("link", { name: "Tills" })).toBeNull();
+    expect(within(nav).queryByRole("link", { name: "Checkout settings" })).toBeNull();
+  });
+
+  it("shows Tills and Checkout settings to those who manage them", () => {
+    renderShell(["tills.manage", "settings.manage"]);
+    const nav = screen.getByRole("navigation");
+    expect(within(nav).getByRole("link", { name: "Tills" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: "Checkout settings" })).toBeInTheDocument();
+  });
+
   it("mounts the ops banner only for settings.manage (no request otherwise)", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ jobs: [] }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -76,5 +90,19 @@ describe("Shell", () => {
     expect(screen.getByText("Mona Manager")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(auth.logout).toHaveBeenCalled();
+  });
+
+  it("nav items gated by permission", () => {
+    renderShell(["reports.view"]);
+    const nav = screen.getByRole("navigation");
+    expect(within(nav).getByRole("link", { name: "Z report" })).toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: "Manual sales" })).toBeNull();
+  });
+
+  it("shows manual sales only with sales.manual_entry", () => {
+    renderShell(["sales.manual_entry"]);
+    const nav = screen.getByRole("navigation");
+    expect(within(nav).getByRole("link", { name: "Manual sales" })).toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: "Z report" })).toBeNull();
   });
 });

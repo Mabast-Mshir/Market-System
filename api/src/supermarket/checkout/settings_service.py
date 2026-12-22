@@ -1,0 +1,138 @@
+import re
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.orm import Session
+
+from supermarket.audit import service as audit
+from supermarket.checkout.rules import Rounding
+from supermarket.checkout.scale import parse_layouts
+from supermarket.checkout.settings_models import CheckoutSettings
+from supermarket.core.context import Ctx
+from supermarket.core.errors import NotFound, ValidationFailed
+from supermarket.core.money import MAX_AMOUNT_MINOR
+
+_TENDER_CODE = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
+_TENDER_KINDS = ("cash", "recorded")
+HEADER_KEYS = ("legal_name", "address", "tax_id", "phone", "footer")
+HEADER_MAX = 200
+_INT_MAX = 2**31 - 1
+
+
+class TenderIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    kind: str
+    label: dict[str, str]
+    requires_reference: bool = False
+
+
+class CheckoutSettingsPatch(BaseModel):
+    """Only the fields that are sent change; `refund_limit_minor: null` clears the limit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tax_rounding: str | None = None
+    cash_rounding_minor: int | None = None
+    denominations: list[int] | None = None
+    tenders: list[TenderIn] | None = None
+    refund_limit_minor: int | None = None
+    price_override_max_bp: int | None = None
+    blind_close: bool | None = None
+    till_idle_lock_minutes: int | None = None
+    receipt_header: dict[str, str] | None = None
+    scale_layouts: list[dict[str, Any]] | None = None
+
+
+_FIELDS = tuple(CheckoutSettingsPatch.model_fields)
+
+
+def _bad(code: str, message: str) -> ValidationFailed:
+    return ValidationFailed(message, code=code)
+
+
+def snapshot(row: CheckoutSettings) -> dict[str, Any]:
+    return {f: getattr(row, f) for f in _FIELDS}
+
+
+def get_checkout_settings(session: Session, store_id: UUID) -> CheckoutSettings:
+    row = session.get(CheckoutSettings, store_id)
+    if row is None:
+        raise NotFound("Checkout settings not found")
+    return row
+
+
+def _validate_tenders(tenders: list[dict[str, Any]]) -> None:
+    seen: set[str] = set()
+    cash = []
+    for t in tenders:
+        if not _TENDER_CODE.match(t["code"]):
+            raise _bad("tender_code_invalid", f"Invalid tender code: {t['code']}")
+        if t["code"] in seen:
+            raise _bad("tender_code_duplicate", f"Duplicate tender code: {t['code']}")
+        seen.add(t["code"])
+        if t["kind"] not in _TENDER_KINDS:
+            raise _bad("tender_kind_invalid", f"Invalid tender kind: {t['kind']}")
+        if t["kind"] == "cash":
+            cash.append(t)
+    if len(cash) != 1 or cash[0]["code"] != "cash":
+        raise _bad("tender_cash_invalid", "Exactly one tender must be kind cash, with code cash")
+
+
+def _validate(values: dict[str, Any]) -> None:
+    if "tax_rounding" in values and values["tax_rounding"] not in {r.value for r in Rounding}:
+        raise _bad("tax_rounding_invalid", "tax_rounding must be half_up or half_even")
+    if "cash_rounding_minor" in values and not 1 <= values["cash_rounding_minor"] <= min(
+        MAX_AMOUNT_MINOR, _INT_MAX
+    ):
+        raise _bad("cash_rounding_invalid", "cash_rounding_minor must be at least 1")
+    if "denominations" in values:
+        d = values["denominations"]
+        if any(not 0 < x <= MAX_AMOUNT_MINOR for x in d) or len(set(d)) != len(d):
+            raise _bad("denominations_invalid", "Denominations must be positive and unique")
+    if "tenders" in values:
+        _validate_tenders(values["tenders"])
+    limit = values.get("refund_limit_minor")
+    if limit is not None and not 0 <= limit <= MAX_AMOUNT_MINOR:
+        raise _bad("refund_limit_invalid", "refund_limit_minor cannot be negative")
+    if "price_override_max_bp" in values and not 0 <= values["price_override_max_bp"] <= 10000:
+        raise _bad("price_override_invalid", "price_override_max_bp must be 0-10000")
+    if "till_idle_lock_minutes" in values and not 1 <= values["till_idle_lock_minutes"] <= 240:
+        raise _bad("idle_lock_invalid", "till_idle_lock_minutes must be 1-240")
+    if "receipt_header" in values:
+        header = values["receipt_header"]
+        if set(header) - set(HEADER_KEYS) or any(len(v) > HEADER_MAX for v in header.values()):
+            raise _bad("receipt_header_invalid", "Invalid receipt header")
+    if "scale_layouts" in values:
+        try:
+            parse_layouts(values["scale_layouts"])
+        except ValueError as exc:
+            raise _bad(str(exc), f"Invalid scale layouts: {exc}") from exc
+
+
+def update_checkout_settings(ctx: Ctx, patch: CheckoutSettingsPatch) -> CheckoutSettings:
+    if ctx.store_id is None:
+        raise NotFound("Checkout settings not found")
+    row = get_checkout_settings(ctx.session, ctx.store_id)
+    values = {f: getattr(patch, f) for f in patch.model_fields_set}
+    # Non-nullable columns: an explicit null is a no-op.
+    values = {k: v for k, v in values.items() if v is not None or k == "refund_limit_minor"}
+    if "tenders" in values:
+        values["tenders"] = [t.model_dump() for t in patch.tenders or []]
+    _validate(values)
+    before = snapshot(row)
+    for field, value in values.items():
+        setattr(row, field, value)
+    row.updated_at = ctx.clock.now()
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        action="settings.checkout.update",
+        entity_type="checkout_settings",
+        entity_id=row.store_id,
+        before=before,
+        after=snapshot(row),
+    )
+    return row

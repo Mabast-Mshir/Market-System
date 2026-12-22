@@ -1,3 +1,5 @@
+import type { components } from "./schema";
+
 /** Error thrown for every failed API call; `code` follows the server's error contract. */
 export class ApiError extends Error {
   status: number;
@@ -57,4 +59,56 @@ export async function apiFetch<T>(path: string, init: ApiInit = {}): Promise<T> 
   }
   if (invalid) throw new ApiError(res.status, "invalid_response", "The server sent an unreadable response");
   return data as T;
+}
+
+export type ApprovalIn = components["schemas"]["ApprovalIn"];
+
+/** Thrown by withApproval when the supervisor dialog was cancelled; callers may ignore it. */
+export class ApprovalCancelled extends Error {
+  constructor() {
+    super("Approval cancelled");
+    this.name = "ApprovalCancelled";
+  }
+}
+
+/**
+ * Asks a supervisor for approval and runs `run(approval)` for each attempt (the dialog shows
+ * an `approval_invalid` failure and lets the supervisor try again). Resolves with run's
+ * result, rejects with ApprovalCancelled when dismissed, or with any other error run threw.
+ */
+export type ApprovalPrompter = (
+  permission: string | undefined,
+  run: (approval: ApprovalIn) => Promise<unknown>,
+) => Promise<unknown>;
+
+let prompter: ApprovalPrompter | null = null;
+
+/** The till app registers its dialog host here; returns the function that unregisters it. */
+export function setApprovalPrompter(p: ApprovalPrompter): () => void {
+  prompter = p;
+  return () => {
+    if (prompter === p) prompter = null;
+  };
+}
+
+export function isApprovalRequired(e: unknown): e is ApiError {
+  return e instanceof ApiError && e.status === 403 && e.code === "approval_required";
+}
+
+/**
+ * Runs `call(undefined)`. When the server answers 403 approval_required, opens the supervisor
+ * dialog (for the permission named in the error's details, else `permission`) and runs
+ * `call(approval)` once per approval the supervisor enters.
+ */
+export async function withApproval<T>(
+  call: (approval: ApprovalIn | undefined) => Promise<T>,
+  permission?: string,
+): Promise<T> {
+  try {
+    return await call(undefined);
+  } catch (e) {
+    if (!isApprovalRequired(e) || prompter === null) throw e;
+    const named = (e.details as { permission?: unknown } | null)?.permission;
+    return (await prompter(typeof named === "string" ? named : permission, call)) as T;
+  }
 }

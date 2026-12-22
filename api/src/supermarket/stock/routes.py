@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from supermarket.auth.deps import CtxDep, require
 from supermarket.auth.permissions import Permission
 from supermarket.catalogue.service import MAX_PAGE
+from supermarket.checkout.free_text import refuse_card_text
 from supermarket.core.context import Ctx
 from supermarket.core.errors import ValidationFailed
 from supermarket.stock import service
@@ -112,6 +113,7 @@ def list_movements(
 
 @router.post("/adjustments", status_code=201)
 def adjust(body: AdjustmentBody, ctx: CtxDep) -> MovementOut:
+    refuse_card_text(body.reason)  # no card number in any free text (§2)
     movement = service.adjust_stock(
         ctx,
         product_id=body.product_id,

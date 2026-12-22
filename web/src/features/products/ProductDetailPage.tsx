@@ -24,6 +24,7 @@ type Draft = {
   sku: string;
   names: Record<string, string>;
   brand: string;
+  plu: string;
   categoryId: string;
   unitType: UnitType;
   taxClass: string;
@@ -35,6 +36,7 @@ function draftOf(p: Product | null): Draft {
     sku: p?.sku ?? "",
     names: { ...(p?.name ?? {}) },
     brand: p?.brand ?? "",
+    plu: p?.plu ?? "",
     categoryId: p?.category_id ?? "",
     unitType: p?.unit_type ?? "each",
     taxClass: p?.tax_class_code ?? "",
@@ -82,12 +84,14 @@ function ProductForm({ product }: { product: Product | null }) {
       .filter(([, v]) => v !== ""),
   );
   const brand = draft.brand.trim() === "" ? null : draft.brand.trim();
+  const plu = draft.plu.trim() === "" ? null : draft.plu.trim();
   const categoryId = draft.categoryId === "" ? null : draft.categoryId;
   // PATCH only what changed, so an untouched locked field is never re-sent.
   const patch: Record<string, unknown> = {};
   if (base) {
     if (!sameNames(name, base.name)) patch.name = name;
     if (brand !== base.brand) patch.brand = brand;
+    if (plu !== base.plu) patch.plu = plu;
     if (categoryId !== base.category_id) patch.category_id = categoryId;
     if (draft.unitType !== base.unit_type) patch.unit_type = draft.unitType;
     if (taxValue !== base.tax_class_code) patch.tax_class_code = taxValue;
@@ -104,6 +108,7 @@ function ProductForm({ product }: { product: Product | null }) {
             sku: draft.sku.trim(),
             name,
             brand,
+            plu,
             category_id: categoryId,
             unit_type: draft.unitType,
             tax_class_code: taxValue,
@@ -165,6 +170,18 @@ function ProductForm({ product }: { product: Product | null }) {
         </fieldset>
         <Field label={t("products.detail.brand")}>
           {(p) => <input {...p} dir="auto" value={draft.brand} onChange={(e) => set("brand", e.target.value)} />}
+        </Field>
+        <Field label={t("products.detail.plu")} hint={t("products.detail.pluHint")}>
+          {(p) => (
+            <input
+              {...p}
+              dir="ltr"
+              inputMode="numeric"
+              maxLength={6}
+              value={draft.plu}
+              onChange={(e) => set("plu", e.target.value)}
+            />
+          )}
         </Field>
         <Field label={t("products.detail.category")}>
           {(p) => (

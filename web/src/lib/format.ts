@@ -30,3 +30,29 @@ export function formatQuantity(q: number, unitType: "each" | "weight", locale: s
   }
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(q);
 }
+
+/**
+ * Parses an amount typed in major units ("0.25") into integer minor units (25) for the store's
+ * currency exponent. Returns null for anything not exactly representable: signs, thousands
+ * separators, too many decimals, non-ASCII digits, or beyond the safe-integer range.
+ */
+export function parseMoney(text: string, exponent: number): number | null {
+  const m = /^([0-9]+)(?:\.([0-9]+))?$/.exec(text.trim());
+  if (!m) return null;
+  const frac = m[2] ?? "";
+  if (frac.length > exponent) return null;
+  const minor = Number(m[1] + frac.padEnd(exponent, "0"));
+  return Number.isSafeInteger(minor) ? minor : null;
+}
+
+/** The inverse of parseMoney: integer minor units as a plain major-unit string ("25" -> "0.25"). */
+export function formatMajor(minor: number, exponent: number): string {
+  if (exponent === 0) return String(minor);
+  const s = String(minor).padStart(exponent + 1, "0");
+  return `${s.slice(0, -exponent)}.${s.slice(-exponent)}`;
+}
+
+/** An amount as the shelf shows it, in the store's own number of decimals (no grouping). */
+export function amountExample(exponent: number): string {
+  return ({ 0: "1500", 2: "12.50", 3: "1.250" } as Record<number, string>)[exponent] ?? "12.50";
+}

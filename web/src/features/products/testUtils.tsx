@@ -39,7 +39,7 @@ export function renderAt(
 }
 
 export const product = (over: Record<string, unknown> = {}) => ({
-  id: "p1", sku: "MILK1", name: { en: "Milk", ar: "حليب" }, brand: "Dairyco", category_id: null,
+  id: "p1", sku: "MILK1", name: { en: "Milk", ar: "حليب" }, brand: "Dairyco", plu: null, category_id: null,
   unit_type: "each", tax_class_code: "STD", status: "active", barcodes: ["6001234567890"],
   current_price_minor: 1250, ...over,
 });

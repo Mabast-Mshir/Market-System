@@ -9,6 +9,11 @@ export const NAV_ITEMS = [
   { to: "/stock", label: "nav.stock", permission: "stock.view" },
   { to: "/users", label: "nav.users", permission: "users.manage" },
   { to: "/roles", label: "nav.roles", permission: "roles.manage" },
+  { to: "/tills", label: "nav.tills", permission: "tills.manage" },
+  { to: "/shifts", label: "nav.openShifts", permission: "shifts.force_close" },
+  { to: "/reports/z", label: "nav.zReport", permission: "reports.view" },
+  { to: "/sales/manual", label: "nav.manualSales", permission: "sales.manual_entry" },
+  { to: "/settings/checkout", label: "nav.checkoutSettings", permission: "settings.manage" },
 ] as const;
 
 export function Shell() {

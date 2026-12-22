@@ -86,3 +86,23 @@ def test_missing_before_is_sql_null(db, clock):
         {"i": entry_id},
     ).one()
     assert (row.b, row.a) == (True, True)
+
+
+def test_audit_records_till_and_approver(db, clock):
+    from dataclasses import replace
+
+    store = make_store(db, clock)
+    till_id, approver = uuid4(), uuid4()
+    ctx = replace(system_ctx(db, clock, store.id), till_id=till_id)
+    entry_id = audit.record(ctx, action="t", entity_type="t", entity_id="1", approved_by=approver)
+    row = db.execute(select(AuditLog).where(AuditLog.id == entry_id)).scalar_one()
+    assert (row.till_id, row.approved_by) == (till_id, approver)
+    plain = audit.record(system_ctx(db, clock), action="t", entity_type="t", entity_id="2")
+    row = db.execute(select(AuditLog).where(AuditLog.id == plain)).scalar_one()
+    assert (row.till_id, row.approved_by) == (None, None)
+
+
+@pytest.mark.parametrize("column", ["till_id", "approved_by"])
+def test_sm_app_cannot_update_audit_till_columns(db, column):
+    with pytest.raises(ProgrammingError, match="permission denied"):
+        db.execute(text(f"update audit_log set {column} = null"))

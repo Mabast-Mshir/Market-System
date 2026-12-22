@@ -7,6 +7,7 @@ export type Product = {
   sku: string;
   name: Record<string, string>;
   brand: string | null;
+  plu: string | null;
   category_id: string | null;
   unit_type: UnitType;
   tax_class_code: string;

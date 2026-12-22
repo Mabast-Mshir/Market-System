@@ -37,6 +37,14 @@ describe("document direction follows the resolved UI language", () => {
 });
 
 describe("error codes", () => {
+  it("every code the API can raise has en and ar text", async () => {
+    const { API_ERROR_CODES } = await import("./errorCodes");
+    const en = (await import("./locales/en.json")).default.errors as Record<string, string>;
+    const ar = (await import("./locales/ar.json")).default.errors as Record<string, string>;
+    const missing = API_ERROR_CODES.filter((c) => !en[c] || !ar[c]);
+    expect(missing).toEqual([]);
+  });
+
   it("every API error code has en and ar text", async () => {
     const en = (await import("./locales/en.json")).default.errors as Record<string, string>;
     const ar = (await import("./locales/ar.json")).default.errors as Record<string, string>;
@@ -51,6 +59,10 @@ describe("error codes", () => {
       "username_taken", "invalid_username", "unknown_role", "user_not_found", "cannot_deactivate_self", "last_admin",
       "unknown_permission", "role_not_found", "admin_role_protected", "weak_password",
       "role_not_assignable",
+      "till_code_invalid", "till_code_reserved", "till_code_taken", "not_a_till", "tender_code_invalid",
+      "tender_code_duplicate", "tender_kind_invalid", "tender_cash_invalid", "tax_rounding_invalid",
+      "cash_rounding_invalid", "denominations_invalid", "refund_limit_invalid", "price_override_invalid",
+      "idle_lock_invalid", "receipt_header_invalid", "layout_invalid", "layout_overlap", "pin_invalid",
       // import row codes
       "invalid_price", "required", "required_for_new", "duplicate_sku", "duplicate_barcode", "unknown_column",
       "duplicate_column", "missing_column", "invalid_value", "category_too_deep", "forbidden_price_change",

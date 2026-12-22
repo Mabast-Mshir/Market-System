@@ -34,6 +34,7 @@ def product_json(p: Product, price_minor: int | None = None) -> dict:
         "sku": p.sku,
         "name": p.name,
         "brand": p.brand,
+        "plu": p.plu,
         "category_id": p.category_id,
         "unit_type": p.unit_type,
         "tax_class_code": p.tax_class.code,

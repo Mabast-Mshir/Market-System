@@ -46,6 +46,7 @@ class Existing:
     unit_type: str
     tax_class_id: UUID
     status: str
+    plu: str | None
 
 
 @dataclass
@@ -77,6 +78,8 @@ def diff_plan(plan: Plan, ex: Existing, category_of: Callable[[list[str]], UUID 
         patch["name"] = merged
     if row.brand is not None and row.brand != ex.brand:
         patch["brand"] = row.brand
+    if row.plu is not None and row.plu != ex.plu:
+        patch["plu"] = row.plu
     if row.unit_type is not None and row.unit_type != ex.unit_type:
         patch["unit_type"] = row.unit_type
     if plan.tax_id is not None and plan.tax_id != ex.tax_class_id:
@@ -137,7 +140,15 @@ def _lock_and_refresh(
         t = Product.__table__.c
         rows = ctx.session.execute(
             select(
-                t.id, t.sku, t.name, t.brand, t.category_id, t.unit_type, t.tax_class_id, t.status
+                t.id,
+                t.sku,
+                t.name,
+                t.brand,
+                t.category_id,
+                t.unit_type,
+                t.tax_class_id,
+                t.status,
+                t.plu,
             )
             .where(t.id.in_(ids_chunk))
             .order_by(t.id)
@@ -196,6 +207,7 @@ def _write_chunk(
                     "sku": sku,
                     "name": row.names,
                     "brand": row.brand,
+                    "plu": row.plu,
                     "category_id": category_id,
                     "unit_type": row.unit_type,
                     "tax_class_id": plan.tax_id,
@@ -213,6 +225,7 @@ def _write_chunk(
                     sku=sku,
                     name=row.names,
                     brand=row.brand,
+                    plu=row.plu,
                     category_id=category_id,
                     unit_type=row.unit_type,
                     tax_class_code=row.tax_class,
@@ -228,6 +241,7 @@ def _write_chunk(
                 new = {
                     "name": ex.name,
                     "brand": ex.brand,
+                    "plu": ex.plu,
                     "category_id": ex.category_id,
                     "unit_type": ex.unit_type,
                     "tax_class_id": ex.tax_class_id,
@@ -249,6 +263,7 @@ def _write_chunk(
                         sku=sku,
                         name=ex.name,
                         brand=ex.brand,
+                        plu=ex.plu,
                         category_id=ex.category_id,
                         unit_type=ex.unit_type,
                         tax_class_code=tax_codes[ex.tax_class_id],
@@ -258,6 +273,7 @@ def _write_chunk(
                         sku=sku,
                         name=new["name"],
                         brand=new["brand"],
+                        plu=new["plu"],
                         category_id=new["category_id"],
                         unit_type=new["unit_type"],
                         tax_class_code=tax_codes[new["tax_class_id"]],
@@ -309,6 +325,7 @@ def _write_chunk(
             .values(
                 name=bindparam("b_name"),
                 brand=bindparam("b_brand"),
+                plu=bindparam("b_plu"),
                 category_id=bindparam("b_category_id"),
                 unit_type=bindparam("b_unit_type"),
                 tax_class_id=bindparam("b_tax_class_id"),

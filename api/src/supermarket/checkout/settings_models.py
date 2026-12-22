@@ -1,0 +1,38 @@
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import BigInteger, DateTime, ForeignKey, func
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from supermarket.core.db import Base
+
+DEFAULT_TENDERS: list[dict[str, Any]] = [
+    {"code": "cash", "kind": "cash", "label": {"en": "Cash", "ar": "نقدًا"}},
+    {
+        "code": "card",
+        "kind": "recorded",
+        "label": {"en": "Card", "ar": "بطاقة"},
+        "requires_reference": True,
+    },
+]
+
+
+class CheckoutSettings(Base):
+    __tablename__ = "checkout_settings"
+
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"), primary_key=True)
+    tax_rounding: Mapped[str] = mapped_column(server_default="half_up")
+    cash_rounding_minor: Mapped[int] = mapped_column(server_default="1")
+    denominations: Mapped[list[int]] = mapped_column(ARRAY(BigInteger), server_default="{}")
+    tenders: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=lambda: [dict(t) for t in DEFAULT_TENDERS]
+    )
+    refund_limit_minor: Mapped[int | None] = mapped_column(BigInteger)
+    price_override_max_bp: Mapped[int] = mapped_column(server_default="5000")
+    blind_close: Mapped[bool] = mapped_column(server_default="true")
+    till_idle_lock_minutes: Mapped[int] = mapped_column(server_default="5")
+    receipt_header: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    scale_layouts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default="[]")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

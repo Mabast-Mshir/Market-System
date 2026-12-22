@@ -1,0 +1,176 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Route } from "react-router-dom";
+import { ApiError } from "../../api/client";
+import { initI18n } from "../../i18n";
+import { renderAt, STORE } from "../products/testUtils";
+import { CheckoutSettingsPage } from "./CheckoutSettingsPage";
+import { gtinCheckDigit } from "./scale";
+
+vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
+import { apiFetch } from "../../api/client";
+const mocked = vi.mocked(apiFetch);
+
+beforeAll(() => initI18n("en"));
+
+const settings = () => ({
+  tax_rounding: "half_up",
+  cash_rounding_minor: 5,
+  denominations: [100, 500],
+  tenders: [
+    { code: "cash", kind: "cash", label: { en: "Cash", ar: "نقداً" }, requires_reference: false },
+    { code: "card", kind: "recorded", label: { en: "Card", ar: "بطاقة" }, requires_reference: true },
+  ],
+  refund_limit_minor: null,
+  price_override_max_bp: 1000,
+  blind_close: false,
+  till_idle_lock_minutes: 5,
+  receipt_header: { legal_name: "Shop" },
+  scale_layouts: [{ pattern: "21IIIIIVVVVVC", value_kind: "weight_g", value_scale: 1 }],
+});
+
+type Call = [string, (RequestInit & { json?: any }) | undefined];
+const puts = () => (mocked.mock.calls as Call[]).filter(([, i]) => i?.method === "PUT");
+
+beforeEach(() => {
+  mocked.mockReset();
+  mocked.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === "/api/settings/checkout" && !init?.method) return settings();
+    if (path === "/api/settings/checkout" && init?.method === "PUT") return settings();
+    throw new Error(`unexpected ${path}`);
+  });
+});
+
+const routes = <Route path="/settings/checkout" element={<CheckoutSettingsPage />} />;
+const PERMS = ["settings.manage"];
+const withExponent = (currency_exponent: number) => ({
+  me: { id: "u1", username: "m", display_name: "Mona", role: "admin", permissions: PERMS, store: { ...STORE, currency_exponent } },
+});
+
+async function setDenominations(text: string) {
+  const input = await screen.findByLabelText("Denominations");
+  await userEvent.clear(input);
+  await userEvent.type(input, text);
+}
+
+describe("CheckoutSettingsPage", () => {
+  it("loads the current settings into the form", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    expect(await screen.findByLabelText("Denominations")).toHaveValue("1.00, 5.00");
+    expect(screen.getByLabelText("Cash rounding")).toHaveValue("0.05");
+    expect(screen.getByLabelText("Refund limit")).toHaveValue("");
+  });
+
+  it("denominations entered in major units are sent in minor units (exponent 2)", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await setDenominations("0.25, 0.5, 1");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({ denominations: [25, 50, 100] });
+  });
+
+  it("denominations entered in major units are sent in minor units (exponent 0)", async () => {
+    renderAt("/settings/checkout", routes, PERMS, withExponent(0));
+    await setDenominations("250, 1000");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({ denominations: [250, 1000] });
+  });
+
+  it("shows a field error and sends nothing for an invalid amount", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await setDenominations("0.255");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText(/Enter amounts like/)).toBeInTheDocument();
+    expect(puts()).toHaveLength(0);
+  });
+
+  it("scale layout preview decodes sample", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    const body = "210012301255";
+    await userEvent.type(await screen.findByLabelText("Sample barcode 1"), body + gtinCheckDigit(body));
+    const preview = screen.getByTestId("scale-preview-0");
+    expect(within(preview).getByText("123")).toHaveAttribute("dir", "ltr");
+    expect(preview).toHaveTextContent("1255 g");
+  });
+
+  it("preview reports a bad check digit", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await userEvent.type(await screen.findByLabelText("Sample barcode 1"), "2100123012550");
+    expect(screen.getByTestId("scale-preview-0")).toHaveTextContent("check digit");
+  });
+
+  it("shows translated error for overlapping layouts", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "Add layout" }));
+    const patterns = screen.getAllByLabelText(/^Pattern/);
+    await userEvent.clear(patterns[1]);
+    await userEvent.type(patterns[1], "21IIIIXVVVVVC");
+    mocked.mockImplementation(async (_p: string, init?: RequestInit) => {
+      if (init?.method === "PUT") throw new ApiError(422, "layout_overlap", "Invalid scale layouts: layout_overlap");
+      return settings();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Two scale layouts start with the same two digits");
+  });
+
+  it("falls back to a generic message for an unknown code", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await setDenominations("2");
+    mocked.mockImplementation(async (_p: string, init?: RequestInit) => {
+      if (init?.method === "PUT") throw new ApiError(422, "something_new", "");
+      return settings();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Some of the values are not valid");
+  });
+
+  it("edits the tender list", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "Add tender" }));
+    await userEvent.type(screen.getByLabelText("Tender code 3"), "voucher");
+    await userEvent.type(screen.getByLabelText("Tender label (English) 3"), "Voucher");
+    await userEvent.type(screen.getByLabelText("Tender label (Arabic) 3"), "قسيمة");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(Object.keys(puts()[0][1]!.json)).toEqual(["tenders"]);
+    expect(puts()[0][1]!.json.tenders[2]).toEqual({
+      code: "voucher", kind: "recorded", label: { en: "Voucher", ar: "قسيمة" }, requires_reference: false,
+    });
+  });
+
+  it("an unedited form cannot be saved and sends nothing", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    const save = await screen.findByRole("button", { name: "Save settings" });
+    expect(save).toBeDisabled();
+    await userEvent.click(save);
+    expect(puts()).toHaveLength(0);
+  });
+
+  it("editing one field sends only that field", async () => {
+    mocked.mockImplementation(async (_p: string, init?: { method?: string; json?: unknown }) =>
+      init?.method === "PUT" ? { ...settings(), ...(init.json as object) } : settings());
+    renderAt("/settings/checkout", routes, PERMS);
+    const idle = await screen.findByLabelText("Idle lock (minutes)");
+    await userEvent.clear(idle);
+    await userEvent.type(idle, "10");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({ till_idle_lock_minutes: 10 });
+    // after saving, the saved values are the new baseline
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save settings" })).toBeDisabled());
+  });
+
+  it("clearing the refund limit and a receipt-header field is sent so they clear", async () => {
+    const withLimit = { ...settings(), refund_limit_minor: 2000, receipt_header: { legal_name: "Shop", phone: "123" } };
+    mocked.mockImplementation(async (_p: string, init?: RequestInit) => (init?.method === "PUT" ? withLimit : withLimit));
+    renderAt("/settings/checkout", routes, PERMS);
+    const phone = await screen.findByLabelText("Phone");
+    await userEvent.clear(phone);
+    await userEvent.clear(screen.getByLabelText("Refund limit"));
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({ refund_limit_minor: null, receipt_header: { legal_name: "Shop" } });
+  });
+});

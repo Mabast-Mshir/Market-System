@@ -1,0 +1,4 @@
+sku,name,name:ar,category,brand,unit_type,tax_class,barcodes,plu,price,status
+MLK-1L,Milk 1 L,حليب 1 لتر,Dairy,Almarai,each,STD,6261000000016,,1500,active
+RCE-5K,Rice 5 kg,رز 5 كغ,Grocery,Tilda,each,STD,036000291452,,9750,active
+TEA-100,Black tea 100 bags,شاي أسود 100 كيس,Grocery,Alwazah,each,STD,6261000000023,,3300,active

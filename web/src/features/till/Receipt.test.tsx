@@ -1,0 +1,152 @@
+import { render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { initI18n } from "../../i18n";
+import { RECEIPT } from "./checkoutTestUtils";
+import { PRINTING_CLASS, printDoc } from "./printDoc";
+import { Receipt, type ReceiptDoc } from "./Receipt";
+
+beforeAll(() => initI18n("en"));
+afterEach(() => {
+  window.dispatchEvent(new Event("afterprint"));
+  vi.restoreAllMocks();
+});
+const doc = (over: Partial<ReceiptDoc> = {}): ReceiptDoc => ({ ...(RECEIPT as ReceiptDoc), ...over });
+
+describe("Receipt", () => {
+  it("receipt renders tax bands and copy marker", () => {
+    render(<Receipt doc={doc({ is_copy: true })} />);
+    expect(screen.getByText("COPY")).toBeInTheDocument();
+    const bands = screen.getByRole("table", { name: "Tax bands" });
+    const rows = within(bands).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(3); // two bands and the tax total
+    expect(rows[0]).toHaveTextContent("0%");
+    expect(rows[0]).toHaveTextContent("$1.50");
+    expect(rows[1]).toHaveTextContent("5%");
+    expect(rows[1]).toHaveTextContent("$5.00");
+    expect(rows[1]).toHaveTextContent("$0.24");
+    expect(rows[2]).toHaveTextContent("Tax");
+    expect(rows[2]).toHaveTextContent("$0.24");
+    expect(screen.getByText("Main Store")).toBeInTheDocument();
+    expect(screen.getByText("Cash rounding")).toBeInTheDocument();
+    expect(screen.getByText("Change")).toBeInTheDocument();
+    expect(screen.getByText("R0001", { selector: ".receipt__code" })).toHaveAttribute("dir", "ltr");
+  });
+
+  it("shows the total, then the cash rounding, then what is paid in cash (M8)", () => {
+    const { container, rerender } = render(<Receipt doc={doc()} />);
+    const rows = [...container.querySelectorAll(".receipt__totals .receipt__row")].map((r) => r.textContent);
+    expect(rows).toEqual(["Total$6.50", "Cash rounding-$0.02", "To pay$6.48"]);
+    rerender(<Receipt doc={doc({ kind: "return" })} />);
+    const back = [...container.querySelectorAll(".receipt__totals .receipt__row")].map((r) => r.textContent);
+    expect(back).toEqual(["Total$6.50", "Cash rounding-$0.02", "Paid out$6.48"]);
+    rerender(<Receipt doc={doc({ cash_rounding_minor: 0 })} />);
+    expect(screen.queryByText("To pay")).toBeNull(); // nothing to round: the total is what is paid
+  });
+
+  it("in Arabic the rows read the same way", () => {
+    const { container } = render(<Receipt doc={doc({ locale: "ar" })} />);
+    const labels = [...container.querySelectorAll(".receipt__totals .receipt__row > span:first-child")].map((r) => r.textContent);
+    expect(labels).toEqual(["الإجمالي", "تقريب النقد", "المطلوب دفعه"]);
+  });
+
+  it("has no copy marker on an original and a barcode drawn from the receipt code", () => {
+    const { container } = render(<Receipt doc={doc()} />);
+    expect(screen.queryByText("COPY")).toBeNull();
+    const svg = container.querySelector("svg.receipt__barcode");
+    expect(svg).not.toBeNull();
+    expect(svg!.querySelectorAll("rect, path").length).toBeGreaterThan(5);
+  });
+
+  it("shows what the server gave: no tax-inclusive subtotal row, a return and a no-sale title", () => {
+    const { rerender } = render(<Receipt doc={doc({ kind: "return" })} />);
+    expect(screen.getByText("RETURN")).toBeInTheDocument();
+    rerender(<Receipt doc={doc({ kind: "no_sale", lines: [], bands: [], payments: [], barcode: "", receipt_code: "" })} />);
+    expect(screen.getByText("NO SALE")).toBeInTheDocument();
+  });
+
+  it("follows the receipt locale for direction and labels, with numbers kept left to right", () => {
+    const { container } = render(<Receipt doc={doc({ locale: "ar", is_copy: true })} />);
+    const root = container.querySelector(".receipt")!;
+    expect(root).toHaveAttribute("dir", "rtl");
+    expect(root).toHaveAttribute("lang", "ar");
+    expect(screen.getByText("نسخة")).toBeInTheDocument();
+    expect(container.querySelector("bdi[dir='ltr']")).not.toBeNull();
+  });
+});
+
+describe("printDoc", () => {
+  it("renders the receipt into a hidden print root and prints", () => {
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    printDoc(doc({ locale: "ar" }));
+    expect(print).toHaveBeenCalledTimes(1);
+    const root = document.getElementById("receipt-print-root")!;
+    expect(root).not.toBeNull();
+    expect(root.querySelector(".receipt")).toHaveAttribute("dir", "rtl");
+    expect(root.textContent).toContain("R0001");
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.getElementById("receipt-print-root")).toBeNull();
+  });
+});
+
+describe("printDoc body class", () => {
+  it("printDoc sets the class while printing and clears it afterwards", () => {
+    let during = false;
+    vi.spyOn(window, "print").mockImplementation(() => void (during = document.body.classList.contains(PRINTING_CLASS)));
+    printDoc(doc());
+    expect(during).toBe(true);
+    expect(document.body.classList.contains(PRINTING_CLASS)).toBe(true);
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.body.classList.contains(PRINTING_CLASS)).toBe(false);
+  });
+  it("clears the class on a timeout when afterprint never comes", () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, "print").mockImplementation(() => {});
+    printDoc(doc());
+    expect(document.body.classList.contains(PRINTING_CLASS)).toBe(true);
+    vi.advanceTimersByTime(61_000);
+    expect(document.body.classList.contains(PRINTING_CLASS)).toBe(false);
+    expect(document.getElementById("receipt-print-root")).toBeNull();
+    vi.useRealTimers();
+  });
+  it("clears the class if print throws", () => {
+    vi.spyOn(window, "print").mockImplementation(() => {
+      throw new Error("no printer");
+    });
+    expect(() => printDoc(doc())).toThrow("no printer");
+    expect(document.body.classList.contains(PRINTING_CLASS)).toBe(false);
+  });
+});
+
+describe("receipt.css", () => {
+  const css = readFileSync("src/features/till/receipt.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  it("receipt css sets 80mm page", () => {
+    expect(css).toMatch(/@page\s+receipt\s*\{\s*size:\s*80mm 297mm;\s*margin:\s*0/);
+    expect(css).toMatch(/72mm/);
+    expect(css).toMatch(/monospace/);
+  });
+  it("every @media print selector is scoped under the printing body class", () => {
+    const start = css.indexOf("@media print");
+    expect(start).toBeGreaterThan(-1);
+    const block = css.slice(css.indexOf("{", start) + 1, css.lastIndexOf("}"));
+    const selectors = block.split("}").flatMap((rule) => (rule.includes("{") ? rule.slice(0, rule.indexOf("{")).split(",") : [])).map((x) => x.trim());
+    expect(selectors.length).toBeGreaterThan(0);
+    for (const sel of selectors) expect(sel, sel).toMatch(/^body\.printing-receipt\b/);
+    expect(css.match(/@media print/g)).toHaveLength(1);
+  });
+  it("the receipt page is named, so it cannot clash with the shift slip's @page", () => {
+    expect([...css.matchAll(/@page([^{]*)\{/g)].map((m) => m[1].trim())).toEqual(["receipt"]);
+  });
+  it("a line, a total row, a band row and a payment never split across two pages (M14)", () => {
+    const rule = /([^{}]+)\{[^{}]*break-inside:\s*avoid[^{}]*\}/.exec(css);
+    expect(rule).not.toBeNull();
+    const selectors = rule![1].split(",").map((s) => s.trim());
+    for (const s of [".receipt__lines li", ".receipt__payments li", ".receipt__row", ".receipt__bands tr", ".receipt__barcode-box"]) {
+      expect(selectors).toContain(s);
+    }
+  });
+  it("uses logical properties only", () => {
+    expect(css).not.toMatch(/(?<![-\w])(left|right)(?![-\w])/);
+    expect(css).not.toMatch(/-(left|right)\b/);
+  });
+});

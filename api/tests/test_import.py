@@ -334,7 +334,7 @@ def test_export_then_import_is_a_no_op(env, db, clock):
     assert exported.content.startswith(b"\xef\xbb\xbf")  # UTF-8 BOM, for Excel (I7)
     lines = exported.text.splitlines()
     assert lines[0] == (
-        "\ufeffsku,name,name:ar,category,brand,unit_type,tax_class,barcodes,price,status"
+        "\ufeffsku,name,name:ar,category,brand,unit_type,tax_class,barcodes,plu,price,status"
     )
     assert "'-50% off" in exported.text and "'=حليب" in exported.text
     assert "Food > Dairy" in exported.text and "036000291452|SHELF-1" in exported.text
@@ -362,7 +362,7 @@ def test_export_of_empty_catalogue_is_just_a_header(env):
     client, _ = env
     r = client.get("/api/catalogue/export.csv")
     assert r.text.strip() == (
-        "\ufeffsku,name,category,brand,unit_type,tax_class,barcodes,price,status"
+        "\ufeffsku,name,category,brand,unit_type,tax_class,barcodes,plu,price,status"
     )
 
 
@@ -759,3 +759,49 @@ def test_thousands_formatted_price_is_a_row_error_and_nothing_is_written(env, db
         (3, "price", "invalid_price")
     ]
     assert count(db, Product) == count(db, Price) == 0
+
+
+def test_import_plu_column(env, db, clock):
+    client, store = env
+    make_product(db, clock, store, sku="OWN")
+    text = "sku,name,unit_type,tax_class,plu\nA1,Apples,weight,STD,00042\nA2,Pears,weight,STD,\n"
+    assert upload(client, text, dry_run=False).status_code == 200
+    assert db.scalar(select(Product.plu).where(Product.sku == "A1")) == "42"
+    assert db.scalar(select(Product.plu).where(Product.sku == "A2")) is None
+    # update an existing product's PLU
+    text = "sku,name,plu\nA2,Pears,9\n"
+    assert upload(client, text, dry_run=False).status_code == 200
+    assert db.scalar(select(Product.plu).where(Product.sku == "A2")) == "9"
+    audit = db.scalars(select(AuditLog).where(AuditLog.action == "product.updated")).all()
+    assert any(a.after["plu"] == "9" and a.before["plu"] is None for a in audit)
+    exported = client.get("/api/catalogue/export.csv").content.decode("utf-8-sig")
+    header, *lines = exported.splitlines()
+    column = header.split(",").index("plu")
+    by_sku = {line.split(",")[0]: line.split(",")[column] for line in lines}
+    assert by_sku == {"A1": "42", "A2": "9", "OWN": ""}
+
+
+def test_import_duplicate_plu_in_file_reports_both_lines(env):
+    client, _ = env
+    text = (
+        "sku,name,unit_type,tax_class,plu\n"
+        "A1,Apples,weight,STD,42\n"
+        "A2,Pears,weight,STD,0042\n"
+        "A3,Figs,weight,STD,abc\n"
+    )
+    body = err(upload(client, text, dry_run=True), 422, "import_invalid")
+    errors = [(e["line"], e["column"], e["code"]) for e in body["details"]["errors"]]
+    assert errors == [(3, "plu", "duplicate_plu"), (4, "plu", "invalid_plu")]
+    assert "line 2" in body["details"]["errors"][0]["message"]
+
+
+def test_import_plu_owned_by_other_product_rejected(env, db, clock):
+    client, store = env
+    other = make_product(db, clock, store, sku="OWN")
+    other.plu = "5"
+    db.flush()
+    text = "sku,name,unit_type,tax_class,plu\nNEW,New,weight,STD,005\n"
+    body = err(upload(client, text, dry_run=False), 422, "import_invalid")
+    assert [(e["line"], e["column"], e["code"]) for e in body["details"]["errors"]] == [
+        (2, "plu", "plu_taken")
+    ]

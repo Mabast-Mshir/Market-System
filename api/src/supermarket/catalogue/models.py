@@ -34,6 +34,7 @@ class Product(Base):
     sku: Mapped[str]
     name: Mapped[dict[str, str]] = mapped_column(JSONB)
     brand: Mapped[str | None]
+    plu: Mapped[str | None]
     category_id: Mapped[UUID | None] = mapped_column(ForeignKey("categories.id"))
     unit_type: Mapped[str]
     tax_class_id: Mapped[UUID] = mapped_column(ForeignKey("tax_classes.id"))

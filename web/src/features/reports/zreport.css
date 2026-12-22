@@ -1,0 +1,33 @@
+.zreport__section { margin-block-end: var(--space); }
+.zreport__section h2 { font-size: 1.1rem; }
+.zreport__warning { border: 2px solid #b45309; background: #fffbeb; color: #78350f; padding: 0.6rem 0.9rem; border-radius: 6px; margin-block-end: var(--space); }
+.zreport__variance--short { color: #b91c1c; font-weight: 700; }
+.zreport__variance--over { color: #92400e; font-weight: 700; }
+.zreport__variance--ok { color: #166534; font-weight: 700; }
+.zreport__print-head { display: none; }
+
+/* Print views. Every rule is scoped to a body class that printWithBodyClass sets only while printing.
+   Only the report and the boxes that hold it are laid out (no header, nav, skip link or status
+   banner), and those boxes become plain blocks: the shell grid would otherwise keep its 12rem
+   navigation column, and anything printed before the report would start an unnamed page. */
+@page zreport-a4 { size: A4; margin: 12mm }
+@page zreport-slip { size: 80mm 297mm; margin: 3mm }
+@media print {
+  body.printing-zreport-a4 *:not(:has(.zreport)):not(.zreport):not(.zreport *),
+  body.printing-zreport-slip *:not(:has(.zreport)):not(.zreport):not(.zreport *),
+  body.printing-zreport-a4 .zreport__controls, body.printing-zreport-slip .zreport__controls { display: none !important; }
+  body.printing-zreport-a4 :has(.zreport), body.printing-zreport-slip :has(.zreport) {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    min-block-size: 0 !important;
+    background: none !important;
+  }
+  body.printing-zreport-a4 .zreport { page: zreport-a4; }
+  body.printing-zreport-slip .zreport { page: zreport-slip; font-size: 8pt; }
+  body.printing-zreport-a4 .zreport__print-head, body.printing-zreport-slip .zreport__print-head { display: block; }
+  body.printing-zreport-a4 .table-scroll, body.printing-zreport-slip .table-scroll { overflow: visible; }
+  body.printing-zreport-slip .zreport .table th, body.printing-zreport-slip .zreport .table td { padding: 1mm; }
+  body.printing-zreport-a4, body.printing-zreport-slip { margin: 0; background: #fff; }
+}

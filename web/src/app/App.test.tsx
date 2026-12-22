@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../api/queryClient";
 import { initI18n } from "../i18n";
 import { App } from "./App";
@@ -30,5 +30,26 @@ describe("App route guard", () => {
     );
     expect(window.location.pathname).toBe("/products");
     expect(screen.queryByRole("link", { name: "Users" })).toBeNull();
+  });
+});
+
+describe("App /till route", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("renders the till app outside the back-office Shell and sign-in", async () => {
+    window.history.pushState({}, "", "/till");
+    vi.stubGlobal("fetch", async () =>
+      new Response(JSON.stringify({ error: { code: "not_a_till", message: "Not a till", details: null } }), { status: 404 }),
+    );
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <AuthContext.Provider value={{ me: null, loading: false, can: () => false, login: async () => {}, logout: async () => {} }}>
+          <App />
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("This computer is not registered as a till")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByLabelText("Password")).toBeNull();
   });
 });
