@@ -3,7 +3,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from supermarket.auth.deps import require, require_any, require_till
 from supermarket.auth.permissions import Permission
@@ -26,6 +26,9 @@ class CompleteBody(BaseModel):
     basket_id: UUID
     idempotency_key: UUID
     tenders: list[TenderBody] = Field(max_length=10)
+    # The total the till showed; a different total now (a promotion started or ended) is a
+    # 409 total_changed and nothing is written.
+    expected_total_minor: StrictInt
 
 
 class SaleLineOut(BaseModel):
@@ -102,6 +105,7 @@ def complete(body: CompleteBody, ctx: TillCtx, response: Response) -> SaleOut:
         basket_id=body.basket_id,
         idempotency_key=body.idempotency_key,
         tenders=body.tenders,
+        expected_total_minor=body.expected_total_minor,
     )
     if not created:
         response.status_code = 200

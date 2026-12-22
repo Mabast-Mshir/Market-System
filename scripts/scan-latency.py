@@ -1,13 +1,15 @@
 """Scan latency check (spec §7.4): p95 of POST /api/baskets/current/scan must be <= 150 ms.
 
-    cd api && uv run python ../scripts/scan-latency.py seed   # once: 2,000 products, till LAT
+    cd api && uv run python ../scripts/scan-latency.py seed   # once: products, promotions, till LAT
     cd api && uv run python ../scripts/scan-latency.py run    # 300 timed scans
 
-`seed` signs in as the administrator, imports 2,000 products with barcodes, creates till LAT,
-registers a device for it, sets the till user's PIN and prints the device token on stdout
-(the only thing it prints there). `run` signs in on that till with the device token and the
-PIN, opens a shift if none is open, times 300 scans of random products (voiding the basket
-every 50 scans), prints p50 and p95, closes the shift and exits 1 if p95 > 150 ms.
+`seed` signs in as the administrator, imports 2,000 products with barcodes in 20 categories
+under one parent, creates 200 active promotions (half on products, half on categories, so a
+scan is priced against all of them), creates till LAT, registers a device for it, sets the
+till user's PIN and prints the device token on stdout (the only thing it prints there).
+`run` signs in on that till with the device token and the PIN, opens a shift if none is open,
+times 300 scans of random products (voiding the basket every 50 scans), prints p50 and p95,
+closes the shift and exits 1 if p95 > 150 ms.
 
 Every secret comes from the environment, never from argv, and is never printed:
   SCAN_API_URL           API base URL (default http://127.0.0.1:8000)
@@ -26,6 +28,7 @@ import random
 import statistics
 import sys
 import time
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 import httpx
@@ -34,6 +37,9 @@ PRODUCTS = 2000
 SCANS = 300
 VOID_EVERY = 50
 P95_LIMIT_MS = 150.0
+GROUPS = 20
+PROMOTIONS = 200  # half target products, half categories
+PROMO_PRODUCTS = 5  # products per product promotion
 TILL_CODE = "LAT"
 TILL_COOKIE = "sm_till"
 FLOAT_COUNTS = {"1000": 10}
@@ -88,10 +94,13 @@ def seed() -> None:
         )
         out = io.StringIO()
         w = csv.writer(out)
-        w.writerow(["sku", "name", "unit_type", "tax_class", "barcodes", "price", "status"])
+        w.writerow(
+            ["sku", "name", "category", "unit_type", "tax_class", "barcodes", "price", "status"]
+        )
         for n in range(1, PRODUCTS + 1):
             sku, name = f"LAT-{n:04d}", f"Latency item {n:04d}"
-            w.writerow([sku, name, "each", "STD", barcode(n), 500 + n, "active"])
+            category = f"Latency > Group {n % GROUPS:02d}"
+            w.writerow([sku, name, category, "each", "STD", barcode(n), 500 + n, "active"])
         files = {"file": ("latency.csv", out.getvalue().encode(), "text/csv")}
         res = expect(
             c.post("/api/catalogue/import", params={"dry_run": "false"}, files=files),
@@ -100,6 +109,7 @@ def seed() -> None:
         report = res.json()
         if report.get("errors"):
             sys.exit(f"import reported {len(report['errors'])} errors")
+        seed_promotions(c)
         till = expect(
             c.post("/api/tills", json={"code": TILL_CODE, "name": "Latency check"}),
             "create till",
@@ -116,7 +126,76 @@ def seed() -> None:
         expect(c.put(f"/api/users/{user['id']}/pin", json={"pin": env("SCAN_PIN")}), "set PIN", 204)
         expect(c.post("/api/auth/logout"), "logout", 204)
     print(token)
-    print(f"seeded {PRODUCTS} products and till {TILL_CODE}", file=sys.stderr)
+    print(
+        f"seeded {PRODUCTS} products, {PROMOTIONS} promotions and till {TILL_CODE}",
+        file=sys.stderr,
+    )
+
+
+def product_ids(c: httpx.Client) -> dict[str, str]:
+    """sku -> id of the seeded products."""
+    ids: dict[str, str] = {}
+    after = None
+    while True:
+        params = {"search": "lat-", "limit": "200"} | ({"after": after} if after else {})
+        page = expect(c.get("/api/products", params=params), "list products").json()
+        ids |= {p["sku"]: p["id"] for p in page["items"] if p["sku"].startswith("LAT-")}
+        after = page["next_cursor"]
+        if not after:
+            return ids
+
+
+KINDS: list[dict] = [
+    {"kind": "percent_off", "percent_bp": 500},
+    {"kind": "amount_off", "amount_minor": 20},
+    {"kind": "fixed_price", "price_minor": 450},
+    {"kind": "x_for_price", "x": 3, "price_minor": 1300},
+    {"kind": "buy_x_get_y", "x": 2, "y": 1, "percent_bp": 5000},
+]
+
+
+def promotion(n: int, values: dict, targets: dict[str, list[str]]) -> dict:
+    return {
+        "name": {"en": f"Latency promotion {n:03d}"},
+        "priority": n % 10,
+        "ends_at": (datetime.now(UTC) + timedelta(days=2)).isoformat(),
+        **values,
+        **targets,
+    }
+
+
+def seed_promotions(c: httpx.Client) -> None:
+    """Kinds and values cycle so every engine path is exercised on the timed scans."""
+    ids = product_ids(c)
+    if len(ids) != PRODUCTS:
+        sys.exit(f"found {len(ids)} seeded products, expected {PRODUCTS}")
+    cats = expect(c.get("/api/categories"), "list categories").json()
+    parent = next(
+        x["id"] for x in cats if x["parent_id"] is None and x["name"] == {"en": "Latency"}
+    )
+    groups = sorted((x for x in cats if x["parent_id"] == parent), key=lambda x: x["name"]["en"])
+    if len(groups) != GROUPS:
+        sys.exit(f"found {len(groups)} latency categories, expected {GROUPS}")
+    bodies: list[dict] = []
+    for n in range(PROMOTIONS // 2 - 1):  # on products, spread over the catalogue
+        skus = [f"LAT-{(n * 20 + k * 401) % PRODUCTS + 1:04d}" for k in range(PROMO_PRODUCTS)]
+        bodies.append(promotion(n, KINDS[n % len(KINDS)], {"product_ids": [ids[s] for s in skus]}))
+    bodies.append(  # one basket threshold
+        promotion(
+            PROMOTIONS // 2 - 1,
+            {"kind": "basket_threshold", "min_spend_minor": 5000, "amount_minor": 100},
+            {},
+        )
+    )
+    for n in range(PROMOTIONS // 2, PROMOTIONS):  # on a group; every tenth on the parent
+        if n % 10 == 0:  # stackable, so it runs on top of the others
+            values = {"kind": "percent_off", "percent_bp": 200, "stackable": True}
+            bodies.append(promotion(n, values, {"category_ids": [parent]}))
+        else:
+            target = groups[n % GROUPS]["id"]
+            bodies.append(promotion(n, KINDS[n % len(KINDS)], {"category_ids": [target]}))
+    for i, body in enumerate(bodies):
+        expect(c.post("/api/promotions", json=body), f"promotion {i + 1}", 201)
 
 
 def percentile(values: list[float], q: float) -> float:

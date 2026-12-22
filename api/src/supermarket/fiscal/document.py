@@ -1,6 +1,23 @@
 from typing import Any, Literal
 
+from pydantic import Field
 from pydantic.dataclasses import dataclass
+
+
+@dataclass
+class LinePromotion:
+    """A promotion's discount on one line, its name in the receipt's locale."""
+
+    name: str
+    discount_minor: int
+
+
+@dataclass
+class ReceiptPromotion:
+    """A promotion's whole saving on the receipt."""
+
+    name: str
+    saving_minor: int
 
 
 @dataclass
@@ -10,9 +27,11 @@ class ReceiptLine:
     quantity: int
     unit_type: str
     unit_price_minor: int
-    amount_minor: int
+    amount_minor: int  # what was paid for the line, after promotions
     discount_minor: int
     tax_rate_bp: int
+    # printed under the line: the promotion's name and -discount
+    promotions: list[LinePromotion] = Field(default_factory=list)
 
 
 @dataclass
@@ -56,3 +75,7 @@ class ReceiptDoc:
     # The cash actually paid (a sale) or paid out (a return) after cash rounding: the receipt
     # prints Total, then Cash rounding, then this.
     cash_due_minor: int = 0
+    # The promotions applied, in the order they were applied; under the total the receipt
+    # prints "You saved" with savings_minor (their sum).
+    promotions: list[ReceiptPromotion] = Field(default_factory=list)
+    savings_minor: int = 0

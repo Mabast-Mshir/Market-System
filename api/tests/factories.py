@@ -122,7 +122,7 @@ def purge_store(
             )
             conn.execute(text("delete from returns where store_id = :s"), p)
             conn.execute(text("delete from store_counters where store_id = :s"), p)
-            for table in ("sale_payments", "sale_lines"):
+            for table in ("sale_discounts", "sale_payments", "sale_lines"):
                 conn.execute(
                     text(
                         f"delete from {table} where sale_id in "

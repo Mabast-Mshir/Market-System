@@ -107,6 +107,7 @@ def test_concurrent_retries_with_same_key_make_one_sale(app_engine, owner_engine
                 basket_id=baskets[0],
                 idempotency_key=key,
                 tenders=[TenderBody(method="cash", amount_minor=200)],
+                expected_total_minor=200,
             )
 
         results = _run(app_engine, [attempt] * 3)
@@ -147,6 +148,7 @@ def test_same_key_from_two_tills_one_sale_other_gets_409(app_engine, owner_engin
                     basket_id=baskets[i],
                     idempotency_key=key,
                     tenders=[TenderBody(method="cash", amount_minor=200)],
+                    expected_total_minor=200,
                 )
 
             return run
@@ -193,6 +195,7 @@ def test_opposite_line_orders_on_two_tills_do_not_deadlock(app_engine, owner_eng
                     basket_id=ids[i],
                     idempotency_key=uuid4(),
                     tenders=[TenderBody(method="cash", amount_minor=200)],
+                    expected_total_minor=200,
                 )
 
             return run

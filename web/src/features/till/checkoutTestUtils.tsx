@@ -18,7 +18,7 @@ export const RECEIPT = {
   amount_minor: 650, tax_minor: 24, total_minor: 650,
   bands: [{ rate_bp: 0, amount_minor: 150, tax_minor: 0 }, { rate_bp: 500, amount_minor: 500, tax_minor: 24 }],
   payments: [{ method: "cash", label: "Cash", amount_minor: 650, reference: null }],
-  cash_tendered_minor: 1000, change_minor: 350, cash_rounding_minor: -2, cash_due_minor: 648,
+  cash_tendered_minor: 1000, change_minor: 350, cash_rounding_minor: -2, cash_due_minor: 648, promotions: [], savings_minor: 0,
   currency_code: "USD", currency_exponent: 2, locale: "en", is_copy: false, is_manual: false, barcode: "R0001",
 };
 

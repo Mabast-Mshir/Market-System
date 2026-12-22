@@ -155,6 +155,10 @@
       },
       "BasketOut": {
         "properties": {
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
           "expires_at": {
             "anyOf": [
               {
@@ -177,6 +181,13 @@
               "$ref": "#/components/schemas/LineOut"
             },
             "title": "Lines",
+            "type": "array"
+          },
+          "promotions": {
+            "items": {
+              "$ref": "#/components/schemas/BasketPromotionOut"
+            },
+            "title": "Promotions",
             "type": "array"
           },
           "status": {
@@ -204,10 +215,61 @@
           "status",
           "lines",
           "totals",
+          "promotions",
+          "discount_minor",
           "suspended_at",
           "expires_at"
         ],
         "title": "BasketOut",
+        "type": "object"
+      },
+      "BasketPromotionOut": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "percent_off",
+              "amount_off",
+              "fixed_price",
+              "x_for_price",
+              "buy_x_get_y",
+              "basket_threshold"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "line_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Line Ids",
+            "type": "array"
+          },
+          "name": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Name",
+            "type": "object"
+          },
+          "promotion_id": {
+            "format": "uuid",
+            "title": "Promotion Id",
+            "type": "string"
+          },
+          "saving_minor": {
+            "title": "Saving Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "promotion_id",
+          "name",
+          "kind",
+          "saving_minor",
+          "line_ids"
+        ],
+        "title": "BasketPromotionOut",
         "type": "object"
       },
       "Body_import_csv_api_catalogue_import_post": {
@@ -676,6 +738,10 @@
             "title": "Basket Id",
             "type": "string"
           },
+          "expected_total_minor": {
+            "title": "Expected Total Minor",
+            "type": "integer"
+          },
           "idempotency_key": {
             "format": "uuid",
             "title": "Idempotency Key",
@@ -693,7 +759,8 @@
         "required": [
           "basket_id",
           "idempotency_key",
-          "tenders"
+          "tenders",
+          "expected_total_minor"
         ],
         "title": "CompleteBody",
         "type": "object"
@@ -1008,10 +1075,18 @@
         "type": "object"
       },
       "LineOut": {
+        "description": "`discount_minor` is the override or label difference (original - amount); the\npromotions' discount is `promotion_discount_minor`, and `net_minor` is what is paid.\nA voided line is not priced: no promotion discount, net = amount.",
         "properties": {
           "amount_minor": {
             "title": "Amount Minor",
             "type": "integer"
+          },
+          "applications": {
+            "items": {
+              "$ref": "#/components/schemas/ApplicationOut"
+            },
+            "title": "Applications",
+            "type": "array"
           },
           "barcode": {
             "anyOf": [
@@ -1042,6 +1117,10 @@
             "additionalProperties": true,
             "title": "Name",
             "type": "object"
+          },
+          "net_minor": {
+            "title": "Net Minor",
+            "type": "integer"
           },
           "original_price_minor": {
             "title": "Original Price Minor",
@@ -1094,6 +1173,10 @@
             "format": "uuid",
             "title": "Product Id",
             "type": "string"
+          },
+          "promotion_discount_minor": {
+            "title": "Promotion Discount Minor",
+            "type": "integer"
           },
           "quantity": {
             "title": "Quantity",
@@ -1210,9 +1293,31 @@
           "override_by",
           "override_approved_by",
           "override_reason",
-          "created_at"
+          "created_at",
+          "promotion_discount_minor",
+          "net_minor",
+          "applications"
         ],
         "title": "LineOut",
+        "type": "object"
+      },
+      "LinePromotion": {
+        "description": "A promotion's discount on one line, its name in the receipt's locale.",
+        "properties": {
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "discount_minor"
+        ],
+        "title": "LinePromotion",
         "type": "object"
       },
       "LoginBody": {
@@ -2605,6 +2710,39 @@
         "title": "PromotionPage",
         "type": "object"
       },
+      "PromotionRow": {
+        "description": "A promotion's discounts on the day's sales (sale_discounts), and how many sales had it.\n`sales.discount_minor` already includes these discounts.",
+        "properties": {
+          "count_sales": {
+            "title": "Count Sales",
+            "type": "integer"
+          },
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "name": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Name",
+            "type": "object"
+          },
+          "promotion_id": {
+            "format": "uuid",
+            "title": "Promotion Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "promotion_id",
+          "name",
+          "count_sales",
+          "discount_minor"
+        ],
+        "title": "PromotionRow",
+        "type": "object"
+      },
       "QuantityBody": {
         "properties": {
           "quantity": {
@@ -2708,9 +2846,21 @@
             "title": "Payments",
             "type": "array"
           },
+          "promotions": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptPromotion"
+            },
+            "title": "Promotions",
+            "type": "array"
+          },
           "receipt_code": {
             "title": "Receipt Code",
             "type": "string"
+          },
+          "savings_minor": {
+            "default": 0,
+            "title": "Savings Minor",
+            "type": "integer"
           },
           "tax_minor": {
             "title": "Tax Minor",
@@ -2765,6 +2915,13 @@
             "additionalProperties": true,
             "title": "Name",
             "type": "object"
+          },
+          "promotions": {
+            "items": {
+              "$ref": "#/components/schemas/LinePromotion"
+            },
+            "title": "Promotions",
+            "type": "array"
           },
           "quantity": {
             "title": "Quantity",
@@ -2850,6 +3007,25 @@
           }
         },
         "title": "ReceiptPrintBody",
+        "type": "object"
+      },
+      "ReceiptPromotion": {
+        "description": "A promotion's whole saving on the receipt.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "saving_minor": {
+            "title": "Saving Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "saving_minor"
+        ],
+        "title": "ReceiptPromotion",
         "type": "object"
       },
       "RefundsSection": {
@@ -4487,6 +4663,13 @@
             "title": "Open Shifts",
             "type": "integer"
           },
+          "promotions": {
+            "items": {
+              "$ref": "#/components/schemas/PromotionRow"
+            },
+            "title": "Promotions",
+            "type": "array"
+          },
           "refunds": {
             "$ref": "#/components/schemas/RefundsSection"
           },
@@ -4550,7 +4733,8 @@
           "variance_minor",
           "open_shifts",
           "shifts_spanning_cutoff",
-          "manual"
+          "manual",
+          "promotions"
         ],
         "title": "ZReport",
         "type": "object"

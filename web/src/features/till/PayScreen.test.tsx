@@ -68,7 +68,7 @@ describe("PayScreen", () => {
     const [a, b] = checkout.completes;
     expect(a.idempotency_key).toBeTruthy();
     expect(b.idempotency_key).toBe(a.idempotency_key);
-    expect(Object.keys(a).sort()).toEqual(["basket_id", "idempotency_key", "tenders"]);
+    expect(Object.keys(a).sort()).toEqual(["basket_id", "expected_total_minor", "idempotency_key", "tenders"]);
     expect(b).toEqual(a);
     expect(a.tenders).toEqual([{ method: "cash", amount_minor: 500 }]);
     await screen.findByTestId("pay-change");

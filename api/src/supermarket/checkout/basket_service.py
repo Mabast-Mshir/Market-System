@@ -4,7 +4,8 @@ Every mutation takes locks in one order (ruling L1): `authorize` first (it uses 
 session), then the till's shift row, then the basket row(s) FOR UPDATE in sorted id order.
 Holding the shift lock serialises all of a till's work, so `close_shift` sees its baskets
 consistently. A line's price is fixed when it is added; totals always come from stored line
-values, never from current prices.
+values, never from current prices, less the promotions active at the moment the basket is
+priced (`basket_pricing`).
 """
 
 from uuid import UUID
@@ -19,6 +20,7 @@ from supermarket.catalogue.models import Barcode, Product
 from supermarket.checkout import rules
 from supermarket.checkout.approval import ApprovalIn, authorize
 from supermarket.checkout.basket_models import Basket, BasketLine
+from supermarket.checkout.basket_pricing import price_lines
 from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.scale import ScaleRead, parse_layouts, read_scale_barcode
 from supermarket.checkout.settings_service import get_checkout_settings
@@ -107,15 +109,6 @@ def live_lines(lines: list[BasketLine]) -> list[BasketLine]:
     return [ln for ln in lines if ln.voided_at is None]
 
 
-def basket_totals(ctx: Ctx, lines: list[BasketLine]) -> rules.Totals:
-    """Totals of the live lines, with tax recomputed from each line's stored rate."""
-    return rules.basket_totals(
-        [rules.TaxedLine(ln.amount_minor, ln.tax_rate_bp) for ln in live_lines(lines)],
-        prices_include_tax=_store(ctx).prices_include_tax,
-        mode=rounding_mode(ctx),
-    )
-
-
 def original_amount(line: BasketLine, mode: rules.Rounding) -> int:
     """What the line would cost at its original price (a label-priced line has no discount)."""
     if line.price_source == "label":
@@ -165,7 +158,8 @@ def _new_basket(ctx: Ctx, shift: Shift) -> Basket:
 
 
 def _snapshot(basket: Basket, lines: list[BasketLine], ctx: Ctx) -> dict:
-    totals = basket_totals(ctx, lines)
+    # The total the customer would pay now, promotions included (no member can be attached yet).
+    totals = price_lines(ctx, lines, at=ctx.clock.now(), is_member=False).totals
     return {
         "status": basket.status,
         "lines": len(live_lines(lines)),

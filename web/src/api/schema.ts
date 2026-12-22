@@ -1166,6 +1166,8 @@ export interface components {
         };
         /** BasketOut */
         BasketOut: {
+            /** Discount Minor */
+            discount_minor: number;
             /** Expires At */
             expires_at: string | null;
             /**
@@ -1175,11 +1177,34 @@ export interface components {
             id: string;
             /** Lines */
             lines: components["schemas"]["LineOut"][];
+            /** Promotions */
+            promotions: components["schemas"]["BasketPromotionOut"][];
             /** Status */
             status: string;
             /** Suspended At */
             suspended_at: string | null;
             totals: components["schemas"]["TotalsOut"];
+        };
+        /** BasketPromotionOut */
+        BasketPromotionOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent_off" | "amount_off" | "fixed_price" | "x_for_price" | "buy_x_get_y" | "basket_threshold";
+            /** Line Ids */
+            line_ids: string[];
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Promotion Id
+             * Format: uuid
+             */
+            promotion_id: string;
+            /** Saving Minor */
+            saving_minor: number;
         };
         /** Body_import_csv_api_catalogue_import_post */
         Body_import_csv_api_catalogue_import_post: {
@@ -1358,6 +1383,8 @@ export interface components {
              * Format: uuid
              */
             basket_id: string;
+            /** Expected Total Minor */
+            expected_total_minor: number;
             /**
              * Idempotency Key
              * Format: uuid
@@ -1480,10 +1507,17 @@ export interface components {
             /** Stale */
             stale: boolean;
         };
-        /** LineOut */
+        /**
+         * LineOut
+         * @description `discount_minor` is the override or label difference (original - amount); the
+         *     promotions' discount is `promotion_discount_minor`, and `net_minor` is what is paid.
+         *     A voided line is not priced: no promotion discount, net = amount.
+         */
         LineOut: {
             /** Amount Minor */
             amount_minor: number;
+            /** Applications */
+            applications: components["schemas"]["ApplicationOut"][];
             /** Barcode */
             barcode: string | null;
             /**
@@ -1502,6 +1536,8 @@ export interface components {
             name: {
                 [key: string]: unknown;
             };
+            /** Net Minor */
+            net_minor: number;
             /** Original Price Minor */
             original_price_minor: number;
             /** Override Approved By */
@@ -1519,6 +1555,8 @@ export interface components {
              * Format: uuid
              */
             product_id: string;
+            /** Promotion Discount Minor */
+            promotion_discount_minor: number;
             /** Quantity */
             quantity: number;
             /** Sku */
@@ -1546,6 +1584,16 @@ export interface components {
             voided_shift_id: string | null;
             /** Voided Till Id */
             voided_till_id: string | null;
+        };
+        /**
+         * LinePromotion
+         * @description A promotion's discount on one line, its name in the receipt's locale.
+         */
+        LinePromotion: {
+            /** Discount Minor */
+            discount_minor: number;
+            /** Name */
+            name: string;
         };
         /** LoginBody */
         LoginBody: {
@@ -2048,6 +2096,26 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /**
+         * PromotionRow
+         * @description A promotion's discounts on the day's sales (sale_discounts), and how many sales had it.
+         *     `sales.discount_minor` already includes these discounts.
+         */
+        PromotionRow: {
+            /** Count Sales */
+            count_sales: number;
+            /** Discount Minor */
+            discount_minor: number;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Promotion Id
+             * Format: uuid
+             */
+            promotion_id: string;
+        };
         /** QuantityBody */
         QuantityBody: {
             /** Quantity */
@@ -2099,8 +2167,15 @@ export interface components {
             locale: string;
             /** Payments */
             payments: components["schemas"]["ReceiptPayment"][];
+            /** Promotions */
+            promotions?: components["schemas"]["ReceiptPromotion"][];
             /** Receipt Code */
             receipt_code: string;
+            /**
+             * Savings Minor
+             * @default 0
+             */
+            savings_minor: number;
             /** Tax Minor */
             tax_minor: number;
             /** Till Code */
@@ -2118,6 +2193,8 @@ export interface components {
             name: {
                 [key: string]: unknown;
             };
+            /** Promotions */
+            promotions?: components["schemas"]["LinePromotion"][];
             /** Quantity */
             quantity: number;
             /** Sku */
@@ -2146,6 +2223,16 @@ export interface components {
          */
         ReceiptPrintBody: {
             approval?: components["schemas"]["ApprovalIn"] | null;
+        };
+        /**
+         * ReceiptPromotion
+         * @description A promotion's whole saving on the receipt.
+         */
+        ReceiptPromotion: {
+            /** Name */
+            name: string;
+            /** Saving Minor */
+            saving_minor: number;
         };
         /** RefundsSection */
         RefundsSection: {
@@ -2747,6 +2834,8 @@ export interface components {
             manual: components["schemas"]["ManualSection"];
             /** Open Shifts */
             open_shifts: number;
+            /** Promotions */
+            promotions: components["schemas"]["PromotionRow"][];
             refunds: components["schemas"]["RefundsSection"];
             sales: components["schemas"]["SalesSection"];
             /** Shifts */

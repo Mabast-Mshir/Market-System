@@ -10,7 +10,10 @@ from supermarket.auth.permissions import Permission
 from supermarket.checkout import basket_service as service
 from supermarket.checkout.approval import ApprovalIn
 from supermarket.checkout.basket_models import Basket, BasketLine
+from supermarket.checkout.basket_pricing import PricedLine, price_lines
 from supermarket.core.context import Ctx
+from supermarket.pricing.promotion_service import ApplicationOut
+from supermarket.pricing.promotions import Kind
 
 router = APIRouter(prefix="/api/baskets", tags=["baskets"])
 
@@ -45,7 +48,19 @@ class VoidBasketBody(BaseModel):
     approval: ApprovalIn | None = None
 
 
+class BasketPromotionOut(BaseModel):
+    promotion_id: UUID
+    name: dict[str, str]
+    kind: Kind
+    saving_minor: int
+    line_ids: list[UUID]
+
+
 class LineOut(BaseModel):
+    """`discount_minor` is the override or label difference (original - amount); the
+    promotions' discount is `promotion_discount_minor`, and `net_minor` is what is paid.
+    A voided line is not priced: no promotion discount, net = amount."""
+
     id: UUID
     position: int
     product_id: UUID
@@ -71,6 +86,9 @@ class LineOut(BaseModel):
     override_approved_by: UUID | None
     override_reason: str | None
     created_at: datetime
+    promotion_discount_minor: int
+    net_minor: int
+    applications: list[ApplicationOut]
 
 
 class TaxBandOut(BaseModel):
@@ -90,26 +108,54 @@ class BasketOut(BaseModel):
     id: UUID
     status: str
     lines: list[LineOut]
-    totals: TotalsOut
+    totals: TotalsOut  # of the net amounts
+    promotions: list[BasketPromotionOut]
+    discount_minor: int  # promotions only
     suspended_at: datetime | None
     expires_at: datetime | None
 
 
-def _line_out(line: BasketLine, discount: int) -> LineOut:
+def _line_out(line: BasketLine, discount: int, priced: PricedLine | None) -> LineOut:
     data = {
         c.key: getattr(line, c.key) for c in BasketLine.__table__.columns if c.key != "basket_id"
     }
-    return LineOut(**data, discount_minor=discount)
+    return LineOut(
+        **data,
+        discount_minor=discount,
+        promotion_discount_minor=priced.discount_minor if priced else 0,
+        net_minor=priced.net_minor if priced else line.amount_minor,
+        applications=[
+            ApplicationOut(promotion_id=a.promotion_id, discount_minor=a.discount_minor)
+            for a in (priced.applications if priced else ())
+        ],
+    )
 
 
 def basket_out(ctx: Ctx, basket: Basket) -> BasketOut:
     lines = service.lines_of(ctx.session, basket.id)
-    totals = service.basket_totals(ctx, lines)
+    # No member can be attached yet, so members-only promotions never apply here.
+    priced = price_lines(ctx, lines, at=ctx.clock.now(), is_member=False)
+    by_id = {p.line.id: p for p in priced.lines}
+    totals = priced.totals
     mode = service.rounding_mode(ctx)
     return BasketOut(
         id=basket.id,
         status=basket.status,
-        lines=[_line_out(ln, service.original_amount(ln, mode) - ln.amount_minor) for ln in lines],
+        lines=[
+            _line_out(ln, service.original_amount(ln, mode) - ln.amount_minor, by_id.get(ln.id))
+            for ln in lines
+        ],
+        promotions=[
+            BasketPromotionOut(
+                promotion_id=a.promotion_id,
+                name=dict(a.name),
+                kind=a.kind,
+                saving_minor=a.saving_minor,
+                line_ids=list(a.line_ids),
+            )
+            for a in priced.applied
+        ],
+        discount_minor=priced.discount_minor,
         totals=TotalsOut(
             amount_minor=totals.amount_minor,
             tax_minor=totals.tax_minor,

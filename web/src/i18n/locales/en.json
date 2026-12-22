@@ -138,6 +138,7 @@
     "value_conflict": "Give either an amount off or a percentage off, not both",
     "approval_invalid": "The approval was refused: wrong supervisor username or PIN, or no permission to approve",
     "approval_required": "A supervisor must approve this",
+    "total_changed": "The total changed (a promotion started or ended). Check it with the customer.",
     "basket_changed": "The basket changed. Check it and try again.",
     "basket_empty": "The basket is empty",
     "basket_expired": "This basket has expired. Start a new one.",

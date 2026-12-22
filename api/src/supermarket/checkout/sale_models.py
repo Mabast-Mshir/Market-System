@@ -68,3 +68,18 @@ class SalePayment(Base):
     is_cash: Mapped[bool]
     amount_minor: Mapped[int] = mapped_column(BigInteger)  # cash: the amount applied
     reference: Mapped[str | None]
+
+
+class SaleDiscount(Base):
+    """One promotion's discount on one sale line, with the promotion's name and kind as they
+    were at the time of sale. Insert-only, like the sale."""
+
+    __tablename__ = "sale_discounts"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    sale_id: Mapped[UUID] = mapped_column(ForeignKey("sales.id"))
+    sale_line_id: Mapped[UUID | None] = mapped_column(ForeignKey("sale_lines.id"))
+    promotion_id: Mapped[UUID] = mapped_column(ForeignKey("promotions.id"))
+    name: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    kind: Mapped[str]
+    discount_minor: Mapped[int] = mapped_column(BigInteger)

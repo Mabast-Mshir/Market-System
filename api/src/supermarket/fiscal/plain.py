@@ -10,12 +10,19 @@ from sqlalchemy.orm import Session
 
 from supermarket.auth.models import User
 from supermarket.catalogue.models import Product
-from supermarket.checkout.sale_models import Sale, SaleLine, SalePayment
+from supermarket.checkout.sale_models import Sale, SaleDiscount, SaleLine, SalePayment
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.checkout.tills_models import Till
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound
-from supermarket.fiscal.document import ReceiptDoc, ReceiptLine, ReceiptPayment, TaxBand
+from supermarket.fiscal.document import (
+    LinePromotion,
+    ReceiptDoc,
+    ReceiptLine,
+    ReceiptPayment,
+    ReceiptPromotion,
+    TaxBand,
+)
 from supermarket.returns.models import Return, ReturnLine
 from supermarket.stores.models import Store
 
@@ -33,6 +40,31 @@ def _label(tenders: list[dict[str, Any]], code: str, locale: str) -> str:
             labels = tender.get("label") or {}
             return labels.get(locale) or labels.get("en") or next(iter(labels.values()), code)
     return code
+
+
+def _localised(names: dict[str, Any], locale: str, default_locale: str) -> str:
+    """The receipt locale's name, else the store default locale's, else any."""
+    return names.get(locale) or names.get(default_locale) or next(iter(names.values()), "")
+
+
+def _promotions(
+    session: Session, sale_id: UUID, locale: str, default_locale: str
+) -> tuple[dict[UUID, list[LinePromotion]], list[ReceiptPromotion]]:
+    """Per sale line, and for the whole sale, the promotions in the order they were applied
+    (sale_discounts rows are written in that order, and their ids are time-ordered)."""
+    per_line: dict[UUID, list[LinePromotion]] = {}
+    totals: dict[UUID, ReceiptPromotion] = {}
+    for row in session.scalars(
+        select(SaleDiscount).where(SaleDiscount.sale_id == sale_id).order_by(SaleDiscount.id)
+    ):
+        name = _localised(row.name, locale, default_locale)
+        if row.sale_line_id is not None:
+            per_line.setdefault(row.sale_line_id, []).append(
+                LinePromotion(name, row.discount_minor)
+            )
+        whole = totals.setdefault(row.promotion_id, ReceiptPromotion(name, 0))
+        whole.saving_minor += row.discount_minor
+    return per_line, list(totals.values())
 
 
 def _local(store: Store, at: datetime) -> str:
@@ -83,6 +115,7 @@ class PlainReceiptModule:
             cashier=cashier.display_name if cashier else "",
             at=sale.occurred_at,
         )
+        per_line, promotions = _promotions(session, sale.id, base["locale"], store.default_locale)
         return ReceiptDoc(
             **base,
             receipt_code=sale.receipt_code,
@@ -96,6 +129,7 @@ class PlainReceiptModule:
                     ln.amount_minor,
                     ln.discount_minor,
                     ln.tax_rate_bp,
+                    per_line.get(ln.id, []),
                 )
                 for ln in lines
             ],
@@ -119,6 +153,8 @@ class PlainReceiptModule:
             is_manual=sale.is_manual,
             barcode=sale.receipt_code,
             cash_due_minor=sum(p.amount_minor for p in pays if p.is_cash),  # the cash applied
+            promotions=promotions,
+            savings_minor=sum(x.saving_minor for x in promotions),
         )
 
     def return_receipt(self, session: Session, return_id: UUID, *, copy: bool) -> ReceiptDoc:

@@ -138,4 +138,5 @@ export const API_ERROR_CODES = [
   "starts_in_past",
   "target_unknown",
   "value_conflict",
+  "total_changed",
 ] as const;

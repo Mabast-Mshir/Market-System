@@ -23,13 +23,14 @@ from uuid import UUID
 
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from supermarket.audit.models import AuditLog
 from supermarket.auth.models import User
 from supermarket.checkout import rules
 from supermarket.checkout.basket_models import Basket, BasketLine
-from supermarket.checkout.sale_models import Sale, SaleLine, SalePayment
+from supermarket.checkout.sale_models import Sale, SaleDiscount, SaleLine, SalePayment
 from supermarket.checkout.tills_models import Till
 from supermarket.core.errors import NotFound
 from supermarket.returns.models import Return, ReturnLine
@@ -110,6 +111,16 @@ class ShiftRow(BaseModel):
     spans_cutoff: bool
 
 
+class PromotionRow(BaseModel):
+    """A promotion's discounts on the day's sales (sale_discounts), and how many sales had it.
+    `sales.discount_minor` already includes these discounts."""
+
+    promotion_id: UUID
+    name: dict[str, str]  # as stored with the sales
+    count_sales: int
+    discount_minor: int
+
+
 class ManualSection(BaseModel):
     count: int
     total_minor: int
@@ -130,6 +141,7 @@ class ZReport(BaseModel):
     open_shifts: int
     shifts_spanning_cutoff: int
     manual: ManualSection
+    promotions: list[PromotionRow]  # by discount_minor descending, then promotion_id
 
 
 def _sum(column):  # noqa: ANN001, ANN202
@@ -186,6 +198,40 @@ def z_report(
             )
         ).one()
         manual = ManualSection(count=m[0], total_minor=int(m[1]))
+
+    # ---- promotions -------------------------------------------------------------------
+    promo_rows = session.execute(
+        select(
+            SaleDiscount.promotion_id,
+            func.count(func.distinct(SaleDiscount.sale_id)),
+            _sum(SaleDiscount.discount_minor),
+        )
+        .join(Sale, Sale.id == SaleDiscount.sale_id)
+        .where(*scoped(Sale))
+        .group_by(SaleDiscount.promotion_id)
+    ).all()
+    # the name stored with the promotion's latest sale of the day
+    names = dict(
+        session.execute(
+            select(SaleDiscount.promotion_id, SaleDiscount.name)
+            .ext(distinct_on(SaleDiscount.promotion_id))
+            .join(Sale, Sale.id == SaleDiscount.sale_id)
+            .where(*scoped(Sale))
+            .order_by(SaleDiscount.promotion_id, SaleDiscount.id.desc())
+        ).all()
+    )
+    promotions = sorted(
+        (
+            PromotionRow(
+                promotion_id=pid,
+                name=names[pid],
+                count_sales=count,
+                discount_minor=int(total),
+            )
+            for pid, count, total in promo_rows
+        ),
+        key=lambda row: (-row.discount_minor, row.promotion_id),
+    )
 
     # ---- refunds ----------------------------------------------------------------------
     r = session.execute(
@@ -397,4 +443,5 @@ def z_report(
         open_shifts=open_shifts,
         shifts_spanning_cutoff=spanning,
         manual=manual,
+        promotions=promotions,
     )

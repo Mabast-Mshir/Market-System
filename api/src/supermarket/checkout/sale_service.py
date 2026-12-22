@@ -23,7 +23,8 @@ from supermarket.audit import service as audit
 from supermarket.catalogue.models import Product
 from supermarket.checkout import basket_service, rules
 from supermarket.checkout.basket_models import Basket
-from supermarket.checkout.sale_models import Sale, SaleLine, SalePayment
+from supermarket.checkout.basket_pricing import PricedBasket, price_lines
+from supermarket.checkout.sale_models import Sale, SaleDiscount, SaleLine, SalePayment
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
@@ -98,8 +99,17 @@ def _resolve_tenders(
 
 
 def complete_basket(
-    ctx: Ctx, *, basket_id: UUID, idempotency_key: UUID, tenders: list[TenderBody]
+    ctx: Ctx,
+    *,
+    basket_id: UUID,
+    idempotency_key: UUID,
+    tenders: list[TenderBody],
+    expected_total_minor: int,
 ) -> tuple[Sale, bool]:
+    """`expected_total_minor` is the total the till showed. The basket is priced again here, at
+    this moment, under the locks; if promotions starting or ending since then changed the total,
+    nothing is written and the till is told the new total (409 total_changed). A replay of a
+    stored sale is returned as it was, whatever the expected total."""
     # A late retry must get the stored sale even after the shift closed or changed hands, so
     # look before taking any lock (no shift needed). The locked re-check below stays.
     early = _by_key(ctx, idempotency_key)
@@ -119,7 +129,15 @@ def complete_basket(
     lines = basket_service.live_lines(basket_service.lines_of(ctx.session, basket.id))
     if not lines:
         raise ValidationFailed("The basket is empty", code="basket_empty")
-    totals = basket_service.basket_totals(ctx, lines)
+    # No member can be attached yet, so members-only promotions never apply.
+    priced = price_lines(ctx, lines, at=ctx.clock.now(), is_member=False)
+    totals = priced.totals
+    if totals.total_minor != expected_total_minor:
+        raise Conflict(
+            "The total changed: a promotion started or ended",
+            code="total_changed",
+            details={"total_minor": totals.total_minor},
+        )
     inputs, refs, increment = _resolve_tenders(ctx, tenders)
     try:
         settlement = rules.settle(totals.total_minor, inputs, increment)
@@ -128,9 +146,7 @@ def complete_basket(
 
     try:
         with ctx.session.begin_nested():
-            sale = _write(
-                ctx, shift, basket, lines, totals, settlement, inputs, refs, idempotency_key
-            )
+            sale = _write(ctx, shift, basket, priced, settlement, inputs, refs, idempotency_key)
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
             raise
@@ -191,14 +207,15 @@ def _write(
     ctx: Ctx,
     shift: Shift,
     basket: Basket,
-    lines: list,
-    totals: rules.Totals,
+    priced: PricedBasket,
     settlement: rules.Settlement,
     inputs: list[rules.TenderIn],
     refs: list[str | None],
     key: UUID,
 ) -> Sale:
     session = ctx.session
+    totals = priced.totals
+    lines = [p.line for p in priced.lines]
     store = basket_service._store(ctx)
     mode = basket_service.rounding_mode(ctx)
     till = session.get(Till, shift.till_id)
@@ -217,10 +234,13 @@ def _write(
         session.flush()
     number = counter.next_receipt_number
 
+    # A sale line is stored at its net amount (after promotions), its tax computed on that;
+    # its discount is everything off the original price: override, label and promotions.
     sale_lines: list[SaleLine] = []
-    for ln in lines:
+    for p in priced.lines:
+        ln = p.line
         tax = rules.line_tax(
-            amount_minor=ln.amount_minor,
+            amount_minor=p.net_minor,
             rate_bp=ln.tax_rate_bp,
             prices_include_tax=store.prices_include_tax,
             mode=mode,
@@ -236,8 +256,8 @@ def _write(
                 unit_price_minor=ln.unit_price_minor,
                 original_price_minor=ln.original_price_minor,
                 price_source=ln.price_source,
-                amount_minor=ln.amount_minor,
-                discount_minor=max(0, basket_service.original_amount(ln, mode) - ln.amount_minor),
+                amount_minor=p.net_minor,
+                discount_minor=max(0, basket_service.original_amount(ln, mode) - p.net_minor),
                 tax_class_code=ln.tax_class_code,
                 tax_rate_bp=ln.tax_rate_bp,
                 tax_minor=tax,
@@ -270,6 +290,8 @@ def _write(
     for sl in sale_lines:
         sl.sale_id = sale.id
         session.add(sl)
+    session.flush()
+    _add_discounts(session, sale.id, priced, sale_lines)
     _add_payments(session, sale.id, inputs, refs, settlement)
     session.flush()
     _sell_stock(ctx, sale.id, [(ln.product_id, ln.position, ln.quantity) for ln in lines])
@@ -300,9 +322,36 @@ def _write(
             "cash_tendered_minor": sale.cash_tendered_minor,
             "change_minor": sale.change_minor,
             "lines": len(sale_lines),
+            "promotions": [
+                {"promotion_id": str(a.promotion_id), "saving_minor": a.saving_minor}
+                for a in priced.applied
+            ],
         },
     )
     return sale
+
+
+def _add_discounts(
+    session: Session, sale_id: UUID, priced: PricedBasket, sale_lines: list[SaleLine]
+) -> None:
+    """One row per line per promotion, in application order (a promotion's rows together, its
+    lines in position order), so receipts and reports can list them as they were applied."""
+    sale_line_of = {p.line.id: sl for p, sl in zip(priced.lines, sale_lines, strict=True)}
+    discount_of = {
+        (p.line.id, a.promotion_id): a.discount_minor for p in priced.lines for a in p.applications
+    }
+    for applied in priced.applied:
+        for line_id in applied.line_ids:
+            session.add(
+                SaleDiscount(
+                    sale_id=sale_id,
+                    sale_line_id=sale_line_of[line_id].id,
+                    promotion_id=applied.promotion_id,
+                    name=dict(applied.name),
+                    kind=applied.kind,
+                    discount_minor=discount_of[(line_id, applied.promotion_id)],
+                )
+            )
 
 
 MANUAL_WINDOW = timedelta(days=14)

@@ -58,13 +58,22 @@ def add(client, p, quantity=None):
     return r.json()
 
 
-def complete(client, basket, tenders, key=None):
+def complete(client, basket, tenders, key=None, expected=None):
+    """Complete a basket. `expected` (the total the till shows) defaults to the till's current
+    basket total, read first; without a current basket, the given basket's total."""
+    if expected is None:
+        r = client.get("/api/baskets/current")
+        shown = r.json() if r.status_code == 200 else None
+        if shown is None and isinstance(basket, dict):
+            shown = basket
+        expected = shown["totals"]["total_minor"] if shown else 0
     return client.post(
         "/api/baskets/current/complete",
         json={
             "basket_id": basket["id"] if isinstance(basket, dict) else str(basket),
             "idempotency_key": str(key or uuid4()),
             "tenders": tenders,
+            "expected_total_minor": expected,
         },
     )
 
@@ -317,7 +326,7 @@ def test_discount_comes_from_original_price(client, db, clock):
     assert out["discount_minor"] == 100
 
 
-@pytest.mark.parametrize("table", ["sales", "sale_lines", "sale_payments"])
+@pytest.mark.parametrize("table", ["sales", "sale_lines", "sale_payments", "sale_discounts"])
 @pytest.mark.parametrize("verb", ["update {t} set id = id", "delete from {t}", "truncate {t}"])
 def test_sales_tables_insert_only_for_sm_app(db, table, verb):
     with pytest.raises(ProgrammingError, match="permission denied"):

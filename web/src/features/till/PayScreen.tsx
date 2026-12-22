@@ -143,6 +143,7 @@ export function PayScreen({ basket, onPaid, onClose }: {
     const body = {
       basket_id: basket.id,
       idempotency_key: paymentKey(basket.id),
+      expected_total_minor: total, // the total this screen shows
       tenders: entries.map((e) => ({ method: e.code, amount_minor: e.amount, ...(e.cash || e.reference === "" ? {} : { reference: e.reference }) })),
     };
     for (let attempt = 0; ; attempt++) {
