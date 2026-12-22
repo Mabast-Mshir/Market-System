@@ -14,6 +14,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
@@ -75,6 +76,7 @@ def post(
     reason: str | None = None,
     created_by: UUID | None = None,
     activity: bool = True,
+    idempotency_key: UUID | None = None,
 ) -> LoyaltyEntry:
     """Move `points` (signed) on a locked account and write the entry. `activity`: whether
     this counts as the member using the account (expiry runs from the last activity)."""
@@ -91,6 +93,7 @@ def post(
         reason=reason,
         created_by=created_by,
         created_at=now,
+        idempotency_key=idempotency_key,
     )
     session.add(entry)
     account.balance = balance
@@ -166,8 +169,34 @@ def ledger_of(session: Session, customer_id: UUID) -> list[dict[str, Any]]:
     ]
 
 
-def adjust_points(ctx: Ctx, customer_id: UUID, points: int, reason: str) -> LoyaltyEntry:
-    """A manual correction (customers.manage), audited `loyalty.adjust`."""
+ADJUST_KEY = "loyalty_entries_idempotency_key_key"
+
+
+def _by_key(session: Session, key: UUID) -> LoyaltyEntry | None:
+    return session.execute(
+        select(LoyaltyEntry)
+        .where(LoyaltyEntry.idempotency_key == key)
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+
+
+def _replay(entry: LoyaltyEntry, customer_id: UUID, points: int) -> LoyaltyEntry:
+    if entry.customer_id == customer_id and entry.points == points:
+        return entry
+    raise Conflict(
+        "This idempotency key was used for another adjustment", code="idempotency_conflict"
+    )
+
+
+def adjust_points(
+    ctx: Ctx, customer_id: UUID, points: int, reason: str, idempotency_key: UUID
+) -> tuple[LoyaltyEntry, bool]:
+    """A manual correction (customers.manage), audited `loyalty.adjust`. Points are money:
+    a retry with the same key returns the stored entry (created False). It never takes the
+    balance below zero; a positive one may lift a negative balance."""
+    early = _by_key(ctx.session, idempotency_key)
+    if early is not None:
+        return _replay(early, customer_id, points), False
     if isinstance(points, bool) or points == 0 or abs(points) > POINTS_MAX:
         raise ValidationFailed("Give a non-zero number of points", code="points_invalid")
     clean = (reason or "").strip()
@@ -176,36 +205,59 @@ def adjust_points(ctx: Ctx, customer_id: UUID, points: int, reason: str) -> Loya
             f"A reason of 1 to {REASON_MAX} characters is required", code="reason_invalid"
         )
     refuse_card_text(clean)
+    # FOR NO KEY UPDATE, like delete_customer (R27): no deadlock with a sale's FK key share.
     customer = ctx.session.execute(
-        select(Customer).where(Customer.id == customer_id).with_for_update()
+        select(Customer)
+        .where(Customer.id == customer_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if customer is None:
         raise NotFound("Customer not found")
+    raced = _by_key(ctx.session, idempotency_key)  # a retry that committed while we waited
+    if raced is not None:
+        return _replay(raced, customer_id, points), False
     if customer.deleted_at is not None:
         raise Conflict("The customer was deleted", code="customer_deleted")
     now = ctx.clock.now()
-    account = lock_account(ctx.session, customer_id, now)
-    before = account.balance
-    entry = post(
-        ctx.session,
-        account,
-        "adjusted",
-        points,
-        now,
-        reason=clean,
-        created_by=ctx.actor.user_id,
-        activity=False,
-    )
-    audit.record(
-        ctx,
-        action="loyalty.adjust",
-        entity_type="customer",
-        entity_id=customer_id,
-        before={"balance": before},
-        after={"balance": account.balance, "points": points},
-        reason=clean,
-    )
-    return entry
+    try:
+        with ctx.session.begin_nested():
+            account = lock_account(ctx.session, customer_id, now)
+            before = account.balance
+            if points < 0 and before + points < 0:
+                raise Conflict(
+                    "The member does not have that many points",
+                    code="points_insufficient",
+                    details={"balance": before},
+                )
+            entry = post(
+                ctx.session,
+                account,
+                "adjusted",
+                points,
+                now,
+                reason=clean,
+                created_by=ctx.actor.user_id,
+                activity=False,
+                idempotency_key=idempotency_key,
+            )
+            audit.record(
+                ctx,
+                action="loyalty.adjust",
+                entity_type="customer",
+                entity_id=customer_id,
+                before={"balance": before},
+                after={"balance": account.balance, "points": points},
+                reason=clean,
+            )
+    except IntegrityError as exc:
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != ADJUST_KEY:
+            raise
+        found = _by_key(ctx.session, idempotency_key)  # another request committed it first
+        if found is None:
+            raise
+        return _replay(found, customer_id, points), False
+    return entry, True
 
 
 def expire_balance(session: Session, customer_id: UUID, now: datetime) -> LoyaltyEntry | None:

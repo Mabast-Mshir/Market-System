@@ -3,6 +3,7 @@ expiry, deletion and the ledger check."""
 
 import threading
 from datetime import date, timedelta
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
@@ -39,7 +40,7 @@ from supermarket.checkout.settings_service import (
 )
 from supermarket.checkout.tills_models import TillCounter
 from supermarket.core.context import Actor, Ctx
-from supermarket.core.errors import DomainError, ValidationFailed
+from supermarket.core.errors import Conflict, DomainError, ValidationFailed
 from supermarket.customers import loyalty
 from supermarket.customers import service as customers
 from supermarket.customers.models import LoyaltyAccount, LoyaltyEntry
@@ -65,7 +66,8 @@ def pts(amount):
 
 
 def give(db, clock, store, customer_id, points, reason="opening balance"):
-    return loyalty.adjust_points(system_ctx(db, clock, store.id), UUID(customer_id), points, reason)
+    ctx = system_ctx(db, clock, store.id)
+    return loyalty.adjust_points(ctx, UUID(customer_id), points, reason, uuid4())[0]
 
 
 def account(db, customer_id):
@@ -202,7 +204,7 @@ def _world(app_engine, clock, code):
         member = customers.create_customer(
             ctx, customers.CustomerIn(name="Race", phone="07700900999")
         )
-        loyalty.adjust_points(ctx, member.id, 100, "opening balance")
+        loyalty.adjust_points(ctx, member.id, 100, "opening balance", uuid4())
         who = []
         for i in range(2):
             till, _ = make_till(s, clock, store, code=f"T{i + 1}")
@@ -321,6 +323,11 @@ def test_return_reverses_points_and_can_go_negative(client, db, clock):
     assert r.status_code == 201
     sell(client, p, 1, [cash(333)], c)
     assert account(db, c["id"]).balance == -6
+    # an adjustment may lift a negative balance, but never take one lower (R25)
+    give(db, clock, store, c["id"], 2)
+    with pytest.raises(Conflict) as exc:
+        give(db, clock, store, c["id"], -1)
+    assert (exc.value.code, exc.value.details) == ("points_insufficient", {"balance": -4})
 
 
 def test_refund_to_points_only_when_sale_used_points(client, db, clock):
@@ -390,7 +397,7 @@ def test_expiry_job_expires_inactive_balances(db, clock):
             system_ctx(db, clock, store_id), customers.CustomerIn(name="M", phone=phone)
         )
         if points:
-            loyalty.adjust_points(system_ctx(db, clock, store_id), c.id, points, "opening")
+            loyalty.adjust_points(system_ctx(db, clock, store_id), c.id, points, "opening", uuid4())
         clock.set(now)
         return c.id
 
@@ -441,7 +448,7 @@ def test_verify_ledger_detects_points_mismatch(db, clock):
     store = make_store(db, clock)
     ctx = system_ctx(db, clock, store.id)
     c = customers.create_customer(ctx, customers.CustomerIn(name="M", phone="07700900111"))
-    loyalty.adjust_points(ctx, c.id, 70, "opening")
+    loyalty.adjust_points(ctx, c.id, 70, "opening", uuid4())
     engine = RolledBackEngine(db.connection())
     assert loyalty.verify_points_ledger(db.connection()) == []
     assert jobs.job_verify_ledger(engine) == {"mismatches": 0, "points_mismatches": 0}
@@ -468,7 +475,8 @@ def test_delete_expires_balance(client, db, clock, client_as):
     # a deleted member's points cannot be adjusted
     e = err(
         manager.post(
-            f"/api/customers/{c['id']}/points/adjust", json={"points": 5, "reason": "goodwill"}
+            f"/api/customers/{c['id']}/points/adjust",
+            json={"points": 5, "reason": "goodwill", "idempotency_key": str(uuid4())},
         ),
         409,
         "customer_deleted",
@@ -483,17 +491,28 @@ def test_adjust_view_and_export_points(client, db, clock, client_as):
     sell(client, p, 1, [cash(200)], c)  # earns 2
     manager = client_as("manager")
     url = f"/api/customers/{c['id']}/points"
-    for bad in ({"points": 0, "reason": "x"}, {"points": True, "reason": "x"}):
-        assert manager.post(f"{url}/adjust", json=bad).status_code == 422
-    err(manager.post(f"{url}/adjust", json={"points": 5, "reason": " "}), 422, "reason_invalid")
-    err(
-        manager.post(f"{url}/adjust", json={"points": 5, "reason": "4111 1111 1111 1111"}),
-        422,
-        "card_number",
-    )
-    r = manager.post(f"{url}/adjust", json={"points": -1, "reason": "typo"})
-    assert r.status_code == 200, r.text
+
+    def adj(points, reason="typo", key=None, as_=manager):
+        body = {"points": points, "reason": reason, "idempotency_key": str(key or uuid4())}
+        return as_.post(f"{url}/adjust", json=body)
+
+    for bad in (0, True):
+        assert adj(bad).status_code == 422
+    assert manager.post(f"{url}/adjust", json={"points": 5, "reason": "x"}).status_code == 422
+    err(adj(5, " "), 422, "reason_invalid")
+    err(adj(5, "4111 1111 1111 1111"), 422, "card_number")
+    # never below zero
+    e = err(adj(-3), 409, "points_insufficient")
+    assert e["details"] == {"balance": 2}
+    key = uuid4()
+    r = adj(-1, key=key)
+    assert r.status_code == 201, r.text
     assert (r.json()["kind"], r.json()["points"], r.json()["balance_after"]) == ("adjusted", -1, 1)
+    # a retry with the key returns the stored entry; nothing is written twice
+    again = adj(-1, key=key)
+    assert (again.status_code, again.json()) == (200, r.json())
+    err(adj(-2, key=key), 409, "idempotency_conflict")
+    assert len(db.scalars(select(AuditLog).where(AuditLog.action == "loyalty.adjust")).all()) == 1
     row = db.scalar(select(AuditLog).where(AuditLog.action == "loyalty.adjust"))
     assert (row.entity_id, row.before, row.after, row.reason) == (
         c["id"],
@@ -512,7 +531,7 @@ def test_adjust_view_and_export_points(client, db, clock, client_as):
     assert [e["kind"] for e in second["entries"]] == ["earned"]
     assert second["next_cursor"] is None
     # the till cannot adjust or read the ledger
-    assert client.post(f"{url}/adjust", json={"points": 5, "reason": "x"}).status_code == 403
+    assert adj(5, as_=client).status_code == 403
     assert client.get(url).status_code == 403
     exported = manager.post(f"/api/customers/{c['id']}/export").json()
     assert [(e["kind"], e["points"], e["balance_after"]) for e in exported["points_ledger"]] == [
@@ -563,10 +582,10 @@ def test_loyalty_settings_validated(db, clock):
         {"redeem_value_minor": 2**53},
         {"min_redeem_points": -1},
     ]
-    for patch in bad_rates:
+    for bad in bad_rates:
         with pytest.raises(ValidationFailed) as e:
-            update_checkout_settings(ctx, CheckoutSettingsPatch(**patch))
-        assert e.value.code == "loyalty_rate_invalid", patch
+            update_checkout_settings(ctx, CheckoutSettingsPatch(**bad))
+        assert e.value.code == "loyalty_rate_invalid", bad
     for months in (-1, 121):
         with pytest.raises(ValidationFailed) as e:
             update_checkout_settings(ctx, CheckoutSettingsPatch(points_expiry_months=months))
@@ -615,3 +634,166 @@ def test_loyalty_tables_cannot_be_deleted_by_sm_app(db, table, verb):
 def test_loyalty_rows_are_insert_only_where_they_must_be(db, sql):
     with pytest.raises(ProgrammingError, match="permission denied"):
         db.execute(text(sql))
+
+
+def _deleted_under_the_lock(db):
+    """Patch lock_account so the member is deleted (as a committed deletion would look) right
+    after the return takes the account lock."""
+    real = loyalty.lock_account
+
+    def lock_then_delete(session, customer_id, now):
+        acct = real(session, customer_id, now)
+        session.execute(
+            text(
+                "update customers set name = null, phone = null, phone_digits = null, "
+                "email = null, card_code = null, marketing_consent = false, "
+                "email_receipts = false, deleted_at = now() where id = :c"
+            ),
+            {"c": customer_id},
+        )
+        return acct
+
+    return patch.object(loyalty, "lock_account", lock_then_delete)
+
+
+def test_return_rechecks_member_deletion_under_the_lock(client, db, clock):
+    store, _, _ = loyal(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "TOWEL", "3.00")
+    c = enrol(client, phone="07700900123")
+    give(db, clock, store, c["id"], 300)
+    sale = sell(client, p, 2, [pts(300), cash(300)], c)  # earns 3
+    before = entries(db, c["id"])
+    with _deleted_under_the_lock(db):
+        err(refund(client, sale, [(0, 1, "sellable")], method="points"), 422, "method_not_allowed")
+    db.expire_all()
+    assert db.scalar(select(Return.id)) is None
+    with _deleted_under_the_lock(db):
+        r = refund(client, sale, [(0, 1, "sellable")])
+    assert r.status_code == 201, r.text
+    assert entries(db, c["id"]) == before  # a deleted member: nothing reversed
+
+
+def test_replayed_points_sale_and_refund_write_no_second_entries(client, db, clock):
+    store, _, _ = loyal(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "TOWEL", "3.00")
+    c = enrol(client, phone="07700900123")
+    give(db, clock, store, c["id"], 300)
+    attach(client, c["id"])
+    b = add(client, p, 2)
+    key = uuid4()
+    first = complete(client, b, [pts(300), cash(300)], key=key)
+    assert first.status_code == 201, first.text
+    again = complete(client, b, [pts(300), cash(300)], key=key, expected=600)
+    assert (again.status_code, again.json()["id"]) == (200, first.json()["id"])
+    after_sale = entries(db, c["id"])
+    assert [k for k, *_ in after_sale] == ["adjusted", "redeemed", "earned"]
+    rkey = uuid4()
+    r1 = refund(client, first.json(), [(0, 1, "sellable")], method="points", key=rkey)
+    assert r1.status_code == 201, r1.text
+    r2 = refund(client, first.json(), [(0, 1, "sellable")], method="points", key=rkey)
+    assert (r2.status_code, r2.json()["id"]) == (200, r1.json()["id"])
+    assert [k for k, *_ in entries(db, c["id"])] == [
+        "adjusted",
+        "redeemed",
+        "earned",
+        "refunded",
+        "reversed",
+    ]
+
+
+def _wait_until_blocked(app_engine, pid, timeout=10.0):
+    import time
+
+    deadline = time.monotonic() + timeout
+    with app_engine.connect() as conn:
+        while time.monotonic() < deadline:
+            waiting = conn.execute(
+                text("select wait_event_type from pg_stat_activity where pid = :p"), {"p": pid}
+            ).scalar()
+            if waiting == "Lock":
+                return
+            conn.rollback()
+            time.sleep(0.05)
+    raise AssertionError("the other transaction never waited for a lock")
+
+
+@pytest.mark.parametrize("action", ["delete", "adjust"])
+def test_sale_holding_points_lock_does_not_deadlock_with_customer_writes(
+    app_engine, owner_engine, clock, action
+):
+    """A member sale locks the points account, then its insert takes a key share on the
+    customer row (the foreign key). A delete or adjust of the same member locks the customer
+    row, then the account. With FOR NO KEY UPDATE on the customer both finish (R27)."""
+    store_id = None
+    code = f"PTDL{action[0].upper()}"
+    skus = (f"{code}-A",)
+    try:
+        store_id, who, baskets, ctx_for, member_id = _world(app_engine, clock, code)
+        sale_locked = threading.Event()
+        let_sale_go = threading.Event()
+        other_pid: list[int] = []
+        results: dict[str, tuple] = {}
+        real_lock = loyalty.lock_account
+
+        def lock_and_pause(session, customer_id, now):
+            acct = real_lock(session, customer_id, now)
+            if threading.current_thread().name == "sale":
+                sale_locked.set()
+                assert let_sale_go.wait(15)
+            return acct
+
+        def sale():
+            try:
+                with Session(app_engine) as session:
+                    s, _ = sale_service.complete_basket(
+                        ctx_for(session, 0),
+                        basket_id=baskets[0],
+                        idempotency_key=uuid4(),
+                        tenders=[TenderBody(method="cash", amount_minor=100)],
+                        expected_total_minor=100,
+                    )
+                    session.commit()
+                    results["sale"] = ("ok", s.id)
+            except Exception as exc:  # noqa: BLE001
+                results["sale"] = ("crash", repr(exc))
+
+        def writer():
+            try:
+                assert sale_locked.wait(15)
+                with Session(app_engine) as session:
+                    other_pid.append(session.execute(text("select pg_backend_pid()")).scalar())
+                    ctx = system_ctx(session, clock, store_id)
+                    if action == "delete":
+                        customers.delete_customer(ctx, member_id, "asked")
+                    else:
+                        loyalty.adjust_points(ctx, member_id, 5, "goodwill", uuid4())
+                    session.commit()
+                    results["writer"] = ("ok",)
+            except Exception as exc:  # noqa: BLE001
+                results["writer"] = ("crash", repr(exc))
+
+        with patch.object(loyalty, "lock_account", lock_and_pause):
+            threads = [
+                threading.Thread(target=sale, name="sale", daemon=True),
+                threading.Thread(target=writer, name="writer", daemon=True),
+            ]
+            for t in threads:
+                t.start()
+            assert sale_locked.wait(15)
+            while not other_pid:
+                threading.Event().wait(0.02)
+            _wait_until_blocked(app_engine, other_pid[0])  # it holds the customer, waits
+            let_sale_go.set()
+            for t in threads:
+                t.join(30)
+                assert not t.is_alive(), "a transaction hung"
+        assert results == {"sale": ("ok", results["sale"][1]), "writer": ("ok",)}, results
+        with Session(app_engine) as check:
+            balance = check.get(LoyaltyAccount, member_id).balance
+            assert balance == (0 if action == "delete" else 100 + 1 + 5)
+            assert loyalty.verify_points_ledger(check.connection()) == []
+    finally:
+        purge_store(owner_engine, store_id, skus=skus, tax_codes=("STD",))
+        assert_purged(owner_engine, store_id, skus=skus, tax_codes=("STD",))

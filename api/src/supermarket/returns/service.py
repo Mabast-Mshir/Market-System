@@ -399,9 +399,23 @@ def _plan_points(ctx: Ctx, setup: _Setup, method: str, refund_minor: int, now: d
             refund_minor,
             done.get("refunded", 0),
         )
-    if not reversed_ and not refunded:
+    if not reversed_ and not refunded and not setup.is_points:
         return _Points()
-    return _Points(loyalty.lock_account(ctx.session, sale.customer_id, now), reversed_, refunded)
+    account = loyalty.lock_account(ctx.session, sale.customer_id, now)
+    # Read the member again under the lock (R26/R27): a deletion committed meanwhile expired
+    # the balance, so nothing is reversed and points cannot be refunded to it.
+    customer = ctx.session.get(Customer, sale.customer_id)
+    assert customer is not None
+    ctx.session.refresh(customer)
+    if customer.deleted_at is not None:
+        if setup.is_points:
+            raise ValidationFailed(
+                "That refund method is not allowed here",
+                code="method_not_allowed",
+                details={"method": method},
+            )
+        return _Points()
+    return _Points(account, reversed_, refunded)
 
 
 def _post_points(ctx: Ctx, points: _Points, return_id: UUID, now: datetime) -> None:

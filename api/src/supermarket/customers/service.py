@@ -203,7 +203,10 @@ def _masked(code: str | None) -> str | None:
 def get_customer(session: Session, customer_id: UUID, *, lock: bool = False) -> Customer:
     stmt = select(Customer).where(Customer.id == customer_id)
     if lock:
-        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        # FOR NO KEY UPDATE: these writes never change the key, so a sale inserting a row that
+        # references the customer (FOR KEY SHARE via the foreign key) while it holds the
+        # member's points account is not blocked, and cannot deadlock with us (R27).
+        stmt = stmt.with_for_update(key_share=True).execution_options(populate_existing=True)
     customer = session.execute(stmt).scalar_one_or_none()
     if customer is None:
         raise NotFound("Customer not found")

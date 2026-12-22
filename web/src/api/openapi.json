@@ -29,6 +29,11 @@
       "AdjustBody": {
         "additionalProperties": false,
         "properties": {
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
           "points": {
             "title": "Points",
             "type": "integer"
@@ -39,6 +44,7 @@
           }
         },
         "required": [
+          "idempotency_key",
           "points",
           "reason"
         ],
@@ -7755,6 +7761,7 @@
     },
     "/api/customers/{customer_id}/points/adjust": {
       "post": {
+        "description": "201 when written, 200 when the key replays a stored adjustment.",
         "operationId": "adjust_points_api_customers__customer_id__points_adjust_post",
         "parameters": [
           {
@@ -7779,7 +7786,7 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "201": {
             "content": {
               "application/json": {
                 "schema": {

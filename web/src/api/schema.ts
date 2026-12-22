@@ -458,7 +458,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Adjust Points */
+        /**
+         * Adjust Points
+         * @description 201 when written, 200 when the key replays a stored adjustment.
+         */
         post: operations["adjust_points_api_customers__customer_id__points_adjust_post"];
         delete?: never;
         options?: never;
@@ -1467,6 +1470,11 @@ export interface components {
         };
         /** AdjustBody */
         AdjustBody: {
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
             /** Points */
             points: number;
             /** Reason */
@@ -4749,7 +4757,7 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            200: {
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

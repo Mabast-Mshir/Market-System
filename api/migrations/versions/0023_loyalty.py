@@ -78,6 +78,7 @@ def upgrade() -> None:
             created_by uuid REFERENCES users (id),
             approved_by uuid REFERENCES users (id),
             created_at timestamptz NOT NULL,
+            idempotency_key uuid CONSTRAINT loyalty_entries_idempotency_key_key UNIQUE,
             CONSTRAINT loyalty_entries_sign CHECK (
                 CASE kind
                     WHEN 'earned' THEN points > 0

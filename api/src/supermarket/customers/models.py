@@ -60,3 +60,4 @@ class LoyaltyEntry(Base):
     created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     approved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime]
+    idempotency_key: Mapped[UUID | None]  # adjustments only: a retry returns the stored entry

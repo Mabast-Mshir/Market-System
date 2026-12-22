@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, StrictInt
 
 from supermarket.auth.deps import require
@@ -117,6 +117,7 @@ class PointsPageOut(BaseModel):
 class AdjustBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    idempotency_key: UUID
     points: StrictInt
     reason: str
 
@@ -210,6 +211,14 @@ def points(customer_id: UUID, ctx: ViewCtx, cursor: str | None = None) -> Points
     )
 
 
-@router.post("/{customer_id}/points/adjust", response_model=PointsEntryOut)
-def adjust_points(customer_id: UUID, body: AdjustBody, ctx: ManageCtx) -> PointsEntryOut:
-    return _entry_out(loyalty.adjust_points(ctx, customer_id, body.points, body.reason))
+@router.post("/{customer_id}/points/adjust", response_model=PointsEntryOut, status_code=201)
+def adjust_points(
+    customer_id: UUID, body: AdjustBody, ctx: ManageCtx, response: Response
+) -> PointsEntryOut:
+    """201 when written, 200 when the key replays a stored adjustment."""
+    entry, created = loyalty.adjust_points(
+        ctx, customer_id, body.points, body.reason, body.idempotency_key
+    )
+    if not created:
+        response.status_code = 200
+    return _entry_out(entry)
