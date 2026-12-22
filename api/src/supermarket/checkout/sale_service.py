@@ -54,7 +54,6 @@ from supermarket.stored_value.models import (
     BasketCardLoad,
     SaleCardLoad,
     StoredValueAccount,
-    find_account,
     live_loads,
 )
 from supermarket.stored_value.service import mask_code
@@ -132,7 +131,7 @@ def _card_of(ctx: Ctx, t: TenderBody, seen: set[UUID]) -> StoredValueAccount:
     """The gift card a tender names. Its status and balance are checked under its lock."""
     if t.code is None or not t.code.strip():
         raise ValidationFailed("A gift card tender needs the card's code", code="code_required")
-    account = find_account(ctx.session, t.code)
+    account = stored_value.find_or_miss(ctx, t.code)  # the shared limit (R29) first
     if account is None or account.kind != "gift_card":
         raise NotFound("No gift card has this code", code="stored_value_unknown")
     if account.id in seen:
@@ -436,7 +435,6 @@ def _lock_stored_value(
                 details={
                     "min_load_minor": cfg.gift_card_min_load_minor,
                     "max_balance_minor": cfg.gift_card_max_balance_minor,
-                    "balance_minor": card.balance_minor,
                 },
             )
     for account_id, amount in tendered.items():

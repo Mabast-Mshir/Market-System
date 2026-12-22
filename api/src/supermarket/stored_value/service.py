@@ -198,20 +198,44 @@ def lookup_failures(ctx: Ctx) -> int:
     )
 
 
-def lookup(ctx: Ctx, code: str) -> StoredValueAccount | None:
-    """The account a code names, or None after recording the miss. The caller must commit
-    the miss (it answers 404 without raising). After LOOKUP_FAILURES_MAX misses in the
-    window every lookup is refused (429 lookup_throttled), so codes cannot be guessed."""
-    if lookup_failures(ctx) >= LOOKUP_FAILURES_MAX:
-        raise TooManyRequests("Too many unknown codes; wait a few minutes", code="lookup_throttled")
-    account = find_account(ctx.session, code) if isinstance(code, str) else None
-    if account is None:
+def _record_miss(ctx: Ctx) -> None:
+    """Record an unknown code in its own short transaction, so it counts even though the
+    request then fails (and rolls back). The code itself is never recorded."""
+    engine = ctx.session.get_bind().engine
+    with Session(engine) as session:
         audit.record(
-            ctx,
+            Ctx(
+                session=session,
+                clock=ctx.clock,
+                actor=ctx.actor,
+                store_id=ctx.store_id,
+                till_id=ctx.till_id,
+            ),
             action=LOOKUP_FAILED,
             entity_type="user",
             entity_id=ctx.actor.user_id or "",
         )
+        session.commit()
+
+
+def find_or_miss(ctx: Ctx, code: str | None) -> StoredValueAccount | None:
+    """The account a typed or scanned code names, for every entry point that takes a card
+    code (lookup, card load, gift card tender, refund to a card), with one shared limit
+    (R29): after LOOKUP_FAILURES_MAX unknown codes by this user in the window, every one of
+    them is refused (429 lookup_throttled) before the code is even looked at, so codes
+    cannot be guessed. An unknown code is recorded as a miss and None returned."""
+    if lookup_failures(ctx) >= LOOKUP_FAILURES_MAX:
+        raise TooManyRequests("Too many unknown codes; wait a few minutes", code="lookup_throttled")
+    account = find_account(ctx.session, code) if isinstance(code, str) else None
+    if account is None:
+        _record_miss(ctx)
+    return account
+
+
+def lookup(ctx: Ctx, code: str) -> StoredValueAccount:
+    account = find_or_miss(ctx, code)
+    if account is None:
+        raise NotFound("No card has this code", code="stored_value_unknown")
     return account
 
 

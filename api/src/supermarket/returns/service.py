@@ -52,7 +52,7 @@ from supermarket.shifts.service import add_drawer_entry, require_own_shift
 from supermarket.stock.rules import MovementType
 from supermarket.stock.service import record_movement
 from supermarket.stored_value import service as stored_value
-from supermarket.stored_value.models import StoredValueAccount, find_account
+from supermarket.stored_value.models import StoredValueAccount
 from supermarket.stored_value.service import mask_code
 from supermarket.stores.models import Store
 
@@ -201,7 +201,7 @@ def _card_of_sale(ctx: Ctx, sale: Sale, body: ReturnBody) -> StoredValueAccount:
     """The gift card a refund goes back to: one the sale was paid with, named by its code."""
     if body.code is None or not body.code.strip():
         raise ValidationFailed("A refund to a gift card needs its code", code="code_required")
-    card = find_account(ctx.session, body.code)
+    card = stored_value.find_or_miss(ctx, body.code)  # the shared limit (R29) first
     used = set(
         ctx.session.scalars(
             select(SalePayment.stored_value_account_id).where(

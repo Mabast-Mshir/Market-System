@@ -11194,9 +11194,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "description": "stored_value_unknown"
-          },
           "422": {
             "content": {
               "application/json": {

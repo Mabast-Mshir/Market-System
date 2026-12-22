@@ -8,13 +8,11 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictInt
 
 from supermarket.auth.deps import require, require_any
 from supermarket.auth.permissions import Permission
 from supermarket.core.context import Ctx
-from supermarket.core.error_handlers import error_body
 from supermarket.core.errors import ValidationFailed
 from supermarket.core.upload_limit import read_limited
 from supermarket.stored_value import service
@@ -124,20 +122,9 @@ def register_upload(
     return batch_out(service.register_batch(ctx, name, _codes_from_upload(data)))
 
 
-@router.post(
-    "/stored-value/lookup",
-    response_model=CardOut,
-    responses={404: {"description": "stored_value_unknown"}},
-)
-def lookup(body: CardLookupBody, ctx: LookupCtx) -> CardOut | JSONResponse:
-    account = service.lookup(ctx, body.code)
-    if account is None:
-        # Returned, not raised: the session must commit the miss (it counts toward the limit).
-        return JSONResponse(
-            status_code=404,
-            content=error_body("stored_value_unknown", "No card has this code", None),
-        )
-    return card_out(account)
+@router.post("/stored-value/lookup", response_model=CardOut)
+def lookup(body: CardLookupBody, ctx: LookupCtx) -> CardOut:
+    return card_out(service.lookup(ctx, body.code))
 
 
 @router.post("/gift-cards/{account_id}/block", response_model=CardOut)

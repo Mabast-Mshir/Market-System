@@ -35,6 +35,7 @@ from supermarket.pricing.service import current_prices
 from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.shifts.models import Shift
 from supermarket.shifts.service import require_own_shift
+from supermarket.stored_value import service as stored_value
 from supermarket.stored_value.models import (
     BasketCardLoad,
     StoredValueAccount,
@@ -812,7 +813,6 @@ def _load_checks(
             details={
                 "min_load_minor": cfg.gift_card_min_load_minor,
                 "max_balance_minor": cfg.gift_card_max_balance_minor,
-                "balance_minor": account.balance_minor,
             },
         )
     return account
@@ -822,7 +822,8 @@ def add_card_load(ctx: Ctx, code: str, amount_minor: int) -> Basket:
     """Put a gift card load in the basket (opening one if the till has none). Nothing moves
     on the card until the sale completes."""
     shift, basket = _begin(ctx)
-    account = _load_checks(ctx, find_account(ctx.session, code), amount_minor)
+    # the shared limit on unknown codes (R29) is checked before the code is looked at
+    account = _load_checks(ctx, stored_value.find_or_miss(ctx, code), amount_minor)
     if basket is not None and any(
         ld.account_id == account.id for ld in live_loads(ctx.session, basket.id)
     ):

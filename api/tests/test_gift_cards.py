@@ -9,6 +9,7 @@ import pytest
 from factories import make_product, make_store, make_user, sign_in, system_ctx
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy.orm import Session
 from test_basket_promotions import promo
 from test_customers import attach, enrol
 from test_ops_jobs import RolledBackEngine
@@ -51,6 +52,15 @@ BATCHES = "/api/gift-cards/batches"
 LOADS = "/api/baskets/current/card-loads"
 LOOKUP = "/api/stored-value/lookup"
 CARD_A, CARD_B, CARD_C = "GIFT-0000-AAAA", "GIFT-0000-BBBB", "GIFT-0000-CCCC"
+
+
+@pytest.fixture(autouse=True)
+def _drop_committed_misses(owner_engine):
+    """Unknown-code misses are committed in their own transaction (R29), outside the test's
+    rolled-back one: remove them afterwards."""
+    yield
+    with owner_engine.begin() as conn:
+        conn.execute(text("delete from audit_log where action = 'stored_value.lookup_failed'"))
 
 
 def gifted(db, clock, client, **settings):
@@ -243,11 +253,7 @@ def test_sell_card_activates_on_completion_not_before(client, db, clock):
     assert card(db, CARD_A).expires_at == a.expires_at
     # limits: at least the minimum load, at most the maximum balance
     e = err(load(client, CARD_A, 99), 422, "load_invalid")
-    assert e["details"] == {
-        "min_load_minor": 100,
-        "max_balance_minor": 100000,
-        "balance_minor": 3500,
-    }
+    assert e["details"] == {"min_load_minor": 100, "max_balance_minor": 100000}  # no balance
     err(load(client, CARD_A, 100000 - 3500 + 1), 422, "load_invalid")
     assert load(client, CARD_A, 100000 - 3500).status_code == 200
     update_checkout_settings(
@@ -847,3 +853,61 @@ def test_inactive_card_cannot_hold_money(db, clock):
                 {"c": CARD_A},
             )
     assert db.scalar(select(GiftCardBatch.card_count)) == 3
+
+
+def test_one_limit_for_every_code_entry_point(client, db, clock):
+    """R29: unknown codes at the lookup, a card load, a gift card tender and a refund to a card
+    all count toward one limit, checked before the code is looked at, and each miss is kept
+    although its request fails."""
+    store, till, _ = gifted(db, clock, client)
+    staff(db, clock, store)
+    register(db, clock, store)
+    p = product(db, clock, store, "SALT", "2.00")
+    sell_load(client, CARD_A, 1000)
+    sale = sell(client, p, 2, [gift(CARD_A, 400)])
+    for n in range(4):
+        err(load(client, f"GUESS{n:05d}", 0), 404, "stored_value_unknown")
+    assert client.get("/api/baskets/current").json() is None  # a load miss opened no basket
+    b = add(client, p, 1)
+    for n in range(4, 8):
+        err(complete(client, b, [gift(f"GUESS{n:05d}", 200)]), 404, "stored_value_unknown")
+    for n in range(8, 10):
+        err(
+            refund(client, sale, [(0, 1, "sellable")], method="gift_card", code=f"GUESS{n:05d}"),
+            422,
+            "card_not_in_sale",
+        )
+    misses = db.scalars(
+        select(AuditLog).where(AuditLog.action == "stored_value.lookup_failed")
+    ).all()
+    assert len(misses) == 10 and "GUESS" not in audit_text(db)
+    # now every entry point refuses, even for a good code
+    err(client.post(LOOKUP, json={"code": CARD_A}), 429, "lookup_throttled")
+    err(load(client, CARD_A, 500), 429, "lookup_throttled")
+    err(complete(client, b, [gift(CARD_A, 200)]), 429, "lookup_throttled")
+    err(
+        refund(client, sale, [(0, 1, "sellable")], method="gift_card", code=CARD_A),
+        429,
+        "lookup_throttled",
+    )
+    current = client.get("/api/baskets/current").json()
+    assert current["card_loads"] == [] and len(current["lines"]) == 1
+    assert card(db, CARD_A).balance_minor == 600 and next_number(db, till) == 3
+    # cash still works, and the limit lifts after the window
+    assert complete(client, b, [cash(200)]).status_code == 201
+    clock.advance(timedelta(minutes=10, seconds=1))
+    sign_in(client, "amal")
+    assert client.post(LOOKUP, json={"code": CARD_A}).status_code == 200
+
+
+def test_miss_is_recorded_in_its_own_transaction(app_engine, owner_engine, clock):
+    """A miss survives the failed request's rollback (production sessions roll back on any
+    error): it is committed on its own connection."""
+    with Session(app_engine) as s:
+        user_id = uuid4()
+        ctx = Ctx(session=s, clock=clock, actor=Actor(user_id, "probe", "till"), store_id=None)
+        assert stored_value.find_or_miss(ctx, "NOSUCHCARD1") is None
+        s.rollback()
+    with Session(app_engine) as s:
+        ctx = Ctx(session=s, clock=clock, actor=Actor(user_id, "probe", "till"), store_id=None)
+        assert stored_value.lookup_failures(ctx) == 1
