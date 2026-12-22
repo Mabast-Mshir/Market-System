@@ -121,4 +121,11 @@ export const API_ERROR_CODES = [
   "void_required",
   "weak_password",
   "weight_required",
+  "percent_invalid",
+  "period_invalid",
+  "stackable_kind",
+  "targets_forbidden",
+  "targets_required",
+  "value_missing",
+  "x_invalid",
 ] as const;
