@@ -18,6 +18,8 @@ _TENDER_KINDS = ("cash", "recorded")
 HEADER_KEYS = ("legal_name", "address", "tax_id", "phone", "footer")
 HEADER_MAX = 200
 _INT_MAX = 2**31 - 1
+_MARKDOWN_PREFIX = re.compile(r"2[0-9]", re.ASCII)
+MARKDOWN_LABEL_SIZES = ("58x40", "50x30", "40x30")
 
 
 class TenderIn(BaseModel):
@@ -44,6 +46,9 @@ class CheckoutSettingsPatch(BaseModel):
     till_idle_lock_minutes: int | None = None
     receipt_header: dict[str, str] | None = None
     scale_layouts: list[dict[str, Any]] | None = None
+    markdown_prefix: str | None = None
+    markdown_max_bp: int | None = None
+    markdown_label_size: str | None = None
 
 
 _FIELDS = tuple(CheckoutSettingsPatch.model_fields)
@@ -110,6 +115,27 @@ def _validate(values: dict[str, Any]) -> None:
             parse_layouts(values["scale_layouts"])
         except ValueError as exc:
             raise _bad(str(exc), f"Invalid scale layouts: {exc}") from exc
+    if "markdown_prefix" in values and not _MARKDOWN_PREFIX.fullmatch(values["markdown_prefix"]):
+        raise _bad("markdown_prefix_invalid", "markdown_prefix must be two digits, 20-29")
+    if "markdown_max_bp" in values and not 0 <= values["markdown_max_bp"] <= 10000:
+        raise _bad("markdown_max_invalid", "markdown_max_bp must be 0-10000")
+    if (
+        "markdown_label_size" in values
+        and values["markdown_label_size"] not in MARKDOWN_LABEL_SIZES
+    ):
+        raise _bad("markdown_label_size_invalid", "markdown_label_size must be a known size")
+
+
+def _check_markdown_prefix(row: CheckoutSettings, values: dict[str, Any]) -> None:
+    """Sticker codes and scale labels must never share a prefix, whichever side changes."""
+    prefix = values.get("markdown_prefix", row.markdown_prefix)
+    layouts = values.get("scale_layouts", row.scale_layouts)
+    if any(layout["pattern"][:2] == prefix for layout in layouts):
+        raise ValidationFailed(
+            "The markdown sticker prefix is used by a scale layout",
+            code="markdown_prefix_clash",
+            details={"prefix": prefix},
+        )
 
 
 def update_checkout_settings(ctx: Ctx, patch: CheckoutSettingsPatch) -> CheckoutSettings:
@@ -122,6 +148,7 @@ def update_checkout_settings(ctx: Ctx, patch: CheckoutSettingsPatch) -> Checkout
     if "tenders" in values:
         values["tenders"] = [t.model_dump() for t in patch.tenders or []]
     _validate(values)
+    _check_markdown_prefix(row, values)
     before = snapshot(row)
     for field, value in values.items():
         setattr(row, field, value)

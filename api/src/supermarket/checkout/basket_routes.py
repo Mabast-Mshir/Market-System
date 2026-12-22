@@ -85,6 +85,7 @@ class LineOut(BaseModel):
     override_by: UUID | None
     override_approved_by: UUID | None
     override_reason: str | None
+    markdown_label_id: UUID | None
     created_at: datetime
     promotion_discount_minor: int
     net_minor: int

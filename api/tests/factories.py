@@ -122,6 +122,22 @@ def purge_store(
             )
             conn.execute(text("delete from returns where store_id = :s"), p)
             conn.execute(text("delete from store_counters where store_id = :s"), p)
+            # stickers reference sales and basket lines reference stickers: unlink, then delete
+            conn.execute(
+                text(
+                    "update basket_lines set markdown_label_id = null, price_source = 'price' "
+                    "where basket_id in (select id from baskets where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
+                    "delete from markdown_labels where markdown_id in "
+                    "(select id from markdowns where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from markdowns where store_id = :s"), p)
             for table in ("sale_discounts", "sale_payments", "sale_lines"):
                 conn.execute(
                     text(
@@ -241,6 +257,7 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from sales where store_id = :s", p),
             ("select count(*) from returns where store_id = :s", p),
             ("select count(*) from store_counters where store_id = :s", p),
+            ("select count(*) from markdowns where store_id = :s", p),
         ]
     queries += [("select count(*) from products where sku = :k", {"k": k}) for k in skus]
     queries += [("select count(*) from tax_classes where code = :k", {"k": k}) for k in tax_codes]

@@ -113,14 +113,15 @@ MANAGER_ONLY_TILL = {"refunds.large", "reports.view", "sales.manual_entry"}
 
 EXPECTED_ROLE_PERMISSIONS = {
     "cashier": {"catalogue.view", "till.sell"},
-    "supervisor": {"catalogue.view", "stock.view", *SUPERVISOR_TILL},
-    "stock_clerk": {"catalogue.view", "stock.view", "stock.record_waste"},
+    "supervisor": {"catalogue.view", "stock.view", "markdowns.create", *SUPERVISOR_TILL},
+    "stock_clerk": {"catalogue.view", "stock.view", "stock.record_waste", "markdowns.create"},
     "manager": {
         "catalogue.view",
         "catalogue.edit",
         "catalogue.import",
         "prices.edit",
         "promotions.manage",
+        "markdowns.create",
         "stock.view",
         "stock.record_waste",
         "stock.adjust",
@@ -134,6 +135,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "catalogue.import",
         "prices.edit",
         "promotions.manage",
+        "markdowns.create",
         "tax.manage",
         "stock.view",
         "stock.record_waste",

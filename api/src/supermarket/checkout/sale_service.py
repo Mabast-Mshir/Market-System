@@ -1,10 +1,12 @@
 """Completing a sale: an open basket becomes an immutable sale, atomically and idempotently.
 
-Lock order (ruling L1): the till's shift row, then the basket row (both through
-`basket_service._begin`), then this till's `till_counters` row, then stock inside
-`record_movement`. The counter is locked and incremented only after every check has passed, so
-a refused completion never consumes a receipt number; the whole write phase runs in a savepoint,
-so a failure part-way leaves nothing behind and the basket open.
+Lock order (ruling L1, extended in Phase 3): the till's shift row, then the basket row (both
+through `basket_service._begin`), then this till's `till_counters` row, then the basket's
+markdown stickers in sorted id order, then stock inside `record_movement`. The counter is
+locked and incremented only after every check has passed, so a refused completion never
+consumes a receipt number; a sticker already sold is refused right after its lock, before
+anything is written. The whole write phase runs in a savepoint, so a failure part-way leaves
+nothing behind and the basket open.
 
 Stock units: a line's `quantity` is pieces for `each` products and grams for `weight` products,
 which is also the unit Phase 1 stock balances use, so the SOLD movement is `-line.quantity`.
@@ -22,7 +24,7 @@ from sqlalchemy.orm import Session
 from supermarket.audit import service as audit
 from supermarket.catalogue.models import Product
 from supermarket.checkout import basket_service, rules
-from supermarket.checkout.basket_models import Basket
+from supermarket.checkout.basket_models import Basket, BasketLine
 from supermarket.checkout.basket_pricing import PricedBasket, price_lines
 from supermarket.checkout.sale_models import Sale, SaleDiscount, SaleLine, SalePayment
 from supermarket.checkout.settings_service import get_checkout_settings
@@ -30,6 +32,7 @@ from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
+from supermarket.pricing.markdown_models import MarkdownLabel
 from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.shifts.models import Shift
 from supermarket.shifts.service import add_drawer_entry
@@ -208,6 +211,37 @@ def _sell_stock(ctx: Ctx, sale_id: UUID, items: list[tuple[UUID, int, int]]) -> 
         )
 
 
+def _lock_stickers(session: Session, lines: list[BasketLine]) -> list[MarkdownLabel]:
+    """Lock the basket's markdown stickers (sorted id order, after the till counter) and refuse
+    the sale if one was sold or cancelled meanwhile: a photocopied sticker on another till."""
+    ids = sorted({ln.markdown_label_id for ln in lines if ln.markdown_label_id is not None})
+    if not ids:
+        return []
+    labels = list(
+        session.scalars(
+            select(MarkdownLabel)
+            .where(MarkdownLabel.id.in_(ids))
+            .order_by(MarkdownLabel.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    for label in labels:
+        if label.sold_sale_id is not None:
+            raise Conflict(
+                "A markdown sticker in the basket has already been sold",
+                code="markdown_used",
+                details={"markdown_label_id": str(label.id)},
+            )
+        if label.voided_at is not None:
+            raise Conflict(
+                "A markdown sticker in the basket was cancelled",
+                code="markdown_void",
+                details={"markdown_label_id": str(label.id)},
+            )
+    return labels
+
+
 def _write(
     ctx: Ctx,
     shift: Shift,
@@ -239,6 +273,7 @@ def _write(
         session.add(counter)
         session.flush()
     number = counter.next_receipt_number
+    stickers = _lock_stickers(session, lines)
 
     # A sale line is stored at its net amount (after promotions), its tax computed on that;
     # its discount is everything off the original price: override, label and promotions.
@@ -309,6 +344,9 @@ def _write(
             amount_minor=settlement.cash_applied_minor,
             reference=("sale", sale.id),
         )
+    for label in stickers:
+        label.sold_sale_id = sale.id
+        label.sold_at = now
     basket.status = "completed"
     basket.sale_id = sale.id
     basket.closed_at = now

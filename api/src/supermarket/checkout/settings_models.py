@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, func
+from sqlalchemy import CHAR, BigInteger, DateTime, ForeignKey, func
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -35,4 +35,7 @@ class CheckoutSettings(Base):
     till_idle_lock_minutes: Mapped[int] = mapped_column(server_default="5")
     receipt_header: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
     scale_layouts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default="[]")
+    markdown_prefix: Mapped[str] = mapped_column(CHAR(2), server_default="29")
+    markdown_max_bp: Mapped[int] = mapped_column(server_default="9000")
+    markdown_label_size: Mapped[str] = mapped_column(server_default="58x40")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

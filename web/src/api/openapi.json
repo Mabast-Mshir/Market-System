@@ -335,6 +335,19 @@
         "title": "CancelBatchOut",
         "type": "object"
       },
+      "CancelOut": {
+        "properties": {
+          "voided": {
+            "title": "Voided",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "voided"
+        ],
+        "title": "CancelOut",
+        "type": "object"
+      },
       "CashMovementBody": {
         "properties": {
           "amount_minor": {
@@ -555,6 +568,18 @@
             "title": "Denominations",
             "type": "array"
           },
+          "markdown_label_size": {
+            "title": "Markdown Label Size",
+            "type": "string"
+          },
+          "markdown_max_bp": {
+            "title": "Markdown Max Bp",
+            "type": "integer"
+          },
+          "markdown_prefix": {
+            "title": "Markdown Prefix",
+            "type": "string"
+          },
           "price_override_max_bp": {
             "title": "Price Override Max Bp",
             "type": "integer"
@@ -611,7 +636,10 @@
           "blind_close",
           "till_idle_lock_minutes",
           "receipt_header",
-          "scale_layouts"
+          "scale_layouts",
+          "markdown_prefix",
+          "markdown_max_bp",
+          "markdown_label_size"
         ],
         "title": "CheckoutSettingsOut",
         "type": "object"
@@ -655,6 +683,39 @@
               }
             ],
             "title": "Denominations"
+          },
+          "markdown_label_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Label Size"
+          },
+          "markdown_max_bp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Max Bp"
+          },
+          "markdown_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Prefix"
           },
           "price_override_max_bp": {
             "anyOf": [
@@ -1161,6 +1222,18 @@
             "title": "Id",
             "type": "string"
           },
+          "markdown_label_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Label Id"
+          },
           "name": {
             "additionalProperties": true,
             "title": "Name",
@@ -1341,6 +1414,7 @@
           "override_by",
           "override_approved_by",
           "override_reason",
+          "markdown_label_id",
           "created_at",
           "promotion_discount_minor",
           "net_minor",
@@ -1483,6 +1557,216 @@
           "total_minor"
         ],
         "title": "ManualSection",
+        "type": "object"
+      },
+      "MarkdownIn": {
+        "additionalProperties": false,
+        "properties": {
+          "label_count": {
+            "title": "Label Count",
+            "type": "integer"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity_grams": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Grams"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "use_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use By"
+          }
+        },
+        "required": [
+          "product_id",
+          "price",
+          "reason",
+          "label_count"
+        ],
+        "title": "MarkdownIn",
+        "type": "object"
+      },
+      "MarkdownOut": {
+        "description": "A markdown with its sticker counts. Sticker codes are never listed.",
+        "properties": {
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "cancelled_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "label_count": {
+            "title": "Label Count",
+            "type": "integer"
+          },
+          "original_minor": {
+            "title": "Original Minor",
+            "type": "integer"
+          },
+          "price_minor": {
+            "title": "Price Minor",
+            "type": "integer"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity_grams": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Grams"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "shelf_price_minor": {
+            "title": "Shelf Price Minor",
+            "type": "integer"
+          },
+          "sold": {
+            "title": "Sold",
+            "type": "integer"
+          },
+          "unit_type": {
+            "title": "Unit Type",
+            "type": "string"
+          },
+          "unsold": {
+            "title": "Unsold",
+            "type": "integer"
+          },
+          "use_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use By"
+          },
+          "voided": {
+            "title": "Voided",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "product_id",
+          "unit_type",
+          "quantity_grams",
+          "shelf_price_minor",
+          "original_minor",
+          "price_minor",
+          "use_by",
+          "reason",
+          "label_count",
+          "created_by",
+          "created_at",
+          "cancelled_at",
+          "cancelled_by",
+          "sold",
+          "voided",
+          "unsold"
+        ],
+        "title": "MarkdownOut",
+        "type": "object"
+      },
+      "MarkdownPageOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MarkdownOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "MarkdownPageOut",
         "type": "object"
       },
       "MeOut": {
@@ -2247,6 +2531,60 @@
           "history"
         ],
         "title": "PricesOut",
+        "type": "object"
+      },
+      "PrintLabelOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "additionalProperties": true,
+            "title": "Name",
+            "type": "object"
+          },
+          "original_minor": {
+            "title": "Original Minor",
+            "type": "integer"
+          },
+          "price_minor": {
+            "title": "Price Minor",
+            "type": "integer"
+          },
+          "quantity_grams": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Grams"
+          },
+          "use_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use By"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "original_minor",
+          "price_minor",
+          "use_by",
+          "quantity_grams"
+        ],
+        "title": "PrintLabelOut",
         "type": "object"
       },
       "ProductInput": {
@@ -5730,6 +6068,184 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/markdowns": {
+      "get": {
+        "operationId": "list_markdowns_api_markdowns_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkdownPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Markdowns",
+        "tags": [
+          "markdowns"
+        ]
+      },
+      "post": {
+        "operationId": "create_markdown_api_markdowns_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkdownIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkdownOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Markdown",
+        "tags": [
+          "markdowns"
+        ]
+      }
+    },
+    "/api/markdowns/{markdown_id}/cancel": {
+      "post": {
+        "operationId": "cancel_markdown_api_markdowns__markdown_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "markdown_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Markdown Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Markdown",
+        "tags": [
+          "markdowns"
+        ]
+      }
+    },
+    "/api/markdowns/{markdown_id}/labels": {
+      "post": {
+        "operationId": "print_labels_api_markdowns__markdown_id__labels_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "markdown_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Markdown Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PrintLabelOut"
+                  },
+                  "title": "Response Print Labels Api Markdowns  Markdown Id  Labels Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Print Labels",
+        "tags": [
+          "markdowns"
+        ]
       }
     },
     "/api/ops/status": {

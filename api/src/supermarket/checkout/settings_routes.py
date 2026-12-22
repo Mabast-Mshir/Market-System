@@ -31,6 +31,9 @@ class CheckoutSettingsOut(BaseModel):
     till_idle_lock_minutes: int
     receipt_header: dict[str, str]
     scale_layouts: list[dict[str, Any]]
+    markdown_prefix: str
+    markdown_max_bp: int
+    markdown_label_size: str
 
 
 def settings_out(row: CheckoutSettings) -> CheckoutSettingsOut:

@@ -7,6 +7,7 @@ class Permission(StrEnum):
     CATALOGUE_IMPORT = "catalogue.import"
     PRICES_EDIT = "prices.edit"
     PROMOTIONS_MANAGE = "promotions.manage"
+    MARKDOWNS_CREATE = "markdowns.create"
     TAX_MANAGE = "tax.manage"
     STOCK_VIEW = "stock.view"
     STOCK_RECORD_WASTE = "stock.record_waste"
@@ -41,6 +42,7 @@ _SUPERVISOR = _CASHIER | {
     P.REFUNDS_ISSUE,
     P.REFUNDS_NO_RECEIPT,
     P.SHIFTS_FORCE_CLOSE,  # back office only: never in TILL_SESSION_PERMISSIONS
+    P.MARKDOWNS_CREATE,  # back office only
 }
 
 # A PIN-only till session is a weak credential: it gets only these permissions, whatever
@@ -63,7 +65,9 @@ TILL_SESSION_PERMISSIONS = frozenset(
 DEFAULT_ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
     "cashier": frozenset(_CASHIER),
     "supervisor": frozenset(_SUPERVISOR),
-    "stock_clerk": frozenset({P.CATALOGUE_VIEW, P.STOCK_VIEW, P.STOCK_RECORD_WASTE}),
+    "stock_clerk": frozenset(
+        {P.CATALOGUE_VIEW, P.STOCK_VIEW, P.STOCK_RECORD_WASTE, P.MARKDOWNS_CREATE}
+    ),
     "manager": frozenset(
         _SUPERVISOR
         | {

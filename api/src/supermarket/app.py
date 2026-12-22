@@ -22,6 +22,7 @@ from supermarket.core.settings import Settings
 from supermarket.core.upload_limit import UploadLimitMiddleware
 from supermarket.fiscal.routes import router as receipts_router
 from supermarket.ops.routes import router as ops_router
+from supermarket.pricing.markdown_routes import router as markdowns_router
 from supermarket.pricing.price_list_routes import router as price_lists_router
 from supermarket.pricing.promotion_routes import router as promotions_router
 from supermarket.pricing.routes import router as prices_router
@@ -55,6 +56,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(prices_router)
     app.include_router(price_lists_router)
     app.include_router(promotions_router)
+    app.include_router(markdowns_router)
     app.include_router(stock_router)
     app.include_router(checkout_settings_router)
     app.include_router(tills_router)

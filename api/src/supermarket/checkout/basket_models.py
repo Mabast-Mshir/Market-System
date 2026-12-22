@@ -44,7 +44,7 @@ class BasketLine(Base):
     quantity: Mapped[int]
     unit_price_minor: Mapped[int] = mapped_column(BigInteger)
     original_price_minor: Mapped[int] = mapped_column(BigInteger)
-    price_source: Mapped[str]  # price, label or override
+    price_source: Mapped[str]  # price, label, override or markdown
     amount_minor: Mapped[int] = mapped_column(BigInteger)
     voided_at: Mapped[datetime | None]
     voided_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
@@ -55,6 +55,7 @@ class BasketLine(Base):
     override_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     override_approved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     override_reason: Mapped[str | None]
+    markdown_label_id: Mapped[UUID | None] = mapped_column(ForeignKey("markdown_labels.id"))
     created_at: Mapped[datetime]
 
 

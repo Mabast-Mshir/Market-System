@@ -18,6 +18,7 @@ from supermarket.checkout.scale import normalise_plu
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.ids import uuid7
+from supermarket.pricing.codes import code_in_use
 from supermarket.pricing.models import TaxClass
 from supermarket.stock.models import StockMovement
 from supermarket.stores.models import Store
@@ -323,6 +324,11 @@ def add_barcode(ctx: Ctx, product_id: UUID, raw: str) -> str:
     if existing is not None:
         taken.details = {"product_id": str(existing.product_id)}
         raise taken
+    # A shop-issued code (a markdown sticker, ...); a product's code is barcode_taken, above
+    # or through the unique violation below.
+    kind = code_in_use(ctx.session, raw)
+    if kind is not None and kind != "product":
+        raise Conflict("The code is already in use", code="code_in_use", details={"kind": kind})
     try:
         with ctx.session.begin_nested():
             ctx.session.add(Barcode(code=code, product_id=product.id, created_at=ctx.clock.now()))

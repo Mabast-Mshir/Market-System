@@ -10,7 +10,7 @@ priced (`basket_pricing`).
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
@@ -27,6 +27,8 @@ from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
+from supermarket.pricing.markdown_models import Markdown, MarkdownLabel
+from supermarket.pricing.markdown_service import find_label
 from supermarket.pricing.service import current_prices
 from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.shifts.models import Shift
@@ -36,6 +38,7 @@ from supermarket.stores.models import Store
 MAX_EACH = 9_999
 MAX_WEIGHT_G = 100_000
 REASON_MAX = 200
+LABEL_PRICED = ("label", "markdown")  # priced by what is printed on the item
 
 
 # ---- small helpers ----------------------------------------------------------------------
@@ -206,6 +209,7 @@ def _add_line(
     price_source: str,
     amount_minor: int,
     barcode: str | None,
+    markdown_label_id: UUID | None = None,
 ) -> None:
     session = ctx.session
     now = ctx.clock.now()
@@ -234,6 +238,7 @@ def _add_line(
             original_price_minor=_amount_ok(original_price_minor),
             price_source=price_source,
             amount_minor=_amount_ok(amount_minor),
+            markdown_label_id=markdown_label_id,
             created_at=now,
         )
     )
@@ -250,8 +255,12 @@ def _price_of(ctx: Ctx, product: Product) -> int:
     return price.amount_minor
 
 
-def _find_scanned(ctx: Ctx, code: str) -> tuple[Product, ScaleRead | None, str]:
-    """The product for a scan, the decoded scale label if it was one, and the stored barcode."""
+def _find_scanned(
+    ctx: Ctx, code: str
+) -> tuple[Product, ScaleRead | MarkdownLabel | None, str | None]:
+    """The product for a scan, the decoded scale label or markdown sticker if it was one, and
+    the barcode to store on the line. Order (Global Constraints): product barcode, markdown
+    sticker, scale label, else 404 unknown_barcode."""
     assert ctx.store_id is not None
     session = ctx.session
     # A registered barcode always wins: an in-store code that happens to start with a scale
@@ -268,6 +277,13 @@ def _find_scanned(ctx: Ctx, code: str) -> tuple[Product, ScaleRead | None, str]:
         )
         if product is not None:
             return product, None, normalised
+    label = find_label(session, code)
+    if label is not None:
+        markdown = session.get(Markdown, label.markdown_id)
+        assert markdown is not None
+        product = session.get(Product, markdown.product_id)
+        assert product is not None
+        return product, label, None  # a sticker code is never stored on the line
     layouts = parse_layouts(get_checkout_settings(session, ctx.store_id).scale_layouts)
     try:
         read = read_scale_barcode(code, layouts)
@@ -323,6 +339,60 @@ def _label_plan(ctx: Ctx, product: Product, label: int, barcode: str) -> dict:
     }
 
 
+def _markdown_plan(ctx: Ctx, product: Product, found: MarkdownLabel) -> dict:
+    """A markdown sticker: sold once, at its reduced price, with no item promotion. The
+    sticker row is locked (after the shift and basket locks, as completion takes it) so two
+    tills scanning the same sticker at once see each other's line."""
+    session = ctx.session
+    label = session.execute(
+        select(MarkdownLabel)
+        .where(MarkdownLabel.id == found.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    markdown = session.get(Markdown, label.markdown_id)
+    assert markdown is not None
+    if markdown.store_id != ctx.store_id:
+        raise Conflict("The sticker is from another store", code="markdown_other_store")
+    if label.sold_sale_id is not None:
+        raise Conflict("The sticker has already been sold", code="markdown_used")
+    if label.voided_at is not None or markdown.cancelled_at is not None:
+        raise Conflict("The sticker was cancelled", code="markdown_void")
+    now = ctx.clock.now()
+    held = session.scalar(
+        select(BasketLine.id)
+        .join(Basket, Basket.id == BasketLine.basket_id)
+        .where(
+            BasketLine.markdown_label_id == label.id,
+            BasketLine.voided_at.is_(None),
+            or_(
+                Basket.status == "open",
+                and_(Basket.status == "suspended", Basket.expires_at > now),
+            ),
+        )
+        .limit(1)
+    )
+    if held is not None:
+        raise Conflict("The sticker is already in a basket", code="markdown_in_basket")
+    pid = {"product_id": str(product.id)}
+    if markdown.unit_type != product.unit_type:
+        raise Conflict("The sticker does not fit the product", code="label_mismatch", details=pid)
+    plan = {
+        "unit_price_minor": markdown.price_minor,
+        "original_price_minor": markdown.shelf_price_minor,
+        "price_source": "markdown",
+        "amount_minor": markdown.price_minor,
+        "barcode": None,
+        "markdown_label_id": label.id,
+    }
+    if markdown.unit_type == "each":
+        return plan | {"quantity": 1}
+    grams = markdown.quantity_grams
+    assert grams is not None  # the table's CHECK holds it for weight markdowns
+    per_kg = rules.divide_round(markdown.price_minor * 1000, grams, rounding_mode(ctx))
+    return plan | {"quantity": _quantity_ok("weight", grams), "unit_price_minor": per_kg}
+
+
 def _commit_plan(ctx: Ctx, shift: Shift, basket: Basket | None, product: Product, plan: dict):
     """Create the basket only once the line is known to be valid."""
     if basket is None:
@@ -335,7 +405,9 @@ def scan(ctx: Ctx, code: str) -> Basket:
     shift, basket = _begin(ctx)
     product, read, barcode = _find_scanned(ctx, code)
     pid = {"product_id": str(product.id)}
-    if read is None:
+    if isinstance(read, MarkdownLabel):
+        plan = _markdown_plan(ctx, product, read)
+    elif read is None:
         if product.unit_type == "weight":
             raise Conflict("This product must be weighed", code="weight_required", details=pid)
         plan = _priced_plan(ctx, product, 1, barcode)
@@ -373,7 +445,7 @@ def set_quantity(ctx: Ctx, line_id: UUID, quantity: int) -> Basket:
     _, basket = _begin(ctx)
     basket = _need_basket(basket)
     line = _line_for_edit(ctx, basket, line_id)
-    if line.price_source == "label":
+    if line.price_source in LABEL_PRICED:
         raise Conflict("A label-priced line cannot change quantity", code="label_priced")
     new_quantity = _quantity_ok(line.unit_type, quantity)
     if new_quantity < line.quantity:  # taking items off is a void, with its record
@@ -453,7 +525,7 @@ def override_price(
     _, basket = _begin(ctx)
     basket = _need_basket(basket)
     line = _line_for_edit(ctx, basket, line_id)
-    if line.price_source == "label":
+    if line.price_source in LABEL_PRICED:
         raise Conflict("A label-priced line cannot be overridden", code="label_priced")
     assert ctx.store_id is not None
     max_bp = get_checkout_settings(ctx.session, ctx.store_id).price_override_max_bp
