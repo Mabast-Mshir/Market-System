@@ -136,7 +136,8 @@ def complete_basket(
     # repricing the stored sale at its occurred_at gives the same result. Members-only
     # promotions apply when the basket has a member.
     now = ctx.clock.now()
-    priced = price_lines(ctx, lines, at=now, is_member=basket_service.is_member(basket))
+    member = basket_service.member_of(ctx.session, basket)  # a deleted one counts as absent
+    priced = price_lines(ctx, lines, at=now, is_member=member is not None)
     totals = priced.totals
     if totals.total_minor != expected_total_minor:
         raise Conflict(
@@ -153,7 +154,16 @@ def complete_basket(
     try:
         with ctx.session.begin_nested():
             sale = _write(
-                ctx, shift, basket, priced, settlement, inputs, refs, idempotency_key, now
+                ctx,
+                shift,
+                basket,
+                priced,
+                settlement,
+                inputs,
+                refs,
+                idempotency_key,
+                now,
+                member.id if member else None,
             )
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
@@ -252,8 +262,10 @@ def _write(
     refs: list[str | None],
     key: UUID,
     now: datetime,
+    customer_id: UUID | None,
 ) -> Sale:
-    """`now` is the moment the basket was priced at; the sale is stamped with it."""
+    """`now` is the moment the basket was priced at; the sale is stamped with it.
+    `customer_id` is the basket's member (None if none, or deleted since attaching)."""
     session = ctx.session
     totals = priced.totals
     lines = [p.line for p in priced.lines]
@@ -325,7 +337,7 @@ def _write(
         cash_rounding_minor=settlement.rounding_minor,
         cash_tendered_minor=settlement.cash_tendered_minor,
         change_minor=settlement.change_minor,
-        customer_id=basket.customer_id,
+        customer_id=customer_id,
     )
     session.add(sale)
     session.flush()  # a key collision surfaces here, before any stock or counter change

@@ -162,19 +162,24 @@ def _new_basket(ctx: Ctx, shift: Shift) -> Basket:
     return basket
 
 
-def is_member(basket: Basket) -> bool:
-    """Members-only promotions apply when a customer is attached."""
-    return basket.customer_id is not None
+def member_of(session: Session, basket: Basket) -> Customer | None:
+    """The basket's member, if one is attached and not deleted (R21: a customer deleted while
+    on a basket counts as absent). Members-only promotions apply only with a member."""
+    if basket.customer_id is None:
+        return None
+    customer = session.get(Customer, basket.customer_id)
+    return customer if customer is not None and customer.deleted_at is None else None
 
 
 def _snapshot(basket: Basket, lines: list[BasketLine], ctx: Ctx) -> dict:
     # The total the customer would pay now, promotions included.
-    totals = price_lines(ctx, lines, at=ctx.clock.now(), is_member=is_member(basket)).totals
+    member = member_of(ctx.session, basket)
+    totals = price_lines(ctx, lines, at=ctx.clock.now(), is_member=member is not None).totals
     return {
         "status": basket.status,
         "lines": len(live_lines(lines)),
         "total_minor": totals.total_minor,
-        "customer_id": basket.customer_id,
+        "customer_id": member.id if member else None,
     }
 
 

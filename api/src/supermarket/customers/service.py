@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
+from supermarket.checkout import rules
 from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.sale_models import Sale
 from supermarket.core.context import Ctx
@@ -123,7 +124,12 @@ def clean_phone(raw: str | None) -> tuple[str | None, str | None]:
         return None, None
     digits = "".join(ch for ch in phone if "0" <= ch <= "9")
     low, high = PHONE_DIGITS
-    if len(phone) > PHONE_MAX or not _PHONE.fullmatch(phone) or not low <= len(digits) <= high:
+    if (
+        len(phone) > PHONE_MAX
+        or not _PHONE.fullmatch(phone)
+        or not low <= len(digits) <= high
+        or rules.contains_card_number(phone)  # R23: never store a card number as a phone
+    ):
         raise ValidationFailed(f"A phone number is {low} to {high} digits", code="phone_invalid")
     return phone, digits
 
@@ -143,7 +149,7 @@ def clean_card_code(raw: str | None) -> str | None:
     if code is None:
         return None
     code = code.upper()
-    if not _CARD.fullmatch(code):
+    if not _CARD.fullmatch(code) or rules.contains_card_number(code):  # R22: no card numbers
         raise ValidationFailed(
             "A member card code is 6 to 20 letters or digits", code="card_code_invalid"
         )

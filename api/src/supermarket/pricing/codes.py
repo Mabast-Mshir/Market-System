@@ -23,9 +23,10 @@ MASK = "•"
 
 
 def mask_code(code: str) -> str:
-    """A shop-issued code as audit rows and lists show it: the last 4 characters, the rest
-    replaced by `•` (`ABC12345` -> `••••2345`)."""
-    return MASK * max(0, len(code) - 4) + code[-4:]
+    """A shop-issued code as audit rows, receipts, e-mails and lists show it (Global
+    Constraints): four bullets, a space and the last 4 characters (`ABC12345` -> `•••• 2345`).
+    The bullets are fixed, so the code's length is not revealed."""
+    return f"{MASK * 4} {code[-4:]}"
 
 
 def code_forms(code: str) -> set[str]:

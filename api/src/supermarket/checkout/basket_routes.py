@@ -12,7 +12,6 @@ from supermarket.checkout.approval import ApprovalIn
 from supermarket.checkout.basket_models import Basket, BasketLine
 from supermarket.checkout.basket_pricing import PricedLine, price_lines
 from supermarket.core.context import Ctx
-from supermarket.customers.models import Customer
 from supermarket.customers.service import CustomerShortOut, short_out
 from supermarket.pricing.promotion_service import ApplicationOut
 from supermarket.pricing.promotions import Kind
@@ -141,8 +140,8 @@ def _line_out(line: BasketLine, discount: int, priced: PricedLine | None) -> Lin
 
 def basket_out(ctx: Ctx, basket: Basket) -> BasketOut:
     lines = service.lines_of(ctx.session, basket.id)
-    priced = price_lines(ctx, lines, at=ctx.clock.now(), is_member=service.is_member(basket))
-    customer = ctx.session.get(Customer, basket.customer_id) if basket.customer_id else None
+    customer = service.member_of(ctx.session, basket)
+    priced = price_lines(ctx, lines, at=ctx.clock.now(), is_member=customer is not None)
     by_id = {p.line.id: p for p in priced.lines}
     totals = priced.totals
     mode = service.rounding_mode(ctx)

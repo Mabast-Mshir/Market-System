@@ -116,3 +116,27 @@ def test_sale_without_a_member_has_no_customer(client, db, clock):
     r = complete(client, add(client, p), [cash(200)])
     assert r.status_code == 201, r.text
     assert db.get(Sale, r.json()["id"]).customer_id is None
+
+
+def test_deleted_member_on_open_basket_counts_as_absent(client, db, clock, client_as):
+    """R21: deleting a customer attached to an open basket takes the member off it."""
+    store, _, _ = setup(db, clock, client)
+    p = product(db, clock, store, "SODA", "2.00")
+    promo(db, clock, store, "percent_off", products=[p], percent_bp=1000, members_only=True)
+    c = enrol(client, card_code="MEMBER77")
+    add(client, p)
+    shown = scan(client, "MEMBER77")
+    assert shown["totals"]["total_minor"] == 180
+    manager = client_as("manager")
+    r = manager.post(f"/api/customers/{c['id']}/delete", json={"reason": "asked"})
+    assert r.status_code == 200, r.text
+    b = current(client)
+    assert b["customer"] is None
+    assert (b["discount_minor"], b["totals"]["total_minor"]) == (0, 200)
+    e = err(complete(client, shown, [cash(200)], expected=180), 409, "total_changed")
+    assert e["details"] == {"total_minor": 200}
+    r = complete(client, b, [cash(200)])
+    assert r.status_code == 201, r.text
+    assert db.get(Sale, r.json()["id"]).customer_id is None
+    (done,) = audits(db, "sale.complete")
+    assert done.after["customer_id"] is None

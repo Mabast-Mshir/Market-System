@@ -100,6 +100,8 @@ def test_enrol_validation(client, db, clock):
         ({"card_code": "AB12"}, "card_code_invalid"),
         ({"card_code": "AB-12345"}, "card_code_invalid"),
         ({"card_code": "A" * 21}, "card_code_invalid"),
+        ({"card_code": "4111111111111111"}, "card_code_invalid"),  # a payment card number
+        ({"phone": "+378 282246310005"}, "phone_invalid"),  # 15 digits passing Luhn
         ({}, "contact_required"),
         ({"phone": " ", "email": ""}, "contact_required"),
     ):
@@ -199,7 +201,7 @@ def test_audit_rows_hold_no_phone_or_email(client, db, clock, client_as):
     created = db.scalar(select(AuditLog).where(AuditLog.action == "customer.create"))
     assert created.after == {
         "fields": ["card_code", "email", "name", "phone"],
-        "card_code": "••••••8765",
+        "card_code": "•••• 8765",
     }
     updated = db.scalar(select(AuditLog).where(AuditLog.action == "customer.update"))
     assert updated.after["fields"] == [
@@ -210,8 +212,9 @@ def test_audit_rows_hold_no_phone_or_email(client, db, clock, client_as):
         "name",
         "phone",
     ]
-    assert updated.after["card_code"] == "••••••8766"
-    assert codes.mask_code("1234") == "1234" and codes.mask_code("ABC12345") == "••••2345"
+    assert updated.after["card_code"] == "•••• 8766"
+    assert codes.mask_code("ABC12345") == "•••• 2345"
+    assert codes.mask_code("ABCDEFGHIJKLMNOP1234") == "•••• 1234"  # length is not revealed
 
 
 def test_delete_anonymises_but_keeps_sales(client, db, clock, client_as):
@@ -316,13 +319,13 @@ def test_back_office_get_update_search_and_history(client, db, clock, client_as)
     assert [i["id"] for i in search("AMIR@KHAN.IO")["items"]] == [b["id"]]  # e-mail
     assert [i["id"] for i in search("amira001")["items"]] == [a["id"]]  # card code
     found = search("amira001")["items"][0]
-    assert found["card_code"] == "••••A001" and found["phone"] == "07700 900123"
+    assert found["card_code"] == "•••• A001" and found["phone"] == "07700 900123"
     assert search("mira")["items"] == []  # a prefix, not a substring
     assert search("am%")["items"] == []  # LIKE wildcards are literal
     everyone = search("")
     assert len(everyone["items"]) == 3
     r = manager.get(f"/api/customers/{a['id']}")
-    assert r.status_code == 200 and r.json()["card_code"] == "••••A001"
+    assert r.status_code == 200 and r.json()["card_code"] == "•••• A001"
     assert r.json()["deleted"] is False
     r = manager.put(f"/api/customers/{a['id']}", json={"email": "amira@x.io", "card_code": None})
     assert r.status_code == 200, r.text
