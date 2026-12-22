@@ -14,7 +14,9 @@ from supermarket.core.errors import NotFound, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
 
 _TENDER_CODE = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
-_TENDER_KINDS = ("cash", "recorded", "points", "gift_card")
+_TENDER_KINDS = ("cash", "recorded", "points", "gift_card", "store_credit")
+# When a refund may go to a store credit note: never, only without a receipt, or always.
+STORE_CREDIT_REFUNDS = ("off", "no_receipt", "always")
 HEADER_KEYS = ("legal_name", "address", "tax_id", "phone", "footer")
 HEADER_MAX = 200
 _INT_MAX = 2**31 - 1
@@ -63,6 +65,8 @@ class CheckoutSettingsPatch(BaseModel):
     gift_card_max_balance_minor: int | None = None
     gift_card_reload: bool | None = None
     gift_card_expiry_months: int | None = None
+    store_credit_refunds: str | None = None
+    store_credit_expiry_months: int | None = None
 
 
 # Loyalty field ranges (the migration's CHECKs say the same).
@@ -75,6 +79,7 @@ LOYALTY_RANGES = {
 }
 POINTS_EXPIRY_MAX = 120
 GIFT_CARD_EXPIRY_MAX = 120
+STORE_CREDIT_EXPIRY_MAX = 120
 
 _FIELDS = tuple(CheckoutSettingsPatch.model_fields)
 
@@ -119,15 +124,20 @@ def _validate_tenders(tenders: list[dict[str, Any]]) -> None:
             "tender_points_invalid",
             "At most one tender may be kind points, with code points and no reference",
         )
-    # Like points: the gift card tender's reference is the masked card code, never asked for.
-    gift = [t for t in tenders if t["kind"] == "gift_card" or t["code"] == "gift_card"]
-    if len(gift) > 1 or any(
-        t["kind"] != "gift_card" or t["code"] != "gift_card" or t.get("requires_reference")
-        for t in gift
+    # Like points: a gift card or store credit tender's reference is the masked code, never
+    # asked for.
+    _one_tender(tenders, "gift_card", code="tender_gift_card_invalid")
+    _one_tender(tenders, "store_credit", code="tender_store_credit_invalid")
+
+
+def _one_tender(tenders: list[dict[str, Any]], kind: str, *, code: str) -> None:
+    """At most one tender of `kind`, with code `kind` and no reference."""
+    same = [t for t in tenders if t["kind"] == kind or t["code"] == kind]
+    if len(same) > 1 or any(
+        t["kind"] != kind or t["code"] != kind or t.get("requires_reference") for t in same
     ):
         raise _bad(
-            "tender_gift_card_invalid",
-            "At most one tender may be kind gift_card, with code gift_card and no reference",
+            code, f"At most one tender may be kind {kind}, with code {kind} and no reference"
         )
 
 
@@ -185,6 +195,16 @@ def _validate(values: dict[str, Any]) -> None:
         0 <= values["gift_card_expiry_months"] <= GIFT_CARD_EXPIRY_MAX
     ):
         raise _bad("gift_card_expiry_invalid", "gift_card_expiry_months must be 0-120")
+    if "store_credit_refunds" in values and values["store_credit_refunds"] not in (
+        STORE_CREDIT_REFUNDS
+    ):
+        raise _bad(
+            "store_credit_refunds_invalid", "store_credit_refunds must be off, no_receipt or always"
+        )
+    if "store_credit_expiry_months" in values and not (
+        0 <= values["store_credit_expiry_months"] <= STORE_CREDIT_EXPIRY_MAX
+    ):
+        raise _bad("store_credit_expiry_invalid", "store_credit_expiry_months must be 0-120")
 
 
 def _check_markdown_prefix(row: CheckoutSettings, values: dict[str, Any]) -> None:

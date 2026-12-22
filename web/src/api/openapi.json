@@ -903,6 +903,14 @@
             "title": "Shelf Label Sheet",
             "type": "string"
           },
+          "store_credit_expiry_months": {
+            "title": "Store Credit Expiry Months",
+            "type": "integer"
+          },
+          "store_credit_refunds": {
+            "title": "Store Credit Refunds",
+            "type": "string"
+          },
           "tax_rounding": {
             "title": "Tax Rounding",
             "type": "string"
@@ -944,7 +952,9 @@
           "gift_card_min_load_minor",
           "gift_card_max_balance_minor",
           "gift_card_reload",
-          "gift_card_expiry_months"
+          "gift_card_expiry_months",
+          "store_credit_refunds",
+          "store_credit_expiry_months"
         ],
         "title": "CheckoutSettingsOut",
         "type": "object"
@@ -1204,6 +1214,28 @@
               }
             ],
             "title": "Shelf Label Sheet"
+          },
+          "store_credit_expiry_months": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Credit Expiry Months"
+          },
+          "store_credit_refunds": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Credit Refunds"
           },
           "tax_rounding": {
             "anyOf": [
@@ -2363,6 +2395,32 @@
         "title": "LabelPromotion",
         "type": "object"
       },
+      "LiabilityReport": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "outstanding": {
+            "$ref": "#/components/schemas/Outstanding"
+          },
+          "period": {
+            "$ref": "#/components/schemas/Period"
+          },
+          "points": {
+            "$ref": "#/components/schemas/PointsOwed"
+          }
+        },
+        "required": [
+          "as_of",
+          "outstanding",
+          "period",
+          "points"
+        ],
+        "title": "LiabilityReport",
+        "type": "object"
+      },
       "LineOut": {
         "description": "`discount_minor` is the override or label difference (original - amount); the\npromotions' discount is `promotion_discount_minor`, and `net_minor` is what is paid.\nA voided line is not priced: no promotion discount, net = amount.",
         "properties": {
@@ -3276,6 +3334,29 @@
         "title": "OpenShiftOut",
         "type": "object"
       },
+      "Outstanding": {
+        "properties": {
+          "accounts": {
+            "title": "Accounts",
+            "type": "integer"
+          },
+          "gift_card_minor": {
+            "title": "Gift Card Minor",
+            "type": "integer"
+          },
+          "store_credit_minor": {
+            "title": "Store Credit Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gift_card_minor",
+          "store_credit_minor",
+          "accounts"
+        ],
+        "title": "Outstanding",
+        "type": "object"
+      },
       "OverrideBody": {
         "properties": {
           "approval": {
@@ -3315,6 +3396,70 @@
           "new_password"
         ],
         "title": "PasswordBody",
+        "type": "object"
+      },
+      "Period": {
+        "properties": {
+          "from": {
+            "format": "date",
+            "title": "From",
+            "type": "string"
+          },
+          "gift_card": {
+            "$ref": "#/components/schemas/PeriodKind"
+          },
+          "store_credit": {
+            "$ref": "#/components/schemas/PeriodKind"
+          },
+          "to": {
+            "format": "date",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "gift_card",
+          "store_credit"
+        ],
+        "title": "Period",
+        "type": "object"
+      },
+      "PeriodKind": {
+        "properties": {
+          "adjusted_minor": {
+            "default": 0,
+            "title": "Adjusted Minor",
+            "type": "integer"
+          },
+          "expired_minor": {
+            "default": 0,
+            "title": "Expired Minor",
+            "type": "integer"
+          },
+          "issued_minor": {
+            "default": 0,
+            "title": "Issued Minor",
+            "type": "integer"
+          },
+          "loaded_minor": {
+            "default": 0,
+            "title": "Loaded Minor",
+            "type": "integer"
+          },
+          "redeemed_minor": {
+            "default": 0,
+            "title": "Redeemed Minor",
+            "type": "integer"
+          },
+          "refunded_minor": {
+            "default": 0,
+            "title": "Refunded Minor",
+            "type": "integer"
+          }
+        },
+        "title": "PeriodKind",
         "type": "object"
       },
       "PermissionsBody": {
@@ -3435,6 +3580,24 @@
           "created_at"
         ],
         "title": "PointsEntryOut",
+        "type": "object"
+      },
+      "PointsOwed": {
+        "properties": {
+          "outstanding_points": {
+            "title": "Outstanding Points",
+            "type": "integer"
+          },
+          "outstanding_value_minor": {
+            "title": "Outstanding Value Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outstanding_points",
+          "outstanding_value_minor"
+        ],
+        "title": "PointsOwed",
         "type": "object"
       },
       "PointsPageOut": {
@@ -4901,6 +5064,16 @@
             "title": "Savings Minor",
             "type": "integer"
           },
+          "store_credit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReceiptStoreCredit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tax_minor": {
             "title": "Tax Minor",
             "type": "integer"
@@ -5100,6 +5273,38 @@
           "saving_minor"
         ],
         "title": "ReceiptPromotion",
+        "type": "object"
+      },
+      "ReceiptStoreCredit": {
+        "description": "The credit note a refund to store credit issued, printed on the return receipt with\nits code as a Code 128 barcode. `code` is in full only on the receipt a till prints\n(and its approved reprints); anywhere else it is masked.",
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "required": [
+          "code",
+          "amount_minor",
+          "expires_at"
+        ],
+        "title": "ReceiptStoreCredit",
         "type": "object"
       },
       "RedeemedByKind": {
@@ -5460,6 +5665,18 @@
             "title": "Store Id",
             "type": "string"
           },
+          "stored_value_account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored Value Account Id"
+          },
           "tax_minor": {
             "title": "Tax Minor",
             "type": "integer"
@@ -5490,6 +5707,7 @@
           "reference",
           "cash_rounding_minor",
           "reason",
+          "stored_value_account_id",
           "lines"
         ],
         "title": "ReturnOut",
@@ -6335,7 +6553,7 @@
         "type": "object"
       },
       "StoredValueSection": {
-        "description": "Money put on and taken off cards by the day's sales and returns, as positive amounts.\nA load is money owed to the customer, not a sale of goods; what cards paid is also in\n`tenders` under their method, like any other tender.",
+        "description": "Money put on and taken off cards by the day's sales and returns, as positive amounts.\nA load is money owed to the customer, not a sale of goods; what cards paid is also in\n`tenders` under their method, like any other tender. A refund to store credit is in\n`refunds` and in `tenders` under its method (`store_credit`); the notes it issued are\n`store_credit_issued_minor`.",
         "properties": {
           "gift_cards_activated": {
             "title": "Gift Cards Activated",
@@ -6351,13 +6569,18 @@
           "refunded_to_cards_minor": {
             "title": "Refunded To Cards Minor",
             "type": "integer"
+          },
+          "store_credit_issued_minor": {
+            "title": "Store Credit Issued Minor",
+            "type": "integer"
           }
         },
         "required": [
           "gift_cards_activated",
           "loads_minor",
           "redeemed_by_kind",
-          "refunded_to_cards_minor"
+          "refunded_to_cards_minor",
+          "store_credit_issued_minor"
         ],
         "title": "StoredValueSection",
         "type": "object"
@@ -9924,6 +10147,75 @@
         "summary": "End Promotion",
         "tags": [
           "promotions"
+        ]
+      }
+    },
+    "/api/reports/stored-value": {
+      "get": {
+        "description": "Money owed to customers: gift card and store credit balances and points now, and what moved on the cards from business day `from` to `to` (default today). A liability, never sales.",
+        "operationId": "stored_value_report_api_reports_stored_value_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiabilityReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stored Value Report",
+        "tags": [
+          "gift cards",
+          "reports"
         ]
       }
     },

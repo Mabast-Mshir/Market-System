@@ -951,6 +951,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/stored-value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stored Value Report
+         * @description Money owed to customers: gift card and store credit balances and points now, and what moved on the cards from business day `from` to `to` (default today). A liability, never sales.
+         */
+        get: operations["stored_value_report_api_reports_stored_value_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/z": {
         parameters: {
             query?: never;
@@ -1987,6 +2007,10 @@ export interface components {
             }[];
             /** Shelf Label Sheet */
             shelf_label_sheet: string;
+            /** Store Credit Expiry Months */
+            store_credit_expiry_months: number;
+            /** Store Credit Refunds */
+            store_credit_refunds: string;
             /** Tax Rounding */
             tax_rounding: string;
             /** Tenders */
@@ -2047,6 +2071,10 @@ export interface components {
             }[] | null;
             /** Shelf Label Sheet */
             shelf_label_sheet?: string | null;
+            /** Store Credit Expiry Months */
+            store_credit_expiry_months?: number | null;
+            /** Store Credit Refunds */
+            store_credit_refunds?: string | null;
             /** Tax Rounding */
             tax_rounding?: string | null;
             /** Tenders */
@@ -2472,6 +2500,17 @@ export interface components {
             ends_at: string;
             summary: components["schemas"]["SummaryOut"];
         };
+        /** LiabilityReport */
+        LiabilityReport: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            outstanding: components["schemas"]["Outstanding"];
+            period: components["schemas"]["Period"];
+            points: components["schemas"]["PointsOwed"];
+        };
         /**
          * LineOut
          * @description `discount_minor` is the override or label difference (original - amount); the
@@ -2813,6 +2852,15 @@ export interface components {
              */
             user_id: string;
         };
+        /** Outstanding */
+        Outstanding: {
+            /** Accounts */
+            accounts: number;
+            /** Gift Card Minor */
+            gift_card_minor: number;
+            /** Store Credit Minor */
+            store_credit_minor: number;
+        };
         /** OverrideBody */
         OverrideBody: {
             approval?: components["schemas"]["ApprovalIn"] | null;
@@ -2825,6 +2873,54 @@ export interface components {
         PasswordBody: {
             /** New Password */
             new_password: string;
+        };
+        /** Period */
+        Period: {
+            /**
+             * From
+             * Format: date
+             */
+            from: string;
+            gift_card: components["schemas"]["PeriodKind"];
+            store_credit: components["schemas"]["PeriodKind"];
+            /**
+             * To
+             * Format: date
+             */
+            to: string;
+        };
+        /** PeriodKind */
+        PeriodKind: {
+            /**
+             * Adjusted Minor
+             * @default 0
+             */
+            adjusted_minor: number;
+            /**
+             * Expired Minor
+             * @default 0
+             */
+            expired_minor: number;
+            /**
+             * Issued Minor
+             * @default 0
+             */
+            issued_minor: number;
+            /**
+             * Loaded Minor
+             * @default 0
+             */
+            loaded_minor: number;
+            /**
+             * Redeemed Minor
+             * @default 0
+             */
+            redeemed_minor: number;
+            /**
+             * Refunded Minor
+             * @default 0
+             */
+            refunded_minor: number;
         };
         /** PermissionsBody */
         PermissionsBody: {
@@ -2867,6 +2963,13 @@ export interface components {
             return_id: string | null;
             /** Sale Id */
             sale_id: string | null;
+        };
+        /** PointsOwed */
+        PointsOwed: {
+            /** Outstanding Points */
+            outstanding_points: number;
+            /** Outstanding Value Minor */
+            outstanding_value_minor: number;
         };
         /** PointsPageOut */
         PointsPageOut: {
@@ -3409,6 +3512,7 @@ export interface components {
              * @default 0
              */
             savings_minor: number;
+            store_credit?: components["schemas"]["ReceiptStoreCredit"] | null;
             /** Tax Minor */
             tax_minor: number;
             /** Till Code */
@@ -3481,6 +3585,20 @@ export interface components {
             name: string;
             /** Saving Minor */
             saving_minor: number;
+        };
+        /**
+         * ReceiptStoreCredit
+         * @description The credit note a refund to store credit issued, printed on the return receipt with
+         *     its code as a Code 128 barcode. `code` is in full only on the receipt a till prints
+         *     (and its approved reprints); anywhere else it is masked.
+         */
+        ReceiptStoreCredit: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Code */
+            code: string;
+            /** Expires At */
+            expires_at: string | null;
         };
         /** RedeemedByKind */
         RedeemedByKind: {
@@ -3623,6 +3741,8 @@ export interface components {
              * Format: uuid
              */
             store_id: string;
+            /** Stored Value Account Id */
+            stored_value_account_id: string | null;
             /** Tax Minor */
             tax_minor: number;
             /**
@@ -3952,7 +4072,9 @@ export interface components {
          * StoredValueSection
          * @description Money put on and taken off cards by the day's sales and returns, as positive amounts.
          *     A load is money owed to the customer, not a sale of goods; what cards paid is also in
-         *     `tenders` under their method, like any other tender.
+         *     `tenders` under their method, like any other tender. A refund to store credit is in
+         *     `refunds` and in `tenders` under its method (`store_credit`); the notes it issued are
+         *     `store_credit_issued_minor`.
          */
         StoredValueSection: {
             /** Gift Cards Activated */
@@ -3962,6 +4084,8 @@ export interface components {
             redeemed_by_kind: components["schemas"]["RedeemedByKind"];
             /** Refunded To Cards Minor */
             refunded_to_cards_minor: number;
+            /** Store Credit Issued Minor */
+            store_credit_issued_minor: number;
         };
         /**
          * SummaryOut
@@ -6196,6 +6320,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PromotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stored_value_report_api_reports_stored_value_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiabilityReport"];
                 };
             };
             /** @description Validation Error */

@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import Field
@@ -38,6 +39,17 @@ class ReceiptCardLoad:
     code_masked: str
     amount_minor: int
     balance_after: int
+
+
+@dataclass
+class ReceiptStoreCredit:
+    """The credit note a refund to store credit issued, printed on the return receipt with
+    its code as a Code 128 barcode. `code` is in full only on the receipt a till prints
+    (and its approved reprints); anywhere else it is masked."""
+
+    code: str
+    amount_minor: int
+    expires_at: datetime | None
 
 
 @dataclass
@@ -105,3 +117,5 @@ class ReceiptDoc:
     loyalty: ReceiptLoyalty | None = None
     # Gift card loads, printed after the lines: they are not goods (no tax, no lines).
     card_loads: list[ReceiptCardLoad] = Field(default_factory=list)
+    # A refund to store credit: the credit note it issued (None otherwise).
+    store_credit: ReceiptStoreCredit | None = None

@@ -24,6 +24,7 @@ from supermarket.fiscal.document import (
     ReceiptLoyalty,
     ReceiptPayment,
     ReceiptPromotion,
+    ReceiptStoreCredit,
     TaxBand,
 )
 from supermarket.returns.models import Return, ReturnLine
@@ -206,7 +207,10 @@ class PlainReceiptModule:
             ],
         )
 
-    def return_receipt(self, session: Session, return_id: UUID, *, copy: bool) -> ReceiptDoc:
+    def return_receipt(
+        self, session: Session, return_id: UUID, *, copy: bool, reveal_code: bool = False
+    ) -> ReceiptDoc:
+        """`reveal_code`: print a credit note's code in full (a till's print), else masked."""
         ret = session.get(Return, return_id)
         if ret is None:
             raise NotFound("Return not found")
@@ -244,7 +248,17 @@ class PlainReceiptModule:
         )
         # What the cash drawer paid out (rounded) is the payment; the refund itself is the total.
         paid = ret.refund_minor + ret.cash_rounding_minor if ret.is_cash else ret.refund_minor
-        refunded = [e.balance_after for e, _ in _card_entries(session, return_id=ret.id)]
+        entries = _card_entries(session, return_id=ret.id)
+        refunded = [e.balance_after for e, _ in entries]
+        note: ReceiptStoreCredit | None = None
+        if ret.stored_value_account_id is not None:
+            account = session.get(StoredValueAccount, ret.stored_value_account_id)
+            assert account is not None
+            note = ReceiptStoreCredit(
+                account.code if reveal_code else mask_code(account.code),
+                sum(e.amount_minor for e, _ in entries if e.kind == "issued"),
+                account.expires_at,
+            )
         return ReceiptDoc(
             **base,
             receipt_code=ret.receipt_code,
@@ -283,6 +297,7 @@ class PlainReceiptModule:
             is_manual=False,
             barcode=ret.receipt_code,
             cash_due_minor=paid if ret.is_cash else 0,
+            store_credit=note,
         )
 
     def no_sale_slip(self, ctx: Ctx, reason: str, *, at: datetime | None = None) -> ReceiptDoc:

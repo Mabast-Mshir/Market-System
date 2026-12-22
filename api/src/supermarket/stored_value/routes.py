@@ -1,13 +1,13 @@
-"""Gift card routes: batches, lookup, block and adjust. A card's code only ever travels in a
-POST body, never in a URL; answers show it masked."""
+"""Gift card routes: batches, lookup, block and adjust, and the money-owed report. A card's
+code only ever travels in a POST body, never in a URL; answers show it masked."""
 
 import csv
 import io
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, Form, Query, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, StrictInt
 
 from supermarket.auth.deps import require, require_any
@@ -17,6 +17,7 @@ from supermarket.core.errors import ValidationFailed
 from supermarket.core.upload_limit import read_limited
 from supermarket.stored_value import service
 from supermarket.stored_value.models import GiftCardBatch, StoredValueAccount
+from supermarket.stored_value.reports import LiabilityReport, liability_report
 
 router = APIRouter(prefix="/api", tags=["gift cards"])
 
@@ -25,6 +26,7 @@ LookupCtx = Annotated[
     Ctx,
     Depends(require_any(Permission.TILL_SELL, Permission.GIFT_CARDS_MANAGE), scope="function"),
 ]
+ReportCtx = Annotated[Ctx, Depends(require(Permission.REPORTS_VIEW), scope="function")]
 UPLOAD_PATH = "/api/gift-cards/batches/upload"  # the upload size limit middleware's path
 
 
@@ -145,3 +147,22 @@ def adjust(account_id: UUID, body: CardAdjustBody, ctx: ManageCtx, response: Res
     if not created:
         response.status_code = 200
     return EntryOut.model_validate(entry, from_attributes=True)
+
+
+@router.get(
+    "/reports/stored-value",
+    response_model=LiabilityReport,
+    tags=["reports"],
+    description=(
+        "Money owed to customers: gift card and store credit balances and points now, and "
+        "what moved on the cards from business day `from` to `to` (default today). A "
+        "liability, never sales."
+    ),
+)
+def stored_value_report(
+    ctx: ReportCtx,
+    from_: Annotated[date | None, Query(alias="from")] = None,
+    to: date | None = None,
+) -> LiabilityReport:
+    assert ctx.store_id is not None
+    return liability_report(ctx.session, ctx.store_id, ctx.clock.now(), from_, to)

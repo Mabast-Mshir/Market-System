@@ -3,11 +3,11 @@
 Lock order (ruling L1, extended in Phase 3): the till's shift row, then the basket row (both
 through `basket_service._begin`), then this till's `till_counters` row, then the basket's
 markdown stickers in sorted id order, then the member's `loyalty_accounts` row, then every
-gift card the sale loads or is paid with (`stored_value_accounts`, sorted id order), then
-stock inside `record_movement`. The counter is locked and incremented only after every check
-has passed, so a refused completion never consumes a receipt number; a sticker already sold,
-a points balance too small, or a card that cannot take a load or pay, is refused right after
-its lock, before anything is written.
+gift card or store credit note the sale loads or is paid with (`stored_value_accounts`,
+sorted id order), then stock inside `record_movement`. The counter is locked and incremented
+only after every check has passed, so a refused completion never consumes a receipt number;
+a sticker already sold, a points balance too small, or a card that cannot take a load or
+pay, is refused right after its lock, before anything is written.
 
 Gift card loads are not goods: the sale's `total_minor` includes them (`card_loads_minor`),
 its amount, tax and lines do not, and only cash or recorded tenders may pay for them.
@@ -66,7 +66,7 @@ class TenderBody(BaseModel):
     method: str
     amount_minor: int
     reference: str | None = None
-    code: str | None = None  # a gift card tender's card code (never stored in clear)
+    code: str | None = None  # a gift card or store credit tender's code (never stored in clear)
 
 
 def _by_key(ctx: Ctx, key: UUID) -> Sale | None:
@@ -104,7 +104,8 @@ class Tenders:
     increment: int
     points: int = 0
     points_minor: int = 0
-    # per input (same order): the stored-value account a gift card tender spends, else None
+    # per input (same order): the stored-value account a gift card or store credit tender
+    # spends, else None
     accounts: tuple[UUID | None, ...] = ()
 
     @property
@@ -127,13 +128,18 @@ def _points_of(cfg: CheckoutSettings, member: Customer | None, amount_minor: int
         ) from exc
 
 
-def _card_of(ctx: Ctx, t: TenderBody, seen: set[UUID]) -> StoredValueAccount:
-    """The gift card a tender names. Its status and balance are checked under its lock."""
+def _card_of(ctx: Ctx, t: TenderBody, seen: set[UUID], kind: str) -> StoredValueAccount:
+    """The gift card or store credit note (`kind`, the tender's kind) a tender names. Its
+    status and balance are checked under its lock."""
     if t.code is None or not t.code.strip():
-        raise ValidationFailed("A gift card tender needs the card's code", code="code_required")
+        raise ValidationFailed("A card tender needs the card's code", code="code_required")
     account = stored_value.find_or_miss(ctx, t.code)  # the shared limit (R29) first
-    if account is None or account.kind != "gift_card":
-        raise NotFound("No gift card has this code", code="stored_value_unknown")
+    if account is None:
+        raise NotFound("No card has this code", code="stored_value_unknown")
+    if account.kind != kind:
+        if kind == "gift_card":
+            raise Conflict("That code is a store credit note", code="not_a_gift_card")
+        raise Conflict("That code is a gift card, not store credit", code="not_store_credit")
     if account.id in seen:
         raise ValidationFailed(
             "The same card can pay only once in a sale", code="tender_duplicate_card"
@@ -146,9 +152,9 @@ def _resolve_tenders(
     ctx: Ctx, tenders: list[TenderBody], member: Customer | None, *, manual: bool = False
 ) -> Tenders:
     """Validate every tender against the store's configured methods. A points tender needs a
-    live member (`member`) and loyalty switched on; its reference is "N pts". A gift card
-    tender needs the card's code; its reference is the masked code. A manual sale takes no
-    gift card (R7)."""
+    live member (`member`) and loyalty switched on; its reference is "N pts". A gift card or
+    store credit tender needs the card's code, of that kind; its reference is the masked
+    code. A manual sale takes neither (R7)."""
     assert ctx.store_id is not None
     cfg = get_checkout_settings(ctx.session, ctx.store_id)
     configured = {t["code"]: t for t in cfg.tenders}
@@ -172,14 +178,14 @@ def _resolve_tenders(
             points += spent
             points_minor += t.amount_minor
             ref: str | None = f"{spent} pts"
-        elif conf["kind"] == "gift_card":
+        elif conf["kind"] in ("gift_card", "store_credit"):
             if manual:
                 raise ValidationFailed(
-                    "A manual sale cannot be paid by gift card",
+                    "A manual sale cannot be paid by gift card or store credit",
                     code="method_not_allowed",
                     details={"method": t.method},
                 )
-            card = _card_of(ctx, t, seen)
+            card = _card_of(ctx, t, seen, conf["kind"])
             account_id = card.id
             ref = mask_code(card.code)
         else:
@@ -253,7 +259,7 @@ def complete_basket(
     # Stored value pays for goods only: a card load is paid by cash or a recorded tender.
     if loads and paid.stored_minor + paid.points_minor > totals.total_minor:
         raise ValidationFailed(
-            "A gift card or points cannot pay for a gift card load",
+            "A gift card, store credit or points cannot pay for a gift card load",
             code="stored_value_for_card_load",
             details={"goods_total_minor": totals.total_minor},
         )
@@ -458,7 +464,7 @@ def _post_stored_value(
     now: datetime,
 ) -> None:
     """Activate or load each card (an `issued` or `loaded` entry), record the loads, and
-    spend each gift card tender (a `redeemed` entry)."""
+    spend each gift card or store credit tender (a `redeemed` entry)."""
     session = ctx.session
     if loads:
         assert ctx.store_id is not None
@@ -759,7 +765,7 @@ def create_manual_sale(ctx: Ctx, body: ManualSaleBody) -> tuple[Sale, bool]:
         mode=mode,
     )
     # R7: no member on a manual sale, so a points tender is refused (customer_required), and
-    # no gift card (method_not_allowed)
+    # no gift card or store credit (method_not_allowed)
     paid = _resolve_tenders(ctx, body.tenders, None, manual=True)
     inputs, refs = paid.inputs, paid.refs
     try:

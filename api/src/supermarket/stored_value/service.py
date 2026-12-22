@@ -1,17 +1,19 @@
-"""Gift cards: registering batches, looking up, blocking and adjusting cards, posting to the
-ledger, expiry and the ledger check.
+"""Gift cards and store credit notes: registering batches, issuing credit notes, looking up,
+blocking and adjusting cards, posting to the ledger, expiry and the ledger check.
 
 Every change of a balance goes through `post`, under the account's row lock, and writes one
 insert-only entry carrying the balance after it, so the balance is always the sum of the
 entries. Sales and returns lock every account they touch in sorted id order, after the till
 counter, the markdown stickers and the points account (Global Constraints, lock order step 7).
 
-A card's code is shown in full only to whoever registered it; everything else (audit rows,
-receipts, API answers) shows `mask_code(code)`.
+A card's code is shown in full only to whoever registered it, and a credit note's only on
+the return receipt that issued it (and that receipt's approved reprints); everything else
+(audit rows, other receipts, API answers) shows `mask_code(code)`.
 """
 
 import calendar
 import re
+import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
@@ -31,7 +33,7 @@ from supermarket.core.ids import uuid7
 from supermarket.core.money import MAX_AMOUNT_MINOR
 
 # the one mask, shared with member cards: callers use `stored_value.service.mask_code`
-from supermarket.pricing.codes import mask_code, shop_codes_in_use
+from supermarket.pricing.codes import code_in_use, mask_code, shop_codes_in_use
 from supermarket.stored_value.models import (
     GiftCardBatch,
     StoredValueAccount,
@@ -50,6 +52,12 @@ ADJUST_KEY = "stored_value_entries_idempotency_key_key"
 LOOKUP_FAILURES_MAX = 10
 LOOKUP_WINDOW = timedelta(minutes=10)
 LOOKUP_FAILED = "stored_value.lookup_failed"
+# A store credit note's code: "SC" and 10 characters of Crockford's base32 (no I, L, O, U),
+# 50 random bits, so codes cannot be guessed; never all digits, so never a card number.
+CREDIT_PREFIX = "SC"
+CREDIT_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+CREDIT_LENGTH = 10
+CREDIT_ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
@@ -171,6 +179,69 @@ def register_batch(ctx: Ctx, name: str, codes: list[str]) -> GiftCardBatch:
         after={"batch_id": batch.id, "name": clean_name, "count": len(cleaned)},
     )
     return batch
+
+
+# ---- issuing store credit ---------------------------------------------------------------
+
+
+def _credit_code() -> str:
+    return CREDIT_PREFIX + "".join(secrets.choice(CREDIT_ALPHABET) for _ in range(CREDIT_LENGTH))
+
+
+def open_store_credit(
+    ctx: Ctx, *, customer_id: UUID | None, expiry_months: int, now: datetime
+) -> StoredValueAccount:
+    """A new store credit note, active with balance 0, ready for `issue_store_credit`. Its
+    code is drawn again if it is any other shop code already (a barcode, a sticker, a member
+    card, a card), or if another note took it meanwhile (the unique index; at most
+    CREDIT_ATTEMPTS draws, each in its own savepoint). A new row has no lock contention."""
+    assert ctx.store_id is not None
+    for _ in range(CREDIT_ATTEMPTS):
+        code = _credit_code()
+        if code_in_use(ctx.session, code) is not None:
+            continue
+        account = StoredValueAccount(
+            kind="store_credit",
+            code=code,
+            status="active",
+            balance_minor=0,
+            customer_id=customer_id,
+            issued_store_id=ctx.store_id,
+            activated_at=now,
+            expires_at=add_months(now, expiry_months) if expiry_months else None,
+            created_at=now,
+        )
+        try:
+            with ctx.session.begin_nested():
+                ctx.session.add(account)
+                ctx.session.flush()
+        except IntegrityError as exc:
+            if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != CODE_KEY:
+                raise
+            continue
+        return account
+    raise RuntimeError("could not draw a free store credit code")
+
+
+def issue_store_credit(
+    ctx: Ctx, account: StoredValueAccount, amount_minor: int, *, return_id: UUID, now: datetime
+) -> StoredValueEntry:
+    """Put a refund on a new note (an `issued` entry carrying the return), audited
+    `store_credit.issue` with the code masked."""
+    entry = post(ctx.session, account, "issued", amount_minor, now, return_id=return_id)
+    audit.record(
+        ctx,
+        action="store_credit.issue",
+        entity_type="stored_value_account",
+        entity_id=account.id,
+        after={
+            "code": mask_code(account.code),
+            "amount_minor": amount_minor,
+            "return_id": return_id,
+            "expires_at": account.expires_at,
+        },
+    )
+    return entry
 
 
 # ---- reading ----------------------------------------------------------------------------

@@ -194,4 +194,8 @@ export const API_ERROR_CODES = [
   "stored_value_unknown",
   "tender_duplicate_card",
   "tender_gift_card_invalid",
+  "not_store_credit",
+  "store_credit_expiry_invalid",
+  "store_credit_refunds_invalid",
+  "tender_store_credit_invalid",
 ] as const;

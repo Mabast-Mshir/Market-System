@@ -145,12 +145,15 @@ class RedeemedByKind(BaseModel):
 class StoredValueSection(BaseModel):
     """Money put on and taken off cards by the day's sales and returns, as positive amounts.
     A load is money owed to the customer, not a sale of goods; what cards paid is also in
-    `tenders` under their method, like any other tender."""
+    `tenders` under their method, like any other tender. A refund to store credit is in
+    `refunds` and in `tenders` under its method (`store_credit`); the notes it issued are
+    `store_credit_issued_minor`."""
 
     gift_cards_activated: int
     loads_minor: int  # activations and reloads
     redeemed_by_kind: RedeemedByKind
-    refunded_to_cards_minor: int
+    refunded_to_cards_minor: int  # refunds back to gift cards the sales were paid with
+    store_credit_issued_minor: int
 
 
 class ManualSection(BaseModel):
@@ -313,16 +316,31 @@ def z_report(
         .join(StoredValueAccount, StoredValueAccount.id == StoredValueEntry.account_id)
         .where(*scoped(Sale))
     ).one()
-    refunded_to_cards = session.scalar(
-        select(_sum(StoredValueEntry.amount_minor))
+    by_return = session.execute(
+        select(
+            _sum(
+                case((StoredValueEntry.kind == "refunded", StoredValueEntry.amount_minor), else_=0)
+            ),
+            _sum(
+                case(
+                    (
+                        (StoredValueEntry.kind == "issued") & ~is_gift,
+                        StoredValueEntry.amount_minor,
+                    ),
+                    else_=0,
+                )
+            ),
+        )
         .join(Return, Return.id == StoredValueEntry.return_id)
-        .where(*scoped(Return), StoredValueEntry.kind == "refunded")
-    )
+        .join(StoredValueAccount, StoredValueAccount.id == StoredValueEntry.account_id)
+        .where(*scoped(Return))
+    ).one()
     stored_value = StoredValueSection(
         gift_cards_activated=int(sv[0]),
         loads_minor=int(sv[1]),
         redeemed_by_kind=RedeemedByKind(gift_card=int(sv[2]), store_credit=int(sv[3])),
-        refunded_to_cards_minor=int(refunded_to_cards or 0),
+        refunded_to_cards_minor=int(by_return[0]),
+        store_credit_issued_minor=int(by_return[1]),
     )
 
     # ---- refunds ----------------------------------------------------------------------

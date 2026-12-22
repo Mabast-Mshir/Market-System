@@ -564,6 +564,7 @@ def test_z_identity_holds_with_loads(client, db, clock):
             "loads_minor": 1500,
             "redeemed_by_kind": {"gift_card": 400, "store_credit": 0},
             "refunded_to_cards_minor": 250,
+            "store_credit_issued_minor": 0,
         }
         by = {t.method: t for t in report.tenders}
         assert (by["gift_card"].sales_minor, by["gift_card"].refunds_minor) == (400, 250)
