@@ -121,3 +121,21 @@ def test_no_sale_needs_a_key(client, db, clock):
     make_pin_user(db, clock, store, role_code="supervisor", username="sue")
     r = client.post("/api/till/no-sale", json={"reason": "x", "approval": SUE})
     assert r.status_code == 422
+
+
+def test_no_sale_replay_is_audited_and_counted_as_a_drawer_opening(client, db, clock):
+    """A replay hands the slip out again, and printing it opens the drawer: never silently."""
+    from datetime import date
+
+    from supermarket.reports.z_report import z_report
+
+    store, till, _ = setup(db, clock, client)
+    make_pin_user(db, clock, store, role_code="supervisor", username="sue")
+    key = uuid4()
+    assert client.post("/api/till/no-sale", json=_no_sale(key)).status_code == 200
+    assert client.post("/api/till/no-sale", json=_no_sale(key)).status_code == 200
+    assert client.post("/api/till/no-sale", json=_no_sale(key)).status_code == 200
+    assert _count(db, AuditLog, AuditLog.action == "drawer.no_sale") == 1
+    assert _count(db, AuditLog, AuditLog.action == "drawer.no_sale_replay") == 2
+    z = z_report(db, store.id, date(2026, 12, 18), till.id, now=clock.now())
+    assert z.drawer.no_sales == 3

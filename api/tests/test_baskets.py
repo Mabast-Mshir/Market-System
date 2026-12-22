@@ -586,3 +586,23 @@ def test_voided_with_basket_flag_only_set_by_basket_void(client, db, clock):
         for ln in db.scalars(select(BasketLine))
     }
     assert flags == {"A": (True, False), "B": (True, True)}
+
+
+def test_registered_barcode_wins_over_a_scale_prefix(client, db, clock):
+    """An in-store code that happens to start with a scale layout's prefix is still the
+    product it is registered to: the exact barcode is looked up before any label decoding."""
+    store, *_ = setup(db, clock, client)
+    own = ean("210000000123")  # prefix 21 = the weight layout
+    product(db, clock, store, "PACKED", "3.50", barcodes=(own,))
+    r = scan(client, own)
+    assert r.status_code == 200, r.text
+    (line,) = live(r.json())
+    assert (line["quantity"], line["unit_price_minor"], line["price_source"]) == (1, 350, "price")
+
+
+def test_scale_label_still_decoded_when_no_barcode_matches(client, db, clock):
+    store, *_ = setup(db, clock, client)
+    product(db, clock, store, "HAM", "20.00", unit_type="weight", plu="77")
+    r = scan(client, weight_label(77, 500))
+    assert r.status_code == 200, r.text
+    assert live(r.json())[0]["quantity"] == 500

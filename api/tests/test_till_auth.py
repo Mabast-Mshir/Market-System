@@ -427,3 +427,16 @@ def test_till_not_allowed_answers_like_bad_credentials_but_is_recorded(client, d
     )
     assert sorted(r.reason for r in rows) == ["till_not_allowed", "till_not_allowed"]
     assert db.execute(select(UserSession)).first() is None
+
+
+def test_till_not_allowed_counts_toward_lockout_like_a_wrong_pin(client, db, clock):
+    """A right PIN that may not use this till must move the lockout counter exactly like a
+    wrong one, or the lockout tells an attacker which guess was right."""
+    store, *_ = setup_till(db, clock, client)
+    sam = make_pin_user(db, clock, store, role_code="stock_clerk", username="sam")
+    pin_login(client, "sam", BAD)
+    db.expire_all()
+    after_wrong = db.get(type(sam), sam.id).failed_login_count
+    pin_login(client, "sam")
+    db.expire_all()
+    assert db.get(type(sam), sam.id).failed_login_count == after_wrong + 1

@@ -12,7 +12,7 @@ import { useTillSettings } from "./api";
 import { createReturn, fetchReturnable, findSaleByReceipt, printReturnReceipt, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
 import { looksLikeCardNumber } from "./payRules";
 import { printDoc } from "./printDoc";
-import { clearReturnKey, returnKey } from "./returnKey";
+import { clearReturnKey, markReturnUnknown, returnKey } from "./returnKey";
 import { isUnknownOutcome } from "./useScanQueue";
 import { useTillMoney } from "./useTillSession";
 import { parseKgUnbounded } from "./weight";
@@ -196,6 +196,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
         return;
       }
       if (isUnknownOutcome(err)) {
+        markReturnUnknown(); // kept even across a sign-out
         setPhase("unknown");
         setError(t("till.returns.unknown"));
         return;

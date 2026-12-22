@@ -24,6 +24,7 @@ export function parkManualSale(body: Body): void {
   if (slot) slot.pending = body;
 }
 
-export function dropManualSaleKey(): void {
-  slot = null;
+/** Forget the key; with keepUnknown, a parked body (outcome unknown) and its key are kept. */
+export function dropManualSaleKey(opts: { keepUnknown?: boolean } = {}): void {
+  if (!(opts.keepUnknown && slot?.pending)) slot = null;
 }

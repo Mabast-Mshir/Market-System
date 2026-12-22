@@ -123,7 +123,13 @@ cashier may not do alone. A wrong PIN counts towards the lockout, like a wrong p
    - **Reprinting a receipt opens the drawer**, so it is treated like **No sale**: the first
      print of a sale is the original; every later print is a COPY and needs a supervisor's
      approval (unless the cashier may open the drawer without a sale). No-sales and reprints
-     are both counted under **Drawer openings** on the Z report.
+     are both counted under **Drawer openings** on the Z report. If a no-sale's answer was lost
+     and the till sends it again, the slip prints again: that second opening is logged and
+     counted too.
+   - **If the till says it does not know whether something went through** (a paid-out, pickup,
+     no-sale or refund whose answer was lost), press **Retry**. The till remembers that request
+     even if someone signs out or switches cashier, so entering the same thing again later
+     cannot record it twice.
 5. **Print the Z report.** In the back office open **Z report** (needs `reports.view`), pick
    the business day and a till, or **Whole store**, and choose **Print A4** or **Print 80 mm**.
    Check the warnings at the top: a shift still open, or a shift that ran past the end of its

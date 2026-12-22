@@ -66,7 +66,18 @@ def till_login(
         str(Permission.TILL_SELL) not in auth.permissions_for_role(session, user.role_code)
     ):
         # Answered exactly like a wrong PIN, so the till does not confirm that the PIN was
-        # right; the real reason is kept in the audit log for whoever looks into it.
+        # right; the real reason is kept in the audit log for whoever looks into it. It also
+        # counts toward the lockout exactly like a wrong PIN, or the lockout itself would tell
+        # a right guess from a wrong one.
+        auth.register_attempt(
+            session,
+            clock,
+            max_failures=settings.login_max_failures,
+            lockout_minutes=settings.login_lockout_minutes,
+            user=user,
+            secret_ok=False,
+            reset_on_success=False,
+        )
         audit.record(
             Ctx(
                 session=session,

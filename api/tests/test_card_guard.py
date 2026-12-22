@@ -72,3 +72,20 @@ def test_return_reason_and_reference_refuse_card_numbers(client, db, clock, text
         "card_number",
     )
     err(refund(client, None, [(p, 1, "sellable")], reason=text), 422, "card_number")
+
+
+@pytest.mark.parametrize("text", CARDS)
+def test_stock_adjustment_reason_refuses_card_numbers(db, clock, client_as, text):
+    from factories import make_product
+
+    from supermarket.stores.models import Store
+
+    manager = client_as("manager")
+    product = make_product(db, clock, db.scalars(select(Store)).first())
+    body = {
+        "product_id": str(product.id),
+        "movement_type": "count_correction",
+        "quantity_delta": 1,
+        "reason": text,
+    }
+    err(manager.post("/api/stock/adjustments", json=body), 422, "card_number")

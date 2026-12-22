@@ -27,6 +27,9 @@ ReadCtx = Annotated[
 ]
 REASON_MAX = 200
 NO_SALE_ACTION = "drawer.no_sale"
+# A replay hands the slip out again and printing it opens the drawer, so every replay is
+# audited and the Z report counts it as a drawer opening (never a silent second opening).
+NO_SALE_REPLAY_ACTION = "drawer.no_sale_replay"
 
 
 class NoSaleBody(BaseModel):
@@ -205,4 +208,12 @@ def _no_sale_replay(ctx: Ctx, row: AuditLog, reason: str) -> ReceiptDoc:
         raise Conflict(
             "This idempotency key was used for another no-sale", code="idempotency_conflict"
         )
+    audit.record(
+        ctx,
+        action=NO_SALE_REPLAY_ACTION,
+        entity_type="no_sale_replay",
+        entity_id=row.entity_id,
+        after={"till_id": str(ctx.till_id), "first_at": row.occurred_at.isoformat()},
+        reason=reason,
+    )
     return active_module().no_sale_slip(ctx, reason, at=row.occurred_at)

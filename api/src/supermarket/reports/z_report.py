@@ -305,7 +305,7 @@ def z_report(
         AuditLog.store_id == store_id,
         AuditLog.occurred_at >= start,
         AuditLog.occurred_at < end,
-        AuditLog.action.in_(("drawer.no_sale", "receipt.reprint")),
+        AuditLog.action.in_(("drawer.no_sale", "drawer.no_sale_replay", "receipt.reprint")),
         AuditLog.till_id.is_not(None),
     ]
     if till_id is not None:
@@ -318,7 +318,9 @@ def z_report(
         ).all()
     )
     drawer = DrawerSection(
-        no_sales=int(openings.get("drawer.no_sale", 0)),
+        # a replayed no-sale slip opens the drawer again: it counts as an opening
+        no_sales=int(openings.get("drawer.no_sale", 0))
+        + int(openings.get("drawer.no_sale_replay", 0)),
         reprints=int(openings.get("receipt.reprint", 0)),
     )
 

@@ -260,6 +260,20 @@ def _find_scanned(ctx: Ctx, code: str) -> tuple[Product, ScaleRead | None, str]:
     """The product for a scan, the decoded scale label if it was one, and the stored barcode."""
     assert ctx.store_id is not None
     session = ctx.session
+    # A registered barcode always wins: an in-store code that happens to start with a scale
+    # layout's prefix must still find the product it was registered to.
+    try:
+        normalised: str | None = normalise_barcode(code)
+    except InvalidBarcode:
+        normalised = None
+    if normalised is not None:
+        product = session.scalar(
+            select(Product)
+            .join(Barcode, Barcode.product_id == Product.id)
+            .where(Barcode.code == normalised)
+        )
+        if product is not None:
+            return product, None, normalised
     layouts = parse_layouts(get_checkout_settings(session, ctx.store_id).scale_layouts)
     try:
         read = read_scale_barcode(code, layouts)
@@ -270,18 +284,7 @@ def _find_scanned(ctx: Ctx, code: str) -> tuple[Product, ScaleRead | None, str]:
         if product is None:
             raise _unknown(code)
         return product, read, code.strip()
-    try:
-        normalised = normalise_barcode(code)
-    except InvalidBarcode:
-        raise _unknown(code) from None
-    product = session.scalar(
-        select(Product)
-        .join(Barcode, Barcode.product_id == Product.id)
-        .where(Barcode.code == normalised)
-    )
-    if product is None:
-        raise _unknown(code)
-    return product, None, normalised
+    raise _unknown(code)
 
 
 def _priced_plan(ctx: Ctx, product: Product, quantity: int, barcode: str | None) -> dict:

@@ -4,15 +4,17 @@ import { resetPaymentKey } from "../features/till/paymentKey";
 import { clearReturnKey } from "../features/till/returnKey";
 
 /**
- * Forget every idempotency key this browser holds, and the parked manual-sale body (M13). Called
- * when a user signs out or the till switches cashier, so the next person never resends someone
- * else's request. A key whose outcome was still unknown is dropped too: that request's fate is
- * then settled from the server's records (the Z report, the audit log), not by a retry.
+ * Forget the idempotency keys this browser holds when a user signs out or the till switches
+ * cashier (M13). A key whose outcome is still unknown is KEPT: dropping it would let the same
+ * entry, typed again, go out with a new key and be recorded twice. Kept keys are safe for the
+ * next person: the server replays a recorded request by its key (or refuses it as another
+ * till's or another body's), and records an unrecorded one exactly once. The payment key goes
+ * whatever its state: a basket can be paid only once, so a new key cannot pay it twice.
  */
 export function clearSessionKeys(): void {
   resetPaymentKey();
-  clearReturnKey();
-  clearCashMovementKey();
-  clearNoSaleKey();
-  dropManualSaleKey();
+  clearReturnKey({ keepUnknown: true });
+  clearCashMovementKey({ keepUnknown: true });
+  clearNoSaleKey({ keepUnknown: true });
+  dropManualSaleKey({ keepUnknown: true });
 }

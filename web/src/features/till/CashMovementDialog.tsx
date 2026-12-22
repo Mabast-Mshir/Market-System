@@ -7,7 +7,7 @@ import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { amountExample, parseMoney } from "../../lib/format";
 import { shiftKey } from "./api";
-import { cashMovementKey, clearCashMovementKey } from "./drawerKeys";
+import { cashMovementKey, clearCashMovementKey, markCashMovementUnknown } from "./drawerKeys";
 import { isUnknownOutcome } from "./useScanQueue";
 import { useTillSession } from "./useTillSession";
 
@@ -57,6 +57,7 @@ export function CashMovementDialog({ onClose }: { onClose: () => void }) {
       onClose();
     } catch (err) {
       if (isUnknownOutcome(err)) {
+        markCashMovementUnknown(); // kept even across a sign-out
         setPhase("unknown"); // it may be recorded: only the same request may go again
         setError(t("till.cash.unknown"));
         return;

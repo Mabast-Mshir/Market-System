@@ -6,7 +6,7 @@ import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import type { ReceiptDoc } from "./checkoutApi";
-import { clearNoSaleKey, noSaleKey } from "./drawerKeys";
+import { clearNoSaleKey, markNoSaleUnknown, noSaleKey } from "./drawerKeys";
 import { printDoc } from "./printDoc";
 import { isUnknownOutcome } from "./useScanQueue";
 
@@ -45,6 +45,7 @@ export function NoSaleDialog({ onClose }: { onClose: () => void }) {
       printDoc(slip); // the slip is what opens the drawer
     } catch (err) {
       if (isUnknownOutcome(err)) {
+        markNoSaleUnknown(); // kept even across a sign-out
         setPhase("unknown");
         setError(t("till.noSale.unknown"));
         return;

@@ -1,23 +1,58 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { dropManualSaleKey, manualSaleKey, parkManualSale, pendingManualSale } from "../features/manual-sales/manualSaleKey";
-import { cashMovementKey, noSaleKey } from "../features/till/drawerKeys";
+import {
+  cashMovementKey,
+  clearCashMovementKey,
+  clearNoSaleKey,
+  markCashMovementUnknown,
+  markNoSaleUnknown,
+  noSaleKey,
+} from "../features/till/drawerKeys";
 import { paymentKey } from "../features/till/paymentKey";
-import { returnKey } from "../features/till/returnKey";
+import { clearReturnKey, markReturnUnknown, returnKey } from "../features/till/returnKey";
 import { clearSessionKeys } from "./clearKeys";
 
+afterEach(() => {
+  clearReturnKey();
+  clearCashMovementKey();
+  clearNoSaleKey();
+  dropManualSaleKey();
+});
+
 describe("clearSessionKeys (M13)", () => {
-  it("forgets every idempotency key and the parked manual sale, so the next user starts clean", () => {
+  it("forgets every settled key, so the next user starts clean", () => {
     const before = {
       pay: paymentKey("b1"), ret: returnKey("sig"), cash: cashMovementKey("c"), noSale: noSaleKey("n"), manual: manualSaleKey(),
     };
-    parkManualSale({ idempotency_key: before.manual } as never);
     clearSessionKeys();
-    expect(pendingManualSale()).toBeNull();
     expect(paymentKey("b1")).not.toBe(before.pay);
     expect(returnKey("sig")).not.toBe(before.ret);
     expect(cashMovementKey("c")).not.toBe(before.cash);
     expect(noSaleKey("n")).not.toBe(before.noSale);
     expect(manualSaleKey()).not.toBe(before.manual);
-    dropManualSaleKey();
+  });
+
+  it("keeps a key whose outcome is unknown, so the same entry typed again cannot be recorded twice", () => {
+    const ret = returnKey("sig");
+    markReturnUnknown();
+    const cash = cashMovementKey("c");
+    markCashMovementUnknown();
+    const noSale = noSaleKey("n");
+    markNoSaleUnknown();
+    const manual = manualSaleKey();
+    parkManualSale({ idempotency_key: manual } as never);
+    clearSessionKeys();
+    expect(returnKey("sig")).toBe(ret);
+    expect(cashMovementKey("c")).toBe(cash);
+    expect(noSaleKey("n")).toBe(noSale);
+    expect(manualSaleKey()).toBe(manual);
+    expect(pendingManualSale()).not.toBeNull();
+  });
+
+  it("drops a kept key once its request is settled", () => {
+    const cash = cashMovementKey("c");
+    markCashMovementUnknown();
+    clearCashMovementKey(); // success or a definite refusal
+    expect(cashMovementKey("c")).not.toBe(cash);
   });
 });
