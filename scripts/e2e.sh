@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Phase 1 acceptance run: real database, real API, built web client, real browser.
+# Phase 1 and phase 2 acceptance runs: real database, real API, built web client, real browser.
 #
 #   bash scripts/e2e.sh
 #
-# Prints PHASE 1 ACCEPTANCE OK only if every step passed. Passwords are generated here, held in
+# Prints PHASE 1 ACCEPTANCE OK, then PHASE 2 ACCEPTANCE OK, each only if every step of that
+# phase passed. Phase 2 runs on its own fresh database (its store uses currency exponent 0,
+# which is fixed when a store is created). Passwords and PINs are generated here, held in
 # shell variables, and handed over through environment variables only; the output of the
 # browser run is filtered so they cannot appear in it. The backup key and backup directory live
 # in a temporary directory that is removed on every exit path, and only the processes this
@@ -20,6 +22,7 @@ API_URL="http://127.0.0.1:${API_PORT}"
 WEB_URL="http://127.0.0.1:${WEB_PORT}"
 
 STEP="starting"
+PHASE=1
 WORK=""
 API_PID=""
 WEB_PID=""
@@ -55,7 +58,7 @@ cleanup() {
       echo "--- last API log lines ---" >&2
       tail -n 20 "$WORK/api.log" | redact >&2
     fi
-    echo "PHASE 1 ACCEPTANCE FAILED during step: ${STEP}" >&2
+    echo "PHASE ${PHASE} ACCEPTANCE FAILED during step: ${STEP}" >&2
   fi
   stop_pid "$WEB_PID"
   stop_pid "$API_PID"
@@ -201,5 +204,95 @@ step "stop the servers"
 stop_pid "$WEB_PID"; WEB_PID=""
 stop_pid "$API_PID"; API_PID=""
 
-STEP="done"
 echo "PHASE 1 ACCEPTANCE OK"
+
+# =======================================================================================
+# Phase 2: a full trading day on two tills, reconciled; then the scan latency check.
+PHASE=2
+DB2_NAME=sm_e2e_p2
+P2_ADMIN_PW="$(openssl rand -hex 16)"
+P2_USER_PW="$(openssl rand -hex 16)"  # the cashiers, supervisor and latency user (never used)
+pin() { printf '%08d' "$(( $(od -An -N4 -tu4 /dev/urandom) % 100000000 ))"; }
+PIN_A="$(pin)"; PIN_B="$(pin)"; PIN_SUP="$(pin)"; PIN_LAT="$(pin)"
+SECRETS+=("$P2_ADMIN_PW" "$P2_USER_PW" "$PIN_A" "$PIN_B" "$PIN_SUP" "$PIN_LAT")
+
+step "recreate database ${DB2_NAME}"
+docker exec -i sm-devdb psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres >/dev/null <<SQL
+DROP DATABASE IF EXISTS ${DB2_NAME} WITH (FORCE);
+CREATE DATABASE ${DB2_NAME} OWNER sm_owner;
+SQL
+export SUPERMARKET_DATABASE_URL="postgresql+psycopg://sm_app@${DB_HOST}:${DB_PORT}/${DB2_NAME}"
+export SUPERMARKET_OWNER_DATABASE_URL="postgresql+psycopg://sm_owner@${DB_HOST}:${DB_PORT}/${DB2_NAME}"
+
+step "migrate (phase 2)"
+cli migrate
+
+step "init the exponent-0 store and administrator"
+SUPERMARKET_INIT_ADMIN_PASSWORD="$P2_ADMIN_PW" cli init \
+  --store-code MAIN --store-name "Main Store" --timezone Asia/Baghdad \
+  --currency IQD --exponent 0 --prices-include-tax --locale en \
+  --admin-username admin --admin-display-name "Administrator"
+
+step "create the cashiers, the supervisor and the latency-check user"
+for spec in "cashier.a|Cashier A|cashier" "cashier.b|Cashier B|cashier" \
+            "sup|Sam Supervisor|supervisor" "latency|Latency Check|supervisor"; do
+  IFS='|' read -r u d r <<<"$spec"
+  SUPERMARKET_NEW_USER_PASSWORD="$P2_USER_PW" cli create-user --username "$u" --display-name "$d" --role "$r"
+done
+
+step "create the STD tax class at 15%"
+cli create-tax-class --code STD --name Standard --rate 15
+# The rate starts now. The manual sale's time is typed to the minute, so it must not fall in the
+# minute the rate started (it would predate the rate): start the day in the next minute.
+sleep "$(( 61 - 10#$(date -u +%S) ))"
+
+step "start the API on port ${API_PORT} (phase 2 database)"
+(cd "$ROOT/api" && exec .venv/bin/uvicorn supermarket.asgi:asgi \
+  --host 127.0.0.1 --port "$API_PORT" --log-level warning) >"$WORK/api.log" 2>&1 &
+API_PID=$!
+wait_for_url "$API_URL/api/health" 60 "$API_PID"
+
+step "start the web preview on port ${WEB_PORT}"
+(cd "$ROOT/web" && exec ./node_modules/.bin/vite preview \
+  --host 127.0.0.1 --port "$WEB_PORT" --strictPort) >"$WORK/web.log" 2>&1 &
+WEB_PID=$!
+wait_for_url "$WEB_URL/" 60 "$WEB_PID"
+wait_for_url "$WEB_URL/api/health" 30 "$WEB_PID"
+
+step "run the phase 2 acceptance spec (real API): the trading day, seeded with the scale products"
+# The spec's first step imports web/e2e/fixtures/{checkout,scale}-products.csv through the
+# Import screen, then the day runs. The summary must say exactly 9 passed, nothing else.
+(
+  cd "$ROOT/web"
+  export E2E_P2_ADMIN_PASSWORD="$P2_ADMIN_PW" E2E_P2_PIN_A="$PIN_A" E2E_P2_PIN_B="$PIN_B"
+  export E2E_P2_PIN_SUP="$PIN_SUP"
+  npx playwright test e2e/phase2.spec.ts --trace off 2>&1 | redact | tee "$WORK/phase2.log"
+  exit "${PIPESTATUS[0]}"
+)
+grep -Eq '^[[:space:]]+9 passed' "$WORK/phase2.log" \
+  || { echo "phase 2 spec: expected 9 passed" >&2; exit 1; }
+if grep -Eq '^[[:space:]]+[0-9]+ (skipped|flaky|failed|did not run|interrupted)' "$WORK/phase2.log"; then
+  echo "phase 2 spec: some tests were skipped, flaky or did not run" >&2
+  exit 1
+fi
+
+step "seed 2,000 products and the latency till"
+export SCAN_API_URL="$API_URL" SCAN_USERNAME=latency
+LAT_TOKEN="$(cd "$ROOT/api" && E2E_P2_ADMIN_PASSWORD="$P2_ADMIN_PW" SCAN_PIN="$PIN_LAT" \
+  uv run python "$ROOT/scripts/scan-latency.py" seed 2> >(redact >&2))"
+[[ -n "$LAT_TOKEN" ]] || { echo "no device token from the seed" >&2; exit 1; }
+SECRETS+=("$LAT_TOKEN")
+
+step "time 300 scans (p95 must be at most 150 ms)"
+(cd "$ROOT/api" && SCAN_DEVICE_TOKEN="$LAT_TOKEN" SCAN_PIN="$PIN_LAT" \
+  uv run python "$ROOT/scripts/scan-latency.py" run 2>&1 | redact; exit "${PIPESTATUS[0]}")
+
+step "verify the stock ledger"
+cli verify-ledger
+
+step "stop the servers (phase 2)"
+stop_pid "$WEB_PID"; WEB_PID=""
+stop_pid "$API_PID"; API_PID=""
+
+STEP="done"
+echo "PHASE 2 ACCEPTANCE OK"
