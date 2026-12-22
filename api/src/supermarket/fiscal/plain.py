@@ -18,6 +18,7 @@ from supermarket.core.errors import NotFound
 from supermarket.customers.models import LoyaltyEntry
 from supermarket.fiscal.document import (
     LinePromotion,
+    ReceiptCardLoad,
     ReceiptDoc,
     ReceiptLine,
     ReceiptLoyalty,
@@ -26,6 +27,8 @@ from supermarket.fiscal.document import (
     TaxBand,
 )
 from supermarket.returns.models import Return, ReturnLine
+from supermarket.stored_value.models import StoredValueAccount, StoredValueEntry
+from supermarket.stored_value.service import mask_code
 from supermarket.stores.models import Store
 
 
@@ -83,6 +86,27 @@ def _loyalty(session: Session, sale_id: UUID) -> ReceiptLoyalty | None:
     )
 
 
+def _card_entries(
+    session: Session, *, sale_id: UUID | None = None, return_id: UUID | None = None
+) -> list[tuple[StoredValueEntry, str]]:
+    """The stored-value entries a sale or return wrote, with each card's code, in order: a
+    reprint shows the balances as they were then, not today."""
+    cond = (
+        StoredValueEntry.sale_id == sale_id
+        if sale_id is not None
+        else StoredValueEntry.return_id == return_id
+    )
+    return [
+        (entry, code)
+        for entry, code in session.execute(
+            select(StoredValueEntry, StoredValueAccount.code)
+            .join(StoredValueAccount, StoredValueAccount.id == StoredValueEntry.account_id)
+            .where(cond)
+            .order_by(StoredValueEntry.id)
+        ).all()
+    ]
+
+
 def _local(store: Store, at: datetime) -> str:
     return at.astimezone(ZoneInfo(store.timezone)).isoformat()
 
@@ -132,6 +156,8 @@ class PlainReceiptModule:
             at=sale.occurred_at,
         )
         per_line, promotions = _promotions(session, sale.id, base["locale"], store.default_locale)
+        cards = _card_entries(session, sale_id=sale.id)
+        spent = {e.account_id: e.balance_after for e, _ in cards if e.kind == "redeemed"}
         return ReceiptDoc(
             **base,
             receipt_code=sale.receipt_code,
@@ -159,6 +185,7 @@ class PlainReceiptModule:
                     _label(tenders, p.method, store.default_locale),
                     p.amount_minor,
                     p.reference,
+                    spent.get(p.stored_value_account_id) if p.stored_value_account_id else None,
                 )
                 for p in pays
             ],
@@ -172,6 +199,11 @@ class PlainReceiptModule:
             promotions=promotions,
             savings_minor=sum(x.saving_minor for x in promotions),
             loyalty=_loyalty(session, sale.id),
+            card_loads=[
+                ReceiptCardLoad(mask_code(code), e.amount_minor, e.balance_after)
+                for e, code in cards
+                if e.kind in ("issued", "loaded")
+            ],
         )
 
     def return_receipt(self, session: Session, return_id: UUID, *, copy: bool) -> ReceiptDoc:
@@ -212,6 +244,7 @@ class PlainReceiptModule:
         )
         # What the cash drawer paid out (rounded) is the payment; the refund itself is the total.
         paid = ret.refund_minor + ret.cash_rounding_minor if ret.is_cash else ret.refund_minor
+        refunded = [e.balance_after for e, _ in _card_entries(session, return_id=ret.id)]
         return ReceiptDoc(
             **base,
             receipt_code=ret.receipt_code,
@@ -240,6 +273,7 @@ class PlainReceiptModule:
                     _label(tenders, ret.method, store.default_locale),
                     paid,
                     ret.reference,
+                    refunded[-1] if refunded else None,
                 )
             ],
             cash_tendered_minor=0,

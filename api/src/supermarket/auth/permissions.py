@@ -31,6 +31,7 @@ class Permission(StrEnum):
     CUSTOMERS_VIEW = "customers.view"
     CUSTOMERS_MANAGE = "customers.manage"
     CUSTOMERS_ENROL = "customers.enrol"
+    GIFT_CARDS_MANAGE = "gift_cards.manage"
 
 
 P = Permission
@@ -87,6 +88,7 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.REPORTS_VIEW,
             P.SALES_MANUAL_ENTRY,
             P.CUSTOMERS_MANAGE,
+            P.GIFT_CARDS_MANAGE,
         }
     ),
     "admin": frozenset(Permission),

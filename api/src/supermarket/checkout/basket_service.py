@@ -35,6 +35,13 @@ from supermarket.pricing.service import current_prices
 from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.shifts.models import Shift
 from supermarket.shifts.service import require_own_shift
+from supermarket.stored_value.models import (
+    BasketCardLoad,
+    StoredValueAccount,
+    find_account,
+    live_loads,
+)
+from supermarket.stored_value.service import mask_code
 from supermarket.stores.models import Store
 
 MAX_EACH = 9_999
@@ -114,6 +121,15 @@ def live_lines(lines: list[BasketLine]) -> list[BasketLine]:
     return [ln for ln in lines if ln.voided_at is None]
 
 
+def has_content(session: Session, basket_id: UUID, lines: list[BasketLine]) -> bool:
+    """A live line or a live card load: something to sell (or to lose by dropping it)."""
+    return bool(live_lines(lines)) or bool(live_loads(session, basket_id))
+
+
+def loads_total(loads: list[BasketCardLoad]) -> int:
+    return sum(ld.amount_minor for ld in loads)
+
+
 def original_amount(line: BasketLine, mode: rules.Rounding) -> int:
     """What the line would cost at its original price (a label-priced line has no discount)."""
     if line.price_source == "label":
@@ -175,10 +191,12 @@ def _snapshot(basket: Basket, lines: list[BasketLine], ctx: Ctx) -> dict:
     # The total the customer would pay now, promotions included.
     member = member_of(ctx.session, basket)
     totals = price_lines(ctx, lines, at=ctx.clock.now(), is_member=member is not None).totals
+    loads = live_loads(ctx.session, basket.id)
     return {
         "status": basket.status,
         "lines": len(live_lines(lines)),
-        "total_minor": totals.total_minor,
+        "card_loads": len(loads),
+        "total_minor": totals.total_minor + loads_total(loads),
         "customer_id": member.id if member else None,
     }
 
@@ -273,8 +291,9 @@ def _find_scanned(
 ) -> Customer | tuple[Product, ScaleRead | MarkdownLabel | None, str | None]:
     """The product for a scan, the decoded scale label or markdown sticker if it was one, and
     the barcode to store on the line; or the customer, for a member card. Order (Global
-    Constraints): product barcode, markdown sticker, member card, scale label, else 404
-    unknown_barcode."""
+    Constraints): product barcode, markdown sticker, member card, gift card or store credit
+    note (409 scanned_gift_card: it is a tender or a card to load, never an item), scale
+    label, else 404 unknown_barcode."""
     assert ctx.store_id is not None
     session = ctx.session
     # A registered barcode always wins: an in-store code that happens to start with a scale
@@ -301,6 +320,13 @@ def _find_scanned(
     member = find_member_card(session, code)
     if member is not None:
         return member
+    stored = find_account(session, code)
+    if stored is not None:
+        raise Conflict(
+            "That is a gift card: pay with it or load it, not as an item",
+            code="scanned_gift_card",
+            details={"kind": stored.kind},
+        )
     layouts = parse_layouts(get_checkout_settings(session, ctx.store_id).scale_layouts)
     try:
         read = read_scale_barcode(code, layouts)
@@ -665,7 +691,7 @@ def suspend(ctx: Ctx) -> Basket:
     _, basket = _begin(ctx)
     basket = _need_basket(basket)
     lines = lines_of(ctx.session, basket.id)
-    if not live_lines(lines):
+    if not has_content(ctx.session, basket.id, lines):
         raise Conflict("The basket has nothing in it", code="basket_empty")
     store = _store(ctx)
     now = ctx.clock.now()
@@ -729,7 +755,7 @@ def resume(ctx: Ctx, basket_id: UUID) -> Basket:
     if mine is not None:
         current = locked[mine.id]
         if current.status == "open":
-            if live_lines(lines_of(session, current.id)):
+            if has_content(session, current.id, lines_of(session, current.id)):
                 raise Conflict("This till has a basket open", code="basket_open")
             # an empty basket is just dropped: 'abandoned', so the Z report sees no void (M1)
             current.status = "abandoned"
@@ -750,3 +776,108 @@ def resume(ctx: Ctx, basket_id: UUID) -> Basket:
         after=_snapshot(target, lines_of(session, target.id), ctx),
     )
     return target
+
+
+# ---- gift card loads --------------------------------------------------------------------
+
+
+def _load_checks(
+    ctx: Ctx, account: StoredValueAccount | None, amount_minor: int
+) -> StoredValueAccount:
+    """A load must name a registered, unblocked gift card: an inactive one is its first
+    activation, an active one a reload (if the store allows it). The amount is at least the
+    store's minimum and the balance after it at most the store's maximum. Completion checks
+    all of it again under the account lock."""
+    if account is None:
+        raise NotFound("No card has this code", code="stored_value_unknown")
+    if account.kind != "gift_card":
+        raise Conflict("Only a gift card can be loaded", code="not_a_gift_card")
+    if account.status == "blocked":
+        raise Conflict("The card is blocked", code="stored_value_blocked")
+    assert ctx.store_id is not None
+    cfg = get_checkout_settings(ctx.session, ctx.store_id)
+    if account.status == "active":
+        if not cfg.gift_card_reload:
+            raise Conflict("Gift cards cannot be reloaded here", code="reload_disabled")
+        if account.expires_at is not None and account.expires_at <= ctx.clock.now():
+            raise Conflict("The card has expired", code="stored_value_expired")
+    if (
+        isinstance(amount_minor, bool)
+        or not cfg.gift_card_min_load_minor <= amount_minor <= MAX_AMOUNT_MINOR
+        or account.balance_minor + amount_minor > cfg.gift_card_max_balance_minor
+    ):
+        raise ValidationFailed(
+            "The load is below the minimum or takes the card over its maximum",
+            code="load_invalid",
+            details={
+                "min_load_minor": cfg.gift_card_min_load_minor,
+                "max_balance_minor": cfg.gift_card_max_balance_minor,
+                "balance_minor": account.balance_minor,
+            },
+        )
+    return account
+
+
+def add_card_load(ctx: Ctx, code: str, amount_minor: int) -> Basket:
+    """Put a gift card load in the basket (opening one if the till has none). Nothing moves
+    on the card until the sale completes."""
+    shift, basket = _begin(ctx)
+    account = _load_checks(ctx, find_account(ctx.session, code), amount_minor)
+    if basket is not None and any(
+        ld.account_id == account.id for ld in live_loads(ctx.session, basket.id)
+    ):
+        raise Conflict("The card is already in the basket", code="card_in_basket")
+    if basket is None:
+        basket = _new_basket(ctx, shift)
+    load = BasketCardLoad(
+        basket_id=basket.id,
+        account_id=account.id,
+        amount_minor=amount_minor,
+        created_at=ctx.clock.now(),
+    )
+    ctx.session.add(load)
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        action="basket.card_load",
+        entity_type="basket",
+        entity_id=basket.id,
+        after={
+            "load_id": load.id,
+            "code": mask_code(account.code),
+            "amount_minor": amount_minor,
+            "activation": account.status == "inactive",
+        },
+    )
+    return basket
+
+
+def void_card_load(ctx: Ctx, load_id: UUID) -> Basket:
+    _, basket = _begin(ctx)
+    basket = _need_basket(basket)
+    load = ctx.session.execute(
+        select(BasketCardLoad)
+        .where(BasketCardLoad.id == load_id, BasketCardLoad.basket_id == basket.id)
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if load is None:
+        raise NotFound("Card load not found")
+    if load.voided_at is not None:
+        raise Conflict("The card load is voided", code="line_voided")
+    load.voided_at = ctx.clock.now()
+    load.voided_by = _user(ctx)
+    ctx.session.flush()
+    account = ctx.session.get(StoredValueAccount, load.account_id)
+    assert account is not None
+    audit.record(
+        ctx,
+        action="basket.card_load_void",
+        entity_type="basket",
+        entity_id=basket.id,
+        before={
+            "load_id": load.id,
+            "code": mask_code(account.code),
+            "amount_minor": load.amount_minor,
+        },
+    )
+    return basket

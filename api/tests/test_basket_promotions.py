@@ -59,6 +59,7 @@ def test_basket_shows_multibuy_saving_and_net_totals(client, db, clock):
     # 15% inside 500: 65.2 -> 65
     assert b["totals"] == {
         "amount_minor": 500,
+        "goods_total_minor": 500,  # no gift card loads
         "tax_minor": 65,
         "total_minor": 500,
         "bands": [{"rate_bp": 1500, "amount_minor": 500, "tax_minor": 65}],

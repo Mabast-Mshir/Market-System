@@ -180,6 +180,13 @@
       },
       "BasketOut": {
         "properties": {
+          "card_loads": {
+            "items": {
+              "$ref": "#/components/schemas/CardLoadOut"
+            },
+            "title": "Card Loads",
+            "type": "array"
+          },
           "customer": {
             "anyOf": [
               {
@@ -253,6 +260,7 @@
           "promotions",
           "discount_minor",
           "customer",
+          "card_loads",
           "suspended_at",
           "expires_at"
         ],
@@ -308,6 +316,58 @@
         "title": "BasketPromotionOut",
         "type": "object"
       },
+      "BatchBody": {
+        "additionalProperties": false,
+        "properties": {
+          "codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Codes",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "codes"
+        ],
+        "title": "BatchBody",
+        "type": "object"
+      },
+      "BatchOut": {
+        "properties": {
+          "card_count": {
+            "title": "Card Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "card_count",
+          "created_at"
+        ],
+        "title": "BatchOut",
+        "type": "object"
+      },
       "Body_apply_price_list_api_price_lists_apply_post": {
         "properties": {
           "expected_rows": {
@@ -358,6 +418,26 @@
         "title": "Body_import_csv_api_catalogue_import_post",
         "type": "object"
       },
+      "Body_register_upload_api_gift_cards_batches_upload_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "name"
+        ],
+        "title": "Body_register_upload_api_gift_cards_batches_upload_post",
+        "type": "object"
+      },
       "CancelBatchOut": {
         "properties": {
           "cancelled": {
@@ -382,6 +462,135 @@
           "voided"
         ],
         "title": "CancelOut",
+        "type": "object"
+      },
+      "CardAdjustBody": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "amount_minor",
+          "reason"
+        ],
+        "title": "CardAdjustBody",
+        "type": "object"
+      },
+      "CardLoadBody": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "amount_minor"
+        ],
+        "title": "CardLoadBody",
+        "type": "object"
+      },
+      "CardLoadOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "code_masked": {
+            "title": "Code Masked",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code_masked",
+          "amount_minor"
+        ],
+        "title": "CardLoadOut",
+        "type": "object"
+      },
+      "CardLookupBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "CardLookupBody",
+        "type": "object"
+      },
+      "CardOut": {
+        "properties": {
+          "balance_minor": {
+            "title": "Balance Minor",
+            "type": "integer"
+          },
+          "code_masked": {
+            "title": "Code Masked",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "balance_minor",
+          "expires_at",
+          "code_masked"
+        ],
+        "title": "CardOut",
         "type": "object"
       },
       "CashMovementBody": {
@@ -612,6 +821,22 @@
             "title": "Earn Points",
             "type": "integer"
           },
+          "gift_card_expiry_months": {
+            "title": "Gift Card Expiry Months",
+            "type": "integer"
+          },
+          "gift_card_max_balance_minor": {
+            "title": "Gift Card Max Balance Minor",
+            "type": "integer"
+          },
+          "gift_card_min_load_minor": {
+            "title": "Gift Card Min Load Minor",
+            "type": "integer"
+          },
+          "gift_card_reload": {
+            "title": "Gift Card Reload",
+            "type": "boolean"
+          },
           "loyalty_enabled": {
             "title": "Loyalty Enabled",
             "type": "boolean"
@@ -715,7 +940,11 @@
           "redeem_points",
           "redeem_value_minor",
           "min_redeem_points",
-          "points_expiry_months"
+          "points_expiry_months",
+          "gift_card_min_load_minor",
+          "gift_card_max_balance_minor",
+          "gift_card_reload",
+          "gift_card_expiry_months"
         ],
         "title": "CheckoutSettingsOut",
         "type": "object"
@@ -781,6 +1010,50 @@
               }
             ],
             "title": "Earn Points"
+          },
+          "gift_card_expiry_months": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gift Card Expiry Months"
+          },
+          "gift_card_max_balance_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gift Card Max Balance Minor"
+          },
+          "gift_card_min_load_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gift Card Min Load Minor"
+          },
+          "gift_card_reload": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gift Card Reload"
           },
           "loyalty_enabled": {
             "anyOf": [
@@ -1602,6 +1875,59 @@
         "title": "EnrolBody",
         "type": "object"
       },
+      "EntryOut": {
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "balance_after": {
+            "title": "Balance After",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "kind",
+          "amount_minor",
+          "balance_after",
+          "reason",
+          "created_at"
+        ],
+        "title": "EntryOut",
+        "type": "object"
+      },
       "ExportOut": {
         "properties": {
           "points_ledger": {
@@ -1626,8 +1952,7 @@
           },
           "stored_value_accounts": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/StoredValueAccountOut"
             },
             "title": "Stored Value Accounts",
             "type": "array"
@@ -4415,6 +4740,44 @@
         "title": "QuantityBody",
         "type": "object"
       },
+      "ReasonBody": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ReasonBody",
+        "type": "object"
+      },
+      "ReceiptCardLoad": {
+        "description": "A gift card the sale activated or reloaded: its masked code, the amount put on it and\nthe card's balance right after.",
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "balance_after": {
+            "title": "Balance After",
+            "type": "integer"
+          },
+          "code_masked": {
+            "title": "Code Masked",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code_masked",
+          "amount_minor",
+          "balance_after"
+        ],
+        "title": "ReceiptCardLoad",
+        "type": "object"
+      },
       "ReceiptDoc": {
         "properties": {
           "amount_minor": {
@@ -4431,6 +4794,13 @@
           "barcode": {
             "title": "Barcode",
             "type": "string"
+          },
+          "card_loads": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptCardLoad"
+            },
+            "title": "Card Loads",
+            "type": "array"
           },
           "cash_due_minor": {
             "default": 0,
@@ -4656,6 +5026,17 @@
             "title": "Amount Minor",
             "type": "integer"
           },
+          "balance_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance After"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -4721,6 +5102,24 @@
         "title": "ReceiptPromotion",
         "type": "object"
       },
+      "RedeemedByKind": {
+        "properties": {
+          "gift_card": {
+            "title": "Gift Card",
+            "type": "integer"
+          },
+          "store_credit": {
+            "title": "Store Credit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gift_card",
+          "store_credit"
+        ],
+        "title": "RedeemedByKind",
+        "type": "object"
+      },
       "RefundsSection": {
         "properties": {
           "cash_rounding_minor": {
@@ -4765,6 +5164,17 @@
                 "type": "null"
               }
             ]
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
           },
           "idempotency_key": {
             "format": "uuid",
@@ -5251,6 +5661,10 @@
             "title": "Business Day",
             "type": "string"
           },
+          "card_loads_minor": {
+            "title": "Card Loads Minor",
+            "type": "integer"
+          },
           "cash_rounding_minor": {
             "title": "Cash Rounding Minor",
             "type": "integer"
@@ -5390,6 +5804,7 @@
           "amount_minor",
           "tax_minor",
           "total_minor",
+          "card_loads_minor",
           "discount_minor",
           "cash_rounding_minor",
           "cash_tendered_minor",
@@ -5444,9 +5859,14 @@
         "type": "object"
       },
       "SalesSection": {
+        "description": "`total_minor` is what the sales took: goods (`goods_total_minor`) and gift card loads\n(`card_loads_minor`). Amount, tax and the tax bands are of the goods only.",
         "properties": {
           "amount_minor": {
             "title": "Amount Minor",
+            "type": "integer"
+          },
+          "card_loads_minor": {
+            "title": "Card Loads Minor",
             "type": "integer"
           },
           "cash_rounding_minor": {
@@ -5459,6 +5879,10 @@
           },
           "discount_minor": {
             "title": "Discount Minor",
+            "type": "integer"
+          },
+          "goods_total_minor": {
+            "title": "Goods Total Minor",
             "type": "integer"
           },
           "tax_minor": {
@@ -5475,6 +5899,8 @@
           "amount_minor",
           "tax_minor",
           "total_minor",
+          "goods_total_minor",
+          "card_loads_minor",
           "discount_minor",
           "cash_rounding_minor"
         ],
@@ -5848,6 +6274,94 @@
         "title": "StoreOut",
         "type": "object"
       },
+      "StoredValueAccountOut": {
+        "properties": {
+          "activated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activated At"
+          },
+          "balance_minor": {
+            "title": "Balance Minor",
+            "type": "integer"
+          },
+          "code_masked": {
+            "title": "Code Masked",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "code_masked",
+          "status",
+          "balance_minor",
+          "activated_at",
+          "expires_at"
+        ],
+        "title": "StoredValueAccountOut",
+        "type": "object"
+      },
+      "StoredValueSection": {
+        "description": "Money put on and taken off cards by the day's sales and returns, as positive amounts.\nA load is money owed to the customer, not a sale of goods; what cards paid is also in\n`tenders` under their method, like any other tender.",
+        "properties": {
+          "gift_cards_activated": {
+            "title": "Gift Cards Activated",
+            "type": "integer"
+          },
+          "loads_minor": {
+            "title": "Loads Minor",
+            "type": "integer"
+          },
+          "redeemed_by_kind": {
+            "$ref": "#/components/schemas/RedeemedByKind"
+          },
+          "refunded_to_cards_minor": {
+            "title": "Refunded To Cards Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "gift_cards_activated",
+          "loads_minor",
+          "redeemed_by_kind",
+          "refunded_to_cards_minor"
+        ],
+        "title": "StoredValueSection",
+        "type": "object"
+      },
       "SummaryOut": {
         "description": "The values the web needs to describe the promotion (\"3 for 5.00\", \"10% off\").",
         "properties": {
@@ -5993,6 +6507,17 @@
           "amount_minor": {
             "title": "Amount Minor",
             "type": "integer"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
           },
           "method": {
             "title": "Method",
@@ -6194,6 +6719,7 @@
         "type": "object"
       },
       "TotalsOut": {
+        "description": "`total_minor` is what the customer pays: the goods and the gift card loads. Tax and\nthe bands are of the goods only (a load is not a sale of goods).",
         "properties": {
           "amount_minor": {
             "title": "Amount Minor",
@@ -6205,6 +6731,10 @@
             },
             "title": "Bands",
             "type": "array"
+          },
+          "goods_total_minor": {
+            "title": "Goods Total Minor",
+            "type": "integer"
           },
           "tax_minor": {
             "title": "Tax Minor",
@@ -6219,6 +6749,7 @@
           "amount_minor",
           "tax_minor",
           "total_minor",
+          "goods_total_minor",
           "bands"
         ],
         "title": "TotalsOut",
@@ -6536,6 +7067,9 @@
             "title": "Shifts Spanning Cutoff",
             "type": "integer"
           },
+          "stored_value": {
+            "$ref": "#/components/schemas/StoredValueSection"
+          },
           "tax_bands": {
             "items": {
               "$ref": "#/components/schemas/TaxBandOut"
@@ -6584,7 +7118,8 @@
           "shifts_spanning_cutoff",
           "manual",
           "promotions",
-          "loyalty"
+          "loyalty",
+          "stored_value"
         ],
         "title": "ZReport",
         "type": "object"
@@ -6760,6 +7295,90 @@
           }
         },
         "summary": "Get Current",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/card-loads": {
+      "post": {
+        "operationId": "add_load_api_baskets_current_card_loads_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardLoadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Load",
+        "tags": [
+          "baskets"
+        ]
+      }
+    },
+    "/api/baskets/current/card-loads/{load_id}/void": {
+      "post": {
+        "operationId": "void_load_api_baskets_current_card_loads__load_id__void_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "load_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Load Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Void Load",
         "tags": [
           "baskets"
         ]
@@ -7810,6 +8429,247 @@
         "summary": "Adjust Points",
         "tags": [
           "customers"
+        ]
+      }
+    },
+    "/api/gift-cards/batches": {
+      "post": {
+        "operationId": "register_api_gift_cards_batches_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register",
+        "tags": [
+          "gift cards"
+        ]
+      }
+    },
+    "/api/gift-cards/batches/upload": {
+      "post": {
+        "operationId": "register_upload_api_gift_cards_batches_upload_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_register_upload_api_gift_cards_batches_upload_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register Upload",
+        "tags": [
+          "gift cards"
+        ]
+      }
+    },
+    "/api/gift-cards/{account_id}/adjust": {
+      "post": {
+        "operationId": "adjust_api_gift_cards__account_id__adjust_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardAdjustBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Adjust",
+        "tags": [
+          "gift cards"
+        ]
+      }
+    },
+    "/api/gift-cards/{account_id}/block": {
+      "post": {
+        "operationId": "block_api_gift_cards__account_id__block_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Block",
+        "tags": [
+          "gift cards"
+        ]
+      }
+    },
+    "/api/gift-cards/{account_id}/unblock": {
+      "post": {
+        "operationId": "unblock_api_gift_cards__account_id__unblock_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unblock",
+        "tags": [
+          "gift cards"
         ]
       }
     },
@@ -10307,6 +11167,50 @@
         "summary": "List Movements",
         "tags": [
           "stock"
+        ]
+      }
+    },
+    "/api/stored-value/lookup": {
+      "post": {
+        "operationId": "lookup_api_stored_value_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardLookupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "stored_value_unknown"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Lookup",
+        "tags": [
+          "gift cards"
         ]
       }
     },

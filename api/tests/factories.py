@@ -131,6 +131,15 @@ def purge_store(
             )
             conn.execute(
                 text(
+                    "delete from stored_value_entries where account_id in "
+                    "(select id from stored_value_accounts where issued_store_id = :s) "
+                    "or sale_id in (select id from sales where store_id = :s) "
+                    "or return_id in (select id from returns where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
                     "delete from return_lines where return_id in "
                     "(select id from returns where store_id = :s)"
                 ),
@@ -154,7 +163,7 @@ def purge_store(
                 p,
             )
             conn.execute(text("delete from markdowns where store_id = :s"), p)
-            for table in ("sale_discounts", "sale_payments", "sale_lines"):
+            for table in ("sale_discounts", "sale_payments", "sale_lines", "sale_card_loads"):
                 conn.execute(
                     text(
                         f"delete from {table} where sale_id in "
@@ -172,7 +181,27 @@ def purge_store(
                 ),
                 p,
             )
+            conn.execute(
+                text(
+                    "delete from basket_card_loads where basket_id in "
+                    "(select id from baskets where store_id = :s)"
+                ),
+                p,
+            )
             conn.execute(text("delete from baskets where store_id = :s"), p)
+            batches = list(
+                conn.execute(
+                    text(
+                        "delete from stored_value_accounts where issued_store_id = :s "
+                        "returning batch_id"
+                    ),
+                    p,
+                ).scalars()
+            )
+            conn.execute(
+                text("delete from gift_card_batches where id = any(:b)"),
+                {"b": [b for b in batches if b is not None]},
+            )
             conn.execute(text("delete from customers where created_store_id = :s"), p)
             conn.execute(text("delete from stock_movements where store_id = :s"), p)
             conn.execute(text("delete from stock_balances where store_id = :s"), p)
@@ -275,6 +304,7 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from returns where store_id = :s", p),
             ("select count(*) from store_counters where store_id = :s", p),
             ("select count(*) from markdowns where store_id = :s", p),
+            ("select count(*) from stored_value_accounts where issued_store_id = :s", p),
         ]
     queries += [("select count(*) from products where sku = :k", {"k": k}) for k in skus]
     queries += [("select count(*) from tax_classes where code = :k", {"k": k}) for k in tax_codes]

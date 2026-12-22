@@ -9,7 +9,10 @@ counter is locked and incremented only after every check has passed, so a refuse
 consumes a receipt number; the write phase runs in a savepoint, so a failure part-way leaves
 nothing behind. The member's `loyalty_accounts` row is locked after the counter (lock order
 step 6): a return of a member's sale reverses its share of the points the sale earned, and a
-refund to `points` gives back its share of the points the sale spent.
+refund to `points` gives back its share of the points the sale spent. A refund to
+`gift_card` goes back to a card the sale was paid with; that card's `stored_value_accounts`
+row is locked after the points account (step 7). Gift card loads are never returned: a
+return's lines are sale lines (goods) only.
 
 Quantities are grams for weight products and pieces for each products, like stock balances.
 Stores whose prices exclude tax refund the line tax on top of the amount, mirroring the sale
@@ -48,6 +51,9 @@ from supermarket.returns.models import Return, ReturnLine
 from supermarket.shifts.service import add_drawer_entry, require_own_shift
 from supermarket.stock.rules import MovementType
 from supermarket.stock.service import record_movement
+from supermarket.stored_value import service as stored_value
+from supermarket.stored_value.models import StoredValueAccount, find_account
+from supermarket.stored_value.service import mask_code
 from supermarket.stores.models import Store
 
 KEY_CONSTRAINT = "returns_idempotency_key_key"
@@ -69,6 +75,7 @@ class ReturnBody(BaseModel):
     lines: list[ReturnLineBody] = Field(min_length=1, max_length=MAX_LINES)
     method: str
     reference: str | None = None
+    code: str | None = None  # a refund to a gift card: the card's code
     reason: str | None = None
     approval: ApprovalIn | None = None
 
@@ -84,6 +91,7 @@ class _Setup:
     is_points: bool
     reference: str | None
     reason: str | None
+    card_id: UUID | None = None  # a refund to a gift card: the card the sale used
 
 
 @dataclass
@@ -178,11 +186,32 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
             details={"method": body.method},
         )
     refuse_card_text(reason)
+    if conf["kind"] == "gift_card":
+        assert sale is not None  # allowed only when the sale was paid by gift card
+        card = _card_of_sale(ctx, sale, body)
+        return _Setup(store, cfg, sale, False, False, mask_code(card.code), reason, card.id)
     # a points refund's reference is written with it ("N pts")
     reference = (
         None if is_cash or is_points else clean_tender_reference(conf, body.method, body.reference)
     )
     return _Setup(store, cfg, sale, is_cash, is_points, reference, reason)
+
+
+def _card_of_sale(ctx: Ctx, sale: Sale, body: ReturnBody) -> StoredValueAccount:
+    """The gift card a refund goes back to: one the sale was paid with, named by its code."""
+    if body.code is None or not body.code.strip():
+        raise ValidationFailed("A refund to a gift card needs its code", code="code_required")
+    card = find_account(ctx.session, body.code)
+    used = set(
+        ctx.session.scalars(
+            select(SalePayment.stored_value_account_id).where(
+                SalePayment.sale_id == sale.id, SalePayment.method == body.method
+            )
+        )
+    )
+    if card is None or card.id not in used:
+        raise ValidationFailed("That card did not pay for this sale", code="card_not_in_sale")
+    return card
 
 
 def _live_member(ctx: Ctx, sale: Sale) -> Customer | None:
@@ -371,7 +400,7 @@ def _plan_points(ctx: Ctx, setup: _Setup, method: str, refund_minor: int, now: d
     )
     reversed_ = points_share(
         done.get("earned", 0),
-        sale.total_minor,
+        sale.total_minor - sale.card_loads_minor,  # points were earned on the goods only
         refunded_before,
         refund_minor,
         done.get("reversed", 0),
@@ -430,6 +459,16 @@ def _post_points(ctx: Ctx, points: _Points, return_id: UUID, now: datetime) -> N
         loyalty.post(
             ctx.session, points.account, "reversed", -points.reversed, now, return_id=return_id
         )
+
+
+def _lock_card(ctx: Ctx, setup: _Setup, now: datetime) -> StoredValueAccount | None:
+    """Lock the gift card a refund goes back to (after the points account) and refuse a
+    blocked or expired one: the money would be lost on it."""
+    if setup.card_id is None:
+        return None
+    card = stored_value.lock_accounts(ctx.session, {setup.card_id})[setup.card_id]
+    stored_value.refuse_unusable(card, now)
+    return card
 
 
 def _preview_refund(ctx: Ctx, body: ReturnBody, setup: _Setup) -> int:
@@ -523,6 +562,7 @@ def _write(
         session.flush()
     number = counter.next_receipt_number
     points = _plan_points(ctx, setup, body.method, plan.refund_minor, now)
+    card = _lock_card(ctx, setup, now)
     assert ctx.actor.user_id is not None
     ret = Return(
         store_id=store.id,
@@ -586,6 +626,8 @@ def _write(
             ctx, shift, kind="refund", amount_minor=-payout, reference=("return", ret.id)
         )
     _post_points(ctx, points, ret.id, now)
+    if card is not None:
+        stored_value.post(session, card, "refunded", plan.refund_minor, now, return_id=ret.id)
     counter.next_receipt_number = number + 1
     session.flush()
     audit.record(

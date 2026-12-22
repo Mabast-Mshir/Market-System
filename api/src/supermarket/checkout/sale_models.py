@@ -29,7 +29,9 @@ class Sale(Base):
     cashier_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     amount_minor: Mapped[int] = mapped_column(BigInteger)
     tax_minor: Mapped[int] = mapped_column(BigInteger)
-    total_minor: Mapped[int] = mapped_column(BigInteger)
+    total_minor: Mapped[int] = mapped_column(BigInteger)  # goods and gift card loads
+    # the gift card loads in total_minor (not goods: no tax, no lines, no points)
+    card_loads_minor: Mapped[int] = mapped_column(BigInteger, server_default="0")
     discount_minor: Mapped[int] = mapped_column(BigInteger)
     cash_rounding_minor: Mapped[int] = mapped_column(BigInteger)
     cash_tendered_minor: Mapped[int] = mapped_column(BigInteger)
@@ -68,7 +70,10 @@ class SalePayment(Base):
     method: Mapped[str]
     is_cash: Mapped[bool]
     amount_minor: Mapped[int] = mapped_column(BigInteger)  # cash: the amount applied
-    reference: Mapped[str | None]
+    reference: Mapped[str | None]  # a gift card: its masked code
+    stored_value_account_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("stored_value_accounts.id")
+    )
 
 
 class SaleDiscount(Base):

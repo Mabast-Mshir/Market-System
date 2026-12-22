@@ -14,7 +14,7 @@ from supermarket.core.errors import NotFound, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
 
 _TENDER_CODE = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
-_TENDER_KINDS = ("cash", "recorded", "points")
+_TENDER_KINDS = ("cash", "recorded", "points", "gift_card")
 HEADER_KEYS = ("legal_name", "address", "tax_id", "phone", "footer")
 HEADER_MAX = 200
 _INT_MAX = 2**31 - 1
@@ -59,6 +59,10 @@ class CheckoutSettingsPatch(BaseModel):
     redeem_value_minor: int | None = None
     min_redeem_points: int | None = None
     points_expiry_months: int | None = None
+    gift_card_min_load_minor: int | None = None
+    gift_card_max_balance_minor: int | None = None
+    gift_card_reload: bool | None = None
+    gift_card_expiry_months: int | None = None
 
 
 # Loyalty field ranges (the migration's CHECKs say the same).
@@ -70,6 +74,7 @@ LOYALTY_RANGES = {
     "min_redeem_points": (0, 1_000_000),
 }
 POINTS_EXPIRY_MAX = 120
+GIFT_CARD_EXPIRY_MAX = 120
 
 _FIELDS = tuple(CheckoutSettingsPatch.model_fields)
 
@@ -113,6 +118,16 @@ def _validate_tenders(tenders: list[dict[str, Any]]) -> None:
         raise _bad(
             "tender_points_invalid",
             "At most one tender may be kind points, with code points and no reference",
+        )
+    # Like points: the gift card tender's reference is the masked card code, never asked for.
+    gift = [t for t in tenders if t["kind"] == "gift_card" or t["code"] == "gift_card"]
+    if len(gift) > 1 or any(
+        t["kind"] != "gift_card" or t["code"] != "gift_card" or t.get("requires_reference")
+        for t in gift
+    ):
+        raise _bad(
+            "tender_gift_card_invalid",
+            "At most one tender may be kind gift_card, with code gift_card and no reference",
         )
 
 
@@ -163,6 +178,13 @@ def _validate(values: dict[str, Any]) -> None:
         0 <= values["points_expiry_months"] <= POINTS_EXPIRY_MAX
     ):
         raise _bad("points_expiry_invalid", "points_expiry_months must be 0-120")
+    for field in ("gift_card_min_load_minor", "gift_card_max_balance_minor"):
+        if field in values and not 1 <= values[field] <= MAX_AMOUNT_MINOR:
+            raise _bad("gift_card_limit_invalid", f"{field} must be 1-{MAX_AMOUNT_MINOR}")
+    if "gift_card_expiry_months" in values and not (
+        0 <= values["gift_card_expiry_months"] <= GIFT_CARD_EXPIRY_MAX
+    ):
+        raise _bad("gift_card_expiry_invalid", "gift_card_expiry_months must be 0-120")
 
 
 def _check_markdown_prefix(row: CheckoutSettings, values: dict[str, Any]) -> None:
@@ -188,6 +210,12 @@ def update_checkout_settings(ctx: Ctx, patch: CheckoutSettingsPatch) -> Checkout
         values["tenders"] = [t.model_dump() for t in patch.tenders or []]
     _validate(values)
     _check_markdown_prefix(row, values)
+    low = values.get("gift_card_min_load_minor", row.gift_card_min_load_minor)
+    if low > values.get("gift_card_max_balance_minor", row.gift_card_max_balance_minor):
+        raise _bad(
+            "gift_card_limit_invalid",
+            "gift_card_min_load_minor cannot be above gift_card_max_balance_minor",
+        )
     before = snapshot(row)
     for field, value in values.items():
         setattr(row, field, value)

@@ -1,9 +1,9 @@
-"""Shop-issued codes (markdown stickers, member cards, and later stored value) share one
+"""Shop-issued codes (markdown stickers, member cards, gift cards and store credit notes) share one
 namespace with product barcodes: a code is refused at registration if another kind holds it.
 
 A code is compared exactly, upper-cased, and in its GTIN-equivalent forms (the 14-digit form
 product barcodes are stored in, and the 13-, 12- and 8-digit forms the same number can be
-printed in: stickers are stored as 13 digits, a member card as typed).
+printed in: stickers are stored as 13 digits, member cards and stored-value codes upper-cased).
 """
 
 from collections.abc import Iterable
@@ -16,6 +16,7 @@ from supermarket.catalogue.barcodes import InvalidBarcode, normalise_barcode
 from supermarket.catalogue.models import Barcode
 from supermarket.customers.models import Customer
 from supermarket.pricing.markdown_models import MarkdownLabel
+from supermarket.stored_value.models import StoredValueAccount
 
 CodeKind = Literal["product", "markdown", "member_card", "stored_value"]
 CHUNK = 5000
@@ -65,40 +66,48 @@ def code_in_use(session: Session, code: str) -> CodeKind | None:
     eans = _eans(forms)
     if eans and session.scalar(select(MarkdownLabel.id).where(MarkdownLabel.code.in_(eans))):
         return "markdown"
-    if session.scalar(select(Customer.id).where(Customer.card_code.in_(_cards(forms))).limit(1)):
+    cards = _cards(forms)
+    if session.scalar(select(Customer.id).where(Customer.card_code.in_(cards)).limit(1)):
         return "member_card"
+    if session.scalar(
+        select(StoredValueAccount.id).where(StoredValueAccount.code.in_(cards)).limit(1)
+    ):
+        return "stored_value"
     return None
 
 
-def shop_codes_in_use(session: Session, codes: Iterable[str]) -> dict[str, CodeKind]:
-    """For a batch of codes (a catalogue import), the shop-issued kind holding each one that is
-    taken. Product barcodes are not checked here (the caller knows their owners). One query per
-    code table and chunk of codes, however many codes there are."""
+def _held(session: Session, column, values: list[str]) -> set[str]:  # noqa: ANN001
+    held: set[str] = set()
+    for i in range(0, len(values), CHUNK):
+        held.update(
+            v for v in session.scalars(select(column).where(column.in_(values[i : i + CHUNK]))) if v
+        )
+    return held
+
+
+def shop_codes_in_use(
+    session: Session, codes: Iterable[str], *, products: bool = False
+) -> dict[str, CodeKind]:
+    """For a batch of codes (a catalogue import, a gift card batch), the kind holding each one
+    that is taken. Product barcodes are checked only with `products` (an import knows their
+    owners). One query per code table and chunk of codes, however many codes there are."""
     forms_of = {code: code_forms(code) for code in codes}
     found: dict[str, CodeKind] = {}
     all_forms = sorted({f for forms in forms_of.values() for f in forms})
 
-    held_eans: set[str] = set()
-    eans = _eans(all_forms)
-    for i in range(0, len(eans), CHUNK):
-        held_eans.update(
-            session.scalars(
-                select(MarkdownLabel.code).where(MarkdownLabel.code.in_(eans[i : i + CHUNK]))
-            )
-        )
-    held_cards: set[str] = set()
+    held_products = _held(session, Barcode.code, all_forms) if products else set()
+    held_eans = _held(session, MarkdownLabel.code, _eans(all_forms))
     cards = _cards(all_forms)
-    for i in range(0, len(cards), CHUNK):
-        held_cards.update(
-            c
-            for c in session.scalars(
-                select(Customer.card_code).where(Customer.card_code.in_(cards[i : i + CHUNK]))
-            )
-            if c is not None
-        )
+    held_cards = _held(session, Customer.card_code, cards)
+    held_stored = _held(session, StoredValueAccount.code, cards)
     for code, forms in forms_of.items():
-        if held_eans.intersection(forms):
+        upper = {f.upper() for f in forms}
+        if held_products.intersection(forms):
+            found[code] = "product"
+        elif held_eans.intersection(forms):
             found[code] = "markdown"
-        elif held_cards.intersection(f.upper() for f in forms):
+        elif held_cards.intersection(upper):
             found[code] = "member_card"
+        elif held_stored.intersection(upper):
+            found[code] = "stored_value"
     return found

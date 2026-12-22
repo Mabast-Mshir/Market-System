@@ -34,6 +34,9 @@ from supermarket.reports.routes import router as reports_router
 from supermarket.returns.routes import router as returns_router
 from supermarket.shifts.routes import router as shifts_router
 from supermarket.stock.routes import router as stock_router
+from supermarket.stored_value.routes import UPLOAD_PATH as GIFT_CARD_UPLOAD
+from supermarket.stored_value.routes import router as gift_cards_router
+from supermarket.stored_value.till_routes import router as card_loads_router
 
 
 def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
@@ -49,7 +52,12 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.clock = clock or SystemClock()
     register_error_handlers(app)
-    for path in ("/api/catalogue/import", "/api/price-lists/check", "/api/price-lists/apply"):
+    for path in (
+        "/api/catalogue/import",
+        "/api/price-lists/check",
+        "/api/price-lists/apply",
+        GIFT_CARD_UPLOAD,
+    ):
         app.add_middleware(UploadLimitMiddleware, path=path)
     app.include_router(auth_router)
     app.include_router(admin_router)
@@ -67,6 +75,8 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(till_auth_router)
     app.include_router(shifts_router)
     app.include_router(baskets_router)
+    app.include_router(card_loads_router)
+    app.include_router(gift_cards_router)
     app.include_router(customers_router)
     app.include_router(till_customers_router)
     app.include_router(sales_router)

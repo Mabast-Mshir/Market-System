@@ -25,6 +25,7 @@ from supermarket.customers import loyalty
 from supermarket.customers.models import Customer
 from supermarket.pricing.codes import code_forms, code_in_use, mask_code
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
+from supermarket.stored_value import service as stored_value
 
 NAME_MAX = 80
 PHONE_MAX = 20
@@ -400,7 +401,7 @@ def update_customer(ctx: Ctx, customer_id: UUID, patch: CustomerPatch) -> Custom
 
 def export_customer(ctx: Ctx, customer_id: UUID) -> dict[str, Any]:
     """Everything held about the customer (a subject access request): the profile, their
-    sales, and (from later tasks) the points ledger and stored-value accounts."""
+    sales, the points ledger and the stored-value accounts held in their name (masked)."""
     customer = get_customer(ctx.session, customer_id)
     sales = [
         {
@@ -417,12 +418,28 @@ def export_customer(ctx: Ctx, customer_id: UUID) -> dict[str, Any]:
         )
     ]
     points = loyalty.ledger_of(ctx.session, customer.id)
+    cards = [
+        {
+            "id": a.id,
+            "kind": a.kind,
+            "code_masked": mask_code(a.code),
+            "status": a.status,
+            "balance_minor": a.balance_minor,
+            "activated_at": a.activated_at,
+            "expires_at": a.expires_at,
+        }
+        for a in stored_value.accounts_of_customer(ctx.session, customer.id)
+    ]
     audit.record(
         ctx,
         action="customer.export",
         entity_type="customer",
         entity_id=customer.id,
-        after={"sales": len(sales), "points_entries": len(points)},
+        after={
+            "sales": len(sales),
+            "points_entries": len(points),
+            "stored_value_accounts": len(cards),
+        },
     )
     return {
         "profile": {
@@ -441,7 +458,7 @@ def export_customer(ctx: Ctx, customer_id: UUID) -> dict[str, Any]:
         "sales": sales,
         "sales_summary": {"count": len(sales), "total_minor": sum(s["total_minor"] for s in sales)},
         "points_ledger": points,
-        "stored_value_accounts": [],
+        "stored_value_accounts": cards,
     }
 
 

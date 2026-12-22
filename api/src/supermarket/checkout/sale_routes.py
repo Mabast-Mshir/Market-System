@@ -72,7 +72,8 @@ class SaleOut(BaseModel):
     cashier_id: UUID
     amount_minor: int
     tax_minor: int
-    total_minor: int
+    total_minor: int  # goods and gift card loads
+    card_loads_minor: int
     discount_minor: int
     cash_rounding_minor: int
     cash_tendered_minor: int

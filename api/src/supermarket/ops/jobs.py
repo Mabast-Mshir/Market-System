@@ -37,6 +37,7 @@ from supermarket.ops.retention import (
 )
 from supermarket.ops.targets import WAL_PREFIX, target_from_url
 from supermarket.stock.ledger_check import verify_ledger
+from supermarket.stored_value.service import expire_due, verify_stored_value_ledger
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +84,7 @@ JOB_SCHEDULE: dict[str, JobSpec] = {
     ),
     "verify_ledger": JobSpec(timedelta(hours=36), cron={"hour": 5, "minute": 0}),
     "loyalty_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 30}),
+    "stored_value_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 45}),
     # Runs every 5 minutes but records a run only when it uploaded something or failed
     # (R37c): a closed shop produces no WAL. An idle run is still recorded every 12 h, so
     # the latest run says whether a target is configured. Without one it is never stale by
@@ -294,18 +296,22 @@ def job_partitions(owner_engine: Engine, clock: Clock) -> dict[str, Any]:
 
 
 def job_verify_ledger(engine: Engine) -> dict[str, Any]:
-    """Stock balances against their movements, and points balances against their entries."""
+    """Stock balances against their movements, points balances against their entries, and
+    card balances against the stored-value ledger."""
     with engine.connect() as conn:
         mismatches = verify_ledger(conn)
         points = verify_points_ledger(conn)
+        cards = verify_stored_value_ledger(conn)
     problems = []
     if mismatches:
         problems.append(f"{len(mismatches)} stock balance(s) differ from the movement ledger")
     if points:
         problems.append(f"{len(points)} points balance(s) differ from the points ledger")
+    if cards:
+        problems.append(f"{len(cards)} card balance(s) differ from the stored-value ledger")
     if problems:
         raise RuntimeError("; ".join(problems))
-    return {"mismatches": 0, "points_mismatches": 0}
+    return {"mismatches": 0, "points_mismatches": 0, "stored_value_mismatches": 0}
 
 
 def job_loyalty_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
@@ -313,6 +319,15 @@ def job_loyalty_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
     `points_expiry_months`. One transaction; idempotent (see `expire_inactive`)."""
     with engine.connect() as conn, Session(bind=conn) as session:
         detail = expire_inactive(session, clock.now())
+        session.commit()
+    return detail
+
+
+def job_stored_value_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Write off the balance of gift cards past their expiry date. One transaction;
+    idempotent (see `expire_due`)."""
+    with engine.connect() as conn, Session(bind=conn) as session:
+        detail = expire_due(session, clock.now())
         session.commit()
     return detail
 

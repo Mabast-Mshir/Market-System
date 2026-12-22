@@ -122,12 +122,22 @@ class AdjustBody(BaseModel):
     reason: str
 
 
+class StoredValueAccountOut(BaseModel):
+    id: UUID
+    kind: str
+    code_masked: str
+    status: str
+    balance_minor: int
+    activated_at: datetime | None
+    expires_at: datetime | None
+
+
 class ExportOut(BaseModel):
     profile: ProfileOut
     sales: list[ExportSaleOut]
     sales_summary: SalesSummaryOut
     points_ledger: list[PointsEntryOut]  # oldest first
-    stored_value_accounts: list[dict]  # Task 9
+    stored_value_accounts: list[StoredValueAccountOut]
 
 
 def customer_out(c: Customer) -> CustomerOut:

@@ -48,8 +48,8 @@ export class FakeBasket {
     const total = this.forcedTotal ?? sum;
     return {
       id: this.id, status, lines: this.lines.map((l) => ({ ...l })),
-      totals: { amount_minor: total, tax_minor: 0, total_minor: total, bands: [] },
-      suspended_at: null, expires_at: null,
+      totals: { amount_minor: total, tax_minor: 0, total_minor: total, goods_total_minor: total, bands: [] },
+      card_loads: [], suspended_at: null, expires_at: null,
     };
   }
 

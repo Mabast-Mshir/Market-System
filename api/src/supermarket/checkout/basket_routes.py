@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
+from sqlalchemy import select
 
 from supermarket.auth.deps import require_till
 from supermarket.auth.permissions import Permission
@@ -15,6 +16,8 @@ from supermarket.core.context import Ctx
 from supermarket.customers.service import CustomerShortOut, short_out
 from supermarket.pricing.promotion_service import ApplicationOut
 from supermarket.pricing.promotions import Kind
+from supermarket.stored_value.models import StoredValueAccount, live_loads
+from supermarket.stored_value.service import mask_code
 
 router = APIRouter(prefix="/api/baskets", tags=["baskets"])
 
@@ -104,10 +107,20 @@ class TaxBandOut(BaseModel):
 
 
 class TotalsOut(BaseModel):
+    """`total_minor` is what the customer pays: the goods and the gift card loads. Tax and
+    the bands are of the goods only (a load is not a sale of goods)."""
+
     amount_minor: int
     tax_minor: int
     total_minor: int
+    goods_total_minor: int
     bands: list[TaxBandOut]
+
+
+class CardLoadOut(BaseModel):
+    id: UUID
+    code_masked: str
+    amount_minor: int
 
 
 class BasketOut(BaseModel):
@@ -118,6 +131,7 @@ class BasketOut(BaseModel):
     promotions: list[BasketPromotionOut]
     discount_minor: int  # promotions only
     customer: CustomerShortOut | None  # the member attached
+    card_loads: list[CardLoadOut]  # the live gift card loads, in the order added
     suspended_at: datetime | None
     expires_at: datetime | None
 
@@ -145,6 +159,14 @@ def basket_out(ctx: Ctx, basket: Basket) -> BasketOut:
     by_id = {p.line.id: p for p in priced.lines}
     totals = priced.totals
     mode = service.rounding_mode(ctx)
+    loads = live_loads(ctx.session, basket.id)
+    codes = dict(
+        ctx.session.execute(
+            select(StoredValueAccount.id, StoredValueAccount.code).where(
+                StoredValueAccount.id.in_([ld.account_id for ld in loads])
+            )
+        ).all()
+    )
     return BasketOut(
         id=basket.id,
         status=basket.status,
@@ -164,10 +186,17 @@ def basket_out(ctx: Ctx, basket: Basket) -> BasketOut:
         ],
         discount_minor=priced.discount_minor,
         customer=short_out(customer) if customer else None,
+        card_loads=[
+            CardLoadOut(
+                id=ld.id, code_masked=mask_code(codes[ld.account_id]), amount_minor=ld.amount_minor
+            )
+            for ld in loads
+        ],
         totals=TotalsOut(
             amount_minor=totals.amount_minor,
             tax_minor=totals.tax_minor,
-            total_minor=totals.total_minor,
+            total_minor=totals.total_minor + service.loads_total(loads),
+            goods_total_minor=totals.total_minor,
             bands=[
                 TaxBandOut(rate_bp=b.rate_bp, amount_minor=b.amount_minor, tax_minor=b.tax_minor)
                 for b in totals.bands

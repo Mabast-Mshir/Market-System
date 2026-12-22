@@ -46,4 +46,8 @@ class CheckoutSettings(Base):
     redeem_value_minor: Mapped[int] = mapped_column(BigInteger, server_default="100")
     min_redeem_points: Mapped[int] = mapped_column(server_default="0")
     points_expiry_months: Mapped[int] = mapped_column(server_default="0")
+    gift_card_min_load_minor: Mapped[int] = mapped_column(BigInteger, server_default="100")
+    gift_card_max_balance_minor: Mapped[int] = mapped_column(BigInteger, server_default="100000")
+    gift_card_reload: Mapped[bool] = mapped_column(server_default="true")
+    gift_card_expiry_months: Mapped[int] = mapped_column(server_default="0")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

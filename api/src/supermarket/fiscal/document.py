@@ -31,6 +31,16 @@ class ReceiptLoyalty:
 
 
 @dataclass
+class ReceiptCardLoad:
+    """A gift card the sale activated or reloaded: its masked code, the amount put on it and
+    the card's balance right after."""
+
+    code_masked: str
+    amount_minor: int
+    balance_after: int
+
+
+@dataclass
 class ReceiptLine:
     name: dict[str, Any]
     sku: str
@@ -56,7 +66,9 @@ class ReceiptPayment:
     method: str
     label: str
     amount_minor: int
-    reference: str | None
+    reference: str | None  # a gift card: its masked code
+    # a gift card: the card's balance right after this sale or refund (None otherwise)
+    balance_after: int | None = None
 
 
 @dataclass
@@ -91,3 +103,5 @@ class ReceiptDoc:
     savings_minor: int = 0
     # A member's sale: the points it earned and spent and the balance after (None otherwise).
     loyalty: ReceiptLoyalty | None = None
+    # Gift card loads, printed after the lines: they are not goods (no tax, no lines).
+    card_loads: list[ReceiptCardLoad] = Field(default_factory=list)

@@ -89,6 +89,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/baskets/current/card-loads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Load */
+        post: operations["add_load_api_baskets_current_card_loads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/baskets/current/card-loads/{load_id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Void Load */
+        post: operations["void_load_api_baskets_current_card_loads__load_id__void_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/baskets/current/complete": {
         parameters: {
             query?: never;
@@ -463,6 +497,91 @@ export interface paths {
          * @description 201 when written, 200 when the key replays a stored adjustment.
          */
         post: operations["adjust_points_api_customers__customer_id__points_adjust_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register */
+        post: operations["register_api_gift_cards_batches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/batches/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register Upload */
+        post: operations["register_upload_api_gift_cards_batches_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/{account_id}/adjust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adjust */
+        post: operations["adjust_api_gift_cards__account_id__adjust_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/{account_id}/block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Block */
+        post: operations["block_api_gift_cards__account_id__block_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/{account_id}/unblock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unblock */
+        post: operations["unblock_api_gift_cards__account_id__unblock_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1213,6 +1332,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stored-value/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lookup */
+        post: operations["lookup_api_stored_value_lookup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tax-classes": {
         parameters: {
             query?: never;
@@ -1541,6 +1677,8 @@ export interface components {
         };
         /** BasketOut */
         BasketOut: {
+            /** Card Loads */
+            card_loads: components["schemas"]["CardLoadOut"][];
             customer: components["schemas"]["CustomerShortOut"] | null;
             /** Discount Minor */
             discount_minor: number;
@@ -1582,6 +1720,30 @@ export interface components {
             /** Saving Minor */
             saving_minor: number;
         };
+        /** BatchBody */
+        BatchBody: {
+            /** Codes */
+            codes: string[];
+            /** Name */
+            name: string;
+        };
+        /** BatchOut */
+        BatchOut: {
+            /** Card Count */
+            card_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** Body_apply_price_list_api_price_lists_apply_post */
         Body_apply_price_list_api_price_lists_apply_post: {
             /** Expected Rows */
@@ -1608,6 +1770,16 @@ export interface components {
              */
             file: string;
         };
+        /** Body_register_upload_api_gift_cards_batches_upload_post */
+        Body_register_upload_api_gift_cards_batches_upload_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /** Name */
+            name: string;
+        };
         /** CancelBatchOut */
         CancelBatchOut: {
             /** Cancelled */
@@ -1617,6 +1789,60 @@ export interface components {
         CancelOut: {
             /** Voided */
             voided: number;
+        };
+        /** CardAdjustBody */
+        CardAdjustBody: {
+            /** Amount Minor */
+            amount_minor: number;
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
+            /** Reason */
+            reason: string;
+        };
+        /** CardLoadBody */
+        CardLoadBody: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Code */
+            code: string;
+        };
+        /** CardLoadOut */
+        CardLoadOut: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Code Masked */
+            code_masked: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        };
+        /** CardLookupBody */
+        CardLookupBody: {
+            /** Code */
+            code: string;
+        };
+        /** CardOut */
+        CardOut: {
+            /** Balance Minor */
+            balance_minor: number;
+            /** Code Masked */
+            code_masked: string;
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
         };
         /** CashMovementBody */
         CashMovementBody: {
@@ -1723,6 +1949,14 @@ export interface components {
             earn_per_minor: number;
             /** Earn Points */
             earn_points: number;
+            /** Gift Card Expiry Months */
+            gift_card_expiry_months: number;
+            /** Gift Card Max Balance Minor */
+            gift_card_max_balance_minor: number;
+            /** Gift Card Min Load Minor */
+            gift_card_min_load_minor: number;
+            /** Gift Card Reload */
+            gift_card_reload: boolean;
             /** Loyalty Enabled */
             loyalty_enabled: boolean;
             /** Markdown Label Size */
@@ -1775,6 +2009,14 @@ export interface components {
             earn_per_minor?: number | null;
             /** Earn Points */
             earn_points?: number | null;
+            /** Gift Card Expiry Months */
+            gift_card_expiry_months?: number | null;
+            /** Gift Card Max Balance Minor */
+            gift_card_max_balance_minor?: number | null;
+            /** Gift Card Min Load Minor */
+            gift_card_min_load_minor?: number | null;
+            /** Gift Card Reload */
+            gift_card_reload?: boolean | null;
             /** Loyalty Enabled */
             loyalty_enabled?: boolean | null;
             /** Markdown Label Size */
@@ -2049,6 +2291,32 @@ export interface components {
             /** Phone */
             phone?: string | null;
         };
+        /** EntryOut */
+        EntryOut: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Amount Minor */
+            amount_minor: number;
+            /** Balance After */
+            balance_after: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Reason */
+            reason: string | null;
+        };
         /** ExportOut */
         ExportOut: {
             /** Points Ledger */
@@ -2058,9 +2326,7 @@ export interface components {
             sales: components["schemas"]["ExportSaleOut"][];
             sales_summary: components["schemas"]["SalesSummaryOut"];
             /** Stored Value Accounts */
-            stored_value_accounts: {
-                [key: string]: unknown;
-            }[];
+            stored_value_accounts: components["schemas"]["StoredValueAccountOut"][];
         };
         /** ExportSaleOut */
         ExportSaleOut: {
@@ -3067,6 +3333,24 @@ export interface components {
             /** Quantity */
             quantity: number;
         };
+        /** ReasonBody */
+        ReasonBody: {
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * ReceiptCardLoad
+         * @description A gift card the sale activated or reloaded: its masked code, the amount put on it and
+         *     the card's balance right after.
+         */
+        ReceiptCardLoad: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Balance After */
+            balance_after: number;
+            /** Code Masked */
+            code_masked: string;
+        };
         /** ReceiptDoc */
         ReceiptDoc: {
             /** Amount Minor */
@@ -3075,6 +3359,8 @@ export interface components {
             bands: components["schemas"]["TaxBand"][];
             /** Barcode */
             barcode: string;
+            /** Card Loads */
+            card_loads?: components["schemas"]["ReceiptCardLoad"][];
             /**
              * Cash Due Minor
              * @default 0
@@ -3170,6 +3456,8 @@ export interface components {
         ReceiptPayment: {
             /** Amount Minor */
             amount_minor: number;
+            /** Balance After */
+            balance_after?: number | null;
             /** Label */
             label: string;
             /** Method */
@@ -3194,6 +3482,13 @@ export interface components {
             /** Saving Minor */
             saving_minor: number;
         };
+        /** RedeemedByKind */
+        RedeemedByKind: {
+            /** Gift Card */
+            gift_card: number;
+            /** Store Credit */
+            store_credit: number;
+        };
         /** RefundsSection */
         RefundsSection: {
             /** Cash Rounding Minor */
@@ -3210,6 +3505,8 @@ export interface components {
         /** ReturnBody */
         ReturnBody: {
             approval?: components["schemas"]["ApprovalIn"] | null;
+            /** Code */
+            code?: string | null;
             /**
              * Idempotency Key
              * Format: uuid
@@ -3405,6 +3702,8 @@ export interface components {
              * Format: date
              */
             business_day: string;
+            /** Card Loads Minor */
+            card_loads_minor: number;
             /** Cash Rounding Minor */
             cash_rounding_minor: number;
             /** Cash Tendered Minor */
@@ -3480,16 +3779,24 @@ export interface components {
             /** Reference */
             reference: string | null;
         };
-        /** SalesSection */
+        /**
+         * SalesSection
+         * @description `total_minor` is what the sales took: goods (`goods_total_minor`) and gift card loads
+         *     (`card_loads_minor`). Amount, tax and the tax bands are of the goods only.
+         */
         SalesSection: {
             /** Amount Minor */
             amount_minor: number;
+            /** Card Loads Minor */
+            card_loads_minor: number;
             /** Cash Rounding Minor */
             cash_rounding_minor: number;
             /** Count */
             count: number;
             /** Discount Minor */
             discount_minor: number;
+            /** Goods Total Minor */
+            goods_total_minor: number;
             /** Tax Minor */
             tax_minor: number;
             /** Total Minor */
@@ -3621,6 +3928,41 @@ export interface components {
             /** Timezone */
             timezone: string;
         };
+        /** StoredValueAccountOut */
+        StoredValueAccountOut: {
+            /** Activated At */
+            activated_at: string | null;
+            /** Balance Minor */
+            balance_minor: number;
+            /** Code Masked */
+            code_masked: string;
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+        };
+        /**
+         * StoredValueSection
+         * @description Money put on and taken off cards by the day's sales and returns, as positive amounts.
+         *     A load is money owed to the customer, not a sale of goods; what cards paid is also in
+         *     `tenders` under their method, like any other tender.
+         */
+        StoredValueSection: {
+            /** Gift Cards Activated */
+            gift_cards_activated: number;
+            /** Loads Minor */
+            loads_minor: number;
+            redeemed_by_kind: components["schemas"]["RedeemedByKind"];
+            /** Refunded To Cards Minor */
+            refunded_to_cards_minor: number;
+        };
         /**
          * SummaryOut
          * @description The values the web needs to describe the promotion ("3 for 5.00", "10% off").
@@ -3666,6 +4008,8 @@ export interface components {
         TenderBody: {
             /** Amount Minor */
             amount_minor: number;
+            /** Code */
+            code?: string | null;
             /** Method */
             method: string;
             /** Reference */
@@ -3739,12 +4083,18 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** TotalsOut */
+        /**
+         * TotalsOut
+         * @description `total_minor` is what the customer pays: the goods and the gift card loads. Tax and
+         *     the bands are of the goods only (a load is not a sale of goods).
+         */
         TotalsOut: {
             /** Amount Minor */
             amount_minor: number;
             /** Bands */
             bands: components["schemas"]["TaxBandOut"][];
+            /** Goods Total Minor */
+            goods_total_minor: number;
             /** Tax Minor */
             tax_minor: number;
             /** Total Minor */
@@ -3854,6 +4204,7 @@ export interface components {
             shifts: components["schemas"]["ShiftRow"][];
             /** Shifts Spanning Cutoff */
             shifts_spanning_cutoff: number;
+            stored_value: components["schemas"]["StoredValueSection"];
             /** Tax Bands */
             tax_bands: components["schemas"]["TaxBandOut"][];
             /** Tenders */
@@ -4002,6 +4353,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BasketOut"] | null;
+                };
+            };
+        };
+    };
+    add_load_api_baskets_current_card_loads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardLoadBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BasketOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    void_load_api_baskets_current_card_loads__load_id__void_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                load_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BasketOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4763,6 +5178,177 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PointsEntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_api_gift_cards_batches_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_upload_api_gift_cards_batches_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_register_upload_api_gift_cards_batches_upload_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adjust_api_gift_cards__account_id__adjust_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardAdjustBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    block_api_gift_cards__account_id__block_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unblock_api_gift_cards__account_id__unblock_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardOut"];
                 };
             };
             /** @description Validation Error */
@@ -6432,6 +7018,46 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lookup_api_stored_value_lookup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardLookupBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardOut"];
+                };
+            };
+            /** @description stored_value_unknown */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

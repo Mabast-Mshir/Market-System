@@ -42,6 +42,10 @@ class CheckoutSettingsOut(BaseModel):
     redeem_value_minor: int
     min_redeem_points: int
     points_expiry_months: int
+    gift_card_min_load_minor: int
+    gift_card_max_balance_minor: int
+    gift_card_reload: bool
+    gift_card_expiry_months: int
 
 
 def settings_out(row: CheckoutSettings) -> CheckoutSettingsOut:

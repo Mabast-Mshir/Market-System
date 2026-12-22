@@ -2,12 +2,13 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import BigInteger, ForeignKey, exists, select
+from sqlalchemy import BigInteger, ForeignKey, exists, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from supermarket.core.db import Base
 from supermarket.core.ids import uuid7
+from supermarket.stored_value.models import BasketCardLoad
 
 
 class Basket(Base):
@@ -61,16 +62,13 @@ class BasketLine(Base):
 
 
 def till_has_open_basket(session: Session, till_id: UUID) -> bool:
-    """True when the till has an open basket with at least one live (non-voided) line."""
-    return bool(
-        session.scalar(
-            select(
-                exists().where(
-                    Basket.till_id == till_id,
-                    Basket.status == "open",
-                    BasketLine.basket_id == Basket.id,
-                    BasketLine.voided_at.is_(None),
-                )
-            )
-        )
+    """True when the till has an open basket with at least one live (non-voided) line or
+    gift card load."""
+    open_basket = (Basket.till_id == till_id, Basket.status == "open")
+    lines = exists().where(
+        *open_basket, BasketLine.basket_id == Basket.id, BasketLine.voided_at.is_(None)
     )
+    loads = exists().where(
+        *open_basket, BasketCardLoad.basket_id == Basket.id, BasketCardLoad.voided_at.is_(None)
+    )
+    return bool(session.scalar(select(or_(lines, loads))))

@@ -452,7 +452,11 @@ def test_verify_ledger_detects_points_mismatch(db, clock):
     loyalty.adjust_points(ctx, c.id, 70, "opening", uuid4())
     engine = RolledBackEngine(db.connection())
     assert loyalty.verify_points_ledger(db.connection()) == []
-    assert jobs.job_verify_ledger(engine) == {"mismatches": 0, "points_mismatches": 0}
+    assert jobs.job_verify_ledger(engine) == {
+        "mismatches": 0,
+        "points_mismatches": 0,
+        "stored_value_mismatches": 0,
+    }
     db.execute(text("update loyalty_accounts set balance = balance + 5"))
     assert loyalty.verify_points_ledger(db.connection()) == [loyalty.PointsMismatch(c.id, 75, 70)]
     with pytest.raises(RuntimeError, match="1 points balance"):
