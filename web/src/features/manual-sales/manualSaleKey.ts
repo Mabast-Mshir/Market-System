@@ -1,13 +1,27 @@
-/**
- * The idempotency key of the manual sale being entered, kept outside the page. The same form
- * content (signature) after a retry, a remount or an unknown outcome reuses the key, so the slip
- * cannot be recorded twice. Dropped on success; changed content gets a new key.
- */
-let slot: { sig: string; key: string } | null = null;
+import type { components } from "../../api/schema";
 
-export function manualSaleKey(sig: string): string {
-  if (slot?.sig !== sig) slot = { sig, key: crypto.randomUUID() };
+type Body = components["schemas"]["ManualSaleBody"];
+
+/**
+ * The idempotency key of the manual sale being entered: one per form, not per content, kept
+ * outside the page so a remount keeps it. The server replays by key alone, so a key must never
+ * go out with a different body: after an unknown outcome the exact body is parked here and only
+ * that body is resent. Both are dropped on success or on a definite error.
+ */
+let slot: { key: string; pending: Body | null } | null = null;
+
+export function manualSaleKey(): string {
+  if (!slot) slot = { key: crypto.randomUUID(), pending: null };
   return slot.key;
+}
+
+/** The body whose outcome is unknown (it carries the key), or null. */
+export function pendingManualSale(): Body | null {
+  return slot?.pending ?? null;
+}
+
+export function parkManualSale(body: Body): void {
+  if (slot) slot.pending = body;
 }
 
 export function dropManualSaleKey(): void {

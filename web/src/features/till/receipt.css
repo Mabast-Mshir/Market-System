@@ -1,5 +1,5 @@
 /* The till receipt: an 80 mm thermal roll, 72 mm printable. Print only; hidden on screen. */
-/* A named page: only the receipt print root uses it (till.css keeps its own unnamed @page for the shift slip). */
+/* A named page: only the receipt print root uses it (till.css has its own named @page for the shift slip). */
 @page receipt { size: 80mm auto; margin: 0 }
 
 #receipt-print-root { display: none; }

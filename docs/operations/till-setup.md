@@ -108,5 +108,6 @@ cashier may not do alone. A wrong PIN counts towards the lockout, like a wrong p
 6. **Type in paper slips**, if any, on **Manual sales** (needs `sales.manual_entry`). Enter the
    time the sale happened (in the store's time), the lines, the payment and a note that
    says why. It must be within the last 14 days. Each slip gets a code starting with `M-`;
-   write it on the slip. Pressing the button twice, or after a network failure, never records
-   the sale twice.
+   write it on the slip. If the server does not answer, the sale may or may not be recorded:
+   the form locks and offers only **Retry**, which sends the same request again. The server
+   recognises it, so the sale is recorded once. Do not re-type the slip.

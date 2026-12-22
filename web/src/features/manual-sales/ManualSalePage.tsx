@@ -13,7 +13,7 @@ import { useCheckoutSettings } from "../tills/api";
 import { looksLikeCardNumber } from "../till/payRules";
 import { isUnknownOutcome } from "../till/useScanQueue";
 import { displayName, type Product, type ProductPage } from "../products/types";
-import { dropManualSaleKey, manualSaleKey } from "./manualSaleKey";
+import { dropManualSaleKey, manualSaleKey, parkManualSale, pendingManualSale } from "./manualSaleKey";
 
 type SaleOut = components["schemas"]["SaleOut"];
 type ManualSaleBody = components["schemas"]["ManualSaleBody"];
@@ -87,7 +87,8 @@ export function ManualSalePage() {
   const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [unknown, setUnknown] = useState(false);
+  // The body whose outcome is unknown. While it is set the form is locked and only Retry is offered.
+  const [pending, setPending] = useState<ManualSaleBody | null>(() => pendingManualSale());
   const [done, setDone] = useState<SaleOut | null>(null);
 
   const tenderConf = settings.data?.tenders ?? [];
@@ -120,37 +121,42 @@ export function ManualSalePage() {
   if (iso === null) problems.push("when");
   if (lines.length === 0) problems.push("noLines");
   if (noteText === "" || noteText.length > NOTE_MAX || noteCard) problems.push("note");
-  const signature = JSON.stringify([iso, bodyLines, bodyTenders, noteText]);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setShowErrors(true);
-    if (problems.length > 0 || busy) return;
+  async function send(body: ManualSaleBody) {
     setBusy(true);
     setError(null);
-    const body: ManualSaleBody = {
-      idempotency_key: manualSaleKey(signature),
-      occurred_at: iso!,
-      lines: bodyLines,
-      tenders: bodyTenders,
-      note: noteText,
-    };
     try {
       const sale = await apiFetch<SaleOut>("/api/sales/manual", { method: "POST", json: body });
       dropManualSaleKey();
-      setUnknown(false);
+      setPending(null);
       setDone(sale);
     } catch (err) {
-      // An unknown outcome keeps the key: pressing Save again replays the same request safely.
-      if (isUnknownOutcome(err)) setUnknown(true);
-      else {
-        setUnknown(false);
+      if (isUnknownOutcome(err)) {
+        // The sale may be recorded: only this exact body (it carries the key) may be sent again.
+        parkManualSale(body);
+        setPending(body);
+      } else {
         dropManualSaleKey();
+        setPending(null);
       }
       setError(apiErrorText(err));
     } finally {
       setBusy(false);
     }
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (pending) return void send(pending);
+    setShowErrors(true);
+    if (problems.length > 0 || busy) return;
+    void send({
+      idempotency_key: manualSaleKey(),
+      occurred_at: iso!,
+      lines: bodyLines,
+      tenders: bodyTenders,
+      note: noteText,
+    });
   }
 
   function reset() {
@@ -159,6 +165,7 @@ export function ManualSalePage() {
     setTenders([{ method: "", amount: "", reference: "" }]);
     setNote("");
     setShowErrors(false);
+    setPending(null);
     setWhen(storeLocalInput(new Date(), store.timezone));
   }
 
@@ -174,9 +181,27 @@ export function ManualSalePage() {
     );
   }
 
+  const restored = pending !== null && lines.length === 0; // a remount: the typed form is gone, the parked body is not
+  if (restored) {
+    return (
+      <form onSubmit={submit}>
+        <h1>{t("manual.title")}</h1>
+        <p role="status" className="form-note">{t("manual.unknownOutcome")}</p>
+        <fieldset disabled>
+          <div className="field">
+            <label htmlFor="manual-note-locked">{t("manual.note")}</label>
+            <textarea id="manual-note-locked" dir="auto" rows={3} value={pending.note} readOnly />
+          </div>
+        </fieldset>
+        {error && <p role="alert" className="form-error">{error}</p>}
+        <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? t("manual.saving") : t("manual.retry")}</button>
+      </form>
+    );
+  }
+
   const moneyError = t("manual.amountInvalid", { example: amountExample(exponent) });
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate>
+    <form onSubmit={submit} noValidate>
       <div className="toolbar">
         <h1>{t("manual.title")}</h1>
       </div>
@@ -184,6 +209,7 @@ export function ManualSalePage() {
         {t("manual.help", { tz: store.timezone })}{" "}
         <code dir="ltr">docs/operations/manual-sale-procedure.md</code>
       </p>
+      <fieldset disabled={pending !== null} className="manual__fields">
       <div className="field">
         <label htmlFor="manual-when">{t("manual.when", { tz: store.timezone })}</label>
         <input id="manual-when" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)}
@@ -305,10 +331,12 @@ export function ManualSalePage() {
         {showErrors && noteText.length > NOTE_MAX && <span className="field__error">{t("manual.noteTooLong", { max: NOTE_MAX })}</span>}
       </div>
 
+      </fieldset>
+
       {error && <p role="alert" className="form-error">{error}</p>}
-      {unknown && <p role="status" className="form-note">{t("manual.unknownOutcome")}</p>}
+      {pending && <p role="status" className="form-note">{t("manual.unknownOutcome")}</p>}
       <button type="submit" className="btn btn--primary" disabled={busy}>
-        {busy ? t("manual.saving") : t("manual.save")}
+        {busy ? t("manual.saving") : pending ? t("manual.retry") : t("manual.save")}
       </button>
     </form>
   );

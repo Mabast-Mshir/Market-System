@@ -140,9 +140,13 @@ describe("ShiftClose", () => {
     for (const text of ["T01", "Mona", "Opening float", "$100.00", "Expected", "Counted", "Variance"]) {
       expect(slip).toHaveTextContent(text);
     }
-    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    let classes = "";
+    const print = vi.spyOn(window, "print").mockImplementation(() => { classes = document.body.className; });
     await userEvent.click(within(result).getByRole("button", { name: "Print slip" }));
     expect(print).toHaveBeenCalled();
+    expect(classes).toContain("printing-shift-slip"); // the slip print rules are scoped to this class
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.body.className).not.toContain("printing-shift-slip");
     print.mockRestore();
   });
 

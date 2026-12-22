@@ -68,11 +68,13 @@
 .till-slip__row { display: flex; justify-content: space-between; gap: 0.5rem; }
 .till-slip dt, .till-slip dd { margin: 0; }
 
+/* Every print rule is scoped to body.printing-shift-slip, which ShiftClose sets only while it prints. */
+@page shift-slip { size: 80mm auto; margin: 4mm }
 @media print {
-  @page { size: 80mm auto; margin: 4mm; }
-  body * { visibility: hidden; }
-  .till-slip, .till-slip * { visibility: visible; }
-  .till-slip {
+  body.printing-shift-slip * { visibility: hidden; }
+  body.printing-shift-slip .till-slip, body.printing-shift-slip .till-slip * { visibility: visible; }
+  body.printing-shift-slip .till-slip {
+    page: shift-slip;
     display: block;
     position: absolute;
     inset-block-start: 0;
@@ -84,7 +86,7 @@
     color: #000;
     background: #fff;
   }
-  .till-slip h2 { font-size: 13pt; margin-block: 0 2mm; text-align: center; }
+  body.printing-shift-slip .till-slip h2 { font-size: 13pt; margin-block: 0 2mm; text-align: center; }
 }
 
 /* The selling screen */

@@ -6,6 +6,7 @@ import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
 import { apiErrorText } from "../../lib/errors";
 import { formatMoney } from "../../lib/format";
+import { useCheckoutSettings } from "../tills/api";
 import { printWithBodyClass } from "../till/printDoc";
 import { businessDayAt } from "./storeTime";
 import "./zreport.css";
@@ -17,7 +18,7 @@ const WHOLE_STORE = "";
 
 export function ZReportPage() {
   const { t, i18n } = useTranslation();
-  const { me } = useAuth();
+  const { me, can } = useAuth();
   const store = me!.store;
   const [day, setDay] = useState(() =>
     businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00"),
@@ -27,8 +28,9 @@ export function ZReportPage() {
   const num = (text: string) => <bdi dir="ltr">{text}</bdi>;
   const cell = (minor: number | null) => (minor === null ? "—" : num(money(minor)));
 
-  // The tills list needs tills.manage; without it only "Whole store" is offered.
-  const tills = useQuery({ queryKey: ["tills"], retry: false, queryFn: () => apiFetch<Till[]>("/api/tills") });
+  // The tills list needs tills.manage; without it no request is made and only "Whole store" is offered.
+  const canTills = can("tills.manage");
+  const tills = useQuery({ queryKey: ["tills"], retry: false, enabled: canTills, queryFn: () => apiFetch<Till[]>("/api/tills") });
   const report = useQuery({
     queryKey: ["z-report", day, till],
     enabled: day !== "",
@@ -36,6 +38,12 @@ export function ZReportPage() {
       apiFetch<ZReport>(`/api/reports/z?${new URLSearchParams({ business_day: day, ...(till ? { till_id: till } : {}) })}`),
   });
   const r = report.data;
+  // Tender labels come from the checkout settings (tills.manage, till.sell or settings.manage); the code stands in.
+  const settings = useCheckoutSettings();
+  const tenderLabel = (code: string) => {
+    const c = settings.data?.tenders.find((x) => x.code === code);
+    return c ? c.label[i18n.language] ?? c.label.en ?? code : code;
+  };
 
   const variance = (minor: number | null) => {
     if (minor === null) return "—";
@@ -128,7 +136,7 @@ export function ZReportPage() {
               <tbody>
                 {r.tenders.map((x) => (
                   <tr key={x.method}>
-                    <td dir="auto">{x.method}</td>
+                    <td dir="auto">{tenderLabel(x.method)}</td>
                     <td className="num">{cell(x.sales_minor)}</td>
                     <td className="num">{cell(x.refunds_minor)}</td>
                     <td className="num">{cell(x.net_minor)}</td>

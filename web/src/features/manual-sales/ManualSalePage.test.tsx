@@ -42,7 +42,7 @@ const baghdad = { me: { id: "u1", username: "m", display_name: "M", role: "manag
   store: { ...STORE, timezone: "Asia/Baghdad" } } };
 
 async function fill(note = "Power cut slip 12") {
-  renderAt("/sales/manual", routes, ["sales.manual_entry"], baghdad);
+  const view = renderAt("/sales/manual", routes, ["sales.manual_entry"], baghdad);
   fireWhen();
   await userEvent.click(screen.getByRole("button", { name: "Add line" }));
   await userEvent.type(await screen.findByLabelText("Name, SKU or barcode"), "milk");
@@ -50,6 +50,7 @@ async function fill(note = "Power cut slip 12") {
   await screen.findByLabelText("Quantity");
   await userEvent.type(await screen.findByLabelText("Amount"), "12.50");
   await userEvent.type(screen.getByLabelText("Note"), note);
+  return view;
 }
 function fireWhen() {
   const input = screen.getByLabelText(/Date and time of the sale/) as HTMLInputElement;
@@ -81,10 +82,61 @@ describe("ManualSalePage", () => {
     await fill();
     await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
     await screen.findByText(/may already be recorded/);
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByTestId("manual-code");
+    expect(posts()[1][1]!.json.idempotency_key).toBe(posts()[0][1]!.json.idempotency_key);
+  });
+
+  it("an unknown outcome locks the form; Retry resends the identical key and body", async () => {
+    let n = 0;
+    postImpl = async () => {
+      if (++n === 1) throw new RealApiError(503, "unavailable", "down");
+      return { receipt_code: "M-000009" };
+    };
+    await fill();
     await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await screen.findByText(/may already be recorded/);
+    expect(screen.getByLabelText("Note")).toBeDisabled();
+    expect(screen.getByLabelText("Amount")).toBeDisabled();
+    expect(screen.getByLabelText("Quantity")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Record sale" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByTestId("manual-code");
     expect(posts()).toHaveLength(2);
-    expect(posts()[1][1]!.json.idempotency_key).toBe(posts()[0][1]!.json.idempotency_key);
+    expect(posts()[1][1]!.json).toEqual(posts()[0][1]!.json);
+  });
+
+  it("after a remount during the unknown phase the same key and body go out", async () => {
+    let n = 0;
+    postImpl = async () => {
+      if (++n === 1) throw new RealApiError(0, "network_error", "no answer");
+      return { receipt_code: "M-000010" };
+    };
+    const first = await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await screen.findByText(/may already be recorded/);
+    first.unmount();
+    renderAt("/sales/manual", routes, ["sales.manual_entry"], baghdad);
+    expect(await screen.findByLabelText("Note")).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByTestId("manual-code");
+    expect(posts()[1][1]!.json).toEqual(posts()[0][1]!.json);
+  });
+
+  it("a definite error drops the key and unlocks the form", async () => {
+    let n = 0;
+    postImpl = async () => {
+      if (++n === 1) throw new RealApiError(422, "note_invalid", "bad");
+      return { receipt_code: "M-000011" };
+    };
+    await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await screen.findByRole("alert");
+    expect(screen.getByLabelText("Note")).toBeEnabled();
+    await userEvent.type(screen.getByLabelText("Note"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await screen.findByTestId("manual-code");
+    expect(posts()[1][1]!.json.idempotency_key).not.toBe(posts()[0][1]!.json.idempotency_key);
   });
 
   it("blocks a note holding a card number before sending", async () => {

@@ -953,11 +953,12 @@
     "saved": "Sale recorded. Receipt code:",
     "another": "Enter another",
     "cancel": "Cancel",
-    "unknownOutcome": "No answer from the server. The sale may already be recorded. Press Record sale again: the same request is safe to repeat.",
+    "unknownOutcome": "No answer from the server. The sale may already be recorded, so the form is locked. Press Retry: the same request is sent again, and it cannot record the sale twice.",
     "search": {
       "title": "Find a product",
       "label": "Name, SKU or barcode",
       "none": "No products found."
-    }
+    },
+    "retry": "Retry"
   }
 }

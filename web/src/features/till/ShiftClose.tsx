@@ -9,6 +9,7 @@ import { amountExample, parseMoney } from "../../lib/format";
 import { shiftKey, useTillSettings, type Shift } from "./api";
 import { countsBody, countsTotal } from "./counts";
 import { DenominationCounts } from "./DenominationCounts";
+import { printWithBodyClass } from "./printDoc";
 import { ShiftSlip } from "./ShiftSlip";
 import { useTillMoney, useTillSession } from "./useTillSession";
 
@@ -58,7 +59,7 @@ export function ShiftClose() {
             ))}
           </dl>
           <div className="toolbar">
-            <button type="button" className="btn till-btn" onClick={() => window.print()}>{t("till.close.print")}</button>
+            <button type="button" className="btn till-btn" onClick={() => printWithBodyClass("printing-shift-slip")}>{t("till.close.print")}</button>
             <button type="button" className="btn btn--primary till-btn" onClick={done}>{t("till.close.done")}</button>
           </div>
         </section>

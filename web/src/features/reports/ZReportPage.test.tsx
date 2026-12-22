@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
@@ -37,6 +37,7 @@ beforeEach(() => {
   vi.mocked(printWithBodyClass).mockReset();
   mocked.mockImplementation(async (path: string) => {
     if (path.startsWith("/api/reports/z")) return report();
+    if (path === "/api/settings/checkout") return { tenders: [{ code: "cash", kind: "cash", label: { en: "Cash money", ar: "نقد" }, requires_reference: false }] };
     if (path === "/api/tills") return [{ id: "till-1", code: "T1", name: "Front", is_active: true, has_device: true, device_registered_at: null }];
     throw new Error(`unexpected ${path}`);
   });
@@ -44,7 +45,7 @@ beforeEach(() => {
 
 describe("ZReportPage", () => {
   it("z report shows sections and store-wide default", async () => {
-    renderAt("/reports/z", routes, ["reports.view"]);
+    renderAt("/reports/z", routes, ["reports.view", "tills.manage"]);
     for (const name of ["Sales", "Tax bands", "Tenders", "Refunds", "Voids", "Cash", "Shifts", "Manual sales"]) {
       expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
     }
@@ -54,13 +55,23 @@ describe("ZReportPage", () => {
     expect(z).toMatch(/^\/api\/reports\/z\?business_day=\d{4}-\d{2}-\d{2}$/);
     expect(z).not.toContain("till_id");
     expect(document.querySelector('[data-variance="short"]')).toHaveTextContent("short");
+    expect(await screen.findByText("Cash money")).toBeInTheDocument(); // the configured label, not the code
+  });
+
+  it("makes no tills request without tills.manage", async () => {
+    renderAt("/reports/z", routes, ["reports.view"]);
+    await screen.findByRole("heading", { name: "Sales" });
+    expect(calls()).not.toContain("/api/tills");
   });
 
   it("sends the chosen till and day", async () => {
-    renderAt("/reports/z", routes, ["reports.view"]);
+    renderAt("/reports/z", routes, ["reports.view", "tills.manage"]);
     await screen.findByRole("heading", { name: "Sales" });
     await userEvent.selectOptions(await screen.findByRole("option", { name: "T1" }).then(() => screen.getByLabelText("Till")), "till-1");
-    await waitFor(() => expect(calls().some((p) => p.includes("till_id=till-1"))).toBe(true));
+    fireEvent.change(screen.getByLabelText("Business day"), { target: { value: "2026-12-18" } });
+    await waitFor(() =>
+      expect(calls().some((p) => p.includes("till_id=till-1") && p.includes("business_day=2026-12-18"))).toBe(true),
+    );
   });
 
   it("warns about shifts spanning the cut-off and colours an over variance", async () => {
