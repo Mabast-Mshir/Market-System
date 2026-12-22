@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from supermarket.audit.models import AuditLog
 from supermarket.auth.models import User
 from supermarket.checkout import rules
 from supermarket.checkout.basket_models import Basket, BasketLine
@@ -79,6 +80,13 @@ class VoidsSection(BaseModel):
     baskets_minor: int
 
 
+class DrawerSection(BaseModel):
+    """Drawer openings that moved no money: no-sales and till receipt reprints (ruling F-2)."""
+
+    no_sales: int
+    reprints: int
+
+
 class CashSection(BaseModel):
     floats_minor: int
     sales_minor: int
@@ -115,6 +123,7 @@ class ZReport(BaseModel):
     tenders: list[TenderOut]
     refunds: RefundsSection
     voids: VoidsSection
+    drawer: DrawerSection
     cash: CashSection
     shifts: list[ShiftRow]
     variance_minor: int
@@ -291,6 +300,28 @@ def z_report(
         baskets_minor=int(baskets_minor or 0),
     )
 
+    # ---- drawer openings without money: from the audit log, by timestamp like voids ------
+    drawer_conds = [
+        AuditLog.store_id == store_id,
+        AuditLog.occurred_at >= start,
+        AuditLog.occurred_at < end,
+        AuditLog.action.in_(("drawer.no_sale", "receipt.reprint")),
+        AuditLog.till_id.is_not(None),
+    ]
+    if till_id is not None:
+        drawer_conds.append(AuditLog.till_id == till_id)
+    openings = dict(
+        session.execute(
+            select(AuditLog.action, func.count(AuditLog.id))
+            .where(*drawer_conds)
+            .group_by(AuditLog.action)
+        ).all()
+    )
+    drawer = DrawerSection(
+        no_sales=int(openings.get("drawer.no_sale", 0)),
+        reprints=int(openings.get("receipt.reprint", 0)),
+    )
+
     # ---- cash and shifts ----------------------------------------------------------------
     shift_conds = [Shift.store_id == store_id, Shift.business_day == business_day]
     if till_id is not None:
@@ -357,6 +388,7 @@ def z_report(
         tenders=tenders,
         refunds=refunds,
         voids=voids,
+        drawer=drawer,
         cash=cash,
         shifts=shifts,
         variance_minor=variance_total,

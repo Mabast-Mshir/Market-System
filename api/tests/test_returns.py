@@ -466,7 +466,8 @@ def test_return_receipt_document(client, db, clock):
     )
     assert d["bands"] == [{"rate_bp": 1500, "amount_minor": 250, "tax_minor": 33}]
     assert db.scalar(select(AuditLog.id).where(AuditLog.action == "receipt.reprint")) is None
-    c = client.get(f"/api/returns/{made['id']}/receipt", params={"copy": "true"})
+    # ruling F-2: the second print is a copy, approved like a no-sale (sue is a supervisor)
+    c = client.post(f"/api/returns/{made['id']}/receipt", json={"approval": SUE})
     assert c.json()["is_copy"] is True
     entry = db.scalar(select(AuditLog).where(AuditLog.action == "receipt.reprint"))
     assert entry.entity_type == "return" and str(entry.entity_id) == made["id"]

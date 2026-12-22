@@ -11,7 +11,7 @@ from supermarket.audit import service as audit
 from supermarket.auth.permissions import Permission
 from supermarket.checkout import rules
 from supermarket.checkout.approval import ApprovalIn, authorize
-from supermarket.checkout.basket_models import till_has_open_basket
+from supermarket.checkout.basket_models import Basket, till_has_open_basket
 from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.context import Ctx
@@ -305,5 +305,97 @@ def close_shift(
         entity_id=shift.id,
         before=before,
         after=_snapshot(shift),
+    )
+    return shift
+
+
+def _live_basket(ctx: Ctx, shift: Shift) -> bool:
+    """An open basket on the till with a live line, or a basket suspended during this shift by
+    its cashier that has not expired: either way somebody means to finish it."""
+    if _till_has_open_basket(ctx.session, shift.till_id):
+        return True
+    return bool(
+        ctx.session.scalar(
+            select(Basket.id)
+            .where(
+                Basket.store_id == shift.store_id,
+                Basket.status == "suspended",
+                Basket.suspended_by == shift.user_id,
+                Basket.suspended_at >= shift.opened_at,
+                Basket.expires_at > ctx.clock.now(),
+            )
+            .limit(1)
+        )
+    )
+
+
+def list_open_shifts(ctx: Ctx) -> list[tuple[Shift, str, str]]:
+    """The store's open shifts with till code and cashier name, oldest first."""
+    from supermarket.auth.models import User
+    from supermarket.checkout.tills_models import Till
+
+    rows = ctx.session.execute(
+        select(Shift, Till.code, User.display_name)
+        .join(Till, Till.id == Shift.till_id)
+        .join(User, User.id == Shift.user_id)
+        .where(Shift.store_id == ctx.store_id, Shift.closed_at.is_(None))
+        .order_by(Shift.opened_at, Shift.id)
+    ).all()
+    return [(shift, code, name) for shift, code, name in rows]
+
+
+def force_close_shift(
+    ctx: Ctx,
+    shift_id: UUID,
+    *,
+    counts: dict[int, int] | None,
+    counted_minor: int | None,
+    reason: str,
+) -> Shift:
+    """A supervisor closes a shift its cashier left open (ruling F-3), from a blind count.
+
+    Lock order (ruling L1): the permission is checked by the route before anything here (there
+    is no approval to authorize: the actor holds shifts.force_close), then the shift row FOR
+    UPDATE; baskets are only read.
+    """
+    if (counts is None) == (counted_minor is None):
+        raise ValidationFailed("Give either counts or counted_minor", code="count_input_invalid")
+    if counted_minor is not None and not 0 <= counted_minor <= MAX_AMOUNT_MINOR:
+        raise ValidationFailed("Invalid counted amount", code="amount_invalid")
+    reason = reason.strip()
+    if not 1 <= len(reason) <= REASON_MAX:
+        raise ValidationFailed("A reason of 1-200 characters is required", code="reason_required")
+    refuse_card_text(reason)
+    shift = ctx.session.execute(
+        select(Shift)
+        .where(Shift.id == shift_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if shift is None or shift.store_id != ctx.store_id:
+        raise NotFound("Shift not found")
+    if shift.closed_at is not None:
+        raise Conflict("The shift is already closed", code="shift_closed")
+    if _live_basket(ctx, shift):
+        raise Conflict("The till has a basket in progress", code="shift_has_basket")
+    counted = _counts_total(ctx, counts) if counts is not None else counted_minor
+    assert counted is not None
+    expected = expected_cash(ctx.session, shift.id)  # after the lock: nothing can slip in
+    before = _snapshot(shift)
+    shift.closed_at = ctx.clock.now()
+    shift.closed_by = _user(ctx)
+    shift.closing_counts = {str(k): v for k, v in counts.items()} if counts is not None else None
+    shift.counted_minor = counted
+    shift.expected_minor = expected
+    shift.variance_minor = counted - expected
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        action="shift.force_close",
+        entity_type="shift",
+        entity_id=shift.id,
+        before=before,
+        after=_snapshot(shift) | {"closed_by": str(shift.closed_by)},
+        reason=reason,
     )
     return shift

@@ -74,7 +74,10 @@ def test_reprint_marks_copy_and_audits(client, db, clock):
     d = client.get(url, params={"copy": "false"}).json()
     assert d["is_copy"] is False
     assert db.scalar(select(AuditLog.id).where(AuditLog.action == "receipt.reprint")) is None
-    d = client.get(url, params={"copy": "true"}).json()
+    # ruling F-2: a second print is a copy and is approved like a no-sale
+    make_pin_user(db, clock, store, role_code="supervisor", username="sue")
+    err(client.get(url, params={"copy": "true"}), 403, "approval_required")
+    d = client.post(url, json={"approval": {"username": "sue", "pin": PIN}}).json()
     assert d["is_copy"] is True
     row = db.execute(select(AuditLog).where(AuditLog.action == "receipt.reprint")).scalar_one()
     assert row.after["receipt_code"] == "T1-000001" and row.till_id is not None

@@ -107,6 +107,7 @@ SUPERVISOR_TILL = {
     "till.cash_movement",
     "refunds.issue",
     "refunds.no_receipt",
+    "shifts.force_close",
 }
 MANAGER_ONLY_TILL = {"refunds.large", "reports.view", "sales.manual_entry"}
 

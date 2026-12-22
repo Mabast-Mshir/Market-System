@@ -25,6 +25,7 @@ class Permission(StrEnum):
     REPORTS_VIEW = "reports.view"
     SALES_MANUAL_ENTRY = "sales.manual_entry"
     TILLS_MANAGE = "tills.manage"
+    SHIFTS_FORCE_CLOSE = "shifts.force_close"
 
 
 P = Permission
@@ -38,6 +39,7 @@ _SUPERVISOR = _CASHIER | {
     P.TILL_CASH_MOVEMENT,
     P.REFUNDS_ISSUE,
     P.REFUNDS_NO_RECEIPT,
+    P.SHIFTS_FORCE_CLOSE,  # back office only: never in TILL_SESSION_PERMISSIONS
 }
 
 # A PIN-only till session is a weak credential: it gets only these permissions, whatever

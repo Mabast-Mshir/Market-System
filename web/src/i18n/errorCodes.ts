@@ -88,6 +88,8 @@ export const API_ERROR_CODES = [
   "role_not_assignable",
   "role_not_found",
   "sale_line_required",
+  "shift_closed",
+  "shift_has_basket",
   "shift_not_yours",
   "shift_open",
   "sku_taken",

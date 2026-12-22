@@ -24,6 +24,7 @@ _SUPERVISOR = _CASHIER + [
     "till.cash_movement",
     "refunds.issue",
     "refunds.no_receipt",
+    "shifts.force_close",
 ]
 _MANAGER = _SUPERVISOR + ["refunds.large", "reports.view", "sales.manual_entry"]
 NEW_PERMISSIONS = {

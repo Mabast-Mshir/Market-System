@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from supermarket.auth.deps import require_till
+from supermarket.auth.deps import require, require_till
 from supermarket.auth.permissions import Permission
 from supermarket.checkout.approval import ApprovalIn
 from supermarket.checkout.settings_service import get_checkout_settings
@@ -17,6 +17,8 @@ from supermarket.shifts.models import CashMovement, Shift
 router = APIRouter(prefix="/api/shifts", tags=["shifts"])
 
 TillCtx = Annotated[Ctx, Depends(require_till(Permission.TILL_SELL), scope="function")]
+# shifts.force_close is never a till-session permission, so a PIN session is refused here.
+ForceCloseCtx = Annotated[Ctx, Depends(require(Permission.SHIFTS_FORCE_CLOSE), scope="function")]
 
 
 class OpenShiftBody(BaseModel):
@@ -29,6 +31,26 @@ class CloseShiftBody(BaseModel):
 
     counts: dict[int, int] | None = None
     counted_minor: int | None = None
+
+
+class ForceCloseBody(BaseModel):
+    """A blind count: exactly one of counts or counted_minor, and why the shift was left open."""
+
+    counts: dict[int, int] | None = None
+    counted_minor: int | None = None
+    reason: str
+
+
+class OpenShiftOut(BaseModel):
+    """An open shift as a supervisor sees it before a force close: no expected cash (blind)."""
+
+    id: UUID
+    till_id: UUID
+    till_code: str
+    user_id: UUID
+    cashier: str
+    business_day: date
+    opened_at: datetime
 
 
 class CashMovementBody(BaseModel):
@@ -122,3 +144,27 @@ def close(body: CloseShiftBody, ctx: TillCtx) -> ShiftOut:
     return shift_out(
         ctx, service.close_shift(ctx, counts=body.counts, counted_minor=body.counted_minor)
     )
+
+
+@router.get("/open", response_model=list[OpenShiftOut])
+def open_shifts(ctx: ForceCloseCtx) -> list[OpenShiftOut]:
+    return [
+        OpenShiftOut(
+            id=shift.id,
+            till_id=shift.till_id,
+            till_code=code,
+            user_id=shift.user_id,
+            cashier=name,
+            business_day=shift.business_day,
+            opened_at=shift.opened_at,
+        )
+        for shift, code, name in service.list_open_shifts(ctx)
+    ]
+
+
+@router.post("/{shift_id}/force-close", response_model=ShiftOut)
+def force_close(shift_id: UUID, body: ForceCloseBody, ctx: ForceCloseCtx) -> ShiftOut:
+    shift = service.force_close_shift(
+        ctx, shift_id, counts=body.counts, counted_minor=body.counted_minor, reason=body.reason
+    )
+    return shift_out(ctx, shift)
