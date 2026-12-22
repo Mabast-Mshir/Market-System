@@ -467,6 +467,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/promotions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Promotions */
+        get: operations["list_promotions_api_promotions_get"];
+        put?: never;
+        /** Create Promotion */
+        post: operations["create_promotion_api_promotions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview */
+        post: operations["preview_api_promotions_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions/{promotion_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Promotion */
+        get: operations["get_promotion_api_promotions__promotion_id__get"];
+        /** Update Promotion */
+        put: operations["update_promotion_api_promotions__promotion_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions/{promotion_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Promotion */
+        post: operations["cancel_promotion_api_promotions__promotion_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions/{promotion_id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End Promotion */
+        post: operations["end_promotion_api_promotions__promotion_id__end_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/z": {
         parameters: {
             query?: never;
@@ -1031,6 +1118,37 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** ApplicationOut */
+        ApplicationOut: {
+            /** Discount Minor */
+            discount_minor: number;
+            /**
+             * Promotion Id
+             * Format: uuid
+             */
+            promotion_id: string;
+        };
+        /** AppliedOut */
+        AppliedOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent_off" | "amount_off" | "fixed_price" | "x_for_price" | "buy_x_get_y" | "basket_threshold";
+            /** Line Positions */
+            line_positions: number[];
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Promotion Id
+             * Format: uuid
+             */
+            promotion_id: string;
+            /** Saving Minor */
+            saving_minor: number;
+        };
         /**
          * ApprovalIn
          * @description A supervisor's credentials; reused by every guarded request body.
@@ -1145,6 +1263,24 @@ export interface components {
             };
             /** Parent Id */
             parent_id?: string | null;
+        };
+        /** CategoryTargetOut */
+        CategoryTargetOut: {
+            /**
+             * Category Id
+             * Format: uuid
+             */
+            category_id: string;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Type
+             * @default category
+             * @constant
+             */
+            type: "category";
         };
         /** CheckoutSettingsOut */
         CheckoutSettingsOut: {
@@ -1595,6 +1731,89 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** PreviewIn */
+        PreviewIn: {
+            /** At */
+            at?: string | null;
+            /**
+             * Is Member
+             * @default false
+             */
+            is_member: boolean;
+            /** Lines */
+            lines: components["schemas"]["PreviewLineIn"][];
+        };
+        /** PreviewLineIn */
+        PreviewLineIn: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+        };
+        /** PreviewLineOut */
+        PreviewLineOut: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Applications */
+            applications: components["schemas"]["ApplicationOut"][];
+            /** Discount Minor */
+            discount_minor: number;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Net Minor */
+            net_minor: number;
+            /** Position */
+            position: number;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /** Tax Rate Bp */
+            tax_rate_bp: number;
+            /** Unit Price Minor */
+            unit_price_minor: number;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** PreviewOut */
+        PreviewOut: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Applied */
+            applied: components["schemas"]["AppliedOut"][];
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Discount Minor */
+            discount_minor: number;
+            /** Is Member */
+            is_member: boolean;
+            /** Lines */
+            lines: components["schemas"]["PreviewLineOut"][];
+            /** Subtotal Minor */
+            subtotal_minor: number;
+            /** Tax Bands */
+            tax_bands: components["schemas"]["TaxBandOut"][];
+            /** Tax Minor */
+            tax_minor: number;
+            /** Total Minor */
+            total_minor: number;
+        };
         /** PriceOut */
         PriceOut: {
             /** Amount Minor */
@@ -1676,6 +1895,158 @@ export interface components {
             tax_class_code?: string | null;
             /** Unit Type */
             unit_type?: ("each" | "weight") | null;
+        };
+        /** ProductTargetOut */
+        ProductTargetOut: {
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Sku */
+            sku: string;
+            /**
+             * Type
+             * @default product
+             * @constant
+             */
+            type: "product";
+        };
+        /**
+         * PromotionIn
+         * @description A promotion as the back office sends it; PUT replaces every field. Money is in minor
+         *     units. `starts_at` omitted means now.
+         */
+        PromotionIn: {
+            /** Amount Minor */
+            amount_minor?: number | null;
+            /** Category Ids */
+            category_ids?: string[];
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent_off" | "amount_off" | "fixed_price" | "x_for_price" | "buy_x_get_y" | "basket_threshold";
+            /**
+             * Members Only
+             * @default false
+             */
+            members_only: boolean;
+            /** Min Spend Minor */
+            min_spend_minor?: number | null;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Percent Bp */
+            percent_bp?: number | null;
+            /** Price Minor */
+            price_minor?: number | null;
+            /**
+             * Priority
+             * @default 0
+             */
+            priority: number;
+            /** Product Ids */
+            product_ids?: string[];
+            /**
+             * Stackable
+             * @default false
+             */
+            stackable: boolean;
+            /** Starts At */
+            starts_at?: string | null;
+            /** X */
+            x?: number | null;
+            /** Y */
+            y?: number | null;
+        };
+        /** PromotionOut */
+        PromotionOut: {
+            /** Amount Minor */
+            amount_minor: number | null;
+            /** Cancelled At */
+            cancelled_at: string | null;
+            /** Cancelled By */
+            cancelled_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Ended Early At */
+            ended_early_at: string | null;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent_off" | "amount_off" | "fixed_price" | "x_for_price" | "buy_x_get_y" | "basket_threshold";
+            /** Members Only */
+            members_only: boolean;
+            /** Min Spend Minor */
+            min_spend_minor: number | null;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Percent Bp */
+            percent_bp: number | null;
+            /** Price Minor */
+            price_minor: number | null;
+            /** Priority */
+            priority: number;
+            /** Stackable */
+            stackable: boolean;
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "upcoming" | "active" | "ended" | "cancelled";
+            summary: components["schemas"]["SummaryOut"];
+            /** Targets */
+            targets: (components["schemas"]["ProductTargetOut"] | components["schemas"]["CategoryTargetOut"])[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** X */
+            x: number | null;
+            /** Y */
+            y: number | null;
+        };
+        /** PromotionPage */
+        PromotionPage: {
+            /** Items */
+            items: components["schemas"]["PromotionOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** QuantityBody */
         QuantityBody: {
@@ -2188,6 +2559,29 @@ export interface components {
             prices_include_tax: boolean;
             /** Timezone */
             timezone: string;
+        };
+        /**
+         * SummaryOut
+         * @description The values the web needs to describe the promotion ("3 for 5.00", "10% off").
+         */
+        SummaryOut: {
+            /** Amount Minor */
+            amount_minor: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent_off" | "amount_off" | "fixed_price" | "x_for_price" | "buy_x_get_y" | "basket_threshold";
+            /** Min Spend Minor */
+            min_spend_minor: number | null;
+            /** Percent Bp */
+            percent_bp: number | null;
+            /** Price Minor */
+            price_minor: number | null;
+            /** X */
+            x: number | null;
+            /** Y */
+            y: number | null;
         };
         /** TaxBand */
         TaxBand: {
@@ -3281,6 +3675,232 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PriceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_promotions_api_promotions_get: {
+        parameters: {
+            query?: {
+                status?: ("upcoming" | "active" | "ended" | "cancelled") | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_promotion_api_promotions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_api_promotions_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_promotion_api_promotions__promotion_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_promotion_api_promotions__promotion_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_promotion_api_promotions__promotion_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_promotion_api_promotions__promotion_id__end_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOut"];
                 };
             };
             /** @description Validation Error */

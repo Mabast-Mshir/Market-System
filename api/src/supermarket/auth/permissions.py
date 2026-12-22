@@ -6,6 +6,7 @@ class Permission(StrEnum):
     CATALOGUE_EDIT = "catalogue.edit"
     CATALOGUE_IMPORT = "catalogue.import"
     PRICES_EDIT = "prices.edit"
+    PROMOTIONS_MANAGE = "promotions.manage"
     TAX_MANAGE = "tax.manage"
     STOCK_VIEW = "stock.view"
     STOCK_RECORD_WASTE = "stock.record_waste"
@@ -69,6 +70,7 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.CATALOGUE_EDIT,
             P.CATALOGUE_IMPORT,
             P.PRICES_EDIT,
+            P.PROMOTIONS_MANAGE,
             P.STOCK_RECORD_WASTE,
             P.STOCK_ADJUST,
             P.AUDIT_VIEW,
