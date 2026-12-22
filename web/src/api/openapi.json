@@ -174,6 +174,11 @@
               }
             ]
           },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
           "kind": {
             "enum": [
               "paid_in",
@@ -189,6 +194,7 @@
           }
         },
         "required": [
+          "idempotency_key",
           "kind",
           "amount_minor",
           "reason"
@@ -724,6 +730,64 @@
           "name"
         ],
         "title": "DeviceTill",
+        "type": "object"
+      },
+      "DrawerSection": {
+        "description": "Drawer openings that moved no money: no-sales and till receipt reprints (ruling F-2).",
+        "properties": {
+          "no_sales": {
+            "title": "No Sales",
+            "type": "integer"
+          },
+          "reprints": {
+            "title": "Reprints",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "no_sales",
+          "reprints"
+        ],
+        "title": "DrawerSection",
+        "type": "object"
+      },
+      "ForceCloseBody": {
+        "description": "A blind count: exactly one of counts or counted_minor, and why the shift was left open.",
+        "properties": {
+          "counted_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counted Minor"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ForceCloseBody",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1350,12 +1414,18 @@
               }
             ]
           },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"
           }
         },
         "required": [
+          "idempotency_key",
           "reason"
         ],
         "title": "NoSaleBody",
@@ -1390,6 +1460,55 @@
           }
         },
         "title": "OpenShiftBody",
+        "type": "object"
+      },
+      "OpenShiftOut": {
+        "description": "An open shift as a supervisor sees it before a force close: no expected cash (blind).",
+        "properties": {
+          "business_day": {
+            "format": "date",
+            "title": "Business Day",
+            "type": "string"
+          },
+          "cashier": {
+            "title": "Cashier",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "title": "Opened At",
+            "type": "string"
+          },
+          "till_code": {
+            "title": "Till Code",
+            "type": "string"
+          },
+          "till_id": {
+            "format": "uuid",
+            "title": "Till Id",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "till_id",
+          "till_code",
+          "user_id",
+          "cashier",
+          "business_day",
+          "opened_at"
+        ],
+        "title": "OpenShiftOut",
         "type": "object"
       },
       "OverrideBody": {
@@ -1781,6 +1900,11 @@
             "title": "Barcode",
             "type": "string"
           },
+          "cash_due_minor": {
+            "default": 0,
+            "title": "Cash Due Minor",
+            "type": "integer"
+          },
           "cash_rounding_minor": {
             "title": "Cash Rounding Minor",
             "type": "integer"
@@ -1974,6 +2098,23 @@
           "reference"
         ],
         "title": "ReceiptPayment",
+        "type": "object"
+      },
+      "ReceiptPrintBody": {
+        "description": "A till asks to print a receipt; a copy needs `approval` unless the actor holds no-sale.",
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ReceiptPrintBody",
         "type": "object"
       },
       "RefundsSection": {
@@ -3005,6 +3146,10 @@
       },
       "StoreOut": {
         "properties": {
+          "business_day_cutoff": {
+            "title": "Business Day Cutoff",
+            "type": "string"
+          },
           "code": {
             "title": "Code",
             "type": "string"
@@ -3046,7 +3191,8 @@
           "currency_exponent",
           "default_locale",
           "prices_include_tax",
-          "timezone"
+          "timezone",
+          "business_day_cutoff"
         ],
         "title": "StoreOut",
         "type": "object"
@@ -3502,6 +3648,9 @@
           "cash": {
             "$ref": "#/components/schemas/CashSection"
           },
+          "drawer": {
+            "$ref": "#/components/schemas/DrawerSection"
+          },
           "manual": {
             "$ref": "#/components/schemas/ManualSection"
           },
@@ -3566,6 +3715,7 @@
           "tenders",
           "refunds",
           "voids",
+          "drawer",
           "cash",
           "shifts",
           "variance_minor",
@@ -4986,6 +5136,67 @@
         "tags": [
           "receipts"
         ]
+      },
+      "post": {
+        "operationId": "print_return_receipt_api_returns__return_id__receipt_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "return_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Return Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "copy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Copy",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptPrintBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptDoc"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Print Return Receipt",
+        "tags": [
+          "receipts"
+        ]
       }
     },
     "/api/roles": {
@@ -5245,6 +5456,67 @@
         "tags": [
           "receipts"
         ]
+      },
+      "post": {
+        "operationId": "print_sale_receipt_api_sales__sale_id__receipt_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sale_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Sale Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "copy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Copy",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptPrintBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptDoc"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Print Sale Receipt",
+        "tags": [
+          "receipts"
+        ]
       }
     },
     "/api/sales/{sale_id}/returnable": {
@@ -5466,6 +5738,29 @@
       }
     },
     "/api/shifts/open": {
+      "get": {
+        "operationId": "open_shifts_api_shifts_open_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OpenShiftOut"
+                  },
+                  "title": "Response Open Shifts Api Shifts Open Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Open Shifts",
+        "tags": [
+          "shifts"
+        ]
+      },
       "post": {
         "operationId": "open_shift_api_shifts_open_post",
         "requestBody": {
@@ -5501,6 +5796,59 @@
           }
         },
         "summary": "Open Shift",
+        "tags": [
+          "shifts"
+        ]
+      }
+    },
+    "/api/shifts/{shift_id}/force-close": {
+      "post": {
+        "operationId": "force_close_api_shifts__shift_id__force_close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shift_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Shift Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForceCloseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Force Close",
         "tags": [
           "shifts"
         ]

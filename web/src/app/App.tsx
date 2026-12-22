@@ -11,6 +11,7 @@ import { TillsPage } from "../features/tills/TillsPage";
 import { RolesPage } from "../features/users/RolesPage";
 import { UsersPage } from "../features/users/UsersPage";
 import { ManualSalePage } from "../features/manual-sales/ManualSalePage";
+import { OpenShiftsPage } from "../features/shifts/OpenShiftsPage";
 import { ZReportPage } from "../features/reports/ZReportPage";
 import { StockPage } from "../features/stock/StockPage";
 import { useAuth } from "./auth";
@@ -29,6 +30,7 @@ const PAGES: Record<string, ReactElement> = {
   "/users": <UsersPage />,
   "/roles": <RolesPage />,
   "/tills": <TillsPage />,
+  "/shifts": <OpenShiftsPage />,
   "/reports/z": <ZReportPage />,
   "/sales/manual": <ManualSalePage />,
   "/settings/checkout": <CheckoutSettingsPage />,

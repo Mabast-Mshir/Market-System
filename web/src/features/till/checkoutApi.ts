@@ -1,4 +1,4 @@
-import { apiFetch } from "../../api/client";
+import { apiFetch, withApproval, type ApprovalIn } from "../../api/client";
 import type { components } from "../../api/schema";
 
 export type SaleOut = components["schemas"]["SaleOut"];
@@ -12,10 +12,21 @@ export type ReturnBody = components["schemas"]["ReturnBody"];
 export const completeSale = (body: CompleteBody) =>
   apiFetch<SaleOut>("/api/baskets/current/complete", { method: "POST", json: body });
 
-export const fetchSaleReceipt = (saleId: string, copy: boolean) =>
-  apiFetch<ReceiptDoc>(`/api/sales/${saleId}/receipt${copy ? "?copy=true" : ""}`);
+/**
+ * Asks the server for a receipt to print. The server decides whether it is the original or a
+ * COPY (ruling F-2): a second print opens the drawer again, so it needs a supervisor exactly like
+ * a no-sale, and withApproval asks for one when the server says so.
+ */
+function printReceipt(path: string): Promise<ReceiptDoc> {
+  return withApproval(
+    (approval: ApprovalIn | undefined) => apiFetch<ReceiptDoc>(path, { method: "POST", json: { approval } }),
+    "till.no_sale",
+  );
+}
 
-export const fetchReturnReceipt = (returnId: string) => apiFetch<ReceiptDoc>(`/api/returns/${returnId}/receipt`);
+export const printSaleReceipt = (saleId: string) => printReceipt(`/api/sales/${saleId}/receipt`);
+
+export const printReturnReceipt = (returnId: string) => printReceipt(`/api/returns/${returnId}/receipt`);
 
 export const findSaleByReceipt = (code: string) => apiFetch<SaleOut>(`/api/sales/by-receipt/${encodeURIComponent(code)}`);
 

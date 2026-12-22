@@ -5,7 +5,8 @@
 import { inflateSync } from "node:zlib";
 
 export type PdfPage = { widthPt: number; heightPt: number };
-export type PdfInfo = { pages: PdfPage[]; text: string; textOps: number };
+/** `pageTexts[i]` is the text drawn on one page (in object order, which is enough to tell pages apart). */
+export type PdfInfo = { pages: PdfPage[]; text: string; textOps: number; pageTexts: string[] };
 
 type Obj = { dict: string; data: Buffer | null };
 
@@ -87,6 +88,7 @@ export function readPdf(pdf: Buffer): PdfInfo {
   }
 
   const pages: PdfPage[] = [];
+  const pageTexts: string[] = [];
   let text = "";
   let textOps = 0;
   for (const { dict } of objs.values()) {
@@ -96,6 +98,7 @@ export function readPdf(pdf: Buffer): PdfInfo {
     const contents = /\/Contents\s+(\d+) 0 R/.exec(dict);
     const data = contents ? objs.get(Number(contents[1]))?.data : null;
     if (!data) continue;
+    const from = text.length;
     let font: CMap | undefined;
     let actual: string | null = null; // inside /Span <</ActualText ...>> BDC ... EMC
     const ops =
@@ -116,8 +119,9 @@ export function readPdf(pdf: Buffer): PdfInfo {
       else text += " ";
     }
     text += "\n";
+    pageTexts.push(text.slice(from).replace(/[ \t]+/g, " "));
   }
-  return { pages, text: text.replace(/[ \t]+/g, " "), textOps };
+  return { pages, text: text.replace(/[ \t]+/g, " "), textOps, pageTexts };
 }
 
 export const MM_PT = 72 / 25.4;

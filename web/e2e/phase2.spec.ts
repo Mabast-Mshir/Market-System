@@ -602,3 +602,62 @@ test("9. stock of each sold product dropped by the quantities sold, net of the r
   await expect(qty(BANANAS.sku)).toHaveText("-1.250 kg");
   await expect(qty(CHEESE.sku)).toHaveText("-0.250 kg");
 });
+
+test("10. a 60-line receipt prints on whole pages (no row cut between pages); a reprint is a COPY and needs a supervisor", async () => {
+  test.setTimeout(180_000);
+  const LINES = 60;
+  // Till 1 opens a second shift after the day's checks, so the Z figures above are untouched.
+  await expect(till1.getByRole("heading", { name: "Open shift" })).toBeVisible();
+  await count(till1, { 1000: 1 });
+  await till1.getByRole("button", { name: "Open shift" }).click();
+  await expect(till1.getByText(/Opening float IQD\s1,000/)).toBeVisible();
+  // Sixty lines through the till's own session (each scan is a new line), then the screen reloads them.
+  for (let i = 0; i < LINES; i++) {
+    const res = await till1.request.post("/api/baskets/current/scan", { data: { code: MILK.ean13 } });
+    expect(res.status(), await res.text()).toBe(200);
+  }
+  await till1.reload();
+  await expect(basketTotal(till1)).toContainText((LINES * MILK.price).toLocaleString("en"));
+  expect(await pay(till1, [["Cash", LINES * MILK.price]])).toBe(0);
+  const receipt = await lastPrint(till1, 1);
+  expect(receipt.text).not.toContain("COPY");
+
+  // M14: as real Chromium prints it on 80 × 297 mm pages, every line (its name row and its
+  // "qty × price" row) is whole on one page, and the receipt takes a bounded number of pages.
+  await till1.emulateMedia({ media: "print" });
+  try {
+    const raw = await till1.pdf({ preferCSSPageSize: true, printBackground: true });
+    await test.info().attach("long-receipt.pdf", { body: raw, contentType: "application/pdf" });
+    const pdf = readPdf(raw);
+    const per = pdf.pageTexts.map((t) => {
+      const flat = t.replace(/\s+/g, "");
+      return { names: flat.split(MILK.name.replace(/\s+/g, "")).length - 1, qty: flat.split("×").length - 1 };
+    });
+    console.log(`long receipt: ${pdf.pages.length} page(s), lines per page ${JSON.stringify(per)}`);
+    expect(pdf.pages.length, "long receipt: more than one page").toBeGreaterThan(1);
+    expect(pdf.pages.length, "long receipt: bounded page count").toBeLessThanOrEqual(6);
+    for (const p of pdf.pages) expect(Math.abs(p.widthPt - SLIP_PT)).toBeLessThan(1);
+    expect(per.reduce((s, p) => s + p.names, 0), "every line printed").toBe(LINES);
+    per.forEach((p, i) => expect(p.qty, `page ${i + 1}: each name row has its quantity row`).toBe(p.names));
+    expect(pdf.text.replace(/\s+/g, "")).toContain((LINES * MILK.price).toLocaleString("en"));
+  } finally {
+    await till1.emulateMedia({ media: null });
+  }
+  await afterPrint(till1);
+  await closeDone(till1, "Payment");
+
+  // Ruling F-2: a second print opens the drawer again, so a supervisor approves it; it is a COPY.
+  await till1.getByRole("button", { name: "Reprint last" }).click();
+  await approve(till1);
+  const copy = await lastPrint(till1, 2);
+  expect(copy.text).toContain("COPY");
+  await afterPrint(till1);
+
+  // Both drawer openings of till 1 (the no-sale of step 6 and this reprint) are on its Z report.
+  await nav(office, "Z report").click();
+  await office.reload(); // step 8 fetched T01's report under the 30 s staleTime: read it afresh
+  await openZ(office, "T01");
+  const drawer = zSection(office, "Drawer openings");
+  expect(await zRow(drawer, "No sales")).toBe(1);
+  expect(await zRow(drawer, "Receipt reprints")).toBe(1);
+});

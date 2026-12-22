@@ -83,10 +83,17 @@ export function Receipt({ doc }: { doc: ReceiptDoc }) {
         {doc.amount_minor !== doc.total_minor && (
           <div className="receipt__row"><span>{t("till.receipt.subtotal")}</span><span>{num(money(doc.amount_minor))}</span></div>
         )}
-        {doc.cash_rounding_minor !== 0 && (
-          <div className="receipt__row"><span>{t("till.receipt.cashRounding")}</span><span>{num(money(doc.cash_rounding_minor))}</span></div>
-        )}
         <div className="receipt__row receipt__row--total"><span>{t("till.receipt.total")}</span><span>{num(money(doc.total_minor))}</span></div>
+        {/* Then the cash rounding, then the cash actually paid (or paid out) after it (M8). */}
+        {doc.cash_rounding_minor !== 0 && (
+          <>
+            <div className="receipt__row"><span>{t("till.receipt.cashRounding")}</span><span>{num(money(doc.cash_rounding_minor))}</span></div>
+            <div className="receipt__row receipt__row--due">
+              <span>{doc.kind === "return" ? t("till.receipt.paidOut") : t("till.receipt.toPay")}</span>
+              <span>{num(money(doc.cash_due_minor ?? 0))}</span>
+            </div>
+          </>
+        )}
       </div>
       {doc.bands.length > 0 && (
         <table className="receipt__bands" aria-label={t("till.receipt.bands")}>

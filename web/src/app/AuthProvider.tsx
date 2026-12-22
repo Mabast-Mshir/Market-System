@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { ApiError, apiFetch } from "../api/client";
 import { setSessionExpiredHandler } from "../api/queryClient";
 import { initI18n } from "../i18n";
+import { clearSessionKeys } from "./clearKeys";
 import { AuthContext, type AuthValue, type Me } from "./auth";
 
 async function applyStoreLocale(me: Me): Promise<void> {
@@ -62,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       // Whatever the server said, this browser no longer shows the user's data.
       queryClient.clear();
+      clearSessionKeys(); // the next user never resends this one's requests
       setMe(null);
     }
   }, [queryClient]);

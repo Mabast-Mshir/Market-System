@@ -33,6 +33,23 @@ describe("Receipt", () => {
     expect(screen.getByText("R0001", { selector: ".receipt__code" })).toHaveAttribute("dir", "ltr");
   });
 
+  it("shows the total, then the cash rounding, then what is paid in cash (M8)", () => {
+    const { container, rerender } = render(<Receipt doc={doc()} />);
+    const rows = [...container.querySelectorAll(".receipt__totals .receipt__row")].map((r) => r.textContent);
+    expect(rows).toEqual(["Total$6.50", "Cash rounding-$0.02", "To pay$6.48"]);
+    rerender(<Receipt doc={doc({ kind: "return" })} />);
+    const back = [...container.querySelectorAll(".receipt__totals .receipt__row")].map((r) => r.textContent);
+    expect(back).toEqual(["Total$6.50", "Cash rounding-$0.02", "Paid out$6.48"]);
+    rerender(<Receipt doc={doc({ cash_rounding_minor: 0 })} />);
+    expect(screen.queryByText("To pay")).toBeNull(); // nothing to round: the total is what is paid
+  });
+
+  it("in Arabic the rows read the same way", () => {
+    const { container } = render(<Receipt doc={doc({ locale: "ar" })} />);
+    const labels = [...container.querySelectorAll(".receipt__totals .receipt__row > span:first-child")].map((r) => r.textContent);
+    expect(labels).toEqual(["الإجمالي", "تقريب النقد", "المطلوب دفعه"]);
+  });
+
   it("has no copy marker on an original and a barcode drawn from the receipt code", () => {
     const { container } = render(<Receipt doc={doc()} />);
     expect(screen.queryByText("COPY")).toBeNull();
@@ -119,6 +136,14 @@ describe("receipt.css", () => {
   });
   it("the receipt page is named, so it cannot clash with the shift slip's @page", () => {
     expect([...css.matchAll(/@page([^{]*)\{/g)].map((m) => m[1].trim())).toEqual(["receipt"]);
+  });
+  it("a line, a total row, a band row and a payment never split across two pages (M14)", () => {
+    const rule = /([^{}]+)\{[^{}]*break-inside:\s*avoid[^{}]*\}/.exec(css);
+    expect(rule).not.toBeNull();
+    const selectors = rule![1].split(",").map((s) => s.trim());
+    for (const s of [".receipt__lines li", ".receipt__payments li", ".receipt__row", ".receipt__bands tr", ".receipt__barcode-box"]) {
+      expect(selectors).toContain(s);
+    }
   });
   it("uses logical properties only", () => {
     expect(css).not.toMatch(/(?<![-\w])(left|right)(?![-\w])/);

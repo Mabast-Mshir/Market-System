@@ -166,3 +166,18 @@ def test_receipt_other_store_404(client, db, clock):
 def test_active_module_is_plain():
     assert isinstance(active_module(), PlainReceiptModule)
     assert isinstance(active_module(), FiscalModule)
+
+
+def test_receipt_carries_the_cash_due_after_rounding(client, db, clock):
+    """M8: the receipt prints Total, Cash rounding, then To pay: the cash applied."""
+    store, *_ = setup(db, clock, client, cash_rounding_minor=25)
+    p = product(db, clock, store, "MILK", "2.40")
+    b = add(client, p, 1)
+    r = complete(client, b, [cash(500)])
+    assert r.status_code == 201, r.text
+    d = client.get(f"/api/sales/{r.json()['id']}/receipt").json()
+    assert (d["total_minor"], d["cash_rounding_minor"], d["cash_due_minor"]) == (240, 10, 250)
+    split = complete(client, add(client, p, 2), [card(300, "AUTH-1"), cash(200)])
+    assert split.status_code == 201, split.text
+    d = client.get(f"/api/sales/{split.json()['id']}/receipt").json()
+    assert (d["cash_rounding_minor"], d["cash_due_minor"]) == (-5, 175)  # 180 left, to the 25

@@ -227,4 +227,22 @@ describe("approval PIN hygiene", () => {
     expect(JSON.stringify(queryClient.getMutationCache().getAll().map((m) => m.state.variables ?? null))).not.toContain("4821");
     expect(within(approvalDialog()).getByLabelText("PIN")).toHaveValue("");
   });
+
+  it("when the approver lacks a higher permission the server names, the dialog asks again for it", async () => {
+    const call = vi.fn(async (a: ApprovalIn | undefined) => {
+      if (!a) throw required("refunds.issue");
+      if (a.username === "sue") throw required("refunds.large");
+      return "ok";
+    });
+    setup(<Harness call={call} />);
+    await userEvent.click(screen.getByRole("button", { name: "Go" }));
+    expect(within(approvalDialog()).getByText(/Issue refunds/)).toBeInTheDocument();
+    await enter("sue", "1111");
+    const alert = await within(approvalDialog()).findByRole("alert");
+    expect(alert).toHaveTextContent("Large refunds");
+    expect(within(approvalDialog()).getByText(/A supervisor must approve this: Large refunds/)).toBeInTheDocument();
+    await enter("max", "2222");
+    await waitFor(() => expect(outcome()).toHaveTextContent("done:ok"));
+    expect(call).toHaveBeenCalledTimes(3);
+  });
 });

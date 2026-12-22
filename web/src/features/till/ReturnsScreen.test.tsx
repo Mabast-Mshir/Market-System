@@ -64,7 +64,7 @@ describe("ReturnsScreen", () => {
     });
     expect(checkout.returnBodies[0].idempotency_key).toMatch(/^[0-9a-f-]{36}$/);
     await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
-    expect(checkout.receiptCalls).toEqual(["/api/returns/ret1/receipt"]);
+    expect(checkout.receiptCalls).toEqual(["POST /api/returns/ret1/receipt"]);
     expect(await within(dlg).findByTestId("return-refund")).toHaveTextContent("$5.00");
   });
 
@@ -220,6 +220,51 @@ describe("NoSaleDialog", () => {
     await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
     expect(checkout.noSales).toHaveLength(2);
     expect(checkout.noSales[1]).toMatchObject({ reason: "change for a customer", approval: { username: "boss", pin: "4321" } });
+    expect(checkout.noSales[1].idempotency_key).toBe(checkout.noSales[0].idempotency_key);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("an unknown outcome locks the form, offers only Retry, and the retry reuses the key", async () => {
+    let fail = true;
+    const handle = checkout.handle.bind(checkout);
+    checkout.handle = async (c) => {
+      if (c.method === "POST" && c.path === "/api/till/no-sale" && fail) {
+        fail = false;
+        checkout.noSales.push((c.json ?? {}) as Record<string, unknown>);
+        throw new ApiError(0, "network_error", "x");
+      }
+      return handle(c);
+    };
+    renderTill();
+    await screen.findByRole("textbox", { name: "Scan a barcode" });
+    key("F11");
+    const dlg = await screen.findByRole("dialog", { name: "No sale" });
+    await userEvent.type(within(dlg).getByLabelText("Reason"), "change");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Open drawer" }));
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent("did not answer");
+    expect(within(dlg).getByLabelText("Reason")).toBeDisabled();
+    expect(within(dlg).queryByRole("button", { name: "Open drawer" })).toBeNull();
+    expect(within(dlg).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    key("Escape");
+    expect(screen.getByRole("dialog", { name: "No sale" })).toBeInTheDocument();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+    expect(checkout.noSales).toHaveLength(2);
+    expect(checkout.noSales[1]).toEqual(checkout.noSales[0]);
+    expect(typeof checkout.noSales[0].idempotency_key).toBe("string");
+  });
+
+  it("a new no-sale after a success gets a new key", async () => {
+    renderTill();
+    await screen.findByRole("textbox", { name: "Scan a barcode" });
+    for (const _ of [1, 2]) {
+      key("F11");
+      const dlg = await screen.findByRole("dialog", { name: "No sale" });
+      await userEvent.type(within(dlg).getByLabelText("Reason"), "change");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Open drawer" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    expect(checkout.noSales).toHaveLength(2);
+    expect(checkout.noSales[1].idempotency_key).not.toBe(checkout.noSales[0].idempotency_key);
   });
 });

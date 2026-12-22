@@ -10,6 +10,7 @@ import { apiFetch } from "../api/client";
 import { createQueryClient } from "../api/queryClient";
 import { AuthProvider } from "./AuthProvider";
 import { useAuth } from "./auth";
+import { manualSaleKey, parkManualSale, pendingManualSale } from "../features/manual-sales/manualSaleKey";
 
 const meBody = {
   id: "u1", username: "admin", display_name: "Admin", role: "owner", permissions: ["users.manage"],
@@ -126,5 +127,21 @@ describe("AuthProvider", () => {
     await userEvent.click(screen.getByText("logout"));
     await waitFor(() => expect(screen.getByText("anonymous")).toBeInTheDocument());
     expect(qc.getQueryData(["products"])).toBeUndefined();
+  });
+
+  it("logout drops the parked manual sale and its key (M13)", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/auth/me")) return json(200, meBody);
+      return json(204, undefined);
+    });
+    setup();
+    await screen.findByText("hello Admin");
+    const key = manualSaleKey();
+    parkManualSale({ idempotency_key: key } as never);
+    await userEvent.click(screen.getByRole("button", { name: "logout" }));
+    await screen.findByText("anonymous");
+    expect(pendingManualSale()).toBeNull();
+    expect(manualSaleKey()).not.toBe(key);
   });
 });

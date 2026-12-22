@@ -9,7 +9,7 @@ import { formatQuantity } from "../../lib/format";
 import { useDebounced } from "../../lib/useDebounced";
 import { displayName, type Product, type ProductPage } from "../products/types";
 import { useTillSettings } from "./api";
-import { createReturn, fetchReturnable, fetchReturnReceipt, findSaleByReceipt, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
+import { createReturn, fetchReturnable, findSaleByReceipt, printReturnReceipt, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
 import { looksLikeCardNumber } from "./payRules";
 import { printDoc } from "./printDoc";
 import { clearReturnKey, returnKey } from "./returnKey";
@@ -185,8 +185,9 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       setResult(ret);
       setPhase("done");
       try {
-        printDoc(await fetchReturnReceipt(ret.id));
+        printDoc(await printReturnReceipt(ret.id));
       } catch (e) {
+        if (e instanceof ApprovalCancelled) return;
         setPrintNote(`${t("till.returns.printFailed")} ${e instanceof ApiError ? apiErrorText(e) : ""}`.trim());
       }
     } catch (err) {

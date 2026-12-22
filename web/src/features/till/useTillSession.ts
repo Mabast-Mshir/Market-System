@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
 import { formatMoney } from "../../lib/format";
+import { clearSessionKeys } from "../../app/clearKeys";
 import type { Device, TillMe } from "./api";
 
 export type TillSession = {
@@ -76,6 +77,7 @@ export function useTillSessionState(enabled: boolean): Omit<TillSession, "device
     } catch {
       // The screen must still be cleared for the next cashier; a stale session is only a cookie.
     }
+    clearSessionKeys(); // the next cashier never resends this one's requests
     setUser(null);
     setUsername("");
     setLocked(false);

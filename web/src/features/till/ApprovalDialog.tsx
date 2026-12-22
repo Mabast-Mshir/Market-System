@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, ApprovalCancelled, setApprovalPrompter, type ApprovalIn } from "../../api/client";
+import { ApiError, ApprovalCancelled, isApprovalRequired, setApprovalPrompter, type ApprovalIn } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
@@ -10,7 +10,9 @@ import { PIN_PATTERN, PinField } from "./PinField";
 /**
  * Asks a supervisor for a username and PIN and hands the ApprovalIn to `onApproved`, which
  * makes the retried request. An `approval_invalid` failure is shown here (username kept, PIN
- * cleared) so the supervisor can try again; any other outcome ends the dialog via the host.
+ * cleared) so the supervisor can try again, and so is `approval_required` for a higher permission
+ * (the approver was valid but may not do it, e.g. a large refund); any other outcome ends the
+ * dialog via the host.
  * The PIN lives only in this component's state and the pending mutation (gcTime 0).
  */
 export function ApprovalDialog({ permission, onApproved, onCancel }: {
@@ -34,11 +36,19 @@ export function ApprovalDialog({ permission, onApproved, onCancel }: {
       mutation.reset();
     } catch (err) {
       mutation.reset();
+      if (isApprovalRequired(err)) {
+        // the PIN was right but this approver may not do it: ask for someone who may
+        const named = (err.details as { permission?: unknown } | null)?.permission;
+        const need = typeof named === "string" ? named : permission;
+        setError(t("till.approval.higher", { permission: need ? labelOf(need) : "" }));
+        return;
+      }
       setError(apiErrorText(err));
     }
   }
 
-  const label = permission ? t(`permissions.${permission}`, { defaultValue: permission }) : null;
+  const labelOf = (p: string) => t(`permissions.${p}`, { defaultValue: p });
+  const label = permission ? labelOf(permission) : null;
   return (
     <Dialog title={t("till.approval.title")} onClose={onCancel}>
       <form onSubmit={submit} className="till-dialog">
@@ -116,6 +126,15 @@ export function ApprovalHost({ children, locked = false }: { children: ReactNode
       item.resolve(result);
     } catch (e) {
       if (e instanceof ApiError && e.code === "approval_invalid") throw e; // the dialog shows it
+      if (isApprovalRequired(e)) {
+        // a valid approver without the (higher) permission the server names: the same dialog
+        // now asks for it, and the next approval retries the same call
+        const named = (e.details as { permission?: unknown } | null)?.permission;
+        if (typeof named === "string") {
+          setPending((p) => p.map((x) => (x.id === item.id ? { ...x, permission: named } : x)));
+        }
+        throw e;
+      }
       finish(item);
       item.reject(e);
     }

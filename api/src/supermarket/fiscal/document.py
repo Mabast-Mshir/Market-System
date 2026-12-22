@@ -53,3 +53,6 @@ class ReceiptDoc:
     is_copy: bool
     is_manual: bool
     barcode: str
+    # The cash actually paid (a sale) or paid out (a return) after cash rounding: the receipt
+    # prints Total, then Cash rounding, then this.
+    cash_due_minor: int = 0

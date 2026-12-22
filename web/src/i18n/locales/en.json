@@ -21,7 +21,8 @@
     "tills": "Tills",
     "checkoutSettings": "Checkout settings",
     "zReport": "Z report",
-    "manualSales": "Manual sales"
+    "manualSales": "Manual sales",
+    "openShifts": "Open shifts"
   },
   "shell": {
     "signOut": "Sign out",
@@ -445,6 +446,9 @@
     },
     "reports": {
       "view": "View reports"
+    },
+    "shifts": {
+      "force_close": "Force-close a shift"
     }
   },
   "ops": {
@@ -604,7 +608,8 @@
       "username": "Supervisor username",
       "approve": "Approve",
       "approving": "Checking…",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "higher": "This person cannot approve this. Ask someone who may: {{permission}}"
     },
     "home": {
       "shift": "Shift",
@@ -662,7 +667,8 @@
       "submit": "Record",
       "submitting": "Recording…",
       "cancel": "Cancel",
-      "needsApproval": "Your sign-in cannot do this alone; a supervisor will be asked to approve."
+      "needsApproval": "Your sign-in cannot do this alone; a supervisor will be asked to approve.",
+      "unknown": "The server did not answer. Press Retry to find out whether the movement was recorded."
     },
     "amountInvalid": "Enter an amount such as {{example}}",
     "keys": {
@@ -841,7 +847,8 @@
     "noSale": {
       "title": "No sale",
       "body": "Open the drawer without a sale. A reason is recorded, and a supervisor may be asked to approve.",
-      "submit": "Open drawer"
+      "submit": "Open drawer",
+      "unknown": "The server did not answer. Press Retry to find out whether the drawer opening was recorded."
     },
     "receipt": {
       "copy": "COPY",
@@ -865,7 +872,9 @@
       "payments": "Payments",
       "cashTendered": "Cash tendered",
       "change": "Change",
-      "barcode": "Barcode"
+      "barcode": "Barcode",
+      "toPay": "To pay",
+      "paidOut": "Paid out"
     }
   },
   "zreport": {
@@ -921,7 +930,10 @@
       "short": "short",
       "over": "over",
       "ok": "balanced"
-    }
+    },
+    "drawer": "Drawer openings",
+    "noSales": "No sales",
+    "reprints": "Receipt reprints"
   },
   "manual": {
     "title": "Manual sales",
@@ -963,5 +975,25 @@
       "none": "No products found."
     },
     "retry": "Retry"
+  },
+  "shifts": {
+    "title": "Open shifts",
+    "intro": "A shift a cashier left open blocks the till. Count the drawer, then force-close the shift here. The count is blind: the expected cash is shown only after the close.",
+    "none": "No shift is open.",
+    "till": "Till",
+    "cashier": "Cashier",
+    "opened": "Opened",
+    "actions": "Actions",
+    "forceClose": "Force close",
+    "forceCloseNamed": "Force close {{till}} ({{cashier}})",
+    "dialogTitle": "Force close a shift",
+    "dialogBody": "Till {{till}}, opened by {{cashier}}. Enter the cash you counted in the drawer and why the shift was left open.",
+    "countedCash": "Counted cash",
+    "reason": "Reason",
+    "cancel": "Cancel",
+    "closed": "The shift on till {{till}} ({{cashier}}) is closed.",
+    "expected": "Expected",
+    "counted": "Counted",
+    "variance": "Variance"
   }
 }

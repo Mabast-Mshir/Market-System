@@ -18,7 +18,7 @@ export const RECEIPT = {
   amount_minor: 650, tax_minor: 24, total_minor: 650,
   bands: [{ rate_bp: 0, amount_minor: 150, tax_minor: 0 }, { rate_bp: 500, amount_minor: 500, tax_minor: 24 }],
   payments: [{ method: "cash", label: "Cash", amount_minor: 650, reference: null }],
-  cash_tendered_minor: 1000, change_minor: 350, cash_rounding_minor: -2,
+  cash_tendered_minor: 1000, change_minor: 350, cash_rounding_minor: -2, cash_due_minor: 648,
   currency_code: "USD", currency_exponent: 2, locale: "en", is_copy: false, is_manual: false, barcode: "R0001",
 };
 
@@ -32,7 +32,10 @@ export class FakeCheckout {
   returnNeedsApproval = false;
   noSaleNeedsApproval = false;
   noSales: Array<Record<string, unknown>> = [];
+  /** "POST /api/sales/sale1/receipt" or "... +approval": every receipt print asked for. */
   receiptCalls: string[] = [];
+  /** Receipts already printed once: the server marks a further print a copy and wants approval. */
+  printed = new Set<string>();
   receipt: Record<string, unknown> = RECEIPT;
   sale: Record<string, unknown> | null = null;
   remaining = 3;
@@ -65,6 +68,16 @@ export class FakeCheckout {
     };
   }
 
+  /** The server's rule (ruling F-2): the first print is the original, a later one is a copy
+   *  that needs a supervisor (till.no_sale) unless the request carries an approval. */
+  printReceipt(path: string, body: Record<string, unknown>, doc: Record<string, unknown>) {
+    this.receiptCalls.push(`POST ${path}${body.approval ? " +approval" : ""}`);
+    const copy = this.printed.has(path);
+    if (copy && !body.approval) throw new ApiError(403, "approval_required", "x", { permission: "till.no_sale" });
+    this.printed.add(path);
+    return { ...doc, is_copy: copy };
+  }
+
   attach(server: FakeServer, basket: FakeBasket) {
     this.basket = basket;
     server.hook = async (c: Call) => (await basket.handle(c)) ?? this.handle(c);
@@ -81,9 +94,8 @@ export class FakeCheckout {
       this.basket?.finish();
       return this.sale;
     }
-    if (method === "GET" && path.startsWith("/api/sales/") && path.includes("/receipt")) {
-      this.receiptCalls.push(path);
-      return this.receipt;
+    if (method === "POST" && /^\/api\/sales\/[^/]+\/receipt$/.test(path)) {
+      return this.printReceipt(path, body, this.receipt);
     }
     if (method === "GET" && path.startsWith("/api/sales/by-receipt/")) {
       if (this.lookupError) throw this.lookupError;
@@ -105,9 +117,8 @@ export class FakeCheckout {
       if (e) throw e;
       return { id: "ret1", receipt_code: "R0002", refund_minor: 500, method: body.method };
     }
-    if (method === "GET" && /^\/api\/returns\/[^/]+\/receipt/.test(path)) {
-      this.receiptCalls.push(path);
-      return { ...this.receipt, kind: "return", receipt_code: "R0002" };
+    if (method === "POST" && /^\/api\/returns\/[^/]+\/receipt$/.test(path)) {
+      return this.printReceipt(path, body, { ...this.receipt, kind: "return", receipt_code: "R0002" });
     }
     if (method === "POST" && path === "/api/till/no-sale") {
       this.noSales.push(body);

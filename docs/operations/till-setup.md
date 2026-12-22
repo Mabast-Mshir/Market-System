@@ -31,6 +31,9 @@ chrome --kiosk --kiosk-printing https://<your-server>/till
 msedge --kiosk --kiosk-printing https://<your-server>/till
 ```
 
+The till needs **Chrome or Edge 105 or later** (its print styles use the CSS `:has()`
+selector). An older browser prints the whole page instead of the receipt.
+
 Use the same address you use for the back office. Put the command in a shortcut in the
 operating system's startup folder so that it starts with the computer. Without
 `--kiosk-printing` the browser shows its print dialog for every receipt.
@@ -50,6 +53,11 @@ operating system's startup folder so that it starts with the computer. Without
    drawer opens and the action is recorded.
 
 Print a test sale and check that the receipt is complete and the drawer opens.
+
+A long receipt (about 50 lines or more) does not fit on one 297 mm page and runs onto a second.
+A line or a total row is never cut in two, but the driver decides what happens between the
+pages: some feed and cut the paper there. Print a test sale of 60 lines; if the driver cuts
+between the pages, switch off its **cut per page** option (keep **cut at end of job**).
 
 ## 4. The barcode scanner
 
@@ -82,11 +90,14 @@ On **Checkout settings** (needs `settings.manage`), also check:
   an Arabic label, and whether it needs a reference. Cards are *recorded* only: type the
   slip's approval reference, never a card number. The system refuses anything that looks like
   one.
-- **Denominations**: the notes and coins counted when a shift opens and closes. Closing a shift
-  needs them.
+- **Denominations**: the notes and coins offered when a shift opens and closes. Counting by
+  denomination is optional: a shift can also be opened or closed by typing the total counted.
 - **Cash rounding**, **tax rounding**, **refund limit**, **price override limit**, **idle lock**
   (minutes before the till locks and asks for the PIN again), **blind close**, and the
   **receipt header** printed on every receipt.
+- **The refund limit is empty (no limit) until you set one.** With no limit any supervisor who
+  may approve refunds can approve one of any amount. Set a limit so that a larger refund needs
+  someone with **Large refunds** (`refunds.large`, a manager by default).
 
 ## 7. Staff PINs
 
@@ -101,8 +112,18 @@ cashier may not do alone. A wrong PIN counts towards the lockout, like a wrong p
 2. **Sell.** The business day follows the store's time zone and day cut-off, not the calendar.
 3. **Take pickups.** When the drawer holds too much cash, record a **Pickup** with the cash
    movement key (F10): amount and reason. Paid in and paid out are recorded the same way.
-4. **Close with a count.** At the end of the shift choose **Close shift**, count each
-   denomination and confirm. The shift result shows expected, counted and variance. Print the slip.
+4. **Close with a count.** At the end of the shift choose **Close shift**, count the drawer
+   (by denomination, or type the total) and confirm. The shift result shows expected, counted
+   and variance. Print the slip.
+   - If a cashier left without closing, their shift blocks the till. A supervisor (needs
+     `shifts.force_close`) opens **Open shifts** in the back office, counts the drawer, and
+     chooses **Force close** with the counted total and a reason. The count is blind: the
+     expected cash and the variance appear only after the close. The close is refused while the
+     till has a sale in progress or a basket the cashier suspended; finish or void it first.
+   - **Reprinting a receipt opens the drawer**, so it is treated like **No sale**: the first
+     print of a sale is the original; every later print is a COPY and needs a supervisor's
+     approval (unless the cashier may open the drawer without a sale). No-sales and reprints
+     are both counted under **Drawer openings** on the Z report.
 5. **Print the Z report.** In the back office open **Z report** (needs `reports.view`), pick
    the business day and a till, or **Whole store**, and choose **Print A4** or **Print 80 mm**.
    Check the warnings at the top: a shift still open, or a shift that ran past the end of its

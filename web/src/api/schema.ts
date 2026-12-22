@@ -514,7 +514,8 @@ export interface paths {
         /** Return Receipt */
         get: operations["return_receipt_api_returns__return_id__receipt_get"];
         put?: never;
-        post?: never;
+        /** Print Return Receipt */
+        post: operations["print_return_receipt_api_returns__return_id__receipt_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -616,7 +617,8 @@ export interface paths {
         /** Sale Receipt */
         get: operations["sale_receipt_api_sales__sale_id__receipt_get"];
         put?: never;
-        post?: never;
+        /** Print Sale Receipt */
+        post: operations["print_sale_receipt_api_sales__sale_id__receipt_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -716,10 +718,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Open Shifts */
+        get: operations["open_shifts_api_shifts_open_get"];
         put?: never;
         /** Open Shift */
         post: operations["open_shift_api_shifts_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shifts/{shift_id}/force-close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Force Close */
+        post: operations["force_close_api_shifts__shift_id__force_close_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1057,6 +1077,11 @@ export interface components {
             amount_minor: number;
             approval?: components["schemas"]["ApprovalIn"] | null;
             /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
+            /**
              * Kind
              * @enum {string}
              */
@@ -1257,6 +1282,30 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /**
+         * DrawerSection
+         * @description Drawer openings that moved no money: no-sales and till receipt reprints (ruling F-2).
+         */
+        DrawerSection: {
+            /** No Sales */
+            no_sales: number;
+            /** Reprints */
+            reprints: number;
+        };
+        /**
+         * ForceCloseBody
+         * @description A blind count: exactly one of counts or counted_minor, and why the shift was left open.
+         */
+        ForceCloseBody: {
+            /** Counted Minor */
+            counted_minor?: number | null;
+            /** Counts */
+            counts?: {
+                [key: string]: number;
+            } | null;
+            /** Reason */
+            reason: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1464,6 +1513,11 @@ export interface components {
         /** NoSaleBody */
         NoSaleBody: {
             approval?: components["schemas"]["ApprovalIn"] | null;
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
             /** Reason */
             reason: string;
         };
@@ -1475,6 +1529,41 @@ export interface components {
             } | null;
             /** Opening Float Minor */
             opening_float_minor?: number | null;
+        };
+        /**
+         * OpenShiftOut
+         * @description An open shift as a supervisor sees it before a force close: no expected cash (blind).
+         */
+        OpenShiftOut: {
+            /**
+             * Business Day
+             * Format: date
+             */
+            business_day: string;
+            /** Cashier */
+            cashier: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Till Code */
+            till_code: string;
+            /**
+             * Till Id
+             * Format: uuid
+             */
+            till_id: string;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
         };
         /** OverrideBody */
         OverrideBody: {
@@ -1601,6 +1690,11 @@ export interface components {
             bands: components["schemas"]["TaxBand"][];
             /** Barcode */
             barcode: string;
+            /**
+             * Cash Due Minor
+             * @default 0
+             */
+            cash_due_minor: number;
             /** Cash Rounding Minor */
             cash_rounding_minor: number;
             /** Cash Tendered Minor */
@@ -1674,6 +1768,13 @@ export interface components {
             method: string;
             /** Reference */
             reference: string | null;
+        };
+        /**
+         * ReceiptPrintBody
+         * @description A till asks to print a receipt; a copy needs `approval` unless the actor holds no-sale.
+         */
+        ReceiptPrintBody: {
+            approval?: components["schemas"]["ApprovalIn"] | null;
         };
         /** RefundsSection */
         RefundsSection: {
@@ -2069,6 +2170,8 @@ export interface components {
         };
         /** StoreOut */
         StoreOut: {
+            /** Business Day Cutoff */
+            business_day_cutoff: string;
             /** Code */
             code: string;
             /** Currency Code */
@@ -2246,6 +2349,7 @@ export interface components {
              */
             business_day: string;
             cash: components["schemas"]["CashSection"];
+            drawer: components["schemas"]["DrawerSection"];
             manual: components["schemas"]["ManualSection"];
             /** Open Shifts */
             open_shifts: number;
@@ -3288,6 +3392,43 @@ export interface operations {
             };
         };
     };
+    print_return_receipt_api_returns__return_id__receipt_post: {
+        parameters: {
+            query?: {
+                copy?: boolean;
+            };
+            header?: never;
+            path: {
+                return_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReceiptPrintBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptDoc"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_roles_api_roles_get: {
         parameters: {
             query?: never;
@@ -3454,6 +3595,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptDoc"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    print_sale_receipt_api_sales__sale_id__receipt_post: {
+        parameters: {
+            query?: {
+                copy?: boolean;
+            };
+            header?: never;
+            path: {
+                sale_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReceiptPrintBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3645,6 +3823,26 @@ export interface operations {
             };
         };
     };
+    open_shifts_api_shifts_open_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenShiftOut"][];
+                };
+            };
+        };
+    };
     open_shift_api_shifts_open_post: {
         parameters: {
             query?: never;
@@ -3655,6 +3853,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["OpenShiftBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    force_close_api_shifts__shift_id__force_close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shift_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForceCloseBody"];
             };
         };
         responses: {

@@ -36,6 +36,9 @@
 .receipt__barcode-box { margin-block: 3mm 1mm; text-align: center; }
 .receipt__barcode { inline-size: 64mm; block-size: 14mm; }
 .receipt__footer { text-align: center; margin-block: 2mm 0; }
+/* A long receipt runs onto a second 297 mm page: never cut a line, a row or the barcode in two. */
+.receipt__lines li, .receipt__payments li, .receipt__row, .receipt__bands tr, .receipt__barcode-box,
+.receipt__header, .receipt__meta div { break-inside: avoid; }
 
 /* Every print rule is scoped to body.printing-receipt, which printDoc sets only while it prints. */
 @media print {

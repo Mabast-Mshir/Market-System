@@ -118,6 +118,7 @@ class PlainReceiptModule:
             is_copy=copy,
             is_manual=sale.is_manual,
             barcode=sale.receipt_code,
+            cash_due_minor=sum(p.amount_minor for p in pays if p.is_cash),  # the cash applied
         )
 
     def return_receipt(self, session: Session, return_id: UUID, *, copy: bool) -> ReceiptDoc:
@@ -194,6 +195,7 @@ class PlainReceiptModule:
             is_copy=copy,
             is_manual=False,
             barcode=ret.receipt_code,
+            cash_due_minor=paid if ret.is_cash else 0,
         )
 
     def no_sale_slip(self, ctx: Ctx, reason: str, *, at: datetime | None = None) -> ReceiptDoc:

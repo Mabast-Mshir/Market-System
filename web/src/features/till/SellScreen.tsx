@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError } from "../../api/client";
+import { ApiError, ApprovalCancelled } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { apiErrorText } from "../../lib/errors";
 import { BasketView } from "./BasketView";
@@ -14,7 +14,7 @@ import { ReturnsScreen } from "./ReturnsScreen";
 import { ScanInput } from "./ScanInput";
 import { SuspendedList } from "./SuspendedList";
 import { UnknownBarcodePrompt } from "./UnknownBarcodePrompt";
-import { fetchSaleReceipt } from "./checkoutApi";
+import { printSaleReceipt } from "./checkoutApi";
 import { printDoc } from "./printDoc";
 import { useBasket, type BasketOut } from "./useBasket";
 import { useScanQueue } from "./useScanQueue";
@@ -155,8 +155,10 @@ export function SellScreen() {
   async function reprintLast() {
     if (!lastSaleId) return;
     try {
-      printDoc(await fetchSaleReceipt(lastSaleId, true));
+      // a reprint opens the drawer: the server asks for a supervisor, unless the cashier may
+      printDoc(await printSaleReceipt(lastSaleId));
     } catch (err) {
+      if (err instanceof ApprovalCancelled) return;
       if (!(err instanceof ApiError && err.status === 401)) setNotice(apiErrorText(err));
     }
   }

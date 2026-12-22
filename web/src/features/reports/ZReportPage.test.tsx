@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
@@ -22,6 +22,7 @@ const report = (over: Record<string, unknown> = {}) => ({
   tenders: [{ method: "cash", sales_minor: 6000, refunds_minor: 1000, net_minor: 5000 }],
   refunds: { count: 1, with_receipt_minor: 1000, without_receipt_minor: 0, total_minor: 1000, cash_rounding_minor: 0 },
   voids: { lines_count: 2, lines_minor: 300, baskets_count: 1, baskets_minor: 800 },
+  drawer: { no_sales: 4, reprints: 3 },
   cash: { floats_minor: 2000, sales_minor: 6000, refunds_minor: 1000, paid_in_minor: 0, paid_out_minor: 0, pickups_minor: 3000, expected_minor: 4000 },
   shifts: [{ id: "sh1", till_code: "T1", cashier: "Sara", opened_at: "2026-12-20T05:00:00Z", closed_at: "2026-12-20T15:00:00Z",
     expected_minor: 4000, counted_minor: 3800, variance_minor: -200, spans_cutoff: false }],
@@ -56,6 +57,13 @@ describe("ZReportPage", () => {
     expect(z).not.toContain("till_id");
     expect(document.querySelector('[data-variance="short"]')).toHaveTextContent("short");
     expect(await screen.findByText("Cash money")).toBeInTheDocument(); // the configured label, not the code
+  });
+
+  it("shows no-sales and receipt reprints side by side: both open the drawer", async () => {
+    renderAt("/reports/z", routes, ["reports.view"]);
+    const section = (await screen.findByRole("heading", { name: "Drawer openings" })).closest("section")!;
+    expect(within(section).getByRole("row", { name: /No sales/ })).toHaveTextContent("4");
+    expect(within(section).getByRole("row", { name: /Receipt reprints/ })).toHaveTextContent("3");
   });
 
   it("makes no tills request without tills.manage", async () => {

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
@@ -207,6 +207,7 @@ describe("CashMovementDialog", () => {
     await waitFor(() => expect(server.posts("/api/shifts/current/cash-movements")).toHaveLength(1));
     expect(server.posts("/api/shifts/current/cash-movements")[0].json).toEqual({
       kind: "paid_out", amount_minor: 1250, reason: "Milk delivery", approval: undefined,
+      idempotency_key: expect.any(String),
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -240,6 +241,58 @@ describe("CashMovementDialog", () => {
     const posts = server.posts("/api/shifts/current/cash-movements");
     expect(posts).toHaveLength(2);
     expect(posts[1].json).toMatchObject({ kind: "paid_in", amount_minor: 500, approval: { username: "sam", pin: "5678" } });
+    const keyOf = (i: number) => (posts[i].json as { idempotency_key: string }).idempotency_key;
+    expect(keyOf(1)).toBe(keyOf(0));
+  });
+
+  it("an unknown outcome locks the form and offers only Retry, which reuses the key", async () => {
+    let fail = true;
+    server.hook = (c) => {
+      if (c.path === "/api/shifts/current/cash-movements" && fail) {
+        fail = false;
+        throw new ApiError(0, "network_error", "x");
+      }
+      return undefined;
+    };
+    const d = await openDialog();
+    await userEvent.type(within(d).getByLabelText("Amount"), "5");
+    await userEvent.type(within(d).getByLabelText("Reason"), "float");
+    await userEvent.click(within(d).getByRole("button", { name: "Record" }));
+    expect(await within(d).findByRole("alert")).toHaveTextContent("did not answer");
+    expect(within(d).getByLabelText("Amount")).toBeDisabled();
+    expect(within(d).getByLabelText("Reason")).toBeDisabled();
+    expect(within(d).getByRole("radio", { name: "Paid out" })).toBeDisabled();
+    expect(within(d).queryByRole("button", { name: "Record" })).toBeNull();
+    expect(within(d).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Cash movement" })).toBeInTheDocument();
+    await userEvent.click(within(d).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const posts = server.posts("/api/shifts/current/cash-movements");
+    expect(posts).toHaveLength(2);
+    expect(posts[1].json).toEqual(posts[0].json);
+  });
+
+  it("after an unknown outcome a reopened dialog with the same entry reuses the key", async () => {
+    server.hook = (c) => {
+      if (c.path === "/api/shifts/current/cash-movements") throw new ApiError(502, "bad_gateway", "x");
+      return undefined;
+    };
+    const first = await openDialog();
+    await userEvent.type(within(first).getByLabelText("Amount"), "5");
+    await userEvent.type(within(first).getByLabelText("Reason"), "float");
+    await userEvent.click(within(first).getByRole("button", { name: "Record" }));
+    await within(first).findByRole("button", { name: "Retry" });
+    cleanup(); // the till screen is torn down with the outcome still unknown
+    server.hook = () => undefined;
+    const again = await openDialog();
+    await userEvent.type(within(again).getByLabelText("Amount"), "5");
+    await userEvent.type(within(again).getByLabelText("Reason"), "float");
+    await userEvent.click(within(again).getByRole("button", { name: "Record" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const posts = server.posts("/api/shifts/current/cash-movements");
+    expect(posts).toHaveLength(2);
+    expect(posts[1].json).toEqual(posts[0].json);
   });
 
   it("cancelling the approval keeps the movement dialog open without an error", async () => {

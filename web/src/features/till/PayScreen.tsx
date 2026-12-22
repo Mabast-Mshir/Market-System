@@ -1,13 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError } from "../../api/client";
+import { ApiError, ApprovalCancelled } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { formatMajor, parseMoney } from "../../lib/format";
 import { useTillSettings } from "./api";
-import { completeSale, fetchSaleReceipt, type SaleOut } from "./checkoutApi";
+import { completeSale, printSaleReceipt, type SaleOut } from "./checkoutApi";
 import { dropPaymentKey, paymentKey } from "./paymentKey";
 import { cashDue, looksLikeCardNumber, quickAmounts } from "./payRules";
 import { printDoc } from "./printDoc";
@@ -124,8 +124,9 @@ export function PayScreen({ basket, onPaid, onClose }: {
 
   async function printReceipt(saleId: string) {
     try {
-      printDoc(await fetchSaleReceipt(saleId, false));
+      printDoc(await printSaleReceipt(saleId));
     } catch (e) {
+      if (e instanceof ApprovalCancelled) return;
       if (alive.current) setPrintNote(`${t("till.pay.printFailed")} ${e instanceof ApiError ? apiErrorText(e) : ""}`.trim());
     }
   }

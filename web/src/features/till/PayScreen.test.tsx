@@ -225,7 +225,7 @@ describe("PayScreen", () => {
     expect(change).toHaveTextContent("$7.50");
     expect(change).toHaveClass("pay-figure--large");
     await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
-    expect(checkout.receiptCalls).toEqual(["/api/sales/sale1/receipt"]);
+    expect(checkout.receiptCalls).toEqual(["POST /api/sales/sale1/receipt"]);
     const css = readFileSync("src/features/till/till.css", "utf8");
     const rule = /\.pay-figure--large\s*\{[^}]*font-size:\s*([0-9.]+)rem/.exec(css);
     expect(Number(rule?.[1])).toBeGreaterThanOrEqual(4);
@@ -303,7 +303,7 @@ describe("PayScreen", () => {
     expect(await screen.findByRole("dialog", { name: "Payment" })).toBeInTheDocument();
   });
 
-  it("Reprint last prints a copy of the last sale", async () => {
+  it("Reprint last asks a supervisor (it opens the drawer) and prints the server's copy", async () => {
     renderTill();
     const reprint = await screen.findByRole("button", { name: "Reprint last" });
     expect(reprint).toBeDisabled();
@@ -316,7 +316,17 @@ describe("PayScreen", () => {
     expect(reprint).toBeEnabled();
     print.mockClear();
     await userEvent.click(reprint);
+    const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
+    expect(print).not.toHaveBeenCalled();
+    await userEvent.type(within(approval).getByLabelText("Supervisor username"), "boss");
+    await userEvent.type(within(approval).getByLabelText("PIN"), "4321");
+    await userEvent.click(within(approval).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
-    expect(checkout.receiptCalls.at(-1)).toBe("/api/sales/sale1/receipt?copy=true");
+    expect(checkout.receiptCalls).toEqual([
+      "POST /api/sales/sale1/receipt",
+      "POST /api/sales/sale1/receipt",
+      "POST /api/sales/sale1/receipt +approval",
+    ]);
+    expect(document.getElementById("receipt-print-root")?.textContent).toContain("COPY");
   });
 });

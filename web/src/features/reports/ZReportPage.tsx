@@ -168,6 +168,16 @@ export function ZReportPage() {
             </tbody></table>
           </section>
 
+          <section className="zreport__section" aria-labelledby="z-drawer">
+            <h2 id="z-drawer">{t("zreport.drawer")}</h2>
+            <table className="table"><tbody>
+              <tr><th scope="row">{t("zreport.noSales")}</th>
+                <td className="num">{num(String(r.drawer.no_sales))}</td></tr>
+              <tr><th scope="row">{t("zreport.reprints")}</th>
+                <td className="num">{num(String(r.drawer.reprints))}</td></tr>
+            </tbody></table>
+          </section>
+
           <section className="zreport__section" aria-labelledby="z-cash">
             <h2 id="z-cash">{t("zreport.cash")}</h2>
             <table className="table"><tbody>

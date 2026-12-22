@@ -261,7 +261,7 @@ wait_for_url "$WEB_URL/api/health" 30 "$WEB_PID"
 
 step "run the phase 2 acceptance spec (real API): the trading day, seeded with the scale products"
 # The spec's first step imports web/e2e/fixtures/{checkout,scale}-products.csv through the
-# Import screen, then the day runs. The summary must say exactly 9 passed, nothing else.
+# Import screen, then the day runs. The summary must say exactly 10 passed, nothing else.
 (
   cd "$ROOT/web"
   export E2E_P2_ADMIN_PASSWORD="$P2_ADMIN_PW" E2E_P2_PIN_A="$PIN_A" E2E_P2_PIN_B="$PIN_B"
@@ -269,8 +269,8 @@ step "run the phase 2 acceptance spec (real API): the trading day, seeded with t
   npx playwright test e2e/phase2.spec.ts --trace off 2>&1 | redact | tee "$WORK/phase2.log"
   exit "${PIPESTATUS[0]}"
 )
-grep -Eq '^[[:space:]]+9 passed' "$WORK/phase2.log" \
-  || { echo "phase 2 spec: expected 9 passed" >&2; exit 1; }
+grep -Eq '^[[:space:]]+10 passed' "$WORK/phase2.log" \
+  || { echo "phase 2 spec: expected 10 passed" >&2; exit 1; }
 if grep -Eq '^[[:space:]]+[0-9]+ (skipped|flaky|failed|did not run|interrupted)' "$WORK/phase2.log"; then
   echo "phase 2 spec: some tests were skipped, flaky or did not run" >&2
   exit 1
