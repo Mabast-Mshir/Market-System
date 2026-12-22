@@ -432,6 +432,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/customers/{customer_id}/points": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Points */
+        get: operations["points_api_customers__customer_id__points_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/{customer_id}/points/adjust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adjust Points */
+        post: operations["adjust_points_api_customers__customer_id__points_adjust_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -1431,6 +1465,13 @@ export interface components {
             /** Quantity */
             quantity?: number | null;
         };
+        /** AdjustBody */
+        AdjustBody: {
+            /** Points */
+            points: number;
+            /** Reason */
+            reason: string;
+        };
         /** AdjustmentBody */
         AdjustmentBody: {
             movement_type: components["schemas"]["MovementType"];
@@ -1670,18 +1711,32 @@ export interface components {
             cash_rounding_minor: number;
             /** Denominations */
             denominations: number[];
+            /** Earn Per Minor */
+            earn_per_minor: number;
+            /** Earn Points */
+            earn_points: number;
+            /** Loyalty Enabled */
+            loyalty_enabled: boolean;
             /** Markdown Label Size */
             markdown_label_size: string;
             /** Markdown Max Bp */
             markdown_max_bp: number;
             /** Markdown Prefix */
             markdown_prefix: string;
+            /** Min Redeem Points */
+            min_redeem_points: number;
+            /** Points Expiry Months */
+            points_expiry_months: number;
             /** Price Override Max Bp */
             price_override_max_bp: number;
             /** Receipt Header */
             receipt_header: {
                 [key: string]: string;
             };
+            /** Redeem Points */
+            redeem_points: number;
+            /** Redeem Value Minor */
+            redeem_value_minor: number;
             /** Refund Limit Minor */
             refund_limit_minor: number | null;
             /** Scale Layouts */
@@ -1708,18 +1763,32 @@ export interface components {
             cash_rounding_minor?: number | null;
             /** Denominations */
             denominations?: number[] | null;
+            /** Earn Per Minor */
+            earn_per_minor?: number | null;
+            /** Earn Points */
+            earn_points?: number | null;
+            /** Loyalty Enabled */
+            loyalty_enabled?: boolean | null;
             /** Markdown Label Size */
             markdown_label_size?: string | null;
             /** Markdown Max Bp */
             markdown_max_bp?: number | null;
             /** Markdown Prefix */
             markdown_prefix?: string | null;
+            /** Min Redeem Points */
+            min_redeem_points?: number | null;
+            /** Points Expiry Months */
+            points_expiry_months?: number | null;
             /** Price Override Max Bp */
             price_override_max_bp?: number | null;
             /** Receipt Header */
             receipt_header?: {
                 [key: string]: string;
             } | null;
+            /** Redeem Points */
+            redeem_points?: number | null;
+            /** Redeem Value Minor */
+            redeem_value_minor?: number | null;
             /** Refund Limit Minor */
             refund_limit_minor?: number | null;
             /** Scale Layouts */
@@ -1975,9 +2044,7 @@ export interface components {
         /** ExportOut */
         ExportOut: {
             /** Points Ledger */
-            points_ledger: {
-                [key: string]: unknown;
-            }[];
+            points_ledger: components["schemas"]["PointsEntryOut"][];
             profile: components["schemas"]["ProfileOut"];
             /** Sales */
             sales: components["schemas"]["ExportSaleOut"][];
@@ -2235,6 +2302,19 @@ export interface components {
             /** Phone */
             phone?: string | null;
         };
+        /**
+         * LoyaltySection
+         * @description Points moved by the day's sales (earned, redeemed) and returns (reversed), as positive
+         *     numbers. The money a points tender took is in `tenders` like any other method.
+         */
+        LoyaltySection: {
+            /** Points Earned */
+            points_earned: number;
+            /** Points Redeemed */
+            points_redeemed: number;
+            /** Points Reversed */
+            points_reversed: number;
+        };
         /** ManualLineBody */
         ManualLineBody: {
             /**
@@ -2488,6 +2568,40 @@ export interface components {
             pin: string;
             /** Username */
             username: string;
+        };
+        /** PointsEntryOut */
+        PointsEntryOut: {
+            /** Balance After */
+            balance_after: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Points */
+            points: number;
+            /** Reason */
+            reason: string | null;
+            /** Return Id */
+            return_id: string | null;
+            /** Sale Id */
+            sale_id: string | null;
+        };
+        /** PointsPageOut */
+        PointsPageOut: {
+            /** Balance */
+            balance: number;
+            /** Entries */
+            entries: components["schemas"]["PointsEntryOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** PreviewIn */
         PreviewIn: {
@@ -2989,6 +3103,7 @@ export interface components {
             local_time: string;
             /** Locale */
             locale: string;
+            loyalty?: components["schemas"]["ReceiptLoyalty"] | null;
             /** Payments */
             payments: components["schemas"]["ReceiptPayment"][];
             /** Promotions */
@@ -3029,6 +3144,19 @@ export interface components {
             unit_price_minor: number;
             /** Unit Type */
             unit_type: string;
+        };
+        /**
+         * ReceiptLoyalty
+         * @description The member's points on a sale receipt: earned and spent by the sale, and the balance
+         *     right after it.
+         */
+        ReceiptLoyalty: {
+            /** Balance */
+            balance: number;
+            /** Points Earned */
+            points_earned: number;
+            /** Points Redeemed */
+            points_redeemed: number;
         };
         /** ReceiptPayment */
         ReceiptPayment: {
@@ -3706,6 +3834,7 @@ export interface components {
             business_day: string;
             cash: components["schemas"]["CashSection"];
             drawer: components["schemas"]["DrawerSection"];
+            loyalty: components["schemas"]["LoyaltySection"];
             manual: components["schemas"]["ManualSection"];
             /** Open Shifts */
             open_shifts: number;
@@ -4558,6 +4687,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    points_api_customers__customer_id__points_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PointsPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adjust_points_api_customers__customer_id__points_adjust_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PointsEntryOut"];
                 };
             };
             /** @description Validation Error */

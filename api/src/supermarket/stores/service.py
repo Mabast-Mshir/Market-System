@@ -45,7 +45,10 @@ def create_store(
     )
     ctx.session.add(store)
     ctx.session.flush()
-    ctx.session.add(CheckoutSettings(store_id=store.id))
+    unit = 10**currency_exponent  # loyalty: 1 point per unit spent, 100 points worth 1 unit
+    ctx.session.add(
+        CheckoutSettings(store_id=store.id, earn_per_minor=unit, redeem_value_minor=unit)
+    )
     ctx.session.flush()
     audit.record(
         ctx,

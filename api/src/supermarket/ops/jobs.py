@@ -19,11 +19,13 @@ from typing import Any
 
 import pyrage
 from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session
 
 from supermarket.core.clock import Clock
 from supermarket.core.ids import uuid7
 from supermarket.core.partitions import PARTITIONED_TABLES, ensure_monthly_partitions
 from supermarket.core.settings import Settings
+from supermarket.customers.loyalty import expire_inactive, verify_points_ledger
 from supermarket.ops.backup import encrypt_file_atomic, run_backup
 from supermarket.ops.base_backup import newest_base_start_file, run_base_backup
 from supermarket.ops.restore_check import latest_backup, run_restore_check
@@ -80,6 +82,7 @@ JOB_SCHEDULE: dict[str, JobSpec] = {
         timedelta(days=8), cron={"day_of_week": "sun", "hour": 4, "minute": 30}
     ),
     "verify_ledger": JobSpec(timedelta(hours=36), cron={"hour": 5, "minute": 0}),
+    "loyalty_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 30}),
     # Runs every 5 minutes but records a run only when it uploaded something or failed
     # (R37c): a closed shop produces no WAL. An idle run is still recorded every 12 h, so
     # the latest run says whether a target is configured. Without one it is never stale by
@@ -291,11 +294,27 @@ def job_partitions(owner_engine: Engine, clock: Clock) -> dict[str, Any]:
 
 
 def job_verify_ledger(engine: Engine) -> dict[str, Any]:
+    """Stock balances against their movements, and points balances against their entries."""
     with engine.connect() as conn:
         mismatches = verify_ledger(conn)
+        points = verify_points_ledger(conn)
+    problems = []
     if mismatches:
-        raise RuntimeError(f"{len(mismatches)} stock balance(s) differ from the movement ledger")
-    return {"mismatches": 0}
+        problems.append(f"{len(mismatches)} stock balance(s) differ from the movement ledger")
+    if points:
+        problems.append(f"{len(points)} points balance(s) differ from the points ledger")
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    return {"mismatches": 0, "points_mismatches": 0}
+
+
+def job_loyalty_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Expire the points of members inactive for longer than their store's
+    `points_expiry_months`. One transaction; idempotent (see `expire_inactive`)."""
+    with engine.connect() as conn, Session(bind=conn) as session:
+        detail = expire_inactive(session, clock.now())
+        session.commit()
+    return detail
 
 
 def job_base_backup(settings: Settings, clock: Clock) -> dict[str, Any]:

@@ -21,6 +21,7 @@ from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.sale_models import Sale
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
+from supermarket.customers import loyalty
 from supermarket.customers.models import Customer
 from supermarket.pricing.codes import code_forms, code_in_use, mask_code
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
@@ -409,12 +410,13 @@ def export_customer(ctx: Ctx, customer_id: UUID) -> dict[str, Any]:
             .order_by(Sale.occurred_at, Sale.id)
         )
     ]
+    points = loyalty.ledger_of(ctx.session, customer.id)
     audit.record(
         ctx,
         action="customer.export",
         entity_type="customer",
         entity_id=customer.id,
-        after={"sales": len(sales)},
+        after={"sales": len(sales), "points_entries": len(points)},
     )
     return {
         "profile": {
@@ -432,13 +434,14 @@ def export_customer(ctx: Ctx, customer_id: UUID) -> dict[str, Any]:
         },
         "sales": sales,
         "sales_summary": {"count": len(sales), "total_minor": sum(s["total_minor"] for s in sales)},
-        "points_ledger": [],
+        "points_ledger": points,
         "stored_value_accounts": [],
     }
 
 
 def delete_customer(ctx: Ctx, customer_id: UUID, reason: str) -> Customer:
-    """Anonymise: every personal field NULL, both consents off. Sales keep `customer_id`."""
+    """Anonymise: every personal field NULL, both consents off. Sales keep `customer_id`.
+    A positive points balance expires (one `expired` entry), under the customer lock."""
     clean = _reason(reason)
     customer = _live(ctx.session, customer_id, lock=True)
     card_before = customer.card_code
@@ -453,13 +456,14 @@ def delete_customer(ctx: Ctx, customer_id: UUID, reason: str) -> Customer:
     customer.deleted_at = now
     customer.updated_at = now
     ctx.session.flush()
+    expired = loyalty.expire_balance(ctx.session, customer.id, now)
     audit.record(
         ctx,
         action="customer.delete",
         entity_type="customer",
         entity_id=customer.id,
         before={"card_code": _masked(card_before)},
-        after={"deleted_at": now},
+        after={"deleted_at": now, "points_expired": -expired.points if expired else 0},
         reason=clean,
     )
     return customer

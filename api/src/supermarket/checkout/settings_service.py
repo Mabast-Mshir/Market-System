@@ -14,7 +14,7 @@ from supermarket.core.errors import NotFound, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
 
 _TENDER_CODE = re.compile(r"^[a-z][a-z0-9_]{0,19}$")
-_TENDER_KINDS = ("cash", "recorded")
+_TENDER_KINDS = ("cash", "recorded", "points")
 HEADER_KEYS = ("legal_name", "address", "tax_id", "phone", "footer")
 HEADER_MAX = 200
 _INT_MAX = 2**31 - 1
@@ -52,7 +52,24 @@ class CheckoutSettingsPatch(BaseModel):
     markdown_max_bp: int | None = None
     markdown_label_size: str | None = None
     shelf_label_sheet: str | None = None
+    loyalty_enabled: bool | None = None
+    earn_points: int | None = None
+    earn_per_minor: int | None = None
+    redeem_points: int | None = None
+    redeem_value_minor: int | None = None
+    min_redeem_points: int | None = None
+    points_expiry_months: int | None = None
 
+
+# Loyalty field ranges (the migration's CHECKs say the same).
+LOYALTY_RANGES = {
+    "earn_points": (1, 1000),
+    "earn_per_minor": (1, MAX_AMOUNT_MINOR),
+    "redeem_points": (1, 1_000_000),
+    "redeem_value_minor": (1, MAX_AMOUNT_MINOR),
+    "min_redeem_points": (0, 1_000_000),
+}
+POINTS_EXPIRY_MAX = 120
 
 _FIELDS = tuple(CheckoutSettingsPatch.model_fields)
 
@@ -87,6 +104,16 @@ def _validate_tenders(tenders: list[dict[str, Any]]) -> None:
             cash.append(t)
     if len(cash) != 1 or cash[0]["code"] != "cash":
         raise _bad("tender_cash_invalid", "Exactly one tender must be kind cash, with code cash")
+    points = [t for t in tenders if t["kind"] == "points" or t["code"] == "points"]
+    # The points tender's reference is written by the server ("N pts"), never asked for.
+    if len(points) > 1 or any(
+        t["kind"] != "points" or t["code"] != "points" or t.get("requires_reference")
+        for t in points
+    ):
+        raise _bad(
+            "tender_points_invalid",
+            "At most one tender may be kind points, with code points and no reference",
+        )
 
 
 def _validate(values: dict[str, Any]) -> None:
@@ -129,6 +156,13 @@ def _validate(values: dict[str, Any]) -> None:
         raise _bad("markdown_label_size_invalid", "markdown_label_size must be a known size")
     if "shelf_label_sheet" in values and values["shelf_label_sheet"] not in SHELF_LABEL_SHEETS:
         raise _bad("shelf_label_sheet_invalid", "shelf_label_sheet must be a known sheet")
+    for field, (low, high) in LOYALTY_RANGES.items():
+        if field in values and not low <= values[field] <= high:
+            raise _bad("loyalty_rate_invalid", f"{field} must be {low}-{high}")
+    if "points_expiry_months" in values and not (
+        0 <= values["points_expiry_months"] <= POINTS_EXPIRY_MAX
+    ):
+        raise _bad("points_expiry_invalid", "points_expiry_months must be 0-120")
 
 
 def _check_markdown_prefix(row: CheckoutSettings, values: dict[str, Any]) -> None:

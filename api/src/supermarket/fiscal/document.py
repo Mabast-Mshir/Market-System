@@ -21,6 +21,16 @@ class ReceiptPromotion:
 
 
 @dataclass
+class ReceiptLoyalty:
+    """The member's points on a sale receipt: earned and spent by the sale, and the balance
+    right after it."""
+
+    points_earned: int
+    points_redeemed: int
+    balance: int
+
+
+@dataclass
 class ReceiptLine:
     name: dict[str, Any]
     sku: str
@@ -79,3 +89,5 @@ class ReceiptDoc:
     # prints "You saved" with savings_minor (their sum).
     promotions: list[ReceiptPromotion] = Field(default_factory=list)
     savings_minor: int = 0
+    # A member's sale: the points it earned and spent and the balance after (None otherwise).
+    loyalty: ReceiptLoyalty | None = None

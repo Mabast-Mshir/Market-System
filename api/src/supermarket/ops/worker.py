@@ -64,6 +64,7 @@ def build_scheduler(
         "base_backup": lambda: jobs.job_base_backup(settings, clock),
         "restore_check": lambda: jobs.job_restore_check(settings),
         "verify_ledger": lambda: jobs.job_verify_ledger(app_engine),
+        "loyalty_expiry": lambda: jobs.job_loyalty_expiry(app_engine, clock),
         "wal_offsite_sync": lambda: jobs.job_wal_offsite_sync(settings, clock),
         "disk_space": lambda: jobs.job_disk_space(settings),
     }

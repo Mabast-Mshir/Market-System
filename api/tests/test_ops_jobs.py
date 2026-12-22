@@ -96,6 +96,7 @@ def test_job_schedule_values():
         "base_backup": timedelta(days=8),
         "restore_check": timedelta(days=8),
         "verify_ledger": timedelta(hours=36),
+        "loyalty_expiry": timedelta(hours=36),
         "wal_offsite_sync": None,  # never stale by age: a closed shop makes no WAL (R37c)
         "disk_space": timedelta(hours=3),
     }
@@ -116,6 +117,7 @@ def test_scheduler_registers_expected_jobs(settings, clock):
     assert fire("backup") == datetime(2026, 12, 18, 23, 30, tzinfo=UTC)  # 02:30 local
     assert fire("partitions") == datetime(2026, 12, 18, 22, 0, tzinfo=UTC)  # 01:00
     assert fire("verify_ledger") == datetime(2026, 12, 19, 2, 0, tzinfo=UTC)  # 05:00
+    assert fire("loyalty_expiry") == datetime(2026, 12, 18, 22, 30, tzinfo=UTC)  # 01:30
     assert fire("base_backup") == datetime(2026, 12, 20, 0, 0, tzinfo=UTC)  # Sunday 03:00
     assert fire("restore_check") == datetime(2026, 12, 20, 1, 30, tzinfo=UTC)  # Sunday 04:30
     assert registered["wal_offsite_sync"].trigger.interval == timedelta(minutes=5)
@@ -166,7 +168,7 @@ class RolledBackEngine:
 
 def test_job_verify_ledger_ok_and_failing(db, clock):
     engine = RolledBackEngine(db.connection())
-    assert jobs.job_verify_ledger(engine) == {"mismatches": 0}
+    assert jobs.job_verify_ledger(engine) == {"mismatches": 0, "points_mismatches": 0}
     store = make_store(db, clock)
     product = make_product(db, clock, store)
     db.execute(

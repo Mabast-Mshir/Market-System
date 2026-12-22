@@ -115,6 +115,22 @@ def purge_store(
             )
             conn.execute(
                 text(
+                    "delete from loyalty_entries where customer_id in "
+                    "(select id from customers where created_store_id = :s) "
+                    "or sale_id in (select id from sales where store_id = :s) "
+                    "or return_id in (select id from returns where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
+                    "delete from loyalty_accounts where customer_id in "
+                    "(select id from customers where created_store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
                     "delete from return_lines where return_id in "
                     "(select id from returns where store_id = :s)"
                 ),

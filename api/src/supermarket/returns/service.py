@@ -7,7 +7,9 @@ there is no FOR UPDATE), then this till's `till_counters` row, then stock inside
 decides which approvals to ask for, and the plan under the lock is what gets written. The
 counter is locked and incremented only after every check has passed, so a refused return never
 consumes a receipt number; the write phase runs in a savepoint, so a failure part-way leaves
-nothing behind.
+nothing behind. The member's `loyalty_accounts` row is locked after the counter (lock order
+step 6): a return of a member's sale reverses its share of the points the sale earned, and a
+refund to `points` gives back its share of the points the sale spent.
 
 Quantities are grams for weight products and pieces for each products, like stock balances.
 Stores whose prices exclude tax refund the line tax on top of the amount, mirroring the sale
@@ -16,6 +18,7 @@ total; otherwise a line's refund is its (discounted) amount.
 
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -37,6 +40,9 @@ from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, PermissionDenied, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
+from supermarket.customers import loyalty
+from supermarket.customers.loyalty_rules import points_share
+from supermarket.customers.models import Customer, LoyaltyAccount
 from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.returns.models import Return, ReturnLine
 from supermarket.shifts.service import add_drawer_entry, require_own_shift
@@ -75,6 +81,7 @@ class _Setup:
     cfg: CheckoutSettings
     sale: Sale | None
     is_cash: bool
+    is_points: bool
     reference: str | None
     reason: str | None
 
@@ -150,6 +157,7 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
                 raise ValidationFailed("Every line needs a product", code="product_required")
     conf = {t["code"]: t for t in cfg.tenders}.get(body.method)
     is_cash = conf is not None and conf["kind"] == "cash"
+    is_points = conf is not None and conf["kind"] == "points"
     allowed = is_cash
     if conf is not None and not is_cash and sale is not None:
         # A recorded method may only go back to where the money came from.
@@ -161,6 +169,8 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
             )
         )
         allowed = body.method in used
+        if is_points:  # points go back only to a member who still exists (R21)
+            allowed = allowed and _live_member(ctx, sale) is not None
     if conf is None or not allowed:
         raise ValidationFailed(
             "That refund method is not allowed here",
@@ -168,8 +178,18 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
             details={"method": body.method},
         )
     refuse_card_text(reason)
-    reference = None if is_cash else clean_tender_reference(conf, body.method, body.reference)
-    return _Setup(store, cfg, sale, is_cash, reference, reason)
+    # a points refund's reference is written with it ("N pts")
+    reference = (
+        None if is_cash or is_points else clean_tender_reference(conf, body.method, body.reference)
+    )
+    return _Setup(store, cfg, sale, is_cash, is_points, reference, reason)
+
+
+def _live_member(ctx: Ctx, sale: Sale) -> Customer | None:
+    if sale.customer_id is None:
+        return None
+    customer = ctx.session.get(Customer, sale.customer_id)
+    return customer if customer is not None and customer.deleted_at is None else None
 
 
 def _history(ctx: Ctx, line_ids: list[UUID]) -> dict[UUID, tuple[int, int, int]]:
@@ -327,6 +347,77 @@ def _check_tender_cap(ctx: Ctx, sale: Sale, method: str, refund_minor: int) -> N
         )
 
 
+@dataclass
+class _Points:
+    account: LoyaltyAccount | None = None
+    reversed: int = 0  # earned points taken back
+    refunded: int = 0  # spent points given back
+
+
+def _plan_points(ctx: Ctx, setup: _Setup, method: str, refund_minor: int, now: datetime) -> _Points:
+    """The points this return moves, from the sale's own entries (whatever the rates are
+    now), under the per-sale lock so every earlier return is counted. Reversal: the
+    earned points' share by the money refunded out of the sale's total. Points refund: the
+    spent points' share by the money sent back to `points` out of what points paid."""
+    sale = setup.sale
+    if sale is None or _live_member(ctx, sale) is None:
+        return _Points()
+    assert sale.customer_id is not None
+    done = loyalty.sale_points(ctx.session, sale.id)
+    refunded_before = int(
+        ctx.session.scalar(
+            select(func.coalesce(func.sum(Return.refund_minor), 0)).where(Return.sale_id == sale.id)
+        )
+    )
+    reversed_ = points_share(
+        done.get("earned", 0),
+        sale.total_minor,
+        refunded_before,
+        refund_minor,
+        done.get("reversed", 0),
+    )
+    refunded = 0
+    if setup.is_points:
+        taken = int(
+            ctx.session.scalar(
+                select(func.coalesce(func.sum(SalePayment.amount_minor), 0)).where(
+                    SalePayment.sale_id == sale.id, SalePayment.method == method
+                )
+            )
+        )
+        to_points_before = int(
+            ctx.session.scalar(
+                select(func.coalesce(func.sum(Return.refund_minor), 0)).where(
+                    Return.sale_id == sale.id, Return.method == method
+                )
+            )
+        )
+        refunded = points_share(
+            done.get("redeemed", 0),
+            taken,
+            to_points_before,
+            refund_minor,
+            done.get("refunded", 0),
+        )
+    if not reversed_ and not refunded:
+        return _Points()
+    return _Points(loyalty.lock_account(ctx.session, sale.customer_id, now), reversed_, refunded)
+
+
+def _post_points(ctx: Ctx, points: _Points, return_id: UUID, now: datetime) -> None:
+    if points.account is None:
+        return
+    if points.refunded:
+        loyalty.post(
+            ctx.session, points.account, "refunded", points.refunded, now, return_id=return_id
+        )
+    if points.reversed:
+        # may take the balance below zero: redemption is refused until it is positive again
+        loyalty.post(
+            ctx.session, points.account, "reversed", -points.reversed, now, return_id=return_id
+        )
+
+
 def _preview_refund(ctx: Ctx, body: ReturnBody, setup: _Setup) -> int:
     """The refund total from unlocked reads: only decides which approvals to ask for."""
     return _plan(ctx, body, setup, lock=False).refund_minor
@@ -417,6 +508,7 @@ def _write(
         session.add(counter)
         session.flush()
     number = counter.next_receipt_number
+    points = _plan_points(ctx, setup, body.method, plan.refund_minor, now)
     assert ctx.actor.user_id is not None
     ret = Return(
         store_id=store.id,
@@ -434,7 +526,7 @@ def _write(
         tax_minor=plan.tax_minor,
         method=body.method,
         is_cash=setup.is_cash,
-        reference=setup.reference,
+        reference=f"{points.refunded} pts" if setup.is_points else setup.reference,
         cash_rounding_minor=rounding,
         reason=setup.reason,
     )
@@ -479,6 +571,7 @@ def _write(
         add_drawer_entry(
             ctx, shift, kind="refund", amount_minor=-payout, reference=("return", ret.id)
         )
+    _post_points(ctx, points, ret.id, now)
     counter.next_receipt_number = number + 1
     session.flush()
     audit.record(
@@ -495,6 +588,7 @@ def _write(
             "method": ret.method,
             "cash_rounding_minor": ret.cash_rounding_minor,
             "lines": len(plan.lines),
+            "points": {"reversed": points.reversed, "refunded": points.refunded},
         },
         reason=setup.reason,
         approved_by=approved_by,

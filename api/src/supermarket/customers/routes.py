@@ -6,13 +6,13 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictInt
 
 from supermarket.auth.deps import require
 from supermarket.auth.permissions import Permission
 from supermarket.core.context import Ctx
-from supermarket.customers import service
-from supermarket.customers.models import Customer
+from supermarket.customers import loyalty, service
+from supermarket.customers.models import Customer, LoyaltyEntry
 from supermarket.customers.service import CustomerIn, CustomerPatch
 from supermarket.pricing.codes import mask_code
 
@@ -97,11 +97,35 @@ class SalesSummaryOut(BaseModel):
     total_minor: int
 
 
+class PointsEntryOut(BaseModel):
+    id: UUID
+    kind: str
+    points: int  # signed: what the entry added to the balance
+    balance_after: int
+    sale_id: UUID | None
+    return_id: UUID | None
+    reason: str | None
+    created_at: datetime
+
+
+class PointsPageOut(BaseModel):
+    balance: int
+    entries: list[PointsEntryOut]  # newest first
+    next_cursor: str | None
+
+
+class AdjustBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    points: StrictInt
+    reason: str
+
+
 class ExportOut(BaseModel):
     profile: ProfileOut
     sales: list[ExportSaleOut]
     sales_summary: SalesSummaryOut
-    points_ledger: list[dict]  # Task 8
+    points_ledger: list[PointsEntryOut]  # oldest first
     stored_value_accounts: list[dict]  # Task 9
 
 
@@ -161,3 +185,31 @@ def export(customer_id: UUID, ctx: ManageCtx) -> ExportOut:
 @router.post("/{customer_id}/delete", response_model=CustomerOut)
 def delete(customer_id: UUID, body: DeleteBody, ctx: ManageCtx) -> CustomerOut:
     return customer_out(service.delete_customer(ctx, customer_id, body.reason))
+
+
+def _entry_out(e: LoyaltyEntry) -> PointsEntryOut:
+    return PointsEntryOut(
+        id=e.id,
+        kind=e.kind,
+        points=e.points,
+        balance_after=e.balance_after,
+        sale_id=e.sale_id,
+        return_id=e.return_id,
+        reason=e.reason,
+        created_at=e.created_at,
+    )
+
+
+@router.get("/{customer_id}/points", response_model=PointsPageOut)
+def points(customer_id: UUID, ctx: ViewCtx, cursor: str | None = None) -> PointsPageOut:
+    page = loyalty.points_page(ctx, customer_id, cursor)
+    return PointsPageOut(
+        balance=page.balance,
+        entries=[_entry_out(e) for e in page.items],
+        next_cursor=page.next_cursor,
+    )
+
+
+@router.post("/{customer_id}/points/adjust", response_model=PointsEntryOut)
+def adjust_points(customer_id: UUID, body: AdjustBody, ctx: ManageCtx) -> PointsEntryOut:
+    return _entry_out(loyalty.adjust_points(ctx, customer_id, body.points, body.reason))

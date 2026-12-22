@@ -15,10 +15,12 @@ from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.checkout.tills_models import Till
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound
+from supermarket.customers.models import LoyaltyEntry
 from supermarket.fiscal.document import (
     LinePromotion,
     ReceiptDoc,
     ReceiptLine,
+    ReceiptLoyalty,
     ReceiptPayment,
     ReceiptPromotion,
     TaxBand,
@@ -65,6 +67,20 @@ def _promotions(
         whole = totals.setdefault(row.promotion_id, ReceiptPromotion(name, 0))
         whole.saving_minor += row.discount_minor
     return per_line, list(totals.values())
+
+
+def _loyalty(session: Session, sale_id: UUID) -> ReceiptLoyalty | None:
+    """From the sale's own entries, so a reprint shows what the sale did, not today."""
+    entries = session.scalars(
+        select(LoyaltyEntry).where(LoyaltyEntry.sale_id == sale_id).order_by(LoyaltyEntry.id)
+    ).all()
+    if not entries:
+        return None
+    return ReceiptLoyalty(
+        points_earned=sum(e.points for e in entries if e.kind == "earned"),
+        points_redeemed=-sum(e.points for e in entries if e.kind == "redeemed"),
+        balance=entries[-1].balance_after,
+    )
 
 
 def _local(store: Store, at: datetime) -> str:
@@ -155,6 +171,7 @@ class PlainReceiptModule:
             cash_due_minor=sum(p.amount_minor for p in pays if p.is_cash),  # the cash applied
             promotions=promotions,
             savings_minor=sum(x.saving_minor for x in promotions),
+            loyalty=_loyalty(session, sale.id),
         )
 
     def return_receipt(self, session: Session, return_id: UUID, *, copy: bool) -> ReceiptDoc:

@@ -35,6 +35,13 @@ class CheckoutSettingsOut(BaseModel):
     markdown_max_bp: int
     markdown_label_size: str
     shelf_label_sheet: str
+    loyalty_enabled: bool
+    earn_points: int
+    earn_per_minor: int
+    redeem_points: int
+    redeem_value_minor: int
+    min_redeem_points: int
+    points_expiry_months: int
 
 
 def settings_out(row: CheckoutSettings) -> CheckoutSettingsOut:

@@ -26,6 +26,25 @@
         "title": "AddLineBody",
         "type": "object"
       },
+      "AdjustBody": {
+        "additionalProperties": false,
+        "properties": {
+          "points": {
+            "title": "Points",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "points",
+          "reason"
+        ],
+        "title": "AdjustBody",
+        "type": "object"
+      },
       "AdjustmentBody": {
         "properties": {
           "movement_type": {
@@ -579,6 +598,18 @@
             "title": "Denominations",
             "type": "array"
           },
+          "earn_per_minor": {
+            "title": "Earn Per Minor",
+            "type": "integer"
+          },
+          "earn_points": {
+            "title": "Earn Points",
+            "type": "integer"
+          },
+          "loyalty_enabled": {
+            "title": "Loyalty Enabled",
+            "type": "boolean"
+          },
           "markdown_label_size": {
             "title": "Markdown Label Size",
             "type": "string"
@@ -591,6 +622,14 @@
             "title": "Markdown Prefix",
             "type": "string"
           },
+          "min_redeem_points": {
+            "title": "Min Redeem Points",
+            "type": "integer"
+          },
+          "points_expiry_months": {
+            "title": "Points Expiry Months",
+            "type": "integer"
+          },
           "price_override_max_bp": {
             "title": "Price Override Max Bp",
             "type": "integer"
@@ -601,6 +640,14 @@
             },
             "title": "Receipt Header",
             "type": "object"
+          },
+          "redeem_points": {
+            "title": "Redeem Points",
+            "type": "integer"
+          },
+          "redeem_value_minor": {
+            "title": "Redeem Value Minor",
+            "type": "integer"
           },
           "refund_limit_minor": {
             "anyOf": [
@@ -655,7 +702,14 @@
           "markdown_prefix",
           "markdown_max_bp",
           "markdown_label_size",
-          "shelf_label_sheet"
+          "shelf_label_sheet",
+          "loyalty_enabled",
+          "earn_points",
+          "earn_per_minor",
+          "redeem_points",
+          "redeem_value_minor",
+          "min_redeem_points",
+          "points_expiry_months"
         ],
         "title": "CheckoutSettingsOut",
         "type": "object"
@@ -700,6 +754,39 @@
             ],
             "title": "Denominations"
           },
+          "earn_per_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earn Per Minor"
+          },
+          "earn_points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earn Points"
+          },
+          "loyalty_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loyalty Enabled"
+          },
           "markdown_label_size": {
             "anyOf": [
               {
@@ -733,6 +820,28 @@
             ],
             "title": "Markdown Prefix"
           },
+          "min_redeem_points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Redeem Points"
+          },
+          "points_expiry_months": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points Expiry Months"
+          },
           "price_override_max_bp": {
             "anyOf": [
               {
@@ -757,6 +866,28 @@
               }
             ],
             "title": "Receipt Header"
+          },
+          "redeem_points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redeem Points"
+          },
+          "redeem_value_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redeem Value Minor"
           },
           "refund_limit_minor": {
             "anyOf": [
@@ -1469,8 +1600,7 @@
         "properties": {
           "points_ledger": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/PointsEntryOut"
             },
             "title": "Points Ledger",
             "type": "array"
@@ -2208,6 +2338,30 @@
         "title": "LookupBody",
         "type": "object"
       },
+      "LoyaltySection": {
+        "description": "Points moved by the day's sales (earned, redeemed) and returns (reversed), as positive\nnumbers. The money a points tender took is in `tenders` like any other method.",
+        "properties": {
+          "points_earned": {
+            "title": "Points Earned",
+            "type": "integer"
+          },
+          "points_redeemed": {
+            "title": "Points Redeemed",
+            "type": "integer"
+          },
+          "points_reversed": {
+            "title": "Points Reversed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "points_earned",
+          "points_redeemed",
+          "points_reversed"
+        ],
+        "title": "LoyaltySection",
+        "type": "object"
+      },
       "ManualLineBody": {
         "properties": {
           "product_id": {
@@ -2877,6 +3031,112 @@
           "pin"
         ],
         "title": "PinLoginBody",
+        "type": "object"
+      },
+      "PointsEntryOut": {
+        "properties": {
+          "balance_after": {
+            "title": "Balance After",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "points": {
+            "title": "Points",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "return_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Id"
+          },
+          "sale_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Id"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "points",
+          "balance_after",
+          "sale_id",
+          "return_id",
+          "reason",
+          "created_at"
+        ],
+        "title": "PointsEntryOut",
+        "type": "object"
+      },
+      "PointsPageOut": {
+        "properties": {
+          "balance": {
+            "title": "Balance",
+            "type": "integer"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/PointsEntryOut"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "balance",
+          "entries",
+          "next_cursor"
+        ],
+        "title": "PointsPageOut",
         "type": "object"
       },
       "PreviewIn": {
@@ -4232,6 +4492,16 @@
             "title": "Locale",
             "type": "string"
           },
+          "loyalty": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReceiptLoyalty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "payments": {
             "items": {
               "$ref": "#/components/schemas/ReceiptPayment"
@@ -4348,6 +4618,30 @@
           "tax_rate_bp"
         ],
         "title": "ReceiptLine",
+        "type": "object"
+      },
+      "ReceiptLoyalty": {
+        "description": "The member's points on a sale receipt: earned and spent by the sale, and the balance\nright after it.",
+        "properties": {
+          "balance": {
+            "title": "Balance",
+            "type": "integer"
+          },
+          "points_earned": {
+            "title": "Points Earned",
+            "type": "integer"
+          },
+          "points_redeemed": {
+            "title": "Points Redeemed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "points_earned",
+          "points_redeemed",
+          "balance"
+        ],
+        "title": "ReceiptLoyalty",
         "type": "object"
       },
       "ReceiptPayment": {
@@ -6202,6 +6496,9 @@
           "drawer": {
             "$ref": "#/components/schemas/DrawerSection"
           },
+          "loyalty": {
+            "$ref": "#/components/schemas/LoyaltySection"
+          },
           "manual": {
             "$ref": "#/components/schemas/ManualSection"
           },
@@ -6280,7 +6577,8 @@
           "open_shifts",
           "shifts_spanning_cutoff",
           "manual",
-          "promotions"
+          "promotions",
+          "loyalty"
         ],
         "title": "ZReport",
         "type": "object"
@@ -7391,6 +7689,118 @@
           }
         },
         "summary": "History",
+        "tags": [
+          "customers"
+        ]
+      }
+    },
+    "/api/customers/{customer_id}/points": {
+      "get": {
+        "operationId": "points_api_customers__customer_id__points_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PointsPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Points",
+        "tags": [
+          "customers"
+        ]
+      }
+    },
+    "/api/customers/{customer_id}/points/adjust": {
+      "post": {
+        "operationId": "adjust_points_api_customers__customer_id__points_adjust_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdjustBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PointsEntryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Adjust Points",
         "tags": [
           "customers"
         ]

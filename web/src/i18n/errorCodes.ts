@@ -162,4 +162,13 @@ export const API_ERROR_CODES = [
   "email_invalid",
   "name_invalid",
   "phone_invalid",
+  "customer_required",
+  "loyalty_disabled",
+  "loyalty_rate_invalid",
+  "points_amount_invalid",
+  "points_below_minimum",
+  "points_expiry_invalid",
+  "points_insufficient",
+  "points_invalid",
+  "tender_points_invalid",
 ] as const;

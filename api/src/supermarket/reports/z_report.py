@@ -33,6 +33,7 @@ from supermarket.checkout.basket_models import Basket, BasketLine
 from supermarket.checkout.sale_models import Sale, SaleDiscount, SaleLine, SalePayment
 from supermarket.checkout.tills_models import Till
 from supermarket.core.errors import NotFound
+from supermarket.customers.models import LoyaltyEntry
 from supermarket.returns.models import Return, ReturnLine
 from supermarket.shifts.models import DrawerEntry, Shift
 from supermarket.stores.models import Store
@@ -121,6 +122,15 @@ class PromotionRow(BaseModel):
     discount_minor: int
 
 
+class LoyaltySection(BaseModel):
+    """Points moved by the day's sales (earned, redeemed) and returns (reversed), as positive
+    numbers. The money a points tender took is in `tenders` like any other method."""
+
+    points_earned: int
+    points_redeemed: int
+    points_reversed: int
+
+
 class ManualSection(BaseModel):
     count: int
     total_minor: int
@@ -142,6 +152,7 @@ class ZReport(BaseModel):
     shifts_spanning_cutoff: int
     manual: ManualSection
     promotions: list[PromotionRow]  # by discount_minor descending, then promotion_id
+    loyalty: LoyaltySection
 
 
 def _sum(column):  # noqa: ANN001, ANN202
@@ -231,6 +242,26 @@ def z_report(
             for pid, count, total in promo_rows
         ),
         key=lambda row: (-row.discount_minor, row.promotion_id),
+    )
+
+    # ---- loyalty ----------------------------------------------------------------------
+    by_sale = dict(
+        session.execute(
+            select(LoyaltyEntry.kind, _sum(func.abs(LoyaltyEntry.points)))
+            .join(Sale, Sale.id == LoyaltyEntry.sale_id)
+            .where(*scoped(Sale))
+            .group_by(LoyaltyEntry.kind)
+        ).all()
+    )
+    reversed_points = session.scalar(
+        select(_sum(func.abs(LoyaltyEntry.points)))
+        .join(Return, Return.id == LoyaltyEntry.return_id)
+        .where(*scoped(Return), LoyaltyEntry.kind == "reversed")
+    )
+    loyalty = LoyaltySection(
+        points_earned=int(by_sale.get("earned", 0)),
+        points_redeemed=int(by_sale.get("redeemed", 0)),
+        points_reversed=int(reversed_points or 0),
     )
 
     # ---- refunds ----------------------------------------------------------------------
@@ -444,4 +475,5 @@ def z_report(
         shifts_spanning_cutoff=spanning,
         manual=manual,
         promotions=promotions,
+        loyalty=loyalty,
     )

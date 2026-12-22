@@ -2,16 +2,18 @@
 
 Lock order (ruling L1, extended in Phase 3): the till's shift row, then the basket row (both
 through `basket_service._begin`), then this till's `till_counters` row, then the basket's
-markdown stickers in sorted id order, then stock inside `record_movement`. The counter is
-locked and incremented only after every check has passed, so a refused completion never
-consumes a receipt number; a sticker already sold is refused right after its lock, before
-anything is written. The whole write phase runs in a savepoint, so a failure part-way leaves
-nothing behind and the basket open.
+markdown stickers in sorted id order, then the member's `loyalty_accounts` row, then stock
+inside `record_movement`. The counter is locked and incremented only after every check has
+passed, so a refused completion never consumes a receipt number; a sticker already sold, or
+a points balance too small, is refused right after its lock, before anything is written.
+The whole write phase runs in a savepoint, so a failure part-way leaves nothing behind and
+the basket open.
 
 Stock units: a line's `quantity` is pieces for `each` products and grams for `weight` products,
 which is also the unit Phase 1 stock balances use, so the SOLD movement is `-line.quantity`.
 """
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -27,11 +29,15 @@ from supermarket.checkout import basket_service, rules
 from supermarket.checkout.basket_models import Basket, BasketLine
 from supermarket.checkout.basket_pricing import PricedBasket, price_lines
 from supermarket.checkout.sale_models import Sale, SaleDiscount, SaleLine, SalePayment
+from supermarket.checkout.settings_models import CheckoutSettings
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
+from supermarket.customers import loyalty
+from supermarket.customers.loyalty_rules import points_earned, points_for_amount
+from supermarket.customers.models import Customer, LoyaltyAccount
 from supermarket.pricing.markdown_models import MarkdownLabel
 from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.shifts.models import Shift
@@ -74,16 +80,40 @@ def clean_tender_reference(conf: dict, method: str, reference: str | None) -> st
         raise ValidationFailed("Invalid reference", code=str(exc)) from exc
 
 
-def _resolve_tenders(
-    ctx: Ctx, tenders: list[TenderBody]
-) -> tuple[list[rules.TenderIn], list[str | None], int]:
-    """Validate every tender against the store's configured methods. Returns the settle
-    inputs, the cleaned references (same order) and the cash increment."""
+@dataclass(frozen=True)
+class Tenders:
+    """Validated tenders: the settle inputs, the cleaned references (same order), the cash
+    increment, and the points a points tender spends (with the amount they pay)."""
+
+    inputs: list[rules.TenderIn]
+    refs: list[str | None]
+    increment: int
+    points: int = 0
+    points_minor: int = 0
+
+
+def _points_of(cfg: CheckoutSettings, member: Customer | None, amount_minor: int) -> int:
+    if member is None:
+        raise ValidationFailed("Paying with points needs a member", code="customer_required")
+    if not cfg.loyalty_enabled:
+        raise ValidationFailed("Loyalty points are switched off", code="loyalty_disabled")
+    try:
+        return points_for_amount(amount_minor, cfg.redeem_points, cfg.redeem_value_minor)
+    except ValueError as exc:
+        raise ValidationFailed(
+            "That amount is not a whole number of points", code="points_amount_invalid"
+        ) from exc
+
+
+def _resolve_tenders(ctx: Ctx, tenders: list[TenderBody], member: Customer | None) -> Tenders:
+    """Validate every tender against the store's configured methods. A points tender needs a
+    live member (`member`) and loyalty switched on; its reference is "N pts"."""
     assert ctx.store_id is not None
     cfg = get_checkout_settings(ctx.session, ctx.store_id)
     configured = {t["code"]: t for t in cfg.tenders}
     inputs: list[rules.TenderIn] = []
     refs: list[str | None] = []
+    points = points_minor = 0
     for t in tenders:
         conf = configured.get(t.method)
         if conf is None:
@@ -93,12 +123,24 @@ def _resolve_tenders(
         if isinstance(t.amount_minor, bool) or not 0 < t.amount_minor <= MAX_AMOUNT_MINOR:
             raise ValidationFailed("Invalid tender amount", code="amount_invalid")
         is_cash = conf["kind"] == "cash"
-        ref = None if is_cash else clean_tender_reference(conf, t.method, t.reference)
+        if conf["kind"] == "points":
+            spent = _points_of(cfg, member, t.amount_minor)
+            points += spent
+            points_minor += t.amount_minor
+            ref: str | None = f"{spent} pts"
+        else:
+            ref = None if is_cash else clean_tender_reference(conf, t.method, t.reference)
         inputs.append(rules.TenderIn(t.method, is_cash, t.amount_minor))
         refs.append(ref)
     if sum(t.amount_minor for t in inputs) > MAX_AMOUNT_MINOR:
         raise ValidationFailed("The tenders add up to too much", code="amount_invalid")
-    return inputs, refs, cfg.cash_rounding_minor
+    if points and points < cfg.min_redeem_points:
+        raise ValidationFailed(
+            f"At least {cfg.min_redeem_points} points must be used",
+            code="points_below_minimum",
+            details={"min_redeem_points": cfg.min_redeem_points},
+        )
+    return Tenders(inputs, refs, cfg.cash_rounding_minor, points, points_minor)
 
 
 def complete_basket(
@@ -145,25 +187,16 @@ def complete_basket(
             code="total_changed",
             details={"total_minor": totals.total_minor},
         )
-    inputs, refs, increment = _resolve_tenders(ctx, tenders)
+    paid = _resolve_tenders(ctx, tenders, member)
     try:
-        settlement = rules.settle(totals.total_minor, inputs, increment)
+        settlement = rules.settle(totals.total_minor, paid.inputs, paid.increment)
     except rules.TenderError as exc:
         raise ValidationFailed("The tenders do not settle the sale", code=exc.code) from exc
 
     try:
         with ctx.session.begin_nested():
             sale = _write(
-                ctx,
-                shift,
-                basket,
-                priced,
-                settlement,
-                inputs,
-                refs,
-                idempotency_key,
-                now,
-                member.id if member else None,
+                ctx, shift, basket, priced, settlement, paid, idempotency_key, now, member
             )
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
@@ -252,21 +285,65 @@ def _lock_stickers(session: Session, lines: list[BasketLine]) -> list[MarkdownLa
     return labels
 
 
+def _lock_points(
+    ctx: Ctx, member: Customer | None, paid: Tenders, now: datetime
+) -> LoyaltyAccount | None:
+    """Lock the member's points account (after the stickers) when the sale earns or spends
+    points, and refuse a points tender the balance cannot cover. Read the member again under
+    the lock: a deletion committed meanwhile expired the balance and stops earning."""
+    if member is None:
+        return None
+    assert ctx.store_id is not None
+    cfg = get_checkout_settings(ctx.session, ctx.store_id)
+    if not cfg.loyalty_enabled and not paid.points:
+        return None
+    account = loyalty.lock_account(ctx.session, member.id, now)
+    ctx.session.refresh(member)
+    live = member.deleted_at is None
+    if paid.points and (not live or account.balance < paid.points):
+        raise Conflict(
+            "The member does not have enough points",
+            code="points_insufficient",
+            details={"balance": account.balance},
+        )
+    return account if live else None
+
+
+def _post_points(
+    ctx: Ctx, account: LoyaltyAccount | None, sale: Sale, paid: Tenders, now: datetime
+) -> int:
+    """Spend the points tender, then earn on the goods total less what points paid (before
+    cash rounding). Returns the points earned."""
+    if account is None:
+        return 0
+    cfg = get_checkout_settings(ctx.session, sale.store_id)
+    if paid.points:
+        loyalty.post(ctx.session, account, "redeemed", -paid.points, now, sale_id=sale.id)
+    earned = 0
+    if cfg.loyalty_enabled:
+        earned = points_earned(
+            sale.total_minor - paid.points_minor, cfg.earn_points, cfg.earn_per_minor
+        )
+    if earned > 0:
+        loyalty.post(ctx.session, account, "earned", earned, now, sale_id=sale.id)
+    return earned
+
+
 def _write(
     ctx: Ctx,
     shift: Shift,
     basket: Basket,
     priced: PricedBasket,
     settlement: rules.Settlement,
-    inputs: list[rules.TenderIn],
-    refs: list[str | None],
+    paid: Tenders,
     key: UUID,
     now: datetime,
-    customer_id: UUID | None,
+    member: Customer | None,
 ) -> Sale:
     """`now` is the moment the basket was priced at; the sale is stamped with it.
-    `customer_id` is the basket's member (None if none, or deleted since attaching)."""
+    `member` is the basket's member (None if none, or deleted since attaching)."""
     session = ctx.session
+    inputs, refs = paid.inputs, paid.refs
     totals = priced.totals
     lines = [p.line for p in priced.lines]
     store = basket_service._store(ctx)
@@ -286,6 +363,9 @@ def _write(
         session.flush()
     number = counter.next_receipt_number
     stickers = _lock_stickers(session, lines)
+    account = _lock_points(ctx, member, paid, now)
+    if member is not None and member.deleted_at is not None:
+        member = None  # deleted since the basket was priced (R21): the sale has no member
 
     # A sale line is stored at its net amount (after promotions), its tax computed on that;
     # its discount is everything off the original price: override, label and promotions.
@@ -337,7 +417,7 @@ def _write(
         cash_rounding_minor=settlement.rounding_minor,
         cash_tendered_minor=settlement.cash_tendered_minor,
         change_minor=settlement.change_minor,
-        customer_id=customer_id,
+        customer_id=member.id if member else None,
     )
     session.add(sale)
     session.flush()  # a key collision surfaces here, before any stock or counter change
@@ -360,6 +440,7 @@ def _write(
     for label in stickers:
         label.sold_sale_id = sale.id
         label.sold_at = now
+    earned = _post_points(ctx, account, sale, paid, now)
     basket.status = "completed"
     basket.sale_id = sale.id
     basket.closed_at = now
@@ -381,6 +462,7 @@ def _write(
             "change_minor": sale.change_minor,
             "lines": len(sale_lines),
             "customer_id": sale.customer_id,
+            "points": {"redeemed": paid.points, "earned": earned},
             "promotions": [
                 {"promotion_id": str(a.promotion_id), "saving_minor": a.saving_minor}
                 for a in priced.applied
@@ -506,9 +588,11 @@ def create_manual_sale(ctx: Ctx, body: ManualSaleBody) -> tuple[Sale, bool]:
         prices_include_tax=store.prices_include_tax,
         mode=mode,
     )
-    inputs, refs, increment = _resolve_tenders(ctx, body.tenders)
+    # R7: no member on a manual sale, so a points tender is refused (customer_required)
+    paid = _resolve_tenders(ctx, body.tenders, None)
+    inputs, refs = paid.inputs, paid.refs
     try:
-        settlement = rules.settle(totals.total_minor, inputs, increment)
+        settlement = rules.settle(totals.total_minor, inputs, paid.increment)
     except rules.TenderError as exc:
         raise ValidationFailed("The tenders do not settle the sale", code=exc.code) from exc
 
