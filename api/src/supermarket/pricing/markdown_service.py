@@ -174,6 +174,12 @@ def create_markdown(ctx: Ctx, body: MarkdownIn) -> Markdown:
             code="markdown_over_limit",
             details={"max_bp": settings.markdown_max_bp},
         )
+    if any(layout["pattern"][:2] == settings.markdown_prefix for layout in settings.scale_layouts):
+        raise ValidationFailed(  # settings refuse this; guard rows written another way
+            "The markdown sticker prefix is used by a scale layout",
+            code="markdown_prefix_clash",
+            details={"prefix": settings.markdown_prefix},
+        )
     md = Markdown(
         store_id=store.id,
         product_id=product.id,

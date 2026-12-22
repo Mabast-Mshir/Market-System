@@ -1,10 +1,14 @@
 """Markdown stickers: reduced-to-clear labels that sell once at a reduced price."""
 
+import json
 import threading
-from datetime import date
+from datetime import date, timedelta
 from uuid import uuid4
 
 import pytest
+from alembic import command
+from alembic.config import Config
+from conftest import API_DIR
 from factories import (
     assert_purged,
     make_pin_user,
@@ -16,11 +20,12 @@ from factories import (
     set_price,
     system_ctx,
 )
-from sqlalchemy import func, select
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.orm import Session
 from test_basket_promotions import promo
 from test_returns import refund, staff
 from test_sales import add, cash, complete, err, product, setup
+from test_schema_checks import _scratch_db
 
 from supermarket.audit.models import AuditLog
 from supermarket.catalogue import service as catalogue
@@ -29,7 +34,11 @@ from supermarket.checkout import basket_service, sale_service
 from supermarket.checkout.basket_models import Basket
 from supermarket.checkout.sale_models import Sale, SaleLine
 from supermarket.checkout.sale_service import TenderBody
-from supermarket.checkout.settings_service import CheckoutSettingsPatch, update_checkout_settings
+from supermarket.checkout.settings_service import (
+    CheckoutSettingsPatch,
+    get_checkout_settings,
+    update_checkout_settings,
+)
 from supermarket.checkout.tills_models import TillCounter
 from supermarket.core.context import Actor, Ctx
 from supermarket.core.errors import Conflict, DomainError, ValidationFailed
@@ -460,3 +469,103 @@ def test_sticker_scan_order_and_unknown_codes(client, db, clock):
     err(scan(client, body + str(gtin_check_digit(body))), 404, "unknown_barcode")
     assert ok_scan(client, "0" + code)["lines"][0]["price_source"] == "markdown"
     assert len(client.get("/api/baskets/current").json()["lines"]) == 1
+
+
+def test_sticker_on_an_expired_suspended_basket_can_be_scanned_again(client, db, clock):
+    """R16: a suspended basket past its expiry can never be resumed, so it holds no sticker."""
+    store, _, _ = setup(db, clock, client)
+    p = product(db, clock, store, "PIE", "4.00")
+    _, (code,) = sticker(db, clock, store, p, "2.00")
+    ok_scan(client, code)
+    r = client.post("/api/baskets/current/suspend")
+    assert r.status_code == 200, r.text
+    err(scan(client, code), 409, "markdown_in_basket")
+    suspended = db.get(Basket, r.json()["id"])
+    suspended.expires_at = clock.now() - timedelta(seconds=1)  # the business day has ended
+    db.flush()
+    err(client.post(f"/api/baskets/{suspended.id}/resume"), 409, "basket_expired")
+    b = ok_scan(client, code)
+    assert b["id"] != r.json()["id"] and b["lines"][0]["price_source"] == "markdown"
+
+
+def test_create_refuses_a_prefix_that_clashes_with_a_scale_layout(db, clock):
+    """Settings never allow the clash; a row written another way is still refused."""
+    store = make_store(db, clock)
+    p = product(db, clock, store, "TART", "3.00")
+    row = get_checkout_settings(db, store.id)
+    row.scale_layouts = [{"pattern": "29IIIIIVVVVVC", "value_kind": "weight_g"}]
+    db.flush()
+    with pytest.raises(ValidationFailed) as e:
+        sticker(db, clock, store, p, "1.00")
+    assert e.value.code == "markdown_prefix_clash" and e.value.details == {"prefix": "29"}
+    assert db.scalar(select(func.count()).select_from(Markdown)) == 0
+
+
+def _layouts(*prefixes):
+    return json.dumps([{"pattern": f"{x}IIIIIVVVVVC", "value_kind": "weight_g"} for x in prefixes])
+
+
+def test_migration_moves_the_prefix_off_scale_layouts_and_round_trips(owner_engine):
+    """0019 -> 0020 picks 29, 28, ... per store; with no prefix free the upgrade fails loudly
+    and changes nothing; downgrade and upgrade again cycle cleanly."""
+    admin, name, url = _scratch_db(owner_engine)
+    try:
+        cfg = Config(str(API_DIR / "alembic.ini"))
+        cfg.attributes["url"] = url
+        command.upgrade(cfg, "0019")
+        engine = create_engine(url)
+        try:
+            stores = {
+                "FREE": (),
+                "S29": ("29",),
+                "S29_28": ("29", "28", "21"),
+                "FULL": tuple(str(n) for n in range(20, 30)),
+            }
+            ids = {}
+            with engine.begin() as conn:
+                for code, prefixes in stores.items():
+                    ids[code] = uuid4()
+                    conn.execute(
+                        text(
+                            "insert into stores (id, code, name, currency_code,"
+                            " currency_exponent, prices_include_tax, timezone)"
+                            " values (:i, :c, 'S', 'USD', 2, true, 'UTC')"
+                        ),
+                        {"i": ids[code], "c": code},
+                    )
+                    conn.execute(
+                        text(
+                            "insert into checkout_settings (store_id, scale_layouts)"
+                            " values (:i, cast(:l as jsonb))"
+                        ),
+                        {"i": ids[code], "l": _layouts(*prefixes)},
+                    )
+            with pytest.raises(RuntimeError, match="no markdown sticker prefix is free"):
+                command.upgrade(cfg, "0020")
+            with engine.begin() as conn:
+                assert conn.execute(text("select version_num from alembic_version")).scalar() == (
+                    "0019"
+                )
+                conn.execute(
+                    text("delete from checkout_settings where store_id = :i"), {"i": ids["FULL"]}
+                )
+                conn.execute(text("delete from stores where id = :i"), {"i": ids["FULL"]})
+            command.upgrade(cfg, "head")
+            with engine.connect() as conn:
+                got = dict(
+                    conn.execute(
+                        text(
+                            "select s.code, c.markdown_prefix from checkout_settings c"
+                            " join stores s on s.id = c.store_id"
+                        )
+                    ).all()
+                )
+            assert got == {"FREE": "29", "S29": "28", "S29_28": "27"}
+            command.downgrade(cfg, "0019")
+            command.upgrade(cfg, "head")
+        finally:
+            engine.dispose()
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()

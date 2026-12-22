@@ -24,6 +24,30 @@ NEW_PERMISSIONS = {
 }
 
 
+# Sticker prefixes tried in this order for a store whose scale layouts take '29'.
+PREFIX_CHOICES = [str(n) for n in range(29, 19, -1)]
+
+
+def _free_prefixes() -> None:
+    """Give each store the first sticker prefix (29, 28, ... 20) no scale layout of its uses,
+    so no store starts out with stickers that read as scale labels."""
+    conn = op.get_bind()
+    rows = conn.execute(sa.text("SELECT store_id, scale_layouts FROM checkout_settings")).all()
+    for store_id, layouts in rows:
+        used = {str(layout.get("pattern", ""))[:2] for layout in layouts or []}
+        free = next((p for p in PREFIX_CHOICES if p not in used), None)
+        if free is None:
+            raise RuntimeError(
+                f"Store {store_id}: scale layouts use every prefix 20-29, so no markdown sticker "
+                "prefix is free. Remove a scale layout, then upgrade again."
+            )
+        if free != "29":
+            conn.execute(
+                sa.text("UPDATE checkout_settings SET markdown_prefix = :p WHERE store_id = :s"),
+                {"p": free, "s": store_id},
+            )
+
+
 def upgrade() -> None:
     op.execute(
         """
@@ -38,6 +62,7 @@ def upgrade() -> None:
                 CHECK (markdown_label_size IN ('58x40', '50x30', '40x30'))
         """
     )
+    _free_prefixes()
     op.execute("CREATE SEQUENCE markdown_label_serial MINVALUE 1 MAXVALUE 9999999999 NO CYCLE")
     role = context.config.get_main_option("app_role") or "sm_app"
     op.execute(f'GRANT USAGE ON SEQUENCE markdown_label_serial TO "{role}"')

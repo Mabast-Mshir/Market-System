@@ -359,6 +359,8 @@ def _markdown_plan(ctx: Ctx, product: Product, found: MarkdownLabel) -> dict:
     if label.voided_at is not None or markdown.cancelled_at is not None:
         raise Conflict("The sticker was cancelled", code="markdown_void")
     now = ctx.clock.now()
+    # R16: an expired suspended basket does not hold its sticker. It can never be resumed
+    # (basket_expired) and nothing sweeps it, so it would otherwise block the sticker for good.
     held = session.scalar(
         select(BasketLine.id)
         .join(Basket, Basket.id == BasketLine.basket_id)
