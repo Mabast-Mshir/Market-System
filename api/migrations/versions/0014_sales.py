@@ -47,6 +47,11 @@ def upgrade() -> None:
         )
         """
     )
+    # baskets (0013) came first: the completed basket's link to its sale is added now
+    op.execute(
+        "ALTER TABLE baskets ADD CONSTRAINT baskets_sale_id_fkey "
+        "FOREIGN KEY (sale_id) REFERENCES sales (id)"
+    )
     op.execute("CREATE INDEX sales_store_day_idx ON sales (store_id, business_day)")
     op.execute("CREATE INDEX sales_till_day_idx ON sales (till_id, business_day)")
     grant_app("sales", "SELECT, INSERT")
@@ -98,4 +103,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("DROP TABLE sale_payments")
     op.execute("DROP TABLE sale_lines")
+    op.execute("ALTER TABLE baskets DROP CONSTRAINT baskets_sale_id_fkey")
     op.execute("DROP TABLE sales")

@@ -24,7 +24,7 @@ def upgrade() -> None:
             till_id uuid REFERENCES tills (id),
             shift_id uuid REFERENCES shifts (id),
             status text NOT NULL CONSTRAINT baskets_status
-                CHECK (status IN ('open', 'suspended', 'completed', 'voided')),
+                CHECK (status IN ('open', 'suspended', 'completed', 'voided', 'abandoned')),
             created_by uuid NOT NULL REFERENCES users (id),
             created_at timestamptz NOT NULL,
             suspended_at timestamptz,
@@ -36,16 +36,14 @@ def upgrade() -> None:
         """
     )
     op.execute(
-        "CREATE UNIQUE INDEX baskets_one_open_per_till ON baskets (till_id) "
-        "WHERE status = 'open'"
+        "CREATE UNIQUE INDEX baskets_one_open_per_till ON baskets (till_id) WHERE status = 'open'"
     )
     op.execute(
         "CREATE INDEX baskets_suspended_idx ON baskets (store_id, suspended_at) "
         "WHERE status = 'suspended'"
     )
     op.execute(
-        "CREATE INDEX baskets_voided_idx ON baskets (store_id, closed_at) "
-        "WHERE status = 'voided'"
+        "CREATE INDEX baskets_voided_idx ON baskets (store_id, closed_at) WHERE status = 'voided'"
     )
     grant_app("baskets", "SELECT, INSERT, UPDATE")
     op.execute(

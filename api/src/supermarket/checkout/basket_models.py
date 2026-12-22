@@ -17,7 +17,7 @@ class Basket(Base):
     store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"))
     till_id: Mapped[UUID | None] = mapped_column(ForeignKey("tills.id"))
     shift_id: Mapped[UUID | None] = mapped_column(ForeignKey("shifts.id"))
-    status: Mapped[str]  # open, suspended, completed or voided
+    status: Mapped[str]  # open, suspended, completed, voided or abandoned (dropped empty)
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime]
     suspended_at: Mapped[datetime | None]

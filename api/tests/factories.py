@@ -130,6 +130,8 @@ def purge_store(
                     ),
                     p,
                 )
+            # baskets.sale_id references sales and sales.basket_id references baskets: unlink
+            conn.execute(text("update baskets set sale_id = null where store_id = :s"), p)
             conn.execute(text("delete from sales where store_id = :s"), p)
             conn.execute(
                 text(

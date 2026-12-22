@@ -592,7 +592,8 @@ def resume(ctx: Ctx, basket_id: UUID) -> Basket:
         if current.status == "open":
             if live_lines(lines_of(session, current.id)):
                 raise Conflict("This till has a basket open", code="basket_open")
-            current.status = "voided"  # an empty basket is just dropped
+            # an empty basket is just dropped: 'abandoned', so the Z report sees no void (M1)
+            current.status = "abandoned"
             current.closed_at = now
             session.flush()
     target.status = "open"

@@ -478,7 +478,7 @@ def test_resume_blocked_by_live_basket_but_replaces_empty_one(client, db, clock)
     r = client.post(f"/api/baskets/{bid}/resume")
     assert r.status_code == 200 and r.json()["id"] == bid
     old = db.execute(select(Basket).where(Basket.id != bid)).scalar_one()
-    assert old.status == "voided" and old.closed_at is not None
+    assert old.status == "abandoned" and old.closed_at is not None  # M1: not a void
     assert not db.execute(select(AuditLog).where(AuditLog.action == "basket.void")).first()
 
 

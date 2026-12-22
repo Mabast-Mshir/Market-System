@@ -71,7 +71,9 @@ def upgrade() -> None:
         f"""
         CREATE TABLE checkout_settings (
             store_id uuid PRIMARY KEY REFERENCES stores (id),
-            tax_rounding text NOT NULL DEFAULT 'half_up',
+            tax_rounding text NOT NULL DEFAULT 'half_up'
+                CONSTRAINT checkout_settings_tax_rounding
+                CHECK (tax_rounding IN ('half_up', 'half_even')),
             cash_rounding_minor integer NOT NULL DEFAULT 1
                 CONSTRAINT checkout_settings_cash_rounding CHECK (cash_rounding_minor >= 1),
             denominations bigint[] NOT NULL DEFAULT '{{}}'

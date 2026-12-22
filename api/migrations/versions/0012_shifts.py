@@ -53,6 +53,13 @@ def upgrade() -> None:
             kind text NOT NULL CONSTRAINT drawer_entries_kind
                 CHECK (kind IN ('float', 'sale', 'refund', 'paid_in', 'paid_out', 'pickup')),
             amount_minor bigint NOT NULL,
+            -- money into the drawer is positive, money out negative; a float may be zero
+            CONSTRAINT drawer_entries_sign CHECK (
+                (kind IN ('float', 'sale') AND amount_minor >= 0)
+                OR (kind = 'paid_in' AND amount_minor > 0)
+                OR (kind = 'refund' AND amount_minor <= 0)
+                OR (kind IN ('paid_out', 'pickup') AND amount_minor < 0)
+            ),
             reference_type text,
             reference_id uuid,
             created_at timestamptz NOT NULL DEFAULT now()
@@ -70,7 +77,8 @@ def upgrade() -> None:
             kind text NOT NULL CONSTRAINT cash_movements_kind
                 CHECK (kind IN ('paid_in', 'paid_out', 'pickup')),
             amount_minor bigint NOT NULL CONSTRAINT cash_movements_amount CHECK (amount_minor > 0),
-            reason text NOT NULL,
+            reason text NOT NULL CONSTRAINT cash_movements_reason
+                CHECK (char_length(reason) BETWEEN 1 AND 200),
             created_by uuid NOT NULL REFERENCES users (id),
             approved_by uuid REFERENCES users (id),
             created_at timestamptz NOT NULL DEFAULT now()
