@@ -104,7 +104,7 @@ describe("printDoc body class", () => {
 describe("receipt.css", () => {
   const css = readFileSync("src/features/till/receipt.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   it("receipt css sets 80mm page", () => {
-    expect(css).toMatch(/@page\s+receipt\s*\{\s*size:\s*80mm auto;\s*margin:\s*0/);
+    expect(css).toMatch(/@page\s+receipt\s*\{\s*size:\s*80mm 297mm;\s*margin:\s*0/);
     expect(css).toMatch(/72mm/);
     expect(css).toMatch(/monospace/);
   });

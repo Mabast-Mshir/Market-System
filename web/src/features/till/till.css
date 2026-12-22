@@ -68,17 +68,25 @@
 .till-slip__row { display: flex; justify-content: space-between; gap: 0.5rem; }
 .till-slip dt, .till-slip dd { margin: 0; }
 
-/* Every print rule is scoped to body.printing-shift-slip, which ShiftClose sets only while it prints. */
-@page shift-slip { size: 80mm auto; margin: 4mm }
+/* Every print rule is scoped to body.printing-shift-slip, which ShiftClose sets only while it prints.
+   Only the slip and the boxes that hold it are laid out, so the slip is in normal flow at the top of
+   the page: a named page does not apply to an absolutely positioned box (Chromium then prints on
+   its default paper). */
+@page shift-slip { size: 80mm 297mm; margin: 4mm }
 @media print {
-  body.printing-shift-slip * { visibility: hidden; }
-  body.printing-shift-slip .till-slip, body.printing-shift-slip .till-slip * { visibility: visible; }
+  body.printing-shift-slip { margin: 0; background: #fff; }
+  body.printing-shift-slip *:not(:has(.till-slip)):not(.till-slip):not(.till-slip *) { display: none !important; }
+  body.printing-shift-slip :has(.till-slip) {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    min-block-size: 0 !important;
+    background: none !important;
+  }
   body.printing-shift-slip .till-slip {
     page: shift-slip;
     display: block;
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
     inline-size: 72mm;
     font-family: ui-monospace, monospace;
     font-size: 11pt;

@@ -1,6 +1,8 @@
 /* The till receipt: an 80 mm thermal roll, 72 mm printable. Print only; hidden on screen. */
 /* A named page: only the receipt print root uses it (till.css has its own named @page for the shift slip). */
-@page receipt { size: 80mm auto; margin: 0 }
+/* 80 mm wide; 297 mm is the roll driver's usual page (Epson "Roll Paper 80 x 297 mm"). "80mm auto" is
+   not valid CSS: the browser drops it and prints on its default paper. */
+@page receipt { size: 80mm 297mm; margin: 0 }
 
 #receipt-print-root { display: none; }
 

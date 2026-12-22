@@ -39,7 +39,10 @@ operating system's startup folder so that it starts with the computer. Without
 
 1. Install the printer's driver and make the 80 mm printer the computer's **default printer**.
 2. In the driver's printing preferences set the paper to 80 mm roll and every **margin to zero**.
-   The receipt page sets its own size (80 mm wide) and no margin.
+   The receipt page sets its own size and no margin: 80 mm wide and 297 mm long, the roll size
+   most drivers offer (for example "Roll Paper 80 x 297 mm"). The shift slip and the 80 mm Z
+   report use the same size. Switch on the driver's **paper reduction** (blank bottom margin
+   reduction) so that a short receipt does not feed the rest of the 297 mm.
 3. In the driver, switch on **open cash drawer** (often "Drawer kick" or "Open drawer on print
    job", before or after the print). The system does not send a drawer command itself: the
    drawer opens when the printer driver does it for a print job. A cash sale prints a receipt,

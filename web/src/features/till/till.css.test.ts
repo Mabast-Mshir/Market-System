@@ -15,6 +15,13 @@ describe("till layout", () => {
     expect(css).toMatch(/80mm/);
     expect(css).toMatch(/\.till-slip/);
   });
+  it("prints the slip in normal flow, so its named 80 mm page applies", () => {
+    const print = /@media print\s*\{((?:[^{}]|\{[^{}]*\})*)\}/.exec(css)?.[1] ?? "";
+    const slip = /body\.printing-shift-slip \.till-slip\s*\{([^}]*)\}/.exec(print)?.[1] ?? "";
+    expect(slip).toMatch(/page:\s*shift-slip/);
+    expect(slip).not.toMatch(/position:\s*(absolute|fixed)/);
+    expect(print).toMatch(/body\.printing-shift-slip \*:not\(:has\(\.till-slip\)\):not\(\.till-slip\):not\(\.till-slip \*\)\s*\{\s*display:\s*none/);
+  });
   it("no text under 18px (1.125rem) on screen; the print slip is exempt", () => {
     const screenCss = css.replace(/@media print\s*\{(?:[^{}]|\{[^{}]*\})*\}/g, "");
     const sizes = [...screenCss.matchAll(/font-size:\s*([^;}]+)/g)].map((m) => m[1].trim());
