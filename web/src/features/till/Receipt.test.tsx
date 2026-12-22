@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { RECEIPT } from "./checkoutTestUtils";
-import { printDoc } from "./printDoc";
+import { PRINTING_CLASS, printDoc } from "./printDoc";
 import { Receipt, type ReceiptDoc } from "./Receipt";
 
 beforeAll(() => initI18n("en"));
@@ -72,12 +72,53 @@ describe("printDoc", () => {
   });
 });
 
+describe("printDoc body class", () => {
+  it("printDoc sets the class while printing and clears it afterwards", () => {
+    let during = false;
+    vi.spyOn(window, "print").mockImplementation(() => void (during = document.body.classList.contains(PRINTING_CLASS)));
+    printDoc(doc());
+    expect(during).toBe(true);
+    expect(document.body.classList.contains(PRINTING_CLASS)).toBe(true);
+    window.dispatchEvent(new Event("afterprint"));
+    expect(document.body.classList.contains(PRINTING_CLASS)).toBe(false);
+  });
+  it("clears the class on a timeout when afterprint never comes", () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, "print").mockImplementation(() => {});
+    printDoc(doc());
+    expect(document.body.classList.contains(PRINTING_CLASS)).toBe(true);
+    vi.advanceTimersByTime(61_000);
+    expect(document.body.classList.contains(PRINTING_CLASS)).toBe(false);
+    expect(document.getElementById("receipt-print-root")).toBeNull();
+    vi.useRealTimers();
+  });
+  it("clears the class if print throws", () => {
+    vi.spyOn(window, "print").mockImplementation(() => {
+      throw new Error("no printer");
+    });
+    expect(() => printDoc(doc())).toThrow("no printer");
+    expect(document.body.classList.contains(PRINTING_CLASS)).toBe(false);
+  });
+});
+
 describe("receipt.css", () => {
   const css = readFileSync("src/features/till/receipt.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   it("receipt css sets 80mm page", () => {
-    expect(css).toMatch(/@page\s*\{\s*size:\s*80mm auto;\s*margin:\s*0/);
+    expect(css).toMatch(/@page\s+receipt\s*\{\s*size:\s*80mm auto;\s*margin:\s*0/);
     expect(css).toMatch(/72mm/);
     expect(css).toMatch(/monospace/);
+  });
+  it("every @media print selector is scoped under the printing body class", () => {
+    const start = css.indexOf("@media print");
+    expect(start).toBeGreaterThan(-1);
+    const block = css.slice(css.indexOf("{", start) + 1, css.lastIndexOf("}"));
+    const selectors = block.split("}").flatMap((rule) => (rule.includes("{") ? rule.slice(0, rule.indexOf("{")).split(",") : [])).map((x) => x.trim());
+    expect(selectors.length).toBeGreaterThan(0);
+    for (const sel of selectors) expect(sel, sel).toMatch(/^body\.printing-receipt\b/);
+    expect(css.match(/@media print/g)).toHaveLength(1);
+  });
+  it("the receipt page is named, so it cannot clash with the shift slip's @page", () => {
+    expect([...css.matchAll(/@page([^{]*)\{/g)].map((m) => m[1].trim())).toEqual(["receipt"]);
   });
   it("uses logical properties only", () => {
     expect(css).not.toMatch(/(?<![-\w])(left|right)(?![-\w])/);

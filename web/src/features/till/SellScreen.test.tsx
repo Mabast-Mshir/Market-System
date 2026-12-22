@@ -292,15 +292,15 @@ describe("SellScreen", () => {
     expect(await screen.findByRole("dialog", { name: "Suspend basket" })).toBeInTheDocument();
   });
 
-  it("function keys call preventDefault; F5 does nothing; keys are inert behind a dialog", async () => {
+  it("function keys call preventDefault; F5 does nothing and F9, F11 and F12 open their screens; keys are inert behind a dialog", async () => {
     renderTill();
     await scan("111");
     await screen.findByText("Milk");
-    for (const k of ["F2", "F3", "F5"]) {
+    for (const k of ["F2", "F3", "F5", "F9", "F11", "F12"]) {
       const ev = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
       act(() => void document.activeElement!.dispatchEvent(ev));
       expect(ev.defaultPrevented, k).toBe(true);
-      if (k === "F2" || k === "F3") {
+      if (["F2", "F3", "F9", "F11", "F12"].includes(k)) {
         await screen.findByRole("dialog");
         key("Escape");
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -312,6 +312,11 @@ describe("SellScreen", () => {
     await screen.findByRole("dialog", { name: "Find a product" });
     key("F4"); // a dialog is open: no void
     key("F7");
+    for (const k of ["F9", "F11", "F12"]) {
+      const ev = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
+      act(() => void document.activeElement!.dispatchEvent(ev));
+      expect(ev.defaultPrevented, k).toBe(true); // swallowed, but nothing opens on top
+    }
     expect(calls("POST", "/api/baskets/current/lines/l1/void")).toHaveLength(0);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });

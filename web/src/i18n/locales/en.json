@@ -797,7 +797,8 @@
         "count": "At most 10 payments can be added.",
         "tooMuch": "That is more than is left to pay.",
         "overpaid": "The rest is already covered; no cash is needed."
-      }
+      },
+      "cannotComplete": "The payments do not cover the sale yet. Add the missing payment first."
     },
     "returns": {
       "title": "Returns",
@@ -829,7 +830,8 @@
       "refunded": "Refunded",
       "printFailed": "The refund is recorded, but the slip could not be printed.",
       "removeCol": "Remove",
-      "remove": "Remove {{name}}"
+      "remove": "Remove {{name}}",
+      "closeLocked": "The refund may already be recorded. Press Retry; this window closes once the server answers."
     },
     "noSale": {
       "title": "No sale",

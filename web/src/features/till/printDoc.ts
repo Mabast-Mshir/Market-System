@@ -4,6 +4,9 @@ import { Receipt } from "./Receipt";
 import type { ReceiptDoc } from "./checkoutApi";
 
 const ROOT_ID = "receipt-print-root";
+/** Set on <body> only while a receipt prints; every receipt print rule is scoped to it. */
+export const PRINTING_CLASS = "printing-receipt";
+const FALLBACK_MS = 60_000;
 let current: (() => void) | null = null;
 
 function teardown() {
@@ -22,12 +25,23 @@ export function printDoc(doc: ReceiptDoc): void {
   host.setAttribute("aria-hidden", "true");
   host.innerHTML = renderToStaticMarkup(createElement(Receipt, { doc }));
   document.body.append(host);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const done = () => {
     window.removeEventListener("afterprint", done);
+    clearTimeout(timer);
+    document.body.classList.remove(PRINTING_CLASS);
     host.remove();
     if (current === done) current = null;
   };
   window.addEventListener("afterprint", done);
   current = done;
-  window.print();
+  // If afterprint never fires (some browsers), the class and root still go away.
+  timer = setTimeout(done, FALLBACK_MS);
+  document.body.classList.add(PRINTING_CLASS);
+  try {
+    window.print();
+  } catch (e) {
+    done();
+    throw e;
+  }
 }

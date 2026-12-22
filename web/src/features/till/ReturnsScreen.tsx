@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, ApprovalCancelled, apiFetch, withApproval } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
@@ -12,6 +12,7 @@ import { useTillSettings } from "./api";
 import { createReturn, fetchReturnable, fetchReturnReceipt, findSaleByReceipt, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
 import { looksLikeCardNumber } from "./payRules";
 import { printDoc } from "./printDoc";
+import { clearReturnKey, returnKey } from "./returnKey";
 import { isUnknownOutcome } from "./useScanQueue";
 import { useTillMoney } from "./useTillSession";
 import { parseKgUnbounded } from "./weight";
@@ -54,8 +55,6 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const [printNote, setPrintNote] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const term = useDebounced(search.trim(), 250);
-  // The key belongs to one exact request: the same body is retried with it, a changed body gets a new one.
-  const attempt = useRef<{ sig: string; key: string } | null>(null);
 
   const lookup = useMutation({
     gcTime: 0,
@@ -122,7 +121,6 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     setReason("");
     setError(null);
     setSearch("");
-    attempt.current = null;
   }
 
   async function find(e: FormEvent) {
@@ -135,7 +133,6 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       setSale(found);
       setMethod("");
       setReference("");
-      attempt.current = null;
       setRows(
         lines.map((l) => ({
           id: l.line.id,
@@ -179,12 +176,12 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       ...(reasonText !== "" ? { reason: reasonText } : {}),
     };
     const sig = JSON.stringify(core);
-    if (attempt.current?.sig !== sig) attempt.current = { sig, key: crypto.randomUUID() };
+    const key = returnKey(sig); // same request, same key, even after a close and reopen
     setError(null);
     setPhase("sending");
     try {
-      const ret = await submitReturn.mutateAsync({ key: attempt.current.key, core, permission: noReceipt ? "refunds.no_receipt" : "refunds.issue" });
-      attempt.current = null;
+      const ret = await submitReturn.mutateAsync({ key, core, permission: noReceipt ? "refunds.no_receipt" : "refunds.issue" });
+      clearReturnKey();
       setResult(ret);
       setPhase("done");
       try {
@@ -227,7 +224,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
 
   const showTable = noReceipt ? rows.length > 0 : sale !== null;
   return (
-    <Dialog title={t("till.returns.title")} onClose={() => (phase === "sending" ? undefined : onClose())}>
+    <Dialog title={t("till.returns.title")} onClose={() => (phase === "sending" || phase === "unknown" ? undefined : onClose())}>
       <div className="till-dialog till-dialog--wide returns">
         <div className="toolbar">
           <button type="button" className="btn till-btn" disabled={locked} aria-pressed={noReceipt} onClick={() => reset(!noReceipt)}>
@@ -348,13 +345,14 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
         )}
 
         {error && <p role="alert" className="form-error">{error}</p>}
+        {phase === "unknown" && <p role="status">{t("till.returns.closeLocked")}</p>}
         <div className="toolbar">
           {phase === "unknown" ? (
             <button type="button" className="btn btn--primary till-btn" onClick={() => void submit()}>{t("till.pay.retry")}</button>
           ) : (
             <button type="button" className="btn btn--primary till-btn" disabled={!canSubmit} onClick={() => void submit()}>{t("till.returns.refund")}</button>
           )}
-          <button type="button" className="btn till-btn" disabled={phase === "sending"} onClick={onClose}>{t("till.pay.close")}</button>
+          <button type="button" className="btn till-btn" disabled={phase === "sending" || phase === "unknown"} onClick={onClose}>{t("till.pay.close")}</button>
         </div>
       </div>
     </Dialog>

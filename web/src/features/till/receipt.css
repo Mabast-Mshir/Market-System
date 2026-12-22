@@ -1,5 +1,6 @@
 /* The till receipt: an 80 mm thermal roll, 72 mm printable. Print only; hidden on screen. */
-@page { size: 80mm auto; margin: 0 }
+/* A named page: only the receipt print root uses it (till.css keeps its own unnamed @page for the shift slip). */
+@page receipt { size: 80mm auto; margin: 0 }
 
 #receipt-print-root { display: none; }
 
@@ -34,9 +35,10 @@
 .receipt__barcode { inline-size: 64mm; block-size: 14mm; }
 .receipt__footer { text-align: center; margin-block: 2mm 0; }
 
+/* Every print rule is scoped to body.printing-receipt, which printDoc sets only while it prints. */
 @media print {
-  body > * { display: none !important; }
-  body > #receipt-print-root { display: block !important; }
-  #receipt-print-root, #receipt-print-root * { visibility: visible !important; }
-  html, body { margin: 0; padding: 0; background: #fff; }
+  body.printing-receipt > * { display: none !important; }
+  body.printing-receipt > #receipt-print-root { display: block !important; page: receipt; }
+  body.printing-receipt #receipt-print-root, body.printing-receipt #receipt-print-root * { visibility: visible !important; }
+  body.printing-receipt { margin: 0; padding: 0; background: #fff; }
 }

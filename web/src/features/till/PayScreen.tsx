@@ -131,7 +131,11 @@ export function PayScreen({ basket, onPaid, onClose }: {
   }
 
   async function complete() {
-    if (!settled || phase !== "edit" && phase !== "manual") return;
+    if (phase !== "edit" && phase !== "manual") return; // already running: the status line says so
+    if (!settled) {
+      setError(t("till.pay.cannotComplete")); // never a silent no-op
+      return;
+    }
     setError(null);
     setPhase("sending");
     // One key for this basket, kept outside this screen: a retry (here or after closing it) reuses it.
@@ -219,7 +223,7 @@ export function PayScreen({ basket, onPaid, onClose }: {
         <div className="pay-tenders" role="group" aria-label={t("till.pay.method")}>
           {tenders.map((x) => (
             <button key={x.code} type="button" className={`btn till-btn${x.code === code ? " btn--primary" : ""}`} aria-pressed={x.code === code}
-              disabled={busy || entries.length >= MAX_TENDERS} onClick={() => choose(x.code)}>
+              disabled={phase !== "edit" || entries.length >= MAX_TENDERS} onClick={() => choose(x.code)}>
               {label(x)}
             </button>
           ))}
@@ -263,7 +267,7 @@ export function PayScreen({ basket, onPaid, onClose }: {
                 <span>{e.label}</span>
                 <bdi dir="ltr">{money(e.amount)}</bdi>
                 {e.reference && <bdi dir="ltr" className="pay-list__ref">{e.reference}</bdi>}
-                <button type="button" className="btn till-btn" disabled={busy} aria-label={t("till.pay.remove", { label: e.label })}
+                <button type="button" className="btn till-btn" disabled={phase !== "edit"} aria-label={t("till.pay.remove", { label: e.label })}
                   onClick={() => setEntries((list) => list.filter((x) => x.id !== e.id))}>×</button>
               </li>
             ))}

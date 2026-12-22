@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { ApiError } from "../../api/client";
 import { initI18n } from "../../i18n";
 import { FakeCheckout, TENDERS } from "./checkoutTestUtils";
+import { clearReturnKey } from "./returnKey";
 import { FakeBasket } from "./sellTestUtils";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
 
@@ -16,6 +17,7 @@ let server: FakeServer;
 let checkout: FakeCheckout;
 let print: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
+  clearReturnKey();
   server = new FakeServer();
   server.attach(mocked);
   server.signedIn = true;
@@ -132,6 +134,44 @@ describe("ReturnsScreen", () => {
     await waitFor(() => expect(checkout.returnBodies).toHaveLength(2));
     expect(checkout.returnBodies[1]).toEqual(checkout.returnBodies[0]);
     await within(dlg).findByTestId("return-refund");
+  });
+
+  it("Close is blocked while the outcome is unknown", async () => {
+    checkout.returnErrors = [new ApiError(0, "network_error", "x")];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "2");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await within(dlg).findByRole("button", { name: "Retry" });
+    expect(within(dlg).getByRole("button", { name: "Close" })).toBeDisabled();
+    expect(within(dlg).getByRole("status")).toHaveTextContent("Press Retry");
+    key("Escape");
+    expect(screen.getByRole("dialog", { name: "Returns" })).toBeInTheDocument();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Retry" }));
+    await within(dlg).findByTestId("return-refund");
+  });
+
+  it("a remount and the same no-receipt submit reuse the key", async () => {
+    checkout.returnErrors = [new ApiError(0, "network_error", "x")];
+    const submitNoReceipt = async () => {
+      const dlg = await openReturns();
+      await userEvent.click(within(dlg).getByRole("button", { name: "No receipt" }));
+      await userEvent.type(within(dlg).getByLabelText("Product name, SKU or barcode"), "milk");
+      await userEvent.click(await within(dlg).findByRole("button", { name: /Milk/ }));
+      await userEvent.type(within(dlg).getByLabelText("Reason"), "no receipt, damaged");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+      return dlg;
+    };
+    const first = renderTill();
+    const dlg = await submitNoReceipt();
+    await within(dlg).findByRole("button", { name: "Retry" });
+    first.unmount(); // the till screen is torn down with the unknown refund still open
+    renderTill();
+    await submitNoReceipt();
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(2));
+    expect(checkout.returnBodies[1].idempotency_key).toBe(checkout.returnBodies[0].idempotency_key);
+    expect(checkout.returnBodies[1]).toEqual(checkout.returnBodies[0]);
   });
 
   it("shows the translated error when the receipt is unknown", async () => {

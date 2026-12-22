@@ -133,6 +133,29 @@ describe("PayScreen", () => {
     expect(checkout.completes[0].idempotency_key).not.toBe(checkout.completes[1].idempotency_key);
   });
 
+  it("after the retries run out, payments and tenders are locked and Retry still sends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    checkout.completeErrors = Array.from({ length: 5 }, () => new ApiError(0, "network_error", "x"));
+    renderTill();
+    await user.type(await screen.findByRole("textbox", { name: "Scan a barcode" }), "111{Enter}");
+    await screen.findByText("Milk");
+    key("F12");
+    const dlg = await screen.findByRole("dialog", { name: "Payment" });
+    await user.click(within(dlg).getByRole("button", { name: "Cash" }));
+    await user.click(within(dlg).getByRole("button", { name: /^Exact/ }));
+    await user.click(within(dlg).getByRole("button", { name: "Add payment" }));
+    await user.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    for (const ms of [500, 1000, 2000, 4000]) await vi.advanceTimersByTimeAsync(ms);
+    const retry = await within(dlg).findByRole("button", { name: "Retry" });
+    expect(within(dlg).getByRole("button", { name: "Remove Cash payment" })).toBeDisabled();
+    for (const name of ["Cash", "Card", "Voucher"]) expect(within(dlg).getByRole("button", { name })).toBeDisabled();
+    await user.click(retry);
+    await screen.findByTestId("pay-change");
+    expect(checkout.completes).toHaveLength(6);
+    expect(checkout.completes[5]).toEqual(checkout.completes[0]);
+  });
+
   it("closing and reopening the same basket keeps its key", async () => {
     checkout.completeErrors = [new ApiError(0, "network_error", "x"), new ApiError(0, "network_error", "x"), new ApiError(0, "network_error", "x"), new ApiError(0, "network_error", "x"), new ApiError(0, "network_error", "x")];
     vi.useFakeTimers({ shouldAdvanceTime: true });
