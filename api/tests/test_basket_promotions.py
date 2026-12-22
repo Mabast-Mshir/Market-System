@@ -109,7 +109,7 @@ def test_basket_reprices_when_promotion_starts(client, db, clock):
 
 
 def test_members_only_needs_member(client, db, clock):
-    # No customer can be attached yet (Task 7 adds members): the promotion never applies.
+    # No customer is attached, so the members-only promotion does not apply.
     store, _, _ = setup(db, clock, client)
     p = product(db, clock, store, "SODA", "2.00")
     promo(db, clock, store, "percent_off", products=[p], percent_bp=1000, members_only=True)

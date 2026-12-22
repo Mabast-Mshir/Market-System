@@ -20,6 +20,8 @@ from supermarket.core.db import SessionDep, make_engine
 from supermarket.core.error_handlers import register_error_handlers
 from supermarket.core.settings import Settings
 from supermarket.core.upload_limit import UploadLimitMiddleware
+from supermarket.customers.routes import router as customers_router
+from supermarket.customers.till_routes import router as till_customers_router
 from supermarket.fiscal.routes import router as receipts_router
 from supermarket.ops.routes import router as ops_router
 from supermarket.pricing.markdown_routes import router as markdowns_router
@@ -65,6 +67,8 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(till_auth_router)
     app.include_router(shifts_router)
     app.include_router(baskets_router)
+    app.include_router(customers_router)
+    app.include_router(till_customers_router)
     app.include_router(sales_router)
     app.include_router(returns_router)
     app.include_router(receipts_router)

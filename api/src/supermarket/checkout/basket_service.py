@@ -27,6 +27,8 @@ from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
+from supermarket.customers.models import Customer
+from supermarket.customers.service import find_member_card, get_customer
 from supermarket.pricing.markdown_models import Markdown, MarkdownLabel
 from supermarket.pricing.markdown_service import find_label
 from supermarket.pricing.service import current_prices
@@ -160,13 +162,19 @@ def _new_basket(ctx: Ctx, shift: Shift) -> Basket:
     return basket
 
 
+def is_member(basket: Basket) -> bool:
+    """Members-only promotions apply when a customer is attached."""
+    return basket.customer_id is not None
+
+
 def _snapshot(basket: Basket, lines: list[BasketLine], ctx: Ctx) -> dict:
-    # The total the customer would pay now, promotions included (no member can be attached yet).
-    totals = price_lines(ctx, lines, at=ctx.clock.now(), is_member=False).totals
+    # The total the customer would pay now, promotions included.
+    totals = price_lines(ctx, lines, at=ctx.clock.now(), is_member=is_member(basket)).totals
     return {
         "status": basket.status,
         "lines": len(live_lines(lines)),
         "total_minor": totals.total_minor,
+        "customer_id": basket.customer_id,
     }
 
 
@@ -257,10 +265,11 @@ def _price_of(ctx: Ctx, product: Product) -> int:
 
 def _find_scanned(
     ctx: Ctx, code: str
-) -> tuple[Product, ScaleRead | MarkdownLabel | None, str | None]:
+) -> Customer | tuple[Product, ScaleRead | MarkdownLabel | None, str | None]:
     """The product for a scan, the decoded scale label or markdown sticker if it was one, and
-    the barcode to store on the line. Order (Global Constraints): product barcode, markdown
-    sticker, scale label, else 404 unknown_barcode."""
+    the barcode to store on the line; or the customer, for a member card. Order (Global
+    Constraints): product barcode, markdown sticker, member card, scale label, else 404
+    unknown_barcode."""
     assert ctx.store_id is not None
     session = ctx.session
     # A registered barcode always wins: an in-store code that happens to start with a scale
@@ -284,6 +293,9 @@ def _find_scanned(
         product = session.get(Product, markdown.product_id)
         assert product is not None
         return product, label, None  # a sticker code is never stored on the line
+    member = find_member_card(session, code)
+    if member is not None:
+        return member
     layouts = parse_layouts(get_checkout_settings(session, ctx.store_id).scale_layouts)
     try:
         read = read_scale_barcode(code, layouts)
@@ -405,7 +417,10 @@ def _commit_plan(ctx: Ctx, shift: Shift, basket: Basket | None, product: Product
 
 def scan(ctx: Ctx, code: str) -> Basket:
     shift, basket = _begin(ctx)
-    product, read, barcode = _find_scanned(ctx, code)
+    found = _find_scanned(ctx, code)
+    if isinstance(found, Customer):
+        return _attach(ctx, shift, basket, found)
+    product, read, barcode = found
     pid = {"product_id": str(product.id)}
     if isinstance(read, MarkdownLabel):
         plan = _markdown_plan(ctx, product, read)
@@ -433,6 +448,54 @@ def add_product(ctx: Ctx, product_id: UUID, quantity: int | None) -> Basket:
         quantity = 1
     plan = _priced_plan(ctx, product, _quantity_ok(product.unit_type, quantity), None)
     return _commit_plan(ctx, shift, basket, product, plan)
+
+
+# ---- the member --------------------------------------------------------------------------
+
+
+def _attach(ctx: Ctx, shift: Shift, basket: Basket | None, customer: Customer) -> Basket:
+    """Attach (or replace) the basket's member, opening a basket if the till has none."""
+    if customer.deleted_at is not None:
+        raise Conflict("The customer was deleted", code="customer_deleted")
+    if basket is None:
+        basket = _new_basket(ctx, shift)
+    before = basket.customer_id
+    if before == customer.id:
+        return basket
+    basket.customer_id = customer.id
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        action="basket.customer_attach",
+        entity_type="basket",
+        entity_id=basket.id,
+        before={"customer_id": before} if before else None,
+        after={"customer_id": customer.id},
+    )
+    return basket
+
+
+def attach_customer(ctx: Ctx, customer_id: UUID) -> Basket:
+    shift, basket = _begin(ctx)
+    return _attach(ctx, shift, basket, get_customer(ctx.session, customer_id))
+
+
+def detach_customer(ctx: Ctx) -> Basket:
+    _, basket = _begin(ctx)
+    basket = _need_basket(basket)
+    before = basket.customer_id
+    if before is None:
+        return basket
+    basket.customer_id = None
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        action="basket.customer_detach",
+        entity_type="basket",
+        entity_id=basket.id,
+        before={"customer_id": before},
+    )
+    return basket
 
 
 # ---- changing lines ---------------------------------------------------------------------

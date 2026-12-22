@@ -157,6 +157,7 @@ def purge_store(
                 p,
             )
             conn.execute(text("delete from baskets where store_id = :s"), p)
+            conn.execute(text("delete from customers where created_store_id = :s"), p)
             conn.execute(text("delete from stock_movements where store_id = :s"), p)
             conn.execute(text("delete from stock_balances where store_id = :s"), p)
             conn.execute(text("delete from prices where store_id = :s"), p)

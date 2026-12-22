@@ -33,6 +33,7 @@ from supermarket.catalogue.service import (
 )
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, ValidationFailed
+from supermarket.pricing.codes import shop_codes_in_use
 from supermarket.pricing.models import TaxClass
 from supermarket.pricing.service import current_prices
 from supermarket.stock.models import StockMovement
@@ -41,6 +42,7 @@ from supermarket.stores.service import get_store
 
 CHUNK = 5000
 MAX_ERRORS = 1000
+SHOP_CODE_NAMES = {"markdown": "markdown sticker", "member_card": "member card"}
 
 
 @dataclass
@@ -106,6 +108,8 @@ def _validate(
             select(Barcode.code, Barcode.product_id).where(Barcode.code.in_(chunk))
         ):
             owners[code] = owner
+    # R17: a new barcode may not take a shop-issued code (a sticker, a member card, ...).
+    shop_codes = shop_codes_in_use(session, [c for c in codes if c not in owners])
 
     plu_owners: dict[str, UUID] = {}
     plus = [r.plu for r in rows if r.plu]
@@ -153,6 +157,10 @@ def _validate(
             owner = owners.get(code)
             if owner is not None and (ex is None or owner != ex.id):
                 fail(row, "barcodes", "barcode_taken", f"Barcode {code} belongs to another product")
+                ok = False
+            elif code in shop_codes:
+                kind = SHOP_CODE_NAMES.get(shop_codes[code], shop_codes[code])
+                fail(row, "barcodes", "code_in_use", f"Code {code} is already a {kind}")
                 ok = False
             elif owner is None:
                 plan.new_barcodes.append(code)

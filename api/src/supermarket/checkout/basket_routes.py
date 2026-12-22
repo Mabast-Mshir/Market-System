@@ -12,6 +12,8 @@ from supermarket.checkout.approval import ApprovalIn
 from supermarket.checkout.basket_models import Basket, BasketLine
 from supermarket.checkout.basket_pricing import PricedLine, price_lines
 from supermarket.core.context import Ctx
+from supermarket.customers.models import Customer
+from supermarket.customers.service import CustomerShortOut, short_out
 from supermarket.pricing.promotion_service import ApplicationOut
 from supermarket.pricing.promotions import Kind
 
@@ -27,6 +29,10 @@ class ScanBody(BaseModel):
 class AddLineBody(BaseModel):
     product_id: UUID
     quantity: int | None = None
+
+
+class CustomerBody(BaseModel):
+    customer_id: UUID
 
 
 class QuantityBody(BaseModel):
@@ -112,6 +118,7 @@ class BasketOut(BaseModel):
     totals: TotalsOut  # of the net amounts
     promotions: list[BasketPromotionOut]
     discount_minor: int  # promotions only
+    customer: CustomerShortOut | None  # the member attached
     suspended_at: datetime | None
     expires_at: datetime | None
 
@@ -134,8 +141,8 @@ def _line_out(line: BasketLine, discount: int, priced: PricedLine | None) -> Lin
 
 def basket_out(ctx: Ctx, basket: Basket) -> BasketOut:
     lines = service.lines_of(ctx.session, basket.id)
-    # No member can be attached yet, so members-only promotions never apply here.
-    priced = price_lines(ctx, lines, at=ctx.clock.now(), is_member=False)
+    priced = price_lines(ctx, lines, at=ctx.clock.now(), is_member=service.is_member(basket))
+    customer = ctx.session.get(Customer, basket.customer_id) if basket.customer_id else None
     by_id = {p.line.id: p for p in priced.lines}
     totals = priced.totals
     mode = service.rounding_mode(ctx)
@@ -157,6 +164,7 @@ def basket_out(ctx: Ctx, basket: Basket) -> BasketOut:
             for a in priced.applied
         ],
         discount_minor=priced.discount_minor,
+        customer=short_out(customer) if customer else None,
         totals=TotalsOut(
             amount_minor=totals.amount_minor,
             tax_minor=totals.tax_minor,
@@ -180,6 +188,16 @@ def get_current(ctx: TillCtx) -> BasketOut | None:
 @router.post("/current/scan", response_model=BasketOut)
 def scan(body: ScanBody, ctx: TillCtx) -> BasketOut:
     return basket_out(ctx, service.scan(ctx, body.code))
+
+
+@router.post("/current/customer", response_model=BasketOut)
+def attach_customer(body: CustomerBody, ctx: TillCtx) -> BasketOut:
+    return basket_out(ctx, service.attach_customer(ctx, body.customer_id))
+
+
+@router.delete("/current/customer", response_model=BasketOut)
+def detach_customer(ctx: TillCtx) -> BasketOut:
+    return basket_out(ctx, service.detach_customer(ctx))
 
 
 @router.post("/current/lines", response_model=BasketOut)

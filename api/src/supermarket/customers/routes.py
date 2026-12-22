@@ -1,0 +1,163 @@
+"""Back-office customer routes. Search is a POST (ruling R1): a phone number, e-mail or card
+code never goes in a URL."""
+
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict
+
+from supermarket.auth.deps import require
+from supermarket.auth.permissions import Permission
+from supermarket.core.context import Ctx
+from supermarket.customers import service
+from supermarket.customers.models import Customer
+from supermarket.customers.service import CustomerIn, CustomerPatch
+from supermarket.pricing.codes import mask_code
+
+router = APIRouter(prefix="/api/customers", tags=["customers"])
+
+ViewCtx = Annotated[Ctx, Depends(require(Permission.CUSTOMERS_VIEW), scope="function")]
+ManageCtx = Annotated[Ctx, Depends(require(Permission.CUSTOMERS_MANAGE), scope="function")]
+
+
+class SearchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    q: str | None = None
+    cursor: str | None = None
+
+
+class DeleteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str
+
+
+class CustomerOut(BaseModel):
+    """A customer as the back office sees it; the card code is masked. A deleted customer has
+    `deleted: true` and every personal field null."""
+
+    id: UUID
+    name: str | None
+    phone: str | None
+    email: str | None
+    card_code: str | None  # masked
+    marketing_consent: bool
+    email_receipts: bool
+    created_at: datetime
+    updated_at: datetime
+    deleted: bool
+    deleted_at: datetime | None
+    created_store_id: UUID
+
+
+class CustomerPageOut(BaseModel):
+    items: list[CustomerOut]
+    next_cursor: str | None
+
+
+class HistoryItemOut(BaseModel):
+    sale_id: UUID
+    receipt_code: str
+    occurred_at: datetime
+    total_minor: int
+
+
+class HistoryPageOut(BaseModel):
+    items: list[HistoryItemOut]
+    next_cursor: str | None
+
+
+class ProfileOut(BaseModel):
+    id: UUID
+    name: str | None
+    phone: str | None
+    email: str | None
+    card_code: str | None  # in full: the export is the customer's own data
+    marketing_consent: bool
+    email_receipts: bool
+    created_at: datetime
+    updated_at: datetime
+    deleted_at: datetime | None
+    created_store_id: UUID
+
+
+class ExportSaleOut(BaseModel):
+    sale_id: UUID
+    store_id: UUID
+    receipt_code: str
+    occurred_at: datetime
+    total_minor: int
+
+
+class SalesSummaryOut(BaseModel):
+    count: int
+    total_minor: int
+
+
+class ExportOut(BaseModel):
+    profile: ProfileOut
+    sales: list[ExportSaleOut]
+    sales_summary: SalesSummaryOut
+    points_ledger: list[dict]  # Task 8
+    stored_value_accounts: list[dict]  # Task 9
+
+
+def customer_out(c: Customer) -> CustomerOut:
+    return CustomerOut(
+        id=c.id,
+        name=c.name,
+        phone=c.phone,
+        email=c.email,
+        card_code=mask_code(c.card_code) if c.card_code else None,
+        marketing_consent=c.marketing_consent,
+        email_receipts=c.email_receipts,
+        created_at=c.created_at,
+        updated_at=c.updated_at,
+        deleted=c.deleted_at is not None,
+        deleted_at=c.deleted_at,
+        created_store_id=c.created_store_id,
+    )
+
+
+@router.post("/search", response_model=CustomerPageOut)
+def search(body: SearchBody, ctx: ViewCtx) -> CustomerPageOut:
+    page = service.search_customers(ctx, body.q, body.cursor)
+    return CustomerPageOut(
+        items=[customer_out(c) for c in page.items], next_cursor=page.next_cursor
+    )
+
+
+@router.post("", status_code=201, response_model=CustomerOut)
+def create(body: CustomerIn, ctx: ManageCtx) -> CustomerOut:
+    return customer_out(service.create_customer(ctx, body))
+
+
+@router.get("/{customer_id}", response_model=CustomerOut)
+def get(customer_id: UUID, ctx: ViewCtx) -> CustomerOut:
+    return customer_out(service.get_customer(ctx.session, customer_id))
+
+
+@router.get("/{customer_id}/history", response_model=HistoryPageOut)
+def history(customer_id: UUID, ctx: ViewCtx, cursor: str | None = None) -> HistoryPageOut:
+    page = service.customer_history(ctx, customer_id, cursor)
+    return HistoryPageOut(
+        items=[HistoryItemOut(**vars(i)) for i in page.items], next_cursor=page.next_cursor
+    )
+
+
+@router.put("/{customer_id}", response_model=CustomerOut)
+def update(customer_id: UUID, body: CustomerPatch, ctx: ManageCtx) -> CustomerOut:
+    return customer_out(service.update_customer(ctx, customer_id, body))
+
+
+@router.post("/{customer_id}/export", response_model=ExportOut)
+def export(customer_id: UUID, ctx: ManageCtx) -> ExportOut:
+    return ExportOut.model_validate(service.export_customer(ctx, customer_id))
+
+
+@router.post("/{customer_id}/delete", response_model=CustomerOut)
+def delete(customer_id: UUID, body: DeleteBody, ctx: ManageCtx) -> CustomerOut:
+    return customer_out(service.delete_customer(ctx, customer_id, body.reason))

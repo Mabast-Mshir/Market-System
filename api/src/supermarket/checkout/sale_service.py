@@ -133,10 +133,10 @@ def complete_basket(
     if not lines:
         raise ValidationFailed("The basket is empty", code="basket_empty")
     # One moment for the whole sale: it is priced at, and stamped with, the same `now`, so
-    # repricing the stored sale at its occurred_at gives the same result. No member can be
-    # attached yet, so members-only promotions never apply.
+    # repricing the stored sale at its occurred_at gives the same result. Members-only
+    # promotions apply when the basket has a member.
     now = ctx.clock.now()
-    priced = price_lines(ctx, lines, at=now, is_member=False)
+    priced = price_lines(ctx, lines, at=now, is_member=basket_service.is_member(basket))
     totals = priced.totals
     if totals.total_minor != expected_total_minor:
         raise Conflict(
@@ -325,6 +325,7 @@ def _write(
         cash_rounding_minor=settlement.rounding_minor,
         cash_tendered_minor=settlement.cash_tendered_minor,
         change_minor=settlement.change_minor,
+        customer_id=basket.customer_id,
     )
     session.add(sale)
     session.flush()  # a key collision surfaces here, before any stock or counter change
@@ -367,6 +368,7 @@ def _write(
             "cash_tendered_minor": sale.cash_tendered_minor,
             "change_minor": sale.change_minor,
             "lines": len(sale_lines),
+            "customer_id": sale.customer_id,
             "promotions": [
                 {"promotion_id": str(a.promotion_id), "saving_minor": a.saving_minor}
                 for a in priced.applied

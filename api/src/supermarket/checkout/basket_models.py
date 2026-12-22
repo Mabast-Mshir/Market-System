@@ -25,6 +25,7 @@ class Basket(Base):
     expires_at: Mapped[datetime | None]
     closed_at: Mapped[datetime | None]
     sale_id: Mapped[UUID | None]
+    customer_id: Mapped[UUID | None] = mapped_column(ForeignKey("customers.id"))
 
 
 class BasketLine(Base):

@@ -10,7 +10,7 @@ import { apiFetch } from "../../api/client";
 const mocked = vi.mocked(apiFetch);
 
 const basket = (id: string): BasketOut =>
-  ({ id, status: "open", lines: [], totals: { amount_minor: 0, tax_minor: 0, total_minor: 0, bands: [] }, promotions: [], discount_minor: 0, suspended_at: null, expires_at: null }) as BasketOut;
+  ({ id, status: "open", lines: [], totals: { amount_minor: 0, tax_minor: 0, total_minor: 0, bands: [] }, promotions: [], discount_minor: 0, customer: null, suspended_at: null, expires_at: null }) as BasketOut;
 
 beforeEach(() => {
   mocked.mockReset();

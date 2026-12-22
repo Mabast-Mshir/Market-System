@@ -36,6 +36,7 @@ class Sale(Base):
     change_minor: Mapped[int] = mapped_column(BigInteger)
     is_manual: Mapped[bool] = mapped_column(server_default="false")
     manual_note: Mapped[str | None]
+    customer_id: Mapped[UUID | None] = mapped_column(ForeignKey("customers.id"))
 
 
 class SaleLine(Base):

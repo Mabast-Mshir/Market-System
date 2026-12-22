@@ -156,4 +156,10 @@ export const API_ERROR_CODES = [
   "markdown_void",
   "product_unknown",
   "shelf_label_sheet_invalid",
+  "card_code_invalid",
+  "contact_required",
+  "customer_deleted",
+  "email_invalid",
+  "name_invalid",
+  "phone_invalid",
 ] as const;
