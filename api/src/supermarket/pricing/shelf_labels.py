@@ -123,6 +123,15 @@ def _products_by_id(session: Session, product_ids: Sequence[UUID]) -> list[Produ
     return [found[i] for i in ids]
 
 
+def _is_deal(rule: PromoRule, price_minor: int | None) -> bool:
+    """A label must not advertise a fixed price that is not below the shelf price."""
+    if rule.kind != "fixed_price":
+        return True
+    return (
+        price_minor is not None and rule.price_minor is not None and rule.price_minor < price_minor
+    )
+
+
 def _label(
     product: Product,
     *,
@@ -150,6 +159,7 @@ def _label(
         if r.kind != "basket_threshold"
         and applies_to_unit(r.kind, line.unit_type)
         and targets(r, line)
+        and _is_deal(r, price_minor)
     ]
     shown = next((r for r in applicable if not r.members_only), None)
     member_prices = [
@@ -261,7 +271,7 @@ def _subtree(session: Session, category_id: UUID) -> list[UUID]:
 def out_of_date(
     ctx: Ctx, *, at: datetime, category_id: UUID | None = None, cursor: str | None = None
 ) -> LabelPage:
-    """Products with a price at `at` whose label differs from the one last printed.
+    """Active products with a price at `at` whose label differs from the one last printed.
 
     Ordered by the name of the product's own category, then SKU; products without a category
     come last. `category_id` includes its subcategories.
@@ -279,7 +289,10 @@ def out_of_date(
     walk = (
         select(Product, *order[:-1])
         .outerjoin(Category, Category.id == Product.category_id)
-        .where(exists().where(Price.product_id == Product.id, *in_force(store_id, at)))
+        .where(
+            Product.status == "active",
+            exists().where(Price.product_id == Product.id, *in_force(store_id, at)),
+        )
         .order_by(*order)
     )
     if category_id is not None:

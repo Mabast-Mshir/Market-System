@@ -71,7 +71,17 @@ def test_content_shows_price_promotion_and_member_price(db, clock):
     set_price(db, clock, store, p, "2.00")
     promo(db, clock, store, "percent_off", products=[p], percent_bp=500, priority=1)
     top = promo(db, clock, store, "x_for_price", products=[p], x=3, price_minor=500, priority=9)
-    promo(db, clock, store, "percent_off", products=[p], percent_bp=100, members_only=True)
+    promo(db, clock, store, "fixed_price", products=[p], price_minor=120)
+    promo(
+        db,
+        clock,
+        store,
+        "percent_off",
+        products=[p],
+        percent_bp=100,
+        members_only=True,
+        priority=20,
+    )
     promo(db, clock, store, "fixed_price", products=[p], price_minor=180, members_only=True)
     promo(db, clock, store, "fixed_price", products=[p], price_minor=150, members_only=True)
 
@@ -108,6 +118,38 @@ def test_category_promotion_reaches_subcategory_and_skips_each_only_kinds_on_wei
     promo(db, clock, store, "percent_off", categories=[food.id], percent_bp=1000)
     label = one(db, clock, store, p)
     assert label.promotion.summary.kind == "percent_off"
+
+
+def test_fixed_price_that_is_no_reduction_is_not_shown(db, clock):
+    store = make_store(db, clock)
+    p = product(db, clock, store, "SODA", "2.00")
+    promo(db, clock, store, "fixed_price", products=[p], price_minor=200, priority=9)
+    promo(db, clock, store, "percent_off", products=[p], percent_bp=1000)
+    promo(db, clock, store, "fixed_price", products=[p], price_minor=250, members_only=True)
+    label = one(db, clock, store, p)
+    assert label.promotion.summary.kind == "percent_off"
+    assert label.member_price_minor is None
+    promo(db, clock, store, "fixed_price", products=[p], price_minor=170, members_only=True)
+    assert one(db, clock, store, p).member_price_minor == 170
+
+
+def test_fixed_price_is_not_shown_without_a_shelf_price(db, clock):
+    store = make_store(db, clock)
+    p = make_product(db, clock, store, sku="NOPRICE")
+    promo(db, clock, store, "fixed_price", products=[p], price_minor=100)
+    promo(db, clock, store, "fixed_price", products=[p], price_minor=90, members_only=True)
+    label = one(db, clock, store, p)
+    assert label.promotion is None and label.member_price_minor is None
+
+
+def test_discontinued_products_are_not_listed_but_still_have_content(db, clock):
+    store = make_store(db, clock)
+    ctx = staff_ctx(db, clock, store)
+    p = product(db, clock, store, "OLD", "1.00")
+    p.status = "discontinued"
+    db.flush()
+    assert stale_skus(ctx) == []
+    assert one(db, clock, store, p).price_minor == 100
 
 
 def test_weight_product_label_is_per_kg(db, clock):
