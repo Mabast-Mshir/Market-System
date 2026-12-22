@@ -35,7 +35,7 @@ from supermarket.checkout.settings_models import CheckoutSettings
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
-from supermarket.core.errors import Conflict, NotFound, ValidationFailed
+from supermarket.core.errors import Conflict, NotFound, PermissionDenied, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.returns.models import Return, ReturnLine
@@ -239,6 +239,7 @@ def _plan(ctx: Ctx, body: ReturnBody, setup: _Setup, *, lock: bool) -> _Plan:
                 returned_before=qty_before,
                 refunded_before_minor=amount_before,
                 returning=ln.quantity,
+                mode=mode,
             )
             tax = rules.refund_share(
                 line_amount_minor=sl.tax_minor,
@@ -246,6 +247,7 @@ def _plan(ctx: Ctx, body: ReturnBody, setup: _Setup, *, lock: bool) -> _Plan:
                 returned_before=qty_before,
                 refunded_before_minor=tax_before,
                 returning=ln.quantity,
+                mode=mode,
             )
             planned.append(
                 _Planned(
@@ -302,6 +304,29 @@ def _plan(ctx: Ctx, body: ReturnBody, setup: _Setup, *, lock: bool) -> _Plan:
     return _Plan(planned, refund, sum(p.tax_minor for p in planned))
 
 
+def _check_tender_cap(ctx: Ctx, sale: Sale, method: str, refund_minor: int) -> None:
+    """Ruling F-4: a refund to a non-cash method is capped at what the sale took by that method
+    less what earlier returns already sent back to it. Called under the per-sale lock, so the
+    earlier returns read here are all of them. Cash is always allowed."""
+    taken = ctx.session.scalar(
+        select(func.coalesce(func.sum(SalePayment.amount_minor), 0)).where(
+            SalePayment.sale_id == sale.id, SalePayment.method == method
+        )
+    )
+    refunded = ctx.session.scalar(
+        select(func.coalesce(func.sum(Return.refund_minor), 0)).where(
+            Return.sale_id == sale.id, Return.method == method
+        )
+    )
+    available = int(taken) - int(refunded)
+    if refund_minor > available:
+        raise Conflict(
+            "That is more than the sale took by this method",
+            code="refund_over_tender",
+            details={"method": method, "available_minor": max(available, 0)},
+        )
+
+
 def _preview_refund(ctx: Ctx, body: ReturnBody, setup: _Setup) -> int:
     """The refund total from unlocked reads: only decides which approvals to ask for."""
     return _plan(ctx, body, setup, lock=False).refund_minor
@@ -324,7 +349,8 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
     large_cleared = Permission.REFUNDS_LARGE in ctx.permissions
     large_approver: UUID | None = None
     if limit is not None and preview > limit:
-        large_approver = authorize(ctx, Permission.REFUNDS_LARGE, body.approval)
+        # escalate: a supervisor's valid PIN without refunds.large asks for a manager (M3)
+        large_approver = authorize(ctx, Permission.REFUNDS_LARGE, body.approval, escalate=True)
         large_cleared = True
     approved_by = large_approver or approver
 
@@ -361,11 +387,14 @@ def _write(
     plan = _plan(ctx, body, setup, lock=True)
     limit = setup.cfg.refund_limit_minor
     if limit is not None and plan.refund_minor > limit and not large_cleared:
-        raise Conflict(
+        # 403 like any other approval request, so the till asks for one and retries (M2)
+        raise PermissionDenied(
             "The refund grew past the limit; approval is required",
             code="approval_required",
             details={"permission": str(Permission.REFUNDS_LARGE)},
         )
+    if not setup.is_cash and setup.sale is not None:
+        _check_tender_cap(ctx, setup.sale, body.method, plan.refund_minor)
     if setup.is_cash:
         payout = rules.cash_due(plan.refund_minor, setup.cfg.cash_rounding_minor)
         rounding = payout - plan.refund_minor

@@ -129,8 +129,9 @@ class PlainReceiptModule:
         till = session.get(Till, ret.till_id)
         cashier = session.get(User, ret.created_by)
         rows = session.execute(
-            select(ReturnLine, Product)
+            select(ReturnLine, Product, SaleLine)
             .join(Product, Product.id == ReturnLine.product_id)
+            .outerjoin(SaleLine, SaleLine.id == ReturnLine.sale_line_id)
             .where(ReturnLine.return_id == ret.id)
             .order_by(ReturnLine.id)
         ).all()
@@ -143,7 +144,7 @@ class PlainReceiptModule:
         def amount_of(ln: ReturnLine) -> int:
             return ln.refund_minor - extra * ln.tax_minor
 
-        for ln, _ in rows:
+        for ln, _, _ in rows:
             band = bands.setdefault(ln.tax_rate_bp, TaxBand(ln.tax_rate_bp, 0, 0))
             band.amount_minor += amount_of(ln)
             band.tax_minor += ln.tax_minor
@@ -161,17 +162,19 @@ class PlainReceiptModule:
             **base,
             receipt_code=ret.receipt_code,
             lines=[
+                # A receipt return shows the line as it was sold (M9); a no-receipt return
+                # has no sale line, so it shows the product as it is now.
                 ReceiptLine(
-                    product.name,
-                    product.sku,
+                    sold.name if sold else product.name,
+                    sold.sku if sold else product.sku,
                     ln.quantity,
-                    product.unit_type,
+                    sold.unit_type if sold else product.unit_type,
                     ln.unit_price_minor,
                     amount_of(ln),
                     0,
                     ln.tax_rate_bp,
                 )
-                for ln, product in rows
+                for ln, product, sold in rows
             ],
             amount_minor=ret.refund_minor - extra * ret.tax_minor,
             tax_minor=ret.tax_minor,

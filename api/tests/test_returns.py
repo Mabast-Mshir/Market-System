@@ -202,8 +202,9 @@ def test_refund_over_limit_needs_manager(client, db, clock):
     staff(db, clock, store)
     p = product(db, clock, store, "MILK", "2.50")
     sale = sell(client, p, 2, [cash(500)])
-    # a supervisor holds refunds.issue but not refunds.large
-    err(refund(client, sale, [(0, 2, "sellable")]), 403, "approval_invalid")
+    # a supervisor holds refunds.issue but not refunds.large: ask for someone who does (M3)
+    e = err(refund(client, sale, [(0, 2, "sellable")]), 403, "approval_required")
+    assert e["details"] == {"permission": "refunds.large"}
     err(refund(client, sale, [(0, 2, "sellable")], approval=None), 403, "approval_required")
     nothing_returned(db, till)
     # under the limit the supervisor is enough
@@ -227,7 +228,9 @@ def test_refund_limit_race_answers_approval_required(client, db, clock):
     sale = sell(client, big, 1, [cash(400)])
     with patch.object(return_service, "_preview_refund", return_value=0):
         r = refund(client, sale, [(0, 1, "sellable")])
-    err(r, 409, "approval_required")
+    # 403 like every other approval request, so the till's approval dialog reacts (M2)
+    e = err(r, 403, "approval_required")
+    assert e["details"] == {"permission": "refunds.large"}
     nothing_returned(db, till)
     del p
 
@@ -558,3 +561,69 @@ def test_tax_exclusive_store_three_returns_sum_to_sale_total_and_receipt_adds_up
         assert d["lines"][0]["amount_minor"] == refund_ - tax
         (band,) = d["bands"]
         assert (band["amount_minor"], band["tax_minor"]) == (refund_ - tax, tax)
+
+
+def test_non_cash_refund_capped_at_what_the_sale_took_by_that_method(client, db, clock):
+    """M4 (ruling F-4): card refunds never exceed the card take, less earlier card refunds."""
+    store, till, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "MILK", "2.50")
+    sale = sell(client, p, 4, [card(400, "AUTH-7"), cash(600)])  # 1000 total, 400 by card
+    e = err(
+        refund(client, sale, [(0, 2, "sellable")], method="card", reference="R1"),
+        409,
+        "refund_over_tender",
+    )
+    assert e["details"] == {"method": "card", "available_minor": 400}
+    nothing_returned(db, till)
+    ok = refund(client, sale, [(0, 1, "sellable")], method="card", reference="R2")
+    assert ok.status_code == 201, ok.text  # 250 of the 400
+    e = err(
+        refund(client, sale, [(0, 1, "sellable")], method="card", reference="R3"),
+        409,
+        "refund_over_tender",
+    )
+    assert e["details"]["available_minor"] == 150
+    # cash is always allowed
+    assert refund(client, sale, [(0, 3, "sellable")]).status_code == 201
+
+
+def test_refund_share_uses_the_store_rounding_mode(client, db, clock):
+    """M7: half_even stores round a refund share's half to even, like the rest of checkout."""
+    assert (
+        rules.refund_share(
+            line_amount_minor=5,
+            line_quantity=2,
+            returned_before=0,
+            refunded_before_minor=0,
+            returning=1,
+            mode=rules.Rounding.HALF_EVEN,
+        )
+        == 2
+    )
+    store, till, _ = setup(db, clock, client, tax_rounding="half_even")
+    staff(db, clock, store)
+    # 2 g at 25.00 per kg: amount 5; one gram back is 2.5, so 2 half-even (3 half-up)
+    p = product(db, clock, store, "SPICE", "25.00", unit_type="weight")
+    sale = sell(client, p, 2, [cash(5)])
+    assert sale["amount_minor"] == 5
+    first = refund(client, sale, [(0, 1, "sellable")])
+    assert first.status_code == 201, first.text
+    assert first.json()["lines"][0]["refund_minor"] == 2
+    second = refund(client, sale, [(0, 1, "sellable")])
+    assert second.json()["lines"][0]["refund_minor"] == 3  # the shares still sum to the line
+
+
+def test_return_receipt_uses_the_name_and_sku_sold(client, db, clock):
+    """M9: a receipt return prints the line as sold, not the product as it is now."""
+    store, till, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "MILK", "2.50")
+    sale = sell(client, p, 2, [cash(500)])
+    p.sku = "MILK-NEW"
+    p.name = {"en": "Renamed milk"}
+    db.flush()
+    made = refund(client, sale, [(0, 1, "sellable")]).json()
+    d = client.get(f"/api/returns/{made['id']}/receipt").json()
+    (line,) = d["lines"]
+    assert line["sku"] == "MILK" and line["name"] == sale["lines"][0]["name"]

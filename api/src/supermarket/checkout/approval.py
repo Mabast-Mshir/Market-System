@@ -34,8 +34,23 @@ def _lockout(ctx: Ctx) -> tuple[int, int]:
     return fields["login_max_failures"].default, fields["login_lockout_minutes"].default
 
 
-def authorize(ctx: Ctx, permission: Permission, approval: ApprovalIn | None) -> UUID | None:
+def _required(permission: Permission) -> PermissionDenied:
+    return PermissionDenied(
+        "Supervisor approval is required",
+        code="approval_required",
+        details={"permission": str(permission)},
+    )
+
+
+def authorize(
+    ctx: Ctx, permission: Permission, approval: ApprovalIn | None, *, escalate: bool = False
+) -> UUID | None:
     """None when the actor holds `permission`; otherwise the approving supervisor's id.
+
+    With `escalate`, an approver whose PIN is right but who lacks `permission` is answered
+    approval_required (naming it), so the till can ask someone more senior; the caller uses it
+    only where the same approval has already been checked for a lesser permission (refunds),
+    so it reveals nothing new about the PIN. Otherwise any refusal is approval_invalid.
 
     It never commits or rolls back the caller's session: a failed attempt is recorded in its
     own short-lived session, so the counter survives the request's rollback. The PIN is never
@@ -49,11 +64,7 @@ def authorize(ctx: Ctx, permission: Permission, approval: ApprovalIn | None) -> 
     if permission in ctx.permissions:
         return None
     if approval is None:
-        raise PermissionDenied(
-            "Supervisor approval is required",
-            code="approval_required",
-            details={"permission": str(permission)},
-        )
+        raise _required(permission)
     max_failures, lockout_minutes = _lockout(ctx)
     username = approval.username.strip().lower()
     # A separate short-lived session on the same engine: the failed attempt (and any lock) is
@@ -87,13 +98,9 @@ def authorize(ctx: Ctx, permission: Permission, approval: ApprovalIn | None) -> 
                 secret_ok=pin_ok,
                 reset_on_success=False,
             )
-            approver_id = (
-                approver.id
-                if allowed
-                and approver.store_id == ctx.store_id
-                and str(permission) in auth.permissions_for_role(own, approver.role_code)
-                else None
-            )
+            valid = allowed and approver.store_id == ctx.store_id
+            holds = valid and str(permission) in auth.permissions_for_role(own, approver.role_code)
+            approver_id = approver.id if holds else None
             own.commit()  # only writes something when a counter changed
         except OperationalError as exc:
             if not isinstance(exc.orig, LockNotAvailable):
@@ -103,5 +110,5 @@ def authorize(ctx: Ctx, permission: Permission, approval: ApprovalIn | None) -> 
             own.rollback()
             raise _invalid() from None
     if approver_id is None:
-        raise _invalid()
+        raise _required(permission) if escalate and valid else _invalid()
     return approver_id

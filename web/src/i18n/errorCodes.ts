@@ -85,6 +85,7 @@ export const API_ERROR_CODES = [
   "reference_invalid",
   "reference_required",
   "refund_limit_invalid",
+  "refund_over_tender",
   "role_not_assignable",
   "role_not_found",
   "sale_line_required",

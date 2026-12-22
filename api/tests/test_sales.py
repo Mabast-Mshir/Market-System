@@ -80,6 +80,7 @@ def card(amount, ref="AUTH-1"):
 def err(r, status, code):
     assert r.status_code == status, r.text
     assert r.json()["error"]["code"] == code, r.text
+    return r.json()["error"]
 
 
 def balance(db, p):

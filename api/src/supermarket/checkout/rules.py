@@ -154,11 +154,15 @@ def refund_share(
     returned_before: int,
     refunded_before_minor: int,
     returning: int,
+    mode: Rounding = Rounding.HALF_UP,
 ) -> int:
-    """Cumulative share so any sequence of partial returns sums exactly to the line amount."""
+    """Cumulative share so any sequence of partial returns sums exactly to the line amount.
+    Rounded with the store's tax rounding mode, like every other money split in checkout."""
     if returned_before + returning > line_quantity:
         raise ValueError("over_return")
-    cumulative = divide_round(line_amount_minor * (returned_before + returning), line_quantity)
+    cumulative = divide_round(
+        line_amount_minor * (returned_before + returning), line_quantity, mode
+    )
     return cumulative - refunded_before_minor
 
 
