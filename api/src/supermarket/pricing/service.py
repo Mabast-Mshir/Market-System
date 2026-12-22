@@ -66,6 +66,7 @@ def schedule_price(
     amount: str,
     effective_from: datetime | None,
     effective_to: datetime | None,
+    batch_id: UUID | None = None,
 ) -> Price:
     store = get_store(ctx.session, _store_id(ctx))
     if ctx.session.get(Product, product_id) is None:
@@ -91,6 +92,7 @@ def schedule_price(
         effective_to=effective_to,
         created_by=ctx.actor.user_id,
         created_at=now,
+        batch_id=batch_id,
     )
     ctx.session.add(price)
     ctx.session.flush()
@@ -99,7 +101,7 @@ def schedule_price(
         action="price.scheduled",
         entity_type="price",
         entity_id=price.id,
-        after=_snapshot(price),
+        after=_snapshot(price) | ({} if batch_id is None else {"batch_id": batch_id}),
     )
     return price
 

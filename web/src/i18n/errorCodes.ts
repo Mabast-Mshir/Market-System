@@ -139,4 +139,7 @@ export const API_ERROR_CODES = [
   "target_unknown",
   "value_conflict",
   "total_changed",
+  "batch_not_found",
+  "price_list_changed",
+  "price_list_invalid",
 ] as const;

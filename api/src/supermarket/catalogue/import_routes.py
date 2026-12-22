@@ -11,7 +11,8 @@ from supermarket.catalogue.csv_io import ExportRow, write_product_csv
 from supermarket.catalogue.importer import CHUNK, ImportReport, import_products
 from supermarket.catalogue.models import Barcode, Category, Product
 from supermarket.core.context import Ctx
-from supermarket.core.errors import PayloadTooLarge, ValidationFailed
+from supermarket.core.errors import ValidationFailed
+from supermarket.core.upload_limit import read_limited
 from supermarket.pricing.models import TaxClass
 from supermarket.pricing.service import current_prices
 from supermarket.stores.service import get_store
@@ -21,28 +22,13 @@ router = APIRouter(prefix="/api/catalogue", tags=["catalogue"])
 ImportCtx = Annotated[Ctx, Depends(require(Permission.CATALOGUE_IMPORT), scope="function")]
 ViewCtx = Annotated[Ctx, Depends(require(Permission.CATALOGUE_VIEW), scope="function")]
 
-READ_BLOCK = 1024 * 1024
-
-
-def _read_limited(file: UploadFile, max_bytes: int) -> bytes:
-    """Read the upload block by block, stopping as soon as it is over the limit."""
-    data = bytearray()
-    while block := file.file.read(READ_BLOCK):
-        data += block
-        if len(data) > max_bytes:
-            raise PayloadTooLarge(
-                f"The file is larger than {max_bytes // (1024 * 1024)} MB",
-                details={"max_bytes": max_bytes},
-            )
-    return bytes(data)
-
 
 @router.post("/import")
 def import_csv(
     request: Request, file: UploadFile, ctx: ImportCtx, dry_run: bool = True
 ) -> ImportReport:
     max_bytes = request.app.state.settings.max_upload_mb * 1024 * 1024
-    data = _read_limited(file, max_bytes)
+    data = read_limited(file, max_bytes)
     report = import_products(ctx, data, dry_run=dry_run)
     if not report.valid:
         raise ValidationFailed(

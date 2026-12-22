@@ -8,7 +8,7 @@ followed by one of those characters loses that single ``'``, so an export import
 import csv
 import io
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
 from supermarket.catalogue.barcodes import InvalidBarcode, display_barcode, normalise_barcode
@@ -89,7 +89,7 @@ def decode_csv_bytes(data: bytes) -> str:
 _QUOTED_FORMULA = re.compile(r"'*[=+\-@\t\r]")
 
 
-def _unescape(value: str) -> str:
+def unescape_cell(value: str) -> str:
     # "'" + formula character -> drop one "'" (a value that itself began with "'" was escaped too)
     if value.startswith("'") and _QUOTED_FORMULA.match(value, 1):
         return value[1:]
@@ -106,6 +106,28 @@ def _sniff_delimiter(text: str) -> str:
     return best if header.count(best) else ","
 
 
+class MalformedCsv(Exception):
+    def __init__(self, line: int, message: str) -> None:
+        super().__init__(message)
+        self.line = line
+
+
+def iter_records(text: str) -> Iterator[tuple[int, list[str]]]:
+    """(first line number, cells) of every non-blank record; the header decides the delimiter."""
+    reader = csv.reader(
+        io.StringIO(text, newline=""), delimiter=_sniff_delimiter(text), strict=True
+    )
+    last_line = 0
+    try:
+        for cells in reader:
+            line = last_line + 1
+            last_line = reader.line_num
+            if cells and any(c.strip() for c in cells):
+                yield line, cells
+    except csv.Error as exc:
+        raise MalformedCsv(reader.line_num or 1, f"Malformed CSV: {exc}") from exc
+
+
 @dataclass
 class _Seen:
     skus: set[str] = field(default_factory=set)
@@ -113,7 +135,7 @@ class _Seen:
     plus: dict[str, int] = field(default_factory=dict)  # normalised PLU -> first line
 
 
-class _Errors:
+class ErrorList:
     def __init__(self) -> None:
         self.items: list[RowError] = []
         self.total = 0
@@ -129,7 +151,7 @@ class _Errors:
 
 
 def _parse_header(
-    cells: list[str], line: int, default_locale: str, errors: _Errors
+    cells: list[str], line: int, default_locale: str, errors: ErrorList
 ) -> list[str] | None:
     """Column keys: 'sku', 'name:<locale>', or a fixed header. None when the header is unusable."""
     keys: list[str] = []
@@ -169,20 +191,12 @@ def _parse_header(
 
 def parse_product_csv(text: str, *, default_locale: str, currency_exponent: int) -> ParsedFile:
     parsed = ParsedFile()
-    errors = _Errors()
-    reader = csv.reader(
-        io.StringIO(text, newline=""), delimiter=_sniff_delimiter(text), strict=True
-    )
+    errors = ErrorList()
     keys: list[str] | None = None
     header_seen = False
     seen = _Seen()
-    last_line = 0
     try:
-        for cells in reader:
-            line = last_line + 1
-            last_line = reader.line_num
-            if not cells or all(not c.strip() for c in cells):
-                continue
+        for line, cells in iter_records(text):
             if not header_seen:
                 header_seen = True
                 keys = _parse_header(cells, line, default_locale, errors)
@@ -200,8 +214,8 @@ def parse_product_csv(text: str, *, default_locale: str, currency_exponent: int)
                 parsed.rows.append(row)
             if errors.full:
                 break
-    except csv.Error as exc:
-        errors.add(reader.line_num or 1, None, "malformed_csv", f"Malformed CSV: {exc}")
+    except MalformedCsv as exc:
+        errors.add(exc.line, None, "malformed_csv", str(exc))
     if not header_seen and not errors.items:
         errors.add(1, None, "empty_file", "The file is empty")
     elif header_seen and keys is not None and parsed.row_count == 0 and not errors.items:
@@ -216,7 +230,7 @@ def _parse_row(
     keys: list[str],
     default_locale: str,
     exponent: int,
-    errors: _Errors,
+    errors: ErrorList,
     seen: _Seen,
 ) -> ProductRow | None:
     before = errors.total
@@ -232,7 +246,7 @@ def _parse_row(
             )
             bad.add(key)
             continue
-        values[key] = _unescape(raw.strip())
+        values[key] = unescape_cell(raw.strip())
     sku = values.get("sku", "")
     if not sku and "sku" not in bad:
         errors.add(line, "sku", "required", "SKU is required")
@@ -271,7 +285,7 @@ def _parse_row(
     )
 
 
-def _enum(value: str | None, allowed: frozenset[str], column: str, line: int, errors: _Errors):
+def _enum(value: str | None, allowed: frozenset[str], column: str, line: int, errors: ErrorList):
     if not value:
         return None
     lowered = value.lower()
@@ -281,7 +295,7 @@ def _enum(value: str | None, allowed: frozenset[str], column: str, line: int, er
     return lowered
 
 
-def _category(value: str | None, line: int, errors: _Errors) -> list[str] | None:
+def _category(value: str | None, line: int, errors: ErrorList) -> list[str] | None:
     if not value:
         return None
     segments = [s.strip() for s in value.split(">")]
@@ -296,7 +310,7 @@ def _category(value: str | None, line: int, errors: _Errors) -> list[str] | None
     return segments
 
 
-def _plu(value: str | None, line: int, errors: _Errors, seen: _Seen) -> str | None:
+def _plu(value: str | None, line: int, errors: ErrorList, seen: _Seen) -> str | None:
     if not value:
         return None
     try:
@@ -316,7 +330,7 @@ def _plu(value: str | None, line: int, errors: _Errors, seen: _Seen) -> str | No
     return plu
 
 
-def _barcodes(value: str | None, line: int, errors: _Errors, seen: _Seen) -> list[str] | None:
+def _barcodes(value: str | None, line: int, errors: ErrorList, seen: _Seen) -> list[str] | None:
     if not value:
         return None
     codes: list[str] = []

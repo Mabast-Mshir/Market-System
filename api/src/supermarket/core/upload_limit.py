@@ -7,9 +7,26 @@ client could push any amount of data to a temp file before getting its 401. The 
 
 import json
 
+from fastapi import UploadFile
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from supermarket.core.error_handlers import error_body
+from supermarket.core.errors import PayloadTooLarge
+
+READ_BLOCK = 1024 * 1024
+
+
+def read_limited(file: UploadFile, max_bytes: int) -> bytes:
+    """Read the upload block by block, stopping as soon as it is over the limit."""
+    data = bytearray()
+    while block := file.file.read(READ_BLOCK):
+        data += block
+        if len(data) > max_bytes:
+            raise PayloadTooLarge(
+                f"The file is larger than {max_bytes // (1024 * 1024)} MB",
+                details={"max_bytes": max_bytes},
+            )
+    return bytes(data)
 
 
 class UploadLimitMiddleware:

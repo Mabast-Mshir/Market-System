@@ -49,3 +49,4 @@ class Price(Base):
     created_at: Mapped[datetime]
     cancelled_at: Mapped[datetime | None]
     cancelled_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    batch_id: Mapped[UUID | None]  # the price-list import that scheduled it

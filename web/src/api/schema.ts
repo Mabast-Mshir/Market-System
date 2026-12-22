@@ -362,6 +362,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/price-lists/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Price List */
+        post: operations["apply_price_list_api_price_lists_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/price-lists/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Price List */
+        post: operations["check_price_list_api_price_lists_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/price-lists/{batch_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Price List */
+        post: operations["cancel_price_list_api_price_lists__batch_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/prices/upcoming": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Upcoming Prices */
+        get: operations["upcoming_prices_api_prices_upcoming_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/prices/{price_id}/cancel": {
         parameters: {
             query?: never;
@@ -1206,6 +1274,24 @@ export interface components {
             /** Saving Minor */
             saving_minor: number;
         };
+        /** Body_apply_price_list_api_price_lists_apply_post */
+        Body_apply_price_list_api_price_lists_apply_post: {
+            /** Expected Rows */
+            expected_rows: number;
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
+        /** Body_check_price_list_api_price_lists_check_post */
+        Body_check_price_list_api_price_lists_check_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
         /** Body_import_csv_api_catalogue_import_post */
         Body_import_csv_api_catalogue_import_post: {
             /**
@@ -1213,6 +1299,11 @@ export interface components {
              * Format: binary
              */
             file: string;
+        };
+        /** CancelBatchOut */
+        CancelBatchOut: {
+            /** Cancelled */
+            cancelled: number;
         };
         /** CashMovementBody */
         CashMovementBody: {
@@ -1861,6 +1952,46 @@ export interface components {
             tax_minor: number;
             /** Total Minor */
             total_minor: number;
+        };
+        /** PriceChange */
+        PriceChange: {
+            /** Current Minor */
+            current_minor: number | null;
+            /**
+             * Effective From
+             * Format: date-time
+             */
+            effective_from: string;
+            /** Effective To */
+            effective_to: string | null;
+            /** New Minor */
+            new_minor: number;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Sku */
+            sku: string;
+        };
+        /** PriceListCheck */
+        PriceListCheck: {
+            /** Changes */
+            changes: components["schemas"]["PriceChange"][];
+            /** Errors */
+            errors: components["schemas"]["RowError"][];
+            /** Rows */
+            rows: number;
+        };
+        /** PriceListResult */
+        PriceListResult: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Scheduled */
+            scheduled: number;
         };
         /** PriceOut */
         PriceOut: {
@@ -2776,6 +2907,43 @@ export interface components {
             /** Total Minor */
             total_minor: number;
         };
+        /** UpcomingPage */
+        UpcomingPage: {
+            /** Items */
+            items: components["schemas"]["UpcomingPrice"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** UpcomingPrice */
+        UpcomingPrice: {
+            /** Created By Username */
+            created_by_username: string | null;
+            /** Current Minor */
+            current_minor: number | null;
+            /**
+             * Effective From
+             * Format: date-time
+             */
+            effective_from: string;
+            /** Effective To */
+            effective_to: string | null;
+            /** Name */
+            name: string;
+            /** New Minor */
+            new_minor: number;
+            /**
+             * Price Id
+             * Format: uuid
+             */
+            price_id: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Sku */
+            sku: string;
+        };
         /** UpdateUserBody */
         UpdateUserBody: {
             /** Display Name */
@@ -3468,6 +3636,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": string[];
+                };
+            };
+        };
+    };
+    apply_price_list_api_price_lists_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_apply_price_list_api_price_lists_apply_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceListResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_price_list_api_price_lists_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_check_price_list_api_price_lists_check_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceListCheck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_price_list_api_price_lists__batch_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelBatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upcoming_prices_api_prices_upcoming_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpcomingPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

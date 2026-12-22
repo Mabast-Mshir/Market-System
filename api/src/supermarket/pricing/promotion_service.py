@@ -479,12 +479,12 @@ def cancel_promotion(ctx: Ctx, promotion_id: UUID) -> Promotion:
 # ---- reads ----------------------------------------------------------------------------------
 
 
-def _encode_cursor(p: Promotion) -> str:
-    raw = json.dumps([p.starts_at.isoformat(), str(p.id)]).encode()
+def encode_time_cursor(at: datetime, row_id: UUID) -> str:
+    raw = json.dumps([at.isoformat(), str(row_id)]).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-def _decode_cursor(cursor: str) -> tuple[datetime, UUID]:
+def decode_time_cursor(cursor: str) -> tuple[datetime, UUID]:
     invalid = ValidationFailed("Invalid cursor", code="invalid_cursor")
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
@@ -494,10 +494,10 @@ def _decode_cursor(cursor: str) -> tuple[datetime, UUID]:
         raw_time, raw_id = data
         if not (isinstance(raw_time, str) and isinstance(raw_id, str)):
             raise invalid
-        starts_at = datetime.fromisoformat(raw_time)
-        if starts_at.tzinfo is None:
+        at = datetime.fromisoformat(raw_time)
+        if at.tzinfo is None:
             raise invalid
-        return starts_at, UUID(raw_id)
+        return at, UUID(raw_id)
     except (binascii.Error, ValueError, OverflowError) as exc:
         raise invalid from exc
 
@@ -524,7 +524,7 @@ def list_promotions(
         case "ended":
             stmt = stmt.where(live, Promotion.ends_at <= now)
     if after:
-        starts_at, last_id = _decode_cursor(after)
+        starts_at, last_id = decode_time_cursor(after)
         stmt = stmt.where(tuple_(Promotion.starts_at, Promotion.id) < tuple_(starts_at, last_id))
     rows = list(
         session.scalars(
@@ -533,7 +533,7 @@ def list_promotions(
     )
     more = len(rows) > limit
     items = rows[:limit]
-    return Page(items, _encode_cursor(items[-1]) if more else None)
+    return Page(items, encode_time_cursor(items[-1].starts_at, items[-1].id) if more else None)
 
 
 def targets_of(session: Session, promotion_ids: Sequence[UUID]) -> dict[UUID, list[TargetRow]]:
