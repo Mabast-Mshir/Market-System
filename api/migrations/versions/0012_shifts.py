@@ -66,6 +66,7 @@ def upgrade() -> None:
         CREATE TABLE cash_movements (
             id uuid PRIMARY KEY,
             shift_id uuid NOT NULL REFERENCES shifts (id),
+            idempotency_key uuid NOT NULL CONSTRAINT cash_movements_idempotency_key_key UNIQUE,
             kind text NOT NULL CONSTRAINT cash_movements_kind
                 CHECK (kind IN ('paid_in', 'paid_out', 'pickup')),
             amount_minor bigint NOT NULL CONSTRAINT cash_movements_amount CHECK (amount_minor > 0),

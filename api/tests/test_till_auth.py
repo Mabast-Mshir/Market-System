@@ -114,14 +114,15 @@ def test_pin_login_user_from_other_store_refused(client, db, clock):
     other = make_store(db, clock, code="OTH", name="Other")
     make_pin_user(db, clock, other, role_code="cashier", username="zed")
     r = pin_login(client, "zed")
-    assert r.status_code == 403
+    assert r.status_code == 401 and r.json()["error"]["code"] == "invalid_credentials"  # M6
     assert db.execute(select(UserSession)).first() is None
 
 
 def test_pin_login_user_without_till_sell_refused(client, db, clock):
     store, _, _, _ = setup_till(db, clock, client)
     make_pin_user(db, clock, store, role_code="stock_clerk", username="sam")
-    assert pin_login(client, "sam").status_code == 403
+    r = pin_login(client, "sam")
+    assert r.status_code == 401 and r.json()["error"]["code"] == "invalid_credentials"  # M6
 
 
 def test_inactive_user_cannot_pin_login(client, db, clock):
@@ -374,3 +375,55 @@ def test_set_pin_audit_has_no_pin(db, clock):
     assert row.entity_id == str(target.id)
     dumped = json.dumps([row.before, row.after, row.reason, row.entity_id, row.actor_label])
     assert "7351" not in dumped and target.pin_hash not in dumped
+
+
+def test_set_pin_revokes_the_users_sessions_and_audits_the_count(client, db, clock):
+    """I5: like reset_password, a new PIN ends every session the user has (till or not)."""
+    store, _, _, user = setup_till(db, clock, client)
+    assert pin_login(client, "amal").status_code == 200
+    assert client.get("/api/auth/me").status_code == 200
+    auth.set_pin(system_ctx(db, clock, store.id), user.id, "7351")
+    assert client.get("/api/auth/me").status_code == 401
+    rows = db.execute(select(UserSession).where(UserSession.user_id == user.id)).scalars().all()
+    assert rows and all(r.revoked_at is not None for r in rows)
+    row = (
+        db.execute(
+            select(AuditLog)
+            .where(AuditLog.action == "user.set_pin")
+            .order_by(AuditLog.occurred_at.desc(), AuditLog.id.desc())
+        )
+        .scalars()
+        .first()
+    )
+    assert row.after == {"has_pin": True, "sessions_revoked": 1}
+
+
+def test_till_login_returns_only_till_session_permissions(client, db, clock):
+    """M5: the PIN login body lists what the till session can do, not the whole role."""
+    setup_till(db, clock, client, role="admin", username="ada")
+    r = pin_login(client, "ada")
+    assert r.status_code == 200, r.text
+    allowed = {str(p) for p in TILL_SESSION_PERMISSIONS}
+    assert set(r.json()["permissions"]) <= allowed
+    assert "users.manage" not in r.json()["permissions"]
+    assert set(r.json()["permissions"]) == set(client.get("/api/auth/me").json()["permissions"])
+
+
+def test_till_not_allowed_answers_like_bad_credentials_but_is_recorded(client, db, clock):
+    """M6: a right PIN for an account that may not use this till looks like a wrong one."""
+    store, *_ = setup_till(db, clock, client)
+    make_pin_user(db, clock, store, role_code="stock_clerk", username="sam")
+    wrong = pin_login(client, "amal", BAD)
+    refused = pin_login(client, "sam")
+    assert refused.status_code == wrong.status_code == 401
+    assert refused.json() == wrong.json()
+    other = make_store(db, clock, code="OTH", name="Other")
+    make_pin_user(db, clock, other, role_code="cashier", username="zed")
+    assert pin_login(client, "zed").json() == wrong.json()
+    rows = (
+        db.execute(select(AuditLog).where(AuditLog.action == "auth.till_login_refused"))
+        .scalars()
+        .all()
+    )
+    assert sorted(r.reason for r in rows) == ["till_not_allowed", "till_not_allowed"]
+    assert db.execute(select(UserSession)).first() is None

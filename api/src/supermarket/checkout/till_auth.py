@@ -8,14 +8,16 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from supermarket.audit import service as audit
 from supermarket.auth import service as auth
 from supermarket.auth.deps import TILL_COOKIE
 from supermarket.auth.models import User
-from supermarket.auth.permissions import Permission
+from supermarket.auth.permissions import TILL_SESSION_PERMISSIONS, Permission
 from supermarket.auth.routes import MeOut, me_body, set_session_cookie
 from supermarket.checkout.tills_models import Till
 from supermarket.checkout.tills_service import till_for_device
 from supermarket.core.clock import Clock, get_clock
+from supermarket.core.context import Actor, Ctx
 from supermarket.core.db import SessionDep
 from supermarket.core.error_handlers import error_body
 from supermarket.core.errors import PermissionDenied
@@ -63,7 +65,22 @@ def till_login(
     if user.store_id != till.store_id or (
         str(Permission.TILL_SELL) not in auth.permissions_for_role(session, user.role_code)
     ):
-        raise PermissionDenied("This account cannot sign in at this till", code="till_not_allowed")
+        # Answered exactly like a wrong PIN, so the till does not confirm that the PIN was
+        # right; the real reason is kept in the audit log for whoever looks into it.
+        audit.record(
+            Ctx(
+                session=session,
+                clock=clock,
+                actor=Actor(user.id, user.username, "till"),
+                store_id=till.store_id,
+                till_id=till.id,
+            ),
+            action="auth.till_login_refused",
+            entity_type="user",
+            entity_id=user.id,
+            reason="till_not_allowed",
+        )
+        return auth.LoginResult(ok=False), till
     user.failed_login_count = 0
     user.locked_until = None
     token = auth.new_session(session, clock, settings, user, till_id=till.id)
@@ -93,6 +110,8 @@ def login(
             status_code=401,
             content=error_body("invalid_credentials", "Invalid username or PIN", None),
         )
-    permissions = auth.permissions_for_role(session, result.user.role_code)
+    # What this session can do: the role's permissions narrowed to a till session's (M5).
+    allowed = {str(p) for p in TILL_SESSION_PERMISSIONS}
+    permissions = auth.permissions_for_role(session, result.user.role_code) & allowed
     set_session_cookie(response, result.token, settings)
     return me_body(session, result.user, permissions, till)

@@ -504,12 +504,14 @@ def set_pin(ctx: Ctx, user_id: UUID, pin: str) -> None:
     _ensure_assignable(ctx, user.role_code)  # R30
     user.pin_hash = hash_password(pin)
     ctx.session.flush()
+    # A new PIN is a new credential: whoever held the old one is signed out everywhere.
+    revoked = revoke_user_sessions(ctx.session, ctx.clock, user.id)
     audit.record(
         ctx,
         action="user.set_pin",
         entity_type="user",
         entity_id=user.id,
-        after={"has_pin": True},
+        after={"has_pin": True, "sessions_revoked": revoked},
     )
 
 

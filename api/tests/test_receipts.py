@@ -84,12 +84,29 @@ def test_no_sale_requires_supervisor_and_audits_both(client, db, clock):
     store, till, cashier = setup(db, clock, client)
     sue = make_pin_user(db, clock, store, role_code="supervisor", username="sue")
     url = "/api/till/no-sale"
-    err(client.post(url, json={"reason": "change"}), 403, "approval_required")
+    err(
+        client.post(url, json={"reason": "change", "idempotency_key": str(uuid4())}),
+        403,
+        "approval_required",
+    )
     bad = {"username": "sue", "pin": "0000"}
-    err(client.post(url, json={"reason": "change", "approval": bad}), 403, "approval_invalid")
+    err(
+        client.post(
+            url, json={"reason": "change", "approval": bad, "idempotency_key": str(uuid4())}
+        ),
+        403,
+        "approval_invalid",
+    )
     assert db.scalar(select(AuditLog.id).where(AuditLog.action == "drawer.no_sale")) is None
     ok = {"username": "sue", "pin": PIN}
-    r = client.post(url, json={"reason": "  change for a customer ", "approval": ok})
+    r = client.post(
+        url,
+        json={
+            "reason": "  change for a customer ",
+            "approval": ok,
+            "idempotency_key": str(uuid4()),
+        },
+    )
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["kind"] == "no_sale" and d["lines"] == [] and d["till_code"] == "T1"
@@ -105,7 +122,9 @@ def test_no_sale_without_shift_is_409(client, db, clock):
     client.post("/api/shifts/current/close", json={"counts": {}})
     sue = {"username": "sue", "pin": PIN}
     make_pin_user(db, clock, store, role_code="supervisor", username="sue")
-    r = client.post("/api/till/no-sale", json={"reason": "x", "approval": sue})
+    r = client.post(
+        "/api/till/no-sale", json={"reason": "x", "approval": sue, "idempotency_key": str(uuid4())}
+    )
     err(r, 409, "no_shift")
     assert db.scalar(select(AuditLog.id).where(AuditLog.action == "drawer.no_sale")) is None
 
@@ -116,7 +135,11 @@ def test_no_sale_reason_required(client, db, clock, reason):
     make_pin_user(db, clock, store, role_code="supervisor", username="sue")
     r = client.post(
         "/api/till/no-sale",
-        json={"reason": reason, "approval": {"username": "sue", "pin": PIN}},
+        json={
+            "reason": reason,
+            "approval": {"username": "sue", "pin": PIN},
+            "idempotency_key": str(uuid4()),
+        },
     )
     err(r, 422, "reason_required")
 

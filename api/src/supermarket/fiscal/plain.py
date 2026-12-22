@@ -193,7 +193,7 @@ class PlainReceiptModule:
             barcode=ret.receipt_code,
         )
 
-    def no_sale_slip(self, ctx: Ctx, reason: str) -> ReceiptDoc:
+    def no_sale_slip(self, ctx: Ctx, reason: str, *, at: datetime | None = None) -> ReceiptDoc:
         assert ctx.store_id is not None and ctx.till_id is not None
         session = ctx.session
         store = session.get(Store, ctx.store_id)
@@ -206,7 +206,7 @@ class PlainReceiptModule:
             _header(session, store),
             till_code=till.code if till else "",
             cashier=user.display_name if user else "",
-            at=ctx.clock.now(),
+            at=at or ctx.clock.now(),
         )
         return ReceiptDoc(
             **base,

@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import uuid4
 
 import pytest
 from factories import (
@@ -121,6 +122,7 @@ def test_paid_out_needs_supervisor_approval_and_records_both(client, db, clock):
     open_shift(client)
     url = "/api/shifts/current/cash-movements"
     body = {"kind": "paid_out", "amount_minor": 2000, "reason": "  Ice delivery "}
+    body["idempotency_key"] = str(uuid4())
     r = client.post(url, json=body)
     assert r.status_code == 403 and r.json()["error"]["code"] == "approval_required"
     r = client.post(url, json=body | {"approval": {"username": "sue", "pin": "0000"}})
@@ -152,6 +154,7 @@ def test_supervisor_needs_no_approval_and_input_validation(client, db, clock):
     open_shift(c)
     url = "/api/shifts/current/cash-movements"
     ok = {"kind": "paid_in", "amount_minor": 500, "reason": "float top-up"}
+    ok["idempotency_key"] = str(uuid4())
     r = c.post(url, json=ok)
     assert r.status_code == 200 and r.json()["approved_by"] is None
     for bad in (
@@ -172,6 +175,7 @@ def test_pickup_reduces_expected_cash(client, db, clock):
     r = client.post(
         "/api/shifts/current/cash-movements",
         json={
+            "idempotency_key": str(uuid4()),
             "kind": "pickup",
             "amount_minor": 50_000,
             "reason": "safe drop",
@@ -193,12 +197,15 @@ def test_close_variance(client, db, clock):
     appr = {"username": sue.username, "pin": PIN}
     url = "/api/shifts/current/cash-movements"
     r = client.post(
-        url, json={"kind": "paid_in", "amount_minor": 5000, "reason": "change", "approval": appr}
+        url,
+        json={"kind": "paid_in", "amount_minor": 5000, "reason": "change", "approval": appr}
+        | {"idempotency_key": str(uuid4())},
     )
     assert r.status_code == 200, r.text
     r = client.post(
         url,
-        json={"kind": "pickup", "amount_minor": 50_000, "reason": "drop", "approval": appr},
+        json={"kind": "pickup", "amount_minor": 50_000, "reason": "drop", "approval": appr}
+        | {"idempotency_key": str(uuid4())},
     )
     assert r.status_code == 200
     # 54,750 = 1x50000 + 4x1000 + 1x500 + 1x250
@@ -219,7 +226,9 @@ def test_close_variance(client, db, clock):
     assert client.get("/api/shifts/current").json() is None
     # closed shift: no further selling/movement
     r = client.post(
-        url, json={"kind": "paid_in", "amount_minor": 1, "reason": "x", "approval": appr}
+        url,
+        json={"kind": "paid_in", "amount_minor": 1, "reason": "x", "approval": appr}
+        | {"idempotency_key": str(uuid4())},
     )
     assert r.status_code == 409 and r.json()["error"]["code"] == "no_shift"
 

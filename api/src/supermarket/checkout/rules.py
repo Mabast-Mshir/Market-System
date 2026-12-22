@@ -207,7 +207,7 @@ def clean_reference(text: str) -> str:
     cleaned = text.strip()
     if not cleaned or len(cleaned) > 40 or not cleaned.isprintable():
         raise ValueError("reference_invalid")
-    if is_card_number(cleaned):
+    if contains_card_number(cleaned):
         raise ValueError("card_number")
     return cleaned
 

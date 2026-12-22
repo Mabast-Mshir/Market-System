@@ -19,6 +19,7 @@ from supermarket.catalogue.models import Barcode, Product
 from supermarket.checkout import rules
 from supermarket.checkout.approval import ApprovalIn, authorize
 from supermarket.checkout.basket_models import Basket, BasketLine
+from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.scale import ScaleRead, parse_layouts, read_scale_barcode
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.context import Ctx
@@ -87,6 +88,7 @@ def _reason(text: str | None, *, required: bool) -> str | None:
         return None
     if len(cleaned) > REASON_MAX:
         raise ValidationFailed("The reason is too long", code="reason_invalid")
+    refuse_card_text(cleaned)
     return cleaned
 
 

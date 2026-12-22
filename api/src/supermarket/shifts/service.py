@@ -12,6 +12,7 @@ from supermarket.auth.permissions import Permission
 from supermarket.checkout import rules
 from supermarket.checkout.approval import ApprovalIn, authorize
 from supermarket.checkout.basket_models import till_has_open_basket
+from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, PermissionDenied, ValidationFailed
@@ -21,6 +22,7 @@ from supermarket.stores.models import Store
 
 MOVEMENT_KINDS = ("paid_in", "paid_out", "pickup")
 REASON_MAX = 200
+MOVEMENT_KEY_CONSTRAINT = "cash_movements_idempotency_key_key"
 
 
 def _till(ctx: Ctx) -> UUID:
@@ -182,8 +184,40 @@ def open_shift(
     return shift
 
 
+def _movement_by_key(ctx: Ctx, key: UUID) -> CashMovement | None:
+    return ctx.session.execute(
+        select(CashMovement)
+        .where(CashMovement.idempotency_key == key)
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+
+
+def _movement_replay(
+    ctx: Ctx, found: CashMovement, *, kind: str, amount_minor: int, reason: str
+) -> CashMovement:
+    """The stored movement for a retry of the same request; any other use of the key is 409."""
+    till_id = ctx.session.scalar(select(Shift.till_id).where(Shift.id == found.shift_id))
+    same = till_id == ctx.till_id and (found.kind, found.amount_minor, found.reason) == (
+        kind,
+        amount_minor,
+        reason,
+    )
+    if not same:
+        raise Conflict(
+            "This idempotency key was used for another cash movement",
+            code="idempotency_conflict",
+        )
+    return found
+
+
 def record_cash_movement(
-    ctx: Ctx, *, kind: str, amount_minor: int, reason: str, approval: ApprovalIn | None
+    ctx: Ctx,
+    *,
+    idempotency_key: UUID,
+    kind: str,
+    amount_minor: int,
+    reason: str,
+    approval: ApprovalIn | None,
 ) -> CashMovement:
     if kind not in MOVEMENT_KINDS:
         raise ValidationFailed("Invalid cash movement kind", code="movement_kind_invalid")
@@ -192,11 +226,21 @@ def record_cash_movement(
     reason = reason.strip()
     if not 1 <= len(reason) <= REASON_MAX:
         raise ValidationFailed("A reason of 1-200 characters is required", code="reason_invalid")
+    refuse_card_text(reason)
+    same = {"kind": kind, "amount_minor": amount_minor, "reason": reason}
+    # A late retry gets the stored row even after the shift closed: look before any lock.
+    early = _movement_by_key(ctx, idempotency_key)
+    if early is not None:
+        return _movement_replay(ctx, early, **same)
     # Before any lock of ours: the approval check locks the approver's row in its own session.
     approved_by = authorize(ctx, Permission.TILL_CASH_MOVEMENT, approval)
     shift = require_own_shift(ctx, lock=True)
+    existing = _movement_by_key(ctx, idempotency_key)  # under the shift lock: same till raced
+    if existing is not None:
+        return _movement_replay(ctx, existing, **same)
     movement = CashMovement(
         shift_id=shift.id,
+        idempotency_key=idempotency_key,
         kind=kind,
         amount_minor=amount_minor,
         reason=reason,
@@ -204,8 +248,16 @@ def record_cash_movement(
         approved_by=approved_by,
         created_at=ctx.clock.now(),
     )
-    ctx.session.add(movement)
-    ctx.session.flush()
+    try:
+        with ctx.session.begin_nested():  # a key raced in from another till trips the unique key
+            ctx.session.add(movement)
+            ctx.session.flush()
+    except IntegrityError as exc:
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        found = _movement_by_key(ctx, idempotency_key)
+        if constraint != MOVEMENT_KEY_CONSTRAINT or found is None:
+            raise
+        return _movement_replay(ctx, found, **same)
     add_drawer_entry(
         ctx,
         shift,

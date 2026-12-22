@@ -24,7 +24,13 @@ def void_line(client, line_id):
 def movement(client, kind, amount):
     r = client.post(
         "/api/shifts/current/cash-movements",
-        json={"kind": kind, "amount_minor": amount, "reason": "r", "approval": SUE_APPROVAL},
+        json={
+            "idempotency_key": str(uuid4()),
+            "kind": kind,
+            "amount_minor": amount,
+            "reason": "r",
+            "approval": SUE_APPROVAL,
+        },
     )
     assert r.status_code == 200, r.text
 

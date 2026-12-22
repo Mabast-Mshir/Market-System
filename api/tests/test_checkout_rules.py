@@ -157,7 +157,11 @@ def test_reference_that_is_a_card_number_is_refused():
         with pytest.raises(ValueError, match="card_number"):
             clean_reference(pan)
     assert clean_reference(" 123456 ") == "123456"
-    assert clean_reference("4111111111111112") == "4111111111111112"  # fails Luhn: not a card
+    assert clean_reference("123456789012") == "123456789012"  # 12 digits: too short for a card
+    # the run-based detector: any 13-19 digit stretch that passes Luhn is refused, so a longer
+    # digit run that hides one (4111111111111112 holds 1111111111112) is refused too
+    with pytest.raises(ValueError, match="card_number"):
+        clean_reference("4111111111111112")
 
 
 def test_reference_invalid():

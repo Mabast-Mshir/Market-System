@@ -48,6 +48,7 @@ class CashMovement(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
     shift_id: Mapped[UUID] = mapped_column(ForeignKey("shifts.id"))
+    idempotency_key: Mapped[UUID] = mapped_column(unique=True)
     kind: Mapped[str]
     amount_minor: Mapped[int] = mapped_column(BigInteger)
     reason: Mapped[str]

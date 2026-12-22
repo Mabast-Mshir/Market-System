@@ -28,6 +28,7 @@ from supermarket.auth.permissions import Permission
 from supermarket.catalogue.models import Product
 from supermarket.checkout import basket_service, rules
 from supermarket.checkout.approval import ApprovalIn, authorize
+from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.sale_models import Sale, SaleLine, SalePayment
 from supermarket.checkout.sale_service import clean_tender_reference, get_sale
 from supermarket.checkout.settings_models import CheckoutSettings
@@ -166,6 +167,7 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
             code="method_not_allowed",
             details={"method": body.method},
         )
+    refuse_card_text(reason)
     reference = None if is_cash else clean_tender_reference(conf, body.method, body.reference)
     return _Setup(store, cfg, sale, is_cash, reference, reason)
 

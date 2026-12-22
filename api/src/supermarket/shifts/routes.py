@@ -32,6 +32,7 @@ class CloseShiftBody(BaseModel):
 
 
 class CashMovementBody(BaseModel):
+    idempotency_key: UUID
     kind: Literal["paid_in", "paid_out", "pickup"]
     amount_minor: int
     reason: str
@@ -108,6 +109,7 @@ def get_current(ctx: TillCtx) -> ShiftOut | None:
 def cash_movement(body: CashMovementBody, ctx: TillCtx) -> CashMovement:
     return service.record_cash_movement(
         ctx,
+        idempotency_key=body.idempotency_key,
         kind=body.kind,
         amount_minor=body.amount_minor,
         reason=body.reason,

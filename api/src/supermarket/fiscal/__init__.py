@@ -1,5 +1,6 @@
 """The fiscal seam: receipt documents come from one module, the only place a device plugs in."""
 
+from datetime import datetime
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
@@ -15,7 +16,7 @@ class FiscalModule(Protocol):
 
     def return_receipt(self, session: Session, return_id: UUID, *, copy: bool) -> ReceiptDoc: ...
 
-    def no_sale_slip(self, ctx: Ctx, reason: str) -> ReceiptDoc: ...
+    def no_sale_slip(self, ctx: Ctx, reason: str, *, at: datetime | None = None) -> ReceiptDoc: ...
 
 
 def active_module() -> FiscalModule:
