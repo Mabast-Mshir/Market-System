@@ -1,0 +1,23 @@
+.zreport__section { margin-block-end: var(--space); }
+.zreport__section h2 { font-size: 1.1rem; }
+.zreport__warning { border: 2px solid #b45309; background: #fffbeb; color: #78350f; padding: 0.6rem 0.9rem; border-radius: 6px; margin-block-end: var(--space); }
+.zreport__variance--short { color: #b91c1c; font-weight: 700; }
+.zreport__variance--over { color: #92400e; font-weight: 700; }
+.zreport__variance--ok { color: #166534; font-weight: 700; }
+.zreport__print-head { display: none; }
+
+/* Print views. Every rule is scoped to a body class that printWithBodyClass sets only while printing. */
+@page zreport-a4 { size: A4; margin: 12mm }
+@page zreport-slip { size: 80mm auto; margin: 3mm }
+@media print {
+  body.printing-zreport-a4 .shell__header, body.printing-zreport-a4 .shell__nav, body.printing-zreport-a4 .skip-link,
+  body.printing-zreport-a4 .zreport__controls, body.printing-zreport-a4 .ops-banner,
+  body.printing-zreport-slip .shell__header, body.printing-zreport-slip .shell__nav, body.printing-zreport-slip .skip-link,
+  body.printing-zreport-slip .zreport__controls, body.printing-zreport-slip .ops-banner { display: none !important; }
+  body.printing-zreport-a4 .zreport { page: zreport-a4; }
+  body.printing-zreport-slip .zreport { page: zreport-slip; font-size: 8pt; }
+  body.printing-zreport-a4 .zreport__print-head, body.printing-zreport-slip .zreport__print-head { display: block; }
+  body.printing-zreport-a4 .table-scroll, body.printing-zreport-slip .table-scroll { overflow: visible; }
+  body.printing-zreport-slip .zreport .table th, body.printing-zreport-slip .zreport .table td { padding: 1mm; }
+  body.printing-zreport-a4, body.printing-zreport-slip { background: #fff; }
+}

@@ -91,4 +91,18 @@ describe("Shell", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(auth.logout).toHaveBeenCalled();
   });
+
+  it("nav items gated by permission", () => {
+    renderShell(["reports.view"]);
+    const nav = screen.getByRole("navigation");
+    expect(within(nav).getByRole("link", { name: "Z report" })).toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: "Manual sales" })).toBeNull();
+  });
+
+  it("shows manual sales only with sales.manual_entry", () => {
+    renderShell(["sales.manual_entry"]);
+    const nav = screen.getByRole("navigation");
+    expect(within(nav).getByRole("link", { name: "Manual sales" })).toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: "Z report" })).toBeNull();
+  });
 });

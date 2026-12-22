@@ -45,3 +45,25 @@ export function printDoc(doc: ReceiptDoc): void {
     throw e;
   }
 }
+
+/**
+ * Prints the page itself under a scoped body class (for example "printing-zreport-a4"). The class
+ * is on <body> only while printing and goes away on afterprint (or after a fallback timeout), so
+ * the print rules written under it never touch another printout.
+ */
+export function printWithBodyClass(className: string): void {
+  const done = () => {
+    window.removeEventListener("afterprint", done);
+    clearTimeout(timer);
+    document.body.classList.remove(className);
+  };
+  const timer = setTimeout(done, FALLBACK_MS);
+  window.addEventListener("afterprint", done);
+  document.body.classList.add(className);
+  try {
+    window.print();
+  } catch (e) {
+    done();
+    throw e;
+  }
+}

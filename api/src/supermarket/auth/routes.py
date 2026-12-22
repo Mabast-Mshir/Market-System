@@ -30,6 +30,7 @@ class StoreOut(BaseModel):
     default_locale: str
     prices_include_tax: bool
     timezone: str
+    business_day_cutoff: str  # "HH:MM", store local time
 
 
 class TillRef(BaseModel):
@@ -65,6 +66,7 @@ def me_body(session, user: User, permissions: frozenset[str], till=None) -> MeOu
             default_locale=store.default_locale,
             prices_include_tax=store.prices_include_tax,
             timezone=store.timezone,
+            business_day_cutoff=store.business_day_cutoff.strftime("%H:%M"),
         ),
         till=TillRef(id=str(till.id), code=till.code, name=till.name) if till else None,
     )

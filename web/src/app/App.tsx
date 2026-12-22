@@ -10,6 +10,8 @@ import { CheckoutSettingsPage } from "../features/tills/CheckoutSettingsPage";
 import { TillsPage } from "../features/tills/TillsPage";
 import { RolesPage } from "../features/users/RolesPage";
 import { UsersPage } from "../features/users/UsersPage";
+import { ManualSalePage } from "../features/manual-sales/ManualSalePage";
+import { ZReportPage } from "../features/reports/ZReportPage";
 import { StockPage } from "../features/stock/StockPage";
 import { useAuth } from "./auth";
 import { NAV_ITEMS, Shell } from "./Shell";
@@ -27,6 +29,8 @@ const PAGES: Record<string, ReactElement> = {
   "/users": <UsersPage />,
   "/roles": <RolesPage />,
   "/tills": <TillsPage />,
+  "/reports/z": <ZReportPage />,
+  "/sales/manual": <ManualSalePage />,
   "/settings/checkout": <CheckoutSettingsPage />,
 };
 

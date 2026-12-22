@@ -1,0 +1,103 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Route } from "react-router-dom";
+import { initI18n } from "../../i18n";
+import { STORE, product, renderAt } from "../products/testUtils";
+import { ManualSalePage } from "./ManualSalePage";
+import { dropManualSaleKey } from "./manualSaleKey";
+
+vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
+import { ApiError as RealApiError, apiFetch } from "../../api/client";
+const mocked = vi.mocked(apiFetch);
+
+beforeAll(() => initI18n("en"));
+
+const settings = {
+  tax_rounding: "half_up", cash_rounding_minor: 0, denominations: [], refund_limit_minor: null,
+  price_override_max_bp: 0, blind_close: false, till_idle_lock_minutes: 5, receipt_header: {}, scale_layouts: [],
+  tenders: [
+    { code: "cash", kind: "cash", label: { en: "Cash" }, requires_reference: false },
+    { code: "card", kind: "recorded", label: { en: "Card" }, requires_reference: true },
+  ],
+};
+type Call = [string, (RequestInit & { json?: any }) | undefined];
+const posts = () => (mocked.mock.calls as Call[]).filter(([p, i]) => p === "/api/sales/manual" && i?.method === "POST");
+let postImpl: () => Promise<unknown>;
+
+beforeEach(() => {
+  mocked.mockReset();
+  dropManualSaleKey();
+  postImpl = async () => ({ receipt_code: "M-000007" });
+  mocked.mockImplementation(async (path: string) => {
+    if (path === "/api/settings/checkout") return settings;
+    if (path.startsWith("/api/products")) return { items: [product()], next_cursor: null };
+    if (path === "/api/sales/manual") return postImpl();
+    throw new Error(`unexpected ${path}`);
+  });
+});
+
+const routes = <Route path="/sales/manual" element={<ManualSalePage />} />;
+const baghdad = { me: { id: "u1", username: "m", display_name: "M", role: "manager", permissions: ["sales.manual_entry"],
+  store: { ...STORE, timezone: "Asia/Baghdad" } } };
+
+async function fill(note = "Power cut slip 12") {
+  renderAt("/sales/manual", routes, ["sales.manual_entry"], baghdad);
+  fireWhen();
+  await userEvent.click(screen.getByRole("button", { name: "Add line" }));
+  await userEvent.type(await screen.findByLabelText("Name, SKU or barcode"), "milk");
+  await userEvent.click(await screen.findByRole("button", { name: /Milk/ }));
+  await screen.findByLabelText("Quantity");
+  await userEvent.type(await screen.findByLabelText("Amount"), "12.50");
+  await userEvent.type(screen.getByLabelText("Note"), note);
+}
+function fireWhen() {
+  const input = screen.getByLabelText(/Date and time of the sale/) as HTMLInputElement;
+  // userEvent cannot type into datetime-local reliably in jsdom: set the value directly.
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  setter.call(input, "2026-12-20T09:30");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("ManualSalePage", () => {
+  it("manual sale sends occurred_at with store offset", async () => {
+    await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    const body = posts()[0][1]!.json;
+    expect(body.occurred_at).toBe("2026-12-20T09:30:00+03:00");
+    expect(body.lines).toEqual([{ product_id: "p1", quantity: 1, unit_price_minor: 1250 }]);
+    expect(body.tenders).toEqual([{ method: "cash", amount_minor: 1250 }]);
+    expect(body.note).toBe("Power cut slip 12");
+    expect(await screen.findByTestId("manual-code")).toHaveTextContent("M-000007");
+  });
+
+  it("manual sale reuses key on retry", async () => {
+    let n = 0;
+    postImpl = async () => {
+      if (++n === 1) throw new RealApiError(0, "network_error", "no answer");
+      return { receipt_code: "M-000008" };
+    };
+    await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await screen.findByText(/may already be recorded/);
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await screen.findByTestId("manual-code");
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1][1]!.json.idempotency_key).toBe(posts()[0][1]!.json.idempotency_key);
+  });
+
+  it("blocks a note holding a card number before sending", async () => {
+    await fill("paid with 4111 1111 1111 1111 ok");
+    expect(screen.getByRole("alert")).toHaveTextContent(/card number/i);
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("requires a note and a line", async () => {
+    renderAt("/sales/manual", routes, ["sales.manual_entry"], baghdad);
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    expect(await screen.findByText("A note is required.")).toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+  });
+});
