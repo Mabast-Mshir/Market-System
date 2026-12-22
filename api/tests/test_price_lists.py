@@ -5,8 +5,10 @@ import pytest
 from factories import make_product, make_store, set_price
 from sqlalchemy import func, select
 
+from supermarket.audit import service as audit_service
 from supermarket.audit.models import AuditLog
 from supermarket.pricing import price_lists
+from supermarket.pricing import service as pricing
 from supermarket.pricing.models import Price
 
 CHECK = "/api/price-lists/check"
@@ -174,23 +176,66 @@ def test_apply_schedules_all_or_nothing(env, db):
     assert entry.after == {"batch_id": batch_id, "rows": 2, "filename": "january.csv"}
     per_row = [e for e in audits(db, "price.scheduled") if e.after.get("batch_id")]
     assert sorted(e.entity_id for e in per_row) == sorted(str(p.id) for p in rows)
+    last = next(e for e in per_row if e.entity_id == str(rows[1].id))
+    assert last.entity_type == "price" and last.before is None
+    assert last.after == {
+        "product_id": str(rows[1].product_id),
+        "amount_minor": 200,
+        "effective_from": rows[1].effective_from.isoformat(),
+        "effective_to": rows[1].effective_to.isoformat(),
+        "cancelled_at": None,
+        "batch_id": batch_id,
+    }
 
 
-def test_apply_rolls_back_rows_already_written(env, db, monkeypatch):
+@pytest.mark.parametrize("failing", ["record_many", "record"])
+def test_apply_rolls_back_rows_already_written(env, db, monkeypatch, failing):
+    """A failure in the second chunk, or at the final batch audit, leaves nothing behind."""
     client, *_ = env
-    real, calls = price_lists.schedule_price, []
+    before = len(audits(db, "price.scheduled"))  # the price the fixture set
+    monkeypatch.setattr(pricing, "WRITE_CHUNK", 1)
+    real, calls = getattr(audit_service, failing), []
 
-    def failing(*args, **kwargs):
+    def boom(*args, **kwargs):
         calls.append(1)
-        if len(calls) == 2:
+        if failing == "record" or len(calls) == 2:
             raise RuntimeError("boom")
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(price_lists, "schedule_price", failing)
+    monkeypatch.setattr(audit_service, failing, boom)
     text = HEADER + "A1,1.50,2027-01-05,\nB2,2.00,2027-01-06,\n"
     with pytest.raises(RuntimeError):
         apply(client, text, 2)
     assert scheduled(db) == []
+    assert len(audits(db, "price.scheduled")) == before
+    assert audits(db, "price_list.apply") == []
+
+
+def test_apply_checks_and_writes_at_one_moment(env, db, clock, monkeypatch):
+    """A row that passed the check cannot fall into the past while the batch is written."""
+    client, *_ = env
+    real = price_lists.schedule_prices
+
+    def slow(*args, **kwargs):
+        clock.advance(timedelta(minutes=5))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(price_lists, "schedule_prices", slow)
+    checked_at = clock.now()
+    local = (checked_at + timedelta(hours=3, minutes=1)).strftime("%Y-%m-%dT%H:%M")  # Baghdad
+    r = apply(client, HEADER + f"A1,1.50,{local},\n", 1)
+    assert r.status_code == 200, r.text
+    (price,) = scheduled(db)
+    assert price.created_at == checked_at < price.effective_from < clock.now()
+
+
+def test_card_number_filename_is_not_stored(env, db):
+    client, *_ = env
+    r = apply(client, HEADER + "A1,1,2027-01-05,\n", 1, name="4111111111111111.csv")
+    assert r.status_code == 200, r.text
+    assert len(scheduled(db)) == 1
+    (entry,) = audits(db, "price_list.apply")
+    assert entry.after["filename"] is None
 
 
 def test_long_filename_is_truncated_in_the_audit(env, db):

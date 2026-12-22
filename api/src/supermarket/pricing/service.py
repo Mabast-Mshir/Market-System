@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -12,11 +12,13 @@ from supermarket.auth.models import User
 from supermarket.catalogue.models import Product
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound, ValidationFailed
+from supermarket.core.ids import uuid7
 from supermarket.core.money import InvalidAmount, parse_amount
 from supermarket.pricing.models import Price
 from supermarket.stores.service import get_store
 
 PAST_TOLERANCE = timedelta(seconds=1)
+WRITE_CHUNK = 2000
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,19 @@ def _snapshot(price: Price) -> dict:
     )
 
 
+def starts_in_past(start: datetime, now: datetime) -> bool:
+    return start < now - PAST_TOLERANCE
+
+
+def ends_too_early(start: datetime, end: datetime | None) -> bool:
+    return end is not None and end <= start
+
+
+def _scheduled_after(snapshot: dict, batch_id: UUID | None) -> dict:
+    """The `after` of a price.scheduled audit."""
+    return snapshot | ({} if batch_id is None else {"batch_id": batch_id})
+
+
 def schedule_price(
     ctx: Ctx,
     product_id: UUID,
@@ -66,7 +81,6 @@ def schedule_price(
     amount: str,
     effective_from: datetime | None,
     effective_to: datetime | None,
-    batch_id: UUID | None = None,
 ) -> Price:
     store = get_store(ctx.session, _store_id(ctx))
     if ctx.session.get(Product, product_id) is None:
@@ -80,9 +94,9 @@ def schedule_price(
         ) from exc
     now = ctx.clock.now()
     start = now if effective_from is None else effective_from
-    if start < now - PAST_TOLERANCE:
+    if starts_in_past(start, now):
         raise ValidationFailed("Effective date is in the past", code="effective_in_past")
-    if effective_to is not None and effective_to <= start:
+    if ends_too_early(start, effective_to):
         raise ValidationFailed("End must be after the start", code="invalid_period")
     price = Price(
         product_id=product_id,
@@ -92,7 +106,6 @@ def schedule_price(
         effective_to=effective_to,
         created_by=ctx.actor.user_id,
         created_at=now,
-        batch_id=batch_id,
     )
     ctx.session.add(price)
     ctx.session.flush()
@@ -101,9 +114,62 @@ def schedule_price(
         action="price.scheduled",
         entity_type="price",
         entity_id=price.id,
-        after=_snapshot(price) | ({} if batch_id is None else {"batch_id": batch_id}),
+        after=_scheduled_after(_snapshot(price), None),
     )
     return price
+
+
+@dataclass(frozen=True)
+class NewPrice:
+    product_id: UUID
+    amount_minor: int
+    effective_from: datetime
+    effective_to: datetime | None
+
+
+def schedule_prices(ctx: Ctx, rows: Sequence[NewPrice], *, batch_id: UUID, now: datetime) -> None:
+    """Bulk `schedule_price` for one batch: the same rows and audits, in chunked inserts.
+
+    The caller has already validated every row against `now`, with the parser and rules
+    `schedule_price` uses, and owns the transaction.
+    """
+    store_id = _store_id(ctx)
+    for i in range(0, len(rows), WRITE_CHUNK):
+        prices: list[dict] = []
+        trail: list[dict] = []
+        for row in rows[i : i + WRITE_CHUNK]:
+            price_id = uuid7()
+            prices.append(
+                {
+                    "id": price_id,
+                    "product_id": row.product_id,
+                    "store_id": store_id,
+                    "amount_minor": row.amount_minor,
+                    "effective_from": row.effective_from,
+                    "effective_to": row.effective_to,
+                    "created_by": ctx.actor.user_id,
+                    "created_at": now,
+                    "batch_id": batch_id,
+                }
+            )
+            snapshot = price_snapshot(
+                product_id=row.product_id,
+                amount_minor=row.amount_minor,
+                effective_from=row.effective_from,
+                effective_to=row.effective_to,
+                cancelled_at=None,
+            )
+            trail.append(
+                audit.entry_values(
+                    ctx,
+                    action="price.scheduled",
+                    entity_type="price",
+                    entity_id=price_id,
+                    after=_scheduled_after(snapshot, batch_id),
+                )
+            )
+        ctx.session.execute(insert(Price.__table__), prices)
+        audit.record_many(ctx, trail)
 
 
 def cancel_price(ctx: Ctx, price_id: UUID) -> Price:

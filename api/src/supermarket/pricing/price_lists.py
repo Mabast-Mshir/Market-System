@@ -23,14 +23,21 @@ from supermarket.catalogue.csv_io import (
     unescape_cell,
 )
 from supermarket.catalogue.models import Product
-from supermarket.checkout.rules import business_day_end
+from supermarket.checkout.rules import business_day_end, contains_card_number
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.core.money import InvalidAmount, parse_amount
 from supermarket.pricing.models import Price
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
-from supermarket.pricing.service import PAST_TOLERANCE, cancel_price, current_prices, schedule_price
+from supermarket.pricing.service import (
+    NewPrice,
+    cancel_price,
+    current_prices,
+    ends_too_early,
+    schedule_prices,
+    starts_in_past,
+)
 from supermarket.stores.models import Store
 from supermarket.stores.service import get_store
 
@@ -83,12 +90,6 @@ class UpcomingPrice:
 class UpcomingPage:
     items: list[UpcomingPrice]
     next_cursor: str | None
-
-
-@dataclass(frozen=True)
-class _Accepted:
-    change: PriceChange
-    amount: str  # as typed: schedule_price parses it again
 
 
 def _store(ctx: Ctx) -> Store:
@@ -177,7 +178,7 @@ def _check_header(keys: list[str], line: int, errors: ErrorList) -> bool:
 # ---- check and apply -------------------------------------------------------------------------
 
 
-def _validate(ctx: Ctx, data: bytes) -> tuple[PriceListCheck, list[_Accepted]]:
+def _validate(ctx: Ctx, data: bytes, now: datetime) -> PriceListCheck:
     store = _store(ctx)
     errors = ErrorList()
     rows, count = _read(data, errors)
@@ -189,10 +190,9 @@ def _validate(ctx: Ctx, data: bytes) -> tuple[PriceListCheck, list[_Accepted]]:
             select(Product.id, Product.sku).where(func.lower(Product.sku).in_(wanted))
         ):
             products[sku.lower()] = (product_id, sku)
-    now = ctx.clock.now()
     current = current_prices(ctx.session, store.id, [p for p, _ in products.values()], now)
 
-    accepted: list[_Accepted] = []
+    changes: list[PriceChange] = []
     seen: dict[tuple[str, datetime], int] = {}  # (lower SKU, start) -> first line
     for line, values in rows:
         before = errors.total
@@ -224,9 +224,9 @@ def _validate(ctx: Ctx, data: bytes) -> tuple[PriceListCheck, list[_Accepted]]:
 
         start, end = moments["effective_from"], moments["effective_to"]
         if start is not None:
-            if start < now - PAST_TOLERANCE:
+            if starts_in_past(start, now):
                 errors.add(line, "effective_from", "effective_in_past", "The start is in the past")
-            if end is not None and end <= start:
+            if ends_too_early(start, end):
                 errors.add(line, "effective_to", "invalid_period", "End must be after the start")
             first = seen.setdefault((sku.lower(), start), line)
             if sku and first != line:
@@ -244,22 +244,23 @@ def _validate(ctx: Ctx, data: bytes) -> tuple[PriceListCheck, list[_Accepted]]:
                 effective_from=start,
                 effective_to=end,
             )
-            accepted.append(_Accepted(change, values["price"]))
+            changes.append(change)
 
     listed = sorted(errors.items, key=lambda e: e.line)
-    return PriceListCheck(count, listed, [a.change for a in accepted]), accepted
+    return PriceListCheck(count, listed, changes)
 
 
 def check_price_list(ctx: Ctx, data: bytes) -> PriceListCheck:
     """Validate every row against the database; writes nothing."""
-    return _validate(ctx, data)[0]
+    return _validate(ctx, data, ctx.clock.now())
 
 
 def apply_price_list(
     ctx: Ctx, data: bytes, *, expected_rows: int, filename: str = ""
 ) -> PriceListResult:
     """Schedule every row as one batch, or nothing at all."""
-    check, accepted = _validate(ctx, data)
+    now = ctx.clock.now()  # one moment for the check and the write
+    check = _validate(ctx, data, now)
     if check.errors:
         raise ValidationFailed(
             "The file has errors; nothing was scheduled",
@@ -273,23 +274,12 @@ def apply_price_list(
             details={"rows": check.rows},
         )
     batch_id = uuid7()
+    rows = [
+        NewPrice(c.product_id, c.new_minor, c.effective_from, c.effective_to) for c in check.changes
+    ]
+    name = filename.replace("\x00", "")
     with ctx.session.begin_nested():
-        # Held so schedule_price's lookups come from the identity map, not one query per row.
-        _held = (
-            _store(ctx),
-            ctx.session.scalars(
-                select(Product).where(Product.id.in_({a.change.product_id for a in accepted}))
-            ).all(),
-        )
-        for row in accepted:
-            schedule_price(
-                ctx,
-                row.change.product_id,
-                amount=row.amount,
-                effective_from=row.change.effective_from,
-                effective_to=row.change.effective_to,
-                batch_id=batch_id,
-            )
+        schedule_prices(ctx, rows, batch_id=batch_id, now=now)
         audit.record(
             ctx,
             action="price_list.apply",
@@ -297,11 +287,12 @@ def apply_price_list(
             entity_id=batch_id,
             after={
                 "batch_id": batch_id,
-                "rows": len(accepted),
-                "filename": filename.replace("\x00", "")[:MAX_FILENAME],
+                "rows": len(rows),
+                # §2: a card number is never stored, not even as a file name
+                "filename": None if contains_card_number(name) else name[:MAX_FILENAME],
             },
         )
-    return PriceListResult(scheduled=len(accepted), batch_id=batch_id)
+    return PriceListResult(scheduled=len(rows), batch_id=batch_id)
 
 
 # ---- upcoming changes and cancelling ----------------------------------------------------------
