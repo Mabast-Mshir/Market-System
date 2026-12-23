@@ -111,7 +111,7 @@ Phase 4 adds:
   - A cash refund above `cash_max` needs approval with `refunds.credit_as_cash`; without it `403 approval_required {permission}`, and the details carry `cash_max_minor` and `methods` (each credit method still open, with what is left to refund to it).
   - `store_credit` becomes allowed for a sale that was paid with store credit, whatever `store_credit_refunds` says, up to the amount paid that way (always uncapped when the setting is `always`). It opens a new note.
 - Sales without credit tenders behave exactly as before, and so do returns without a receipt.
-- `GET /api/sales/{id}/returnable` gains `refund_limits {cash_max_minor | null, methods: [{method, remaining_minor}]}`; the till preselects the credit method and shows the limits.
+- `GET /api/sales/{id}/returnable` changes from a list to `{lines: [...], refund_limits: {cash_max_minor | null, methods: [{method, remaining_minor}]}}` (its only caller is `ReturnsScreen.tsx`); the till preselects the credit method and shows the limits.
 
 - [ ] **Step 1: Failing tests:** `test_note_paid_sale_refunds_to_store_credit_not_cash`, `test_gift_card_sale_cash_needs_approval`, `test_split_sale_allows_cash_up_to_the_cash_part` (30.00: 20.00 gift card, 10.00 cash), `test_supervisor_approves_cash_when_the_card_is_lost`, `test_repeated_partial_returns_cannot_pass_the_cash_limit`, `test_cash_only_sale_unchanged`; web: limits shown, credit method preselected, approval offered.
 - [ ] **Step 2–4:** FAIL → implement → PASS.
