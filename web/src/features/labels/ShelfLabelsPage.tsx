@@ -9,14 +9,16 @@ import { formatMoney } from "../../lib/format";
 import { categoryLabel, displayName, type Category, type Product } from "../products/types";
 import { ProductPicker } from "../promotions/ProductPicker";
 import { storeLocalToIso } from "../reports/storeTime";
-import { useCheckoutSettings } from "../tills/api";
-import type { LabelContent, LabelPage } from "./api";
+import type { LabelContent, LabelContents, LabelPage } from "./api";
 import { priced, printShelfLabels } from "./ShelfLabelSheet";
-import { sheetOf, SHEETS } from "./sheets";
+import { sheetOf, SHEETS, type Sheet } from "./sheets";
 
 /** The server's limit for one content or printed request. */
 const MAX_ITEMS = 500;
 const key = ["shelf-labels", "out-of-date"] as const;
+const positions = (sheet: Sheet) => sheet.columns * sheet.rows;
+/** The bound for "Start at label" until the server has named the store's sheet. */
+const MOST_POSITIONS = Math.max(...Object.values(SHEETS).map(positions));
 
 /**
  * Out-of-date shelf labels: pick, print, then mark as printed. Marking is a separate step so
@@ -27,12 +29,6 @@ export function ShelfLabelsPage() {
   const { me, can } = useAuth();
   const store = me!.store;
   const qc = useQueryClient();
-  const settings = useCheckoutSettings();
-  const [chosenSheet, setChosenSheet] = useState("a4_3x8"); // used only if the setting cannot be read
-  const sheet = settings.data?.shelf_label_sheet ?? chosenSheet;
-  const preset = sheetOf(sheet);
-  const perSheet = preset.columns * preset.rows;
-
   const [day, setDay] = useState("");
   const [category, setCategory] = useState("");
   const [start, setStart] = useState("1");
@@ -41,6 +37,7 @@ export function ShelfLabelsPage() {
   const [printed, setPrinted] = useState<LabelContent[] | null>(null);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [printError, setPrintError] = useState(false);
+  const [startBeyond, setStartBeyond] = useState<number | null>(null); // the sheet's positions
 
   // The chosen day's opening; with no day chosen the server picks the next one.
   const at = day ? storeLocalToIso(`${day}T${store.business_day_cutoff ?? "00:00"}`, store.timezone) : null;
@@ -63,16 +60,25 @@ export function ShelfLabelsPage() {
     getNextPageParam: (last) => last.next_cursor,
   });
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  const sheet = list.data?.pages[0].sheet;
+  const perSheet = sheet ? positions(sheetOf(sheet)) : MOST_POSITIONS;
 
   const content = useMutation({
-    mutationFn: (ids: string[]) =>
-      apiFetch<LabelContent[]>("/api/shelf-labels/content", { method: "POST", json: { product_ids: ids, ...(at ? { at } : {}) } }),
-    onSuccess: (labels) => {
+    // `start` travels with the request: it is the value when Print was pressed.
+    mutationFn: ({ ids }: { ids: string[]; start: number }) =>
+      apiFetch<LabelContents>("/api/shelf-labels/content", { method: "POST", json: { product_ids: ids, ...(at ? { at } : {}) } }),
+    onSuccess: ({ sheet, labels }, { start }) => {
       const printable = labels.filter(priced);
       setSkipped(labels.filter((l) => !priced(l)).map((l) => l.name));
       if (printable.length === 0) return;
+      // The sheet may have changed since the list was loaded.
+      const available = positions(sheetOf(sheet));
+      if (start > available) {
+        setStartBeyond(available);
+        return;
+      }
       try {
-        printShelfLabels({ labels: printable, sheet, start: Number(start), store });
+        printShelfLabels({ labels: printable, sheet, start, store });
         setPrinted(printable);
       } catch {
         setPrintError(true);
@@ -85,10 +91,11 @@ export function ShelfLabelsPage() {
         method: "POST",
         json: { items: labels.map((l) => ({ product_id: l.product_id, content_hash: l.content_hash })) },
       }),
-    onSuccess: () => {
+    onSuccess: (_, labels) => {
+      const marked = new Set(labels.map((l) => l.product_id));
       setPrinted(null);
-      setSelected(new Map());
-      setAdded([]);
+      setSelected((old) => new Map([...old].filter(([id]) => !marked.has(id))));
+      setAdded((old) => old.filter((a) => !marked.has(a.id)));
       void qc.invalidateQueries({ queryKey: key });
     },
   });
@@ -100,8 +107,9 @@ export function ShelfLabelsPage() {
     setPrinted(null);
     setSkipped([]);
     setPrintError(false);
+    setStartBeyond(null);
     mark.reset();
-    content.mutate([...selected.keys()]);
+    content.mutate({ ids: [...selected.keys()], start: Number(start) });
   }
 
   function toggle(rows: { id: string; name: string }[], on: boolean) {
@@ -140,20 +148,12 @@ export function ShelfLabelsPage() {
             </select>
           )}
         </Field>
-        {settings.isError && (
-          <Field label={t("checkout.shelfSheet")} hint={t("labels.settingUnknown")}>
-            {(p) => (
-              <select {...p} value={chosenSheet} onChange={(e) => setChosenSheet(e.target.value)}>
-                {Object.keys(SHEETS).map((s) => (
-                  <option key={s} value={s}>{t(`labels.sheet.${s}`)}</option>
-                ))}
-              </select>
-            )}
-          </Field>
-        )}
         <Field label={t("labels.shelf.start")} hint={t("labels.shelf.startHint", { max: perSheet })}
           error={startValid ? undefined : t("labels.shelf.startInvalid", { max: perSheet })}>
-          {(p) => <input {...p} dir="ltr" inputMode="numeric" value={start} onChange={(e) => setStart(e.target.value)} />}
+          {(p) => (
+            <input {...p} dir="ltr" inputMode="numeric" value={start} disabled={content.isPending}
+              onChange={(e) => setStart(e.target.value)} />
+          )}
         </Field>
       </div>
 
@@ -173,7 +173,7 @@ export function ShelfLabelsPage() {
 
       <div className="toolbar">
         <button type="button" className="btn btn--primary" onClick={print}
-          disabled={selected.size === 0 || tooMany || !startValid || settings.isPending || content.isPending}>
+          disabled={selected.size === 0 || tooMany || !startValid || content.isPending || mark.isPending}>
           {t("labels.shelf.print", { count: selected.size })}
         </button>
         {selected.size > 0 && (
@@ -188,6 +188,7 @@ export function ShelfLabelsPage() {
       {printed && can("catalogue.edit") && <p className="form-note">{t("labels.shelf.markHint")}</p>}
       {tooMany && <p role="alert" className="form-error">{t("labels.shelf.tooMany", { max: MAX_ITEMS })}</p>}
       {skipped.length > 0 && <p role="alert" className="form-error">{t("labels.shelf.skipped", { names: skipped.join(", ") })}</p>}
+      {startBeyond !== null && <p role="alert" className="form-error">{t("labels.shelf.startInvalid", { max: startBeyond })}</p>}
       {printError && <p role="alert" className="form-error">{t("labels.shelf.printFailed")}</p>}
       {content.isError && <p role="alert" className="form-error">{apiErrorText(content.error)}</p>}
       {mark.isError && <p role="alert" className="form-error">{apiErrorText(mark.error)}</p>}

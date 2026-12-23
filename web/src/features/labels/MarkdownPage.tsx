@@ -11,8 +11,7 @@ import { amountExample, formatDateTime, formatMoney, parseMoney } from "../../li
 import { displayName, type Product } from "../products/types";
 import { ProductPicker } from "../promotions/ProductPicker";
 import { parseKgToGrams } from "../till/weight";
-import { useCheckoutSettings } from "../tills/api";
-import type { Markdown, MarkdownPageData, Sticker } from "./api";
+import type { Markdown, MarkdownPageData, StickerPrint } from "./api";
 import { printStickers } from "./MarkdownStickers";
 
 type MarkdownIn = components["schemas"]["MarkdownIn"];
@@ -21,8 +20,7 @@ type MarkdownIn = components["schemas"]["MarkdownIn"];
 const MAX_STICKERS = 200;
 const key = ["markdowns"] as const;
 
-function MarkdownForm({ disabled, onStart, onCreated }: {
-  disabled: boolean;
+function MarkdownForm({ onStart, onCreated }: {
   onStart: () => void;
   onCreated: (md: Markdown) => void;
 }) {
@@ -117,7 +115,7 @@ function MarkdownForm({ disabled, onStart, onCreated }: {
         {(p) => <input {...p} dir="ltr" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value)} />}
       </Field>
       {create.isError && <p role="alert" className="form-error">{apiErrorText(create.error)}</p>}
-      <button type="submit" className="btn btn--primary" disabled={!product || disabled || create.isPending}>
+      <button type="submit" className="btn btn--primary" disabled={!product || create.isPending}>
         {create.isPending ? t("labels.markdown.creating") : t("labels.markdown.create")}
       </button>
     </form>
@@ -129,9 +127,6 @@ export function MarkdownPage() {
   const { t, i18n } = useTranslation();
   const store = useAuth().me!.store;
   const qc = useQueryClient();
-  const settings = useCheckoutSettings();
-  const [chosenSize, setChosenSize] = useState("58x40"); // used only if the setting cannot be read
-  const size = settings.data?.markdown_label_size ?? chosenSize;
   const [created, setCreated] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState<{ md: Markdown; name: string } | null>(null);
 
@@ -139,8 +134,8 @@ export function MarkdownPage() {
   // returns nothing, and neither the query cache nor storage ever holds a code.
   const print = useMutation({
     mutationFn: async (id: string) => {
-      const stickers = await apiFetch<Sticker[]>(`/api/markdowns/${id}/labels`, { method: "POST" });
-      printStickers({ stickers, size, store });
+      const data = await apiFetch<StickerPrint>(`/api/markdowns/${id}/labels`, { method: "POST" });
+      printStickers({ stickers: data.labels, size: data.label_size, store });
     },
   });
   const cancel = useMutation({
@@ -169,19 +164,7 @@ export function MarkdownPage() {
   return (
     <section aria-labelledby="markdown-title">
       <h1 id="markdown-title">{t("labels.markdown.title")}</h1>
-      {settings.isError && (
-        <Field label={t("checkout.stickerSize")} hint={t("labels.settingUnknown")}>
-          {(p) => (
-            <select {...p} dir="ltr" value={chosenSize} onChange={(e) => setChosenSize(e.target.value)}>
-              {["58x40", "50x30", "40x30"].map((s) => (
-                <option key={s} value={s}>{t(`labels.size.${s}`)}</option>
-              ))}
-            </select>
-          )}
-        </Field>
-      )}
       <MarkdownForm
-        disabled={settings.isPending}
         onStart={() => {
           setCreated(null);
           print.reset();
@@ -227,7 +210,7 @@ export function MarkdownPage() {
                   <td>{formatDateTime(md.created_at, i18n.language, store.timezone)}</td>
                   <td>
                     {md.unsold > 0 && (
-                      <button type="button" className="btn btn--quiet" disabled={settings.isPending || print.isPending}
+                      <button type="button" className="btn btn--quiet" disabled={print.isPending}
                         aria-label={t("labels.markdown.printFor", { name })} onClick={() => print.mutate(md.id)}>
                         {t("labels.markdown.print")}
                       </button>

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from supermarket.auth.deps import require
 from supermarket.auth.permissions import Permission
+from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.context import Ctx
 from supermarket.core.errors import ValidationFailed
 from supermarket.pricing import shelf_labels as service
@@ -25,7 +26,15 @@ class ContentIn(BaseModel):
     at: datetime | None = None
 
 
+class ContentOut(BaseModel):
+    """The labels, with the store's sheet: who may print need not read the settings."""
+
+    sheet: str
+    labels: list[LabelContent]
+
+
 class LabelPageOut(BaseModel):
+    sheet: str
     items: list[LabelContent]
     next_cursor: str | None
 
@@ -56,10 +65,15 @@ def _moment(ctx: Ctx, at: datetime | None) -> datetime:
     return at
 
 
+def _sheet(ctx: Ctx) -> str:
+    return get_checkout_settings(ctx.session, _store(ctx)).shelf_label_sheet
+
+
 @router.post("/content")
-def content(body: ContentIn, ctx: ViewCtx) -> list[LabelContent]:
+def content(body: ContentIn, ctx: ViewCtx) -> ContentOut:
     at = _moment(ctx, body.at)
-    return service.label_content(ctx.session, _store(ctx), body.product_ids, at)
+    labels = service.label_content(ctx.session, _store(ctx), body.product_ids, at)
+    return ContentOut(sheet=_sheet(ctx), labels=labels)
 
 
 @router.get("/out-of-date")
@@ -70,7 +84,7 @@ def out_of_date(
     cursor: str | None = None,
 ) -> LabelPageOut:
     page = service.out_of_date(ctx, at=_moment(ctx, at), category_id=category_id, cursor=cursor)
-    return LabelPageOut(items=page.items, next_cursor=page.next_cursor)
+    return LabelPageOut(sheet=_sheet(ctx), items=page.items, next_cursor=page.next_cursor)
 
 
 @router.post("/printed")

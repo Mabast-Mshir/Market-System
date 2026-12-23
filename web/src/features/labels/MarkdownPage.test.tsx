@@ -35,7 +35,6 @@ beforeEach(() => {
   localStorage.clear();
   mocked.mockReset();
   mocked.mockImplementation(async (path: string, init?: { method?: string }) => {
-    if (path === "/api/settings/checkout") return { markdown_label_size: "40x30" };
     if (path.startsWith("/api/products?")) return { items: [found], next_cursor: null };
     if (path === "/api/products/p1") return found;
     if (path === "/api/markdowns" && init?.method === "POST") {
@@ -44,7 +43,8 @@ beforeEach(() => {
     }
     if (path === "/api/markdowns") return { items: list, next_cursor: null };
     if (path === "/api/markdowns/m1/labels") {
-      return [{ code: CODE, name: { en: "Milk" }, original_minor: 1250, price_minor: 500, use_by: null, quantity_grams: null }];
+      const labels = [{ code: CODE, name: { en: "Milk" }, original_minor: 1250, price_minor: 500, use_by: null, quantity_grams: null }];
+      return { label_size: "40x30", labels };
     }
     if (path === "/api/markdowns/m1/cancel") return { voided: 2 };
     throw new Error(`unexpected ${path}`);
@@ -85,6 +85,7 @@ describe("MarkdownPage", () => {
     expect(printed).toContain(CODE);
     expect(localStorage.length).toBe(0);
     expect(mocked.mock.calls.some(([p]) => p.includes(CODE))).toBe(false);
+    expect(mocked.mock.calls.some(([p]) => p.startsWith("/api/settings"))).toBe(false);
     expect(await screen.findByRole("status")).toHaveTextContent("2");
   });
 

@@ -1397,6 +1397,28 @@
         "title": "ContentIn",
         "type": "object"
       },
+      "ContentOut": {
+        "description": "The labels, with the store's sheet: who may print need not read the settings.",
+        "properties": {
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/LabelContent"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "sheet": {
+            "title": "Sheet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sheet",
+          "labels"
+        ],
+        "title": "ContentOut",
+        "type": "object"
+      },
       "CreateTaxClassBody": {
         "properties": {
           "code": {
@@ -2390,9 +2412,14 @@
               }
             ],
             "title": "Next Cursor"
+          },
+          "sheet": {
+            "title": "Sheet",
+            "type": "string"
           }
         },
         "required": [
+          "sheet",
           "items",
           "next_cursor"
         ],
@@ -4109,6 +4136,28 @@
           "quantity_grams"
         ],
         "title": "PrintLabelOut",
+        "type": "object"
+      },
+      "PrintOut": {
+        "description": "The print data, with the store's sticker size: who may print need not read the settings.",
+        "properties": {
+          "label_size": {
+            "title": "Label Size",
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "$ref": "#/components/schemas/PrintLabelOut"
+            },
+            "title": "Labels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "label_size",
+          "labels"
+        ],
+        "title": "PrintOut",
         "type": "object"
       },
       "PrintedBody": {
@@ -9085,11 +9134,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/PrintLabelOut"
-                  },
-                  "title": "Response Print Labels Api Markdowns  Markdown Id  Labels Post",
-                  "type": "array"
+                  "$ref": "#/components/schemas/PrintOut"
                 }
               }
             },
@@ -10902,11 +10947,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/LabelContent"
-                  },
-                  "title": "Response Content Api Shelf Labels Content Post",
-                  "type": "array"
+                  "$ref": "#/components/schemas/ContentOut"
                 }
               }
             },

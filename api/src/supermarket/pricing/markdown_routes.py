@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from supermarket.auth.deps import require
 from supermarket.auth.permissions import Permission
+from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.context import Ctx
 from supermarket.pricing import markdown_service as service
 from supermarket.pricing.markdown_models import Markdown
@@ -53,6 +54,13 @@ class PrintLabelOut(BaseModel):
     quantity_grams: int | None
 
 
+class PrintOut(BaseModel):
+    """The print data, with the store's sticker size: who may print need not read the settings."""
+
+    label_size: str
+    labels: list[PrintLabelOut]
+
+
 class CancelOut(BaseModel):
     voided: int
 
@@ -78,8 +86,11 @@ def list_markdowns(ctx: CreateCtx, cursor: str | None = None) -> MarkdownPageOut
 
 
 @router.post("/{markdown_id}/labels")
-def print_labels(markdown_id: UUID, ctx: CreateCtx) -> list[PrintLabelOut]:
-    return [PrintLabelOut(**row) for row in service.labels_for_print(ctx, markdown_id)]
+def print_labels(markdown_id: UUID, ctx: CreateCtx) -> PrintOut:
+    labels = [PrintLabelOut(**row) for row in service.labels_for_print(ctx, markdown_id)]
+    assert ctx.store_id is not None  # labels_for_print refuses a request without a store
+    settings = get_checkout_settings(ctx.session, ctx.store_id)
+    return PrintOut(label_size=settings.markdown_label_size, labels=labels)
 
 
 @router.post("/{markdown_id}/cancel")

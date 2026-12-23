@@ -2127,6 +2127,16 @@ export interface components {
             /** Product Ids */
             product_ids: string[];
         };
+        /**
+         * ContentOut
+         * @description The labels, with the store's sheet: who may print need not read the settings.
+         */
+        ContentOut: {
+            /** Labels */
+            labels: components["schemas"]["LabelContent"][];
+            /** Sheet */
+            sheet: string;
+        };
         /** CreateTaxClassBody */
         CreateTaxClassBody: {
             /** Code */
@@ -2499,6 +2509,8 @@ export interface components {
             items: components["schemas"]["LabelContent"][];
             /** Next Cursor */
             next_cursor: string | null;
+            /** Sheet */
+            sheet: string;
         };
         /** LabelPromotion */
         LabelPromotion: {
@@ -3160,6 +3172,16 @@ export interface components {
             quantity_grams: number | null;
             /** Use By */
             use_by: string | null;
+        };
+        /**
+         * PrintOut
+         * @description The print data, with the store's sticker size: who may print need not read the settings.
+         */
+        PrintOut: {
+            /** Label Size */
+            label_size: string;
+            /** Labels */
+            labels: components["schemas"]["PrintLabelOut"][];
         };
         /** PrintedBody */
         PrintedBody: {
@@ -5627,7 +5649,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PrintLabelOut"][];
+                    "application/json": components["schemas"]["PrintOut"];
                 };
             };
             /** @description Validation Error */
@@ -6836,7 +6858,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LabelContent"][];
+                    "application/json": components["schemas"]["ContentOut"];
                 };
             };
             /** @description Validation Error */

@@ -115,9 +115,13 @@ def test_create_generates_valid_ean13_codes_with_prefix(client, db, clock, clien
     assert md["unit_type"] == "each" and md["quantity_grams"] is None
     assert md["unsold"] == 3 and md["sold"] == 0 and md["voided"] == 0
     assert "codes" not in md  # codes are never listed; only the print data carries them
+    # The print data carries the store's sticker size: a stock clerk cannot read the settings.
+    get_checkout_settings(db, store.id).markdown_label_size = "40x30"
+    db.commit()
     r = clerk.post(f"/api/markdowns/{md['id']}/labels")
     assert r.status_code == 200, r.text
-    labels = r.json()
+    assert r.json()["label_size"] == "40x30"
+    labels = r.json()["labels"]
     assert len(labels) == 3
     found = [lb["code"] for lb in labels]
     assert len(set(found)) == 3
@@ -433,7 +437,7 @@ def test_cancel_voids_unsold_only(client, db, clock, client_as):
     err(complete(client, in_basket, [cash(500)]), 409, "markdown_void")
     assert db.scalar(select(func.count()).select_from(Sale)) == 1
     err(clerk.post(f"/api/markdowns/{md.id}/cancel"), 409, "already_cancelled")
-    assert clerk.post(f"/api/markdowns/{md.id}/labels").json() == []
+    assert clerk.post(f"/api/markdowns/{md.id}/labels").json()["labels"] == []
     audit = db.scalar(select(AuditLog).where(AuditLog.action == "markdown.cancel"))
     assert audit.after == {"voided": 2}
     listed = clerk.get("/api/markdowns").json()["items"][0]

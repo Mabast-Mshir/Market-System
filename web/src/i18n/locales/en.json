@@ -1244,7 +1244,6 @@
       "a4_2x7": "2 × 7 (99.1 × 38.1 mm)",
       "a4_4x10": "4 × 10 (48.5 × 25.4 mm)"
     },
-    "settingUnknown": "Your account cannot read the shop's setting. Check the choice before printing.",
     "barcode": "Barcode",
     "print": {
       "perKg": "{{price}} per kg",

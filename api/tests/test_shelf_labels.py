@@ -307,17 +307,22 @@ def test_record_refuses_unknown_products_and_counts_each_product_once(db, clock)
 
 def test_record_needs_catalogue_edit(client, db, clock, client_as):
     manager = client_as("manager")  # creates the store
-    supervisor = client_as("supervisor")
     store = db.execute(select(Store)).scalar_one()
     p = product(db, clock, store, "MILK", "1.00")
 
-    r = supervisor.post("/api/shelf-labels/content", json={"product_ids": [str(p.id)]})
+    # Both responses carry the store's sheet: a stock clerk cannot read the settings.
+    get_checkout_settings(db, store.id).shelf_label_sheet = "a4_2x7"
+    db.commit()
+    stock_clerk = client_as("stock_clerk")
+    r = stock_clerk.post("/api/shelf-labels/content", json={"product_ids": [str(p.id)]})
     assert r.status_code == 200, r.text
-    [label] = r.json()
+    assert r.json()["sheet"] == "a4_2x7"
+    [label] = r.json()["labels"]
     assert label["price_minor"] == 100
-    r = supervisor.get("/api/shelf-labels/out-of-date")
+    r = stock_clerk.get("/api/shelf-labels/out-of-date")
     assert r.status_code == 200, r.text
-    assert r.json() == {"items": [label], "next_cursor": None}
+    assert r.json() == {"sheet": "a4_2x7", "items": [label], "next_cursor": None}
+    supervisor = client_as("supervisor")
 
     body = {"items": [{"product_id": str(p.id), "content_hash": label["content_hash"]}]}
     r = supervisor.post("/api/shelf-labels/printed", json=body)
