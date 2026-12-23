@@ -106,3 +106,18 @@ describe("Shell", () => {
     expect(within(nav).queryByRole("link", { name: "Z report" })).toBeNull();
   });
 });
+
+describe("Shell pricing navigation", () => {
+  const links = () => ["Promotions", "Price lists", "Upcoming prices"].filter((n) => screen.queryByRole("link", { name: n }));
+
+  it.each([
+    [["promotions.manage"], ["Promotions"]],
+    [["prices.edit"], ["Price lists"]],
+    [["catalogue.view"], ["Upcoming prices"]],
+    [["stock.view"], []],
+  ])("%j shows %j", async (permissions, expected) => {
+    await initI18n("en");
+    renderShell(permissions);
+    expect(links()).toEqual(expected);
+  });
+});

@@ -35,3 +35,12 @@ export type Prices = { current: Price | null; history: Price[] };
 export function displayName(name: Record<string, string>, locale: string): string {
   return name[locale] ?? Object.values(name)[0] ?? "";
 }
+
+/** "Food › Dairy": a category with its parents. */
+export function categoryLabel(c: Category, byId: Map<string, Category>, locale: string): string {
+  const path: string[] = [];
+  for (let cur: Category | undefined = c; cur; cur = cur.parent_id ? byId.get(cur.parent_id) : undefined) {
+    path.unshift(displayName(cur.name, locale));
+  }
+  return path.join(" › ");
+}

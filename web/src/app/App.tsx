@@ -4,6 +4,10 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { TillApp } from "../features/till/TillApp";
 import { LoginPage } from "../features/auth/LoginPage";
 import { ImportPage } from "../features/import/ImportPage";
+import { PriceListPage } from "../features/price-lists/PriceListPage";
+import { UpcomingPricesPage } from "../features/price-lists/UpcomingPricesPage";
+import { PromotionEditor } from "../features/promotions/PromotionEditor";
+import { PromotionListPage } from "../features/promotions/PromotionListPage";
 import { ProductDetailPage } from "../features/products/ProductDetailPage";
 import { ProductListPage } from "../features/products/ProductListPage";
 import { CheckoutSettingsPage } from "../features/tills/CheckoutSettingsPage";
@@ -25,6 +29,9 @@ function ComingSoon() {
 
 const PAGES: Record<string, ReactElement> = {
   "/products": <ProductListPage />,
+  "/promotions": <PromotionListPage />,
+  "/price-lists": <PriceListPage />,
+  "/prices/upcoming": <UpcomingPricesPage />,
   "/import": <ImportPage />,
   "/stock": <StockPage />,
   "/users": <UsersPage />,
@@ -56,6 +63,8 @@ function BackOffice() {
             element={can("catalogue.edit") ? <ProductDetailPage /> : <Navigate to="/products" replace />}
           />
         )}
+        {can("promotions.manage") && <Route path="/promotions/new" element={<PromotionEditor />} />}
+        {can("promotions.manage") && <Route path="/promotions/:id" element={<PromotionEditor />} />}
         <Route path="*" element={first ? <Navigate to={first.to} replace /> : <ComingSoon />} />
       </Route>
     </Routes>

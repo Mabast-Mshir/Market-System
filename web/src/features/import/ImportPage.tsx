@@ -2,12 +2,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch, ApiError } from "../../api/client";
-import { Field } from "../../components/Field";
+import { CsvErrorTable, type CsvRowError } from "../../components/CsvErrorTable";
+import { CsvUpload } from "../../components/CsvUpload";
 import { apiErrorText } from "../../lib/errors";
-import { errorMessage } from "../../i18n";
 
-type RowError = { line: number; column: string | null; code: string; message: string };
-type Report = { valid: boolean; rows: number; creates: number; updates: number; price_changes: number; errors: RowError[] };
+type Report = { valid: boolean; rows: number; creates: number; updates: number; price_changes: number; errors: CsvRowError[] };
 
 function upload(file: File, dryRun: boolean): Promise<Report> {
   const body = new FormData();
@@ -85,21 +84,7 @@ export function ImportPage() {
         <a className="btn" href="/api/catalogue/export.csv" download>{t("import.export")}</a>
       </div>
       <p className="form-note">{t("import.intro")}</p>
-      <Field label={t("import.file")}>
-        {(p) => (
-          <input
-            {...p}
-            type="file"
-            accept=".csv,text/csv"
-            disabled={busy}
-            onChange={(e) => {
-              const f = e.currentTarget.files?.[0] ?? null;
-              e.currentTarget.value = ""; // so picking the same file again fires onChange
-              pick(f);
-            }}
-          />
-        )}
-      </Field>
+      <CsvUpload label={t("import.file")} disabled={busy} onPick={pick} />
 
       {check.isPending && <p role="status" className="form-note">{t("import.checking")}</p>}
       {error && <p role="alert" className="form-error">{apiErrorText(error)}</p>}
@@ -113,24 +98,7 @@ export function ImportPage() {
           ) : (
             <>
               <p role="alert" className="form-error">{t("import.invalid", { count: report.errors.length })}</p>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t("import.col.line")}</th>
-                    <th>{t("import.col.column")}</th>
-                    <th>{t("import.col.message")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.errors.map((e, i) => (
-                    <tr key={i}>
-                      <td dir="ltr">{e.line}</td>
-                      <td dir="ltr">{e.column ?? "—"}</td>
-                      <td dir="auto">{errorMessage(e)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <CsvErrorTable errors={report.errors} />
             </>
           )}
         </>

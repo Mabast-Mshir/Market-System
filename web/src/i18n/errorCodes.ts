@@ -198,4 +198,7 @@ export const API_ERROR_CODES = [
   "store_credit_expiry_invalid",
   "store_credit_refunds_invalid",
   "tender_store_credit_invalid",
+  "duplicate_sku_period",
+  "invalid_date",
+  "unknown_sku",
 ] as const;

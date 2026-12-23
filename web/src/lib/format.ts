@@ -56,3 +56,10 @@ export function formatMajor(minor: number, exponent: number): string {
 export function amountExample(exponent: number): string {
   return ({ 0: "1500", 2: "12.50", 3: "1.250" } as Record<number, string>)[exponent] ?? "12.50";
 }
+
+/** An instant as date and time in the given IANA timezone (the store's), never the browser's. */
+export function formatDateTime(iso: string, locale: string, timezone: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(
+    new Date(iso),
+  );
+}

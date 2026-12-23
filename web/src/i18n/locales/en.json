@@ -2,7 +2,9 @@
   "app": {
     "name": "Supermarket",
     "loading": "Loading…",
-    "comingSoon": "This screen is coming soon."
+    "comingSoon": "This screen is coming soon.",
+    "back": "Back",
+    "loadMore": "Load more"
   },
   "login": {
     "title": "Sign in",
@@ -22,7 +24,10 @@
     "checkoutSettings": "Checkout settings",
     "zReport": "Z report",
     "manualSales": "Manual sales",
-    "openShifts": "Open shifts"
+    "openShifts": "Open shifts",
+    "promotions": "Promotions",
+    "priceLists": "Price lists",
+    "upcomingPrices": "Upcoming prices"
   },
   "shell": {
     "signOut": "Sign out",
@@ -255,7 +260,10 @@
     "negative_count": "A count cannot be negative",
     "unknown_denomination": "That denomination is not in the settings",
     "reference_invalid": "That reference is not valid",
-    "import_conflict": "The catalogue changed while importing. Nothing was imported; try again."
+    "import_conflict": "The catalogue changed while importing. Nothing was imported; try again.",
+    "unknown_sku": "No product has this SKU",
+    "invalid_date": "Enter a valid date or date and time, for example 2026-12-31 or 2026-12-31T09:00",
+    "duplicate_sku_period": "The same SKU and start time appear on an earlier line"
   },
   "products": {
     "list": {
@@ -1075,5 +1083,138 @@
     "expected": "Expected",
     "counted": "Counted",
     "variance": "Variance"
+  },
+  "promotions": {
+    "title": "Promotions",
+    "new": "New promotion",
+    "empty": "No promotions",
+    "membersOnly": "Members only",
+    "remove": "Remove {{name}}",
+    "noProducts": "No matching products",
+    "status": {
+      "label": "Status",
+      "all": "All",
+      "upcoming": "Upcoming",
+      "active": "Active",
+      "ended": "Ended",
+      "cancelled": "Cancelled"
+    },
+    "col": {
+      "name": "Name",
+      "offer": "Offer",
+      "starts": "Starts",
+      "ends": "Ends"
+    },
+    "kind": {
+      "percent_off": "Percent off",
+      "amount_off": "Amount off",
+      "fixed_price": "Fixed price",
+      "x_for_price": "X for a price",
+      "buy_x_get_y": "Buy X get Y",
+      "basket_threshold": "Spend threshold"
+    },
+    "text": {
+      "percentOff": "{{percent}}% off",
+      "amountOff": "{{amount}} off",
+      "fixedPrice": "Only {{price}}",
+      "xForPrice": "{{x}} for {{price}}",
+      "buyGetFree": "Buy {{x}} get {{y}} free",
+      "buyGetPercent": "Buy {{x}} get {{y}} at {{percent}}% off",
+      "spendGetAmount": "Spend {{min}}, get {{amount}} off",
+      "spendGetPercent": "Spend {{min}}, get {{percent}}% off"
+    },
+    "editor": {
+      "title": "Promotion",
+      "backToList": "Back to promotions",
+      "name": "Name",
+      "nameIn": "Name ({{locale}})",
+      "kind": "Kind",
+      "percent": "Percent off",
+      "amount": "Amount off",
+      "price": "Price",
+      "x": "Quantity (X)",
+      "y": "Free or discounted (Y)",
+      "minSpend": "Minimum spend",
+      "moneyHint": "For example {{example}}",
+      "freeHint": "100 means free",
+      "oneOf": "Fill in either a percentage or an amount.",
+      "targets": "Products and categories",
+      "product": "Product",
+      "category": "Category",
+      "addProduct": "Add a product",
+      "addCategory": "Add a category",
+      "chooseCategory": "Choose a category",
+      "starts": "Starts",
+      "startsHint": "Leave empty to start now.",
+      "ends": "Ends",
+      "zoneHint": "Store time ({{zone}}).",
+      "priority": "Priority",
+      "priorityHint": "A higher number is applied first",
+      "stackable": "Can be combined with other promotions",
+      "readOnly": "A promotion that has started cannot be changed.",
+      "create": "Create promotion",
+      "save": "Save promotion",
+      "saved": "Saved",
+      "cancel": "Cancel promotion",
+      "cancelConfirm": "The promotion will not run. This cannot be undone.",
+      "end": "End now",
+      "endConfirm": "The promotion will stop applying now. This cannot be undone."
+    },
+    "preview": {
+      "title": "Try a basket",
+      "note": "Uses the saved promotions. Save your changes first.",
+      "add": "Add a product to the preview",
+      "quantityOf": "Quantity of {{name}}",
+      "kg": "In kilograms",
+      "badQuantity": "Enter a quantity above zero",
+      "member": "As a member",
+      "calculate": "Calculate",
+      "product": "Product",
+      "quantity": "Quantity",
+      "amount": "Amount",
+      "discount": "Discount",
+      "net": "Net",
+      "none": "No promotion applies",
+      "subtotal": "Before promotions",
+      "savings": "You save",
+      "tax": "Tax",
+      "total": "Total"
+    }
+  },
+  "priceLists": {
+    "title": "Scheduled price lists",
+    "intro": "Choose a CSV file with the columns sku, price, effective_from and effective_to. It is checked first; nothing is scheduled until you confirm.",
+    "file": "CSV file",
+    "checking": "Checking the file…",
+    "invalid_one": "The file has {{count}} error. Nothing can be scheduled.",
+    "invalid_other": "The file has {{count}} errors. Nothing can be scheduled.",
+    "col": {
+      "sku": "SKU",
+      "current": "Current price",
+      "new": "New price",
+      "from": "From",
+      "to": "Until"
+    },
+    "more_one": "And {{count}} more change not shown.",
+    "more_other": "And {{count}} more changes not shown.",
+    "schedule_one": "Schedule {{count}} price change",
+    "schedule_other": "Schedule {{count}} price changes",
+    "scheduled_one": "Scheduled {{count}} price change.",
+    "scheduled_other": "Scheduled {{count}} price changes.",
+    "batch": "Batch id:",
+    "cancel": "Cancel this list",
+    "cancelConfirm": "Price changes from this list that have not started will be cancelled.",
+    "cancelled_one": "Cancelled {{count}} price change that had not started.",
+    "cancelled_other": "Cancelled {{count}} price changes that had not started."
+  },
+  "upcoming": {
+    "title": "Upcoming price changes",
+    "from": "From",
+    "to": "To",
+    "hint": "Store time. Leave empty for the next 30 days.",
+    "reversed": "\"To\" must be on or after \"From\".",
+    "name": "Name",
+    "setBy": "Set by",
+    "empty": "No price changes in this period"
   }
 }
