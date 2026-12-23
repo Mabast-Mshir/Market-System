@@ -11,6 +11,7 @@ export const NAV_ITEMS = [
   { to: "/labels/shelf", label: "nav.shelfLabels", permission: "catalogue.view" },
   { to: "/labels/markdowns", label: "nav.markdowns", permission: "markdowns.create" },
   { to: "/import", label: "nav.import", permission: "catalogue.import" },
+  { to: "/customers", label: "nav.customers", permission: "customers.view" },
   { to: "/stock", label: "nav.stock", permission: "stock.view" },
   { to: "/users", label: "nav.users", permission: "users.manage" },
   { to: "/roles", label: "nav.roles", permission: "roles.manage" },

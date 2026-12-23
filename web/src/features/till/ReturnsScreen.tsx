@@ -88,6 +88,8 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const methodCode = noReceipt ? cashTender?.code ?? "" : method || methods[0] || "";
   const methodConf = tenders.find((x) => x.code === methodCode);
   const methodIsCash = methodConf?.kind === "cash";
+  // A cash or points refund has no reference of the cashier's (the server writes "N pts").
+  const needsReference = !methodIsCash && methodConf?.kind !== "points";
 
   function chooseMethod(c: string) {
     setMethod(c);
@@ -105,9 +107,9 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const firstProblem = checked.find((c) => c.problem)?.problem ?? null;
   const chosen = checked.filter((c) => c.n > 0);
   const refText = reference.trim();
-  const refIsCard = !methodIsCash && looksLikeCardNumber(reference);
-  const refBad = !methodIsCash && (refText.length > REFERENCE_MAX || /[\u0000-\u001f\u007f]/.test(reference));
-  const refMissing = !methodIsCash && methodConf?.requires_reference === true && refText === "";
+  const refIsCard = needsReference && looksLikeCardNumber(reference);
+  const refBad = needsReference && (refText.length > REFERENCE_MAX || /[\u0000-\u001f\u007f]/.test(reference));
+  const refMissing = needsReference && methodConf?.requires_reference === true && refText === "";
   const reasonText = reason.trim();
   const reasonBad = reasonText.length > REASON_MAX || (noReceipt && reasonText === "");
   const canSubmit = phase === "edit" && chosen.length > 0 && !firstProblem && methodCode !== "" && !refIsCard && !refBad && !refMissing && !reasonBad;
@@ -172,7 +174,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
         disposition: c.row.disposition,
       })),
       method: methodCode,
-      ...(!methodIsCash && refText !== "" ? { reference: refText } : {}),
+      ...(needsReference && refText !== "" ? { reference: refText } : {}),
       ...(reasonText !== "" ? { reason: reasonText } : {}),
     };
     const sig = JSON.stringify(core);
@@ -334,7 +336,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
                 )}
               </Field>
             )}
-            {!methodIsCash && methodCode !== "" && (
+            {needsReference && methodCode !== "" && (
               <Field label={t("till.pay.reference")} hint={methodConf?.requires_reference ? t("till.pay.referenceRequired") : t("till.pay.referenceOptional")}>
                 {(p) => <input {...p} maxLength={REFERENCE_MAX} autoComplete="off" spellCheck={false} dir="ltr" disabled={locked} value={reference} onChange={(e) => setReference(e.target.value)} />}
               </Field>

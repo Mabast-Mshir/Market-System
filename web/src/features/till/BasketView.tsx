@@ -11,10 +11,12 @@ export function lineQuantity(line: BasketLine, locale: string): string {
 }
 
 /** The basket's lines and the server's totals. Nothing here adds anything up. */
-export function BasketView({ basket, selectedId, onSelect }: {
+export function BasketView({ basket, selectedId, onSelect, onRemoveCustomer, removeDisabled }: {
   basket: BasketOut | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onRemoveCustomer: () => void;
+  removeDisabled: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const money = useTillMoney();
@@ -26,6 +28,13 @@ export function BasketView({ basket, selectedId, onSelect }: {
   const num = (text: string) => <bdi dir="ltr">{text}</bdi>;
   return (
     <>
+      {basket?.customer && (
+        <div role="group" aria-label={t("till.customer.member")} className="sell-member">
+          <strong dir="auto">{basket.customer.name}</strong>
+          {basket.customer.points_balance !== null && <span>{t("till.customer.points", { count: basket.customer.points_balance })}</span>}
+          <button type="button" className="btn till-btn" disabled={removeDisabled} onClick={onRemoveCustomer}>{t("till.customer.remove")}</button>
+        </div>
+      )}
       <table className="sell-table" aria-label={t("till.sell.basket")}>
         <thead>
           <tr>

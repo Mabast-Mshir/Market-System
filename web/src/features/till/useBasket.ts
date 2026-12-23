@@ -35,6 +35,10 @@ export function useBasket() {
       ...(typeof AbortSignal.timeout === "function" ? { signal: AbortSignal.timeout(SCAN_TIMEOUT_MS) } : {}),
     }),
   );
+  const attachCustomer = useReplacing((id: string) =>
+    apiFetch<BasketOut>(`${BASE}/current/customer`, { method: "POST", json: { customer_id: id } }),
+  );
+  const detachCustomer = useReplacing((_: void) => apiFetch<BasketOut>(`${BASE}/current/customer`, { method: "DELETE" }));
   const addProduct = useReplacing((v: { productId: string; quantity: number }) =>
     apiFetch<BasketOut>(`${BASE}/current/lines`, { method: "POST", json: { product_id: v.productId, quantity: v.quantity } }),
   );
@@ -72,7 +76,7 @@ export function useBasket() {
     isPending: query.isPending,
     error: query.error,
     refetch: () => queryClient.invalidateQueries({ queryKey: basketKey }),
-    scan, addProduct, setQuantity, voidLine, override, voidBasket, suspend, resume,
+    scan, attachCustomer, detachCustomer, addProduct, setQuantity, voidLine, override, voidBasket, suspend, resume,
   };
 }
 

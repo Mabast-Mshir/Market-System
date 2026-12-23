@@ -7,6 +7,7 @@ export const TENDERS = [
   { code: "card", kind: "recorded", label: { en: "Card", ar: "بطاقة" }, requires_reference: true },
   { code: "voucher", kind: "recorded", label: { en: "Voucher", ar: "قسيمة" }, requires_reference: false },
 ];
+export const POINTS_TENDER = { code: "points", kind: "points", label: { en: "Points", ar: "النقاط" }, requires_reference: false };
 
 export const RECEIPT = {
   kind: "sale", header: { legal_name: "Main Store", address: "1 High St", tax_id: "TX-9", footer: "Thank you" },

@@ -1,3 +1,4 @@
+import { clearAdjustKeys } from "../features/customers/adjustKey";
 import { dropManualSaleKey } from "../features/manual-sales/manualSaleKey";
 import { clearPriceListKey } from "../features/price-lists/priceListKey";
 import { clearCashMovementKey, clearNoSaleKey } from "../features/till/drawerKeys";
@@ -19,4 +20,5 @@ export function clearSessionKeys(): void {
   clearNoSaleKey({ keepUnknown: true });
   dropManualSaleKey({ keepUnknown: true });
   clearPriceListKey({ keepUnknown: true });
+  clearAdjustKeys({ keepUnknown: true });
 }

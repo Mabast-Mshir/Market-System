@@ -27,6 +27,13 @@ const settings = () => ({
   blind_close: false,
   receipt_email_enabled: false,
   till_idle_lock_minutes: 5,
+  loyalty_enabled: false,
+  earn_points: 1,
+  earn_per_minor: 100,
+  redeem_points: 100,
+  redeem_value_minor: 100,
+  min_redeem_points: 0,
+  points_expiry_months: 0,
   markdown_prefix: "29",
   markdown_max_bp: 9000,
   markdown_label_size: "58x40",
@@ -221,5 +228,38 @@ describe("CheckoutSettingsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(puts()[0][1]!.json).toEqual({ refund_limit_minor: null, receipt_header: { legal_name: "Shop" } });
+  });
+
+  it("saves the loyalty settings, money entered in major units", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await userEvent.click(await screen.findByLabelText("Loyalty points"));
+    for (const [label, value] of [
+      ["Points earned", "2"], ["For every amount spent", "5"], ["Points to redeem", "200"],
+      ["Are worth", "1.50"], ["Fewest points per payment", "50"], ["Points expire after (months)", "12"],
+    ]) {
+      const input = screen.getByLabelText(label);
+      await userEvent.clear(input);
+      await userEvent.type(input, value);
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({
+      loyalty_enabled: true, earn_points: 2, earn_per_minor: 500, redeem_points: 200,
+      redeem_value_minor: 150, min_redeem_points: 50, points_expiry_months: 12,
+    });
+  });
+
+  it("adds a points tender with the code the server requires and no reference", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "Add tender" }));
+    await userEvent.click(screen.getByLabelText("Needs a reference 3"));
+    await userEvent.selectOptions(screen.getByLabelText("Tender kind 3"), "points");
+    expect(screen.getByLabelText("Tender code 3")).toHaveValue("points");
+    expect(screen.getByLabelText("Needs a reference 3")).not.toBeChecked();
+    expect(screen.getByLabelText("Needs a reference 3")).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Tender label (English) 3"), "Points");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json.tenders[2]).toEqual({ code: "points", kind: "points", label: { en: "Points", ar: "" }, requires_reference: false });
   });
 });

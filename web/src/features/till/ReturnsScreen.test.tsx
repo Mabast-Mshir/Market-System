@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import { initI18n } from "../../i18n";
-import { FakeCheckout, TENDERS } from "./checkoutTestUtils";
+import { FakeCheckout, POINTS_TENDER, TENDERS } from "./checkoutTestUtils";
 import { clearReturnKey } from "./returnKey";
 import { FakeBasket } from "./sellTestUtils";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
@@ -266,5 +266,39 @@ describe("NoSaleDialog", () => {
     }
     expect(checkout.noSales).toHaveLength(2);
     expect(checkout.noSales[1].idempotency_key).not.toBe(checkout.noSales[0].idempotency_key);
+  });
+});
+
+describe("ReturnsScreen: refund to points", () => {
+  beforeEach(() => {
+    server.tenders = [...TENDERS, POINTS_TENDER];
+  });
+  const methods = (dlg: HTMLElement) =>
+    within(within(dlg).getByLabelText("Refund method")).getAllByRole("option").map((o) => o.textContent);
+
+  it("is not offered when the sale did not use points", async () => {
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(methods(dlg)).toEqual(["Cash", "Card"]);
+  });
+
+  it("is offered when the sale used points, and sends no reference", async () => {
+    const sold = checkout.soldSale();
+    checkout.soldSale = () => ({
+      ...sold,
+      payments: [...sold.payments, { id: "pay3", method: "points", is_cash: false, amount_minor: 200, reference: "200 pts" }],
+    });
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(methods(dlg)).toEqual(["Cash", "Card", "Points"]);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "points");
+    expect(within(dlg).queryByLabelText("Reference")).toBeNull();
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(1));
+    expect(checkout.returnBodies[0].method).toBe("points");
+    expect(checkout.returnBodies[0]).not.toHaveProperty("reference");
   });
 });

@@ -319,15 +319,15 @@ describe("SellScreen", () => {
     expect(await screen.findByRole("dialog", { name: "Suspend basket" })).toBeInTheDocument();
   });
 
-  it("function keys call preventDefault; F5 does nothing and F9, F11 and F12 open their screens; keys are inert behind a dialog", async () => {
+  it("function keys call preventDefault; F1 does nothing and F5, F9, F11 and F12 open their screens; keys are inert behind a dialog", async () => {
     renderTill();
     await scan("111");
     await screen.findByText("Milk");
-    for (const k of ["F2", "F3", "F5", "F9", "F11", "F12"]) {
+    for (const k of ["F1", "F2", "F3", "F5", "F9", "F11", "F12"]) {
       const ev = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
       act(() => void document.activeElement!.dispatchEvent(ev));
       expect(ev.defaultPrevented, k).toBe(true);
-      if (["F2", "F3", "F9", "F11", "F12"].includes(k)) {
+      if (k !== "F1") {
         await screen.findByRole("dialog");
         key("Escape");
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

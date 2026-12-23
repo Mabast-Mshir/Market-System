@@ -3,6 +3,7 @@ export const TILL_KEYS = [
   { key: "F2", action: "search", labelKey: "till.keys.search" },
   { key: "F3", action: "quantity", labelKey: "till.keys.quantity" },
   { key: "F4", action: "void line", labelKey: "till.keys.voidLine" },
+  { key: "F5", action: "customer", labelKey: "till.keys.customer" },
   { key: "F6", action: "price override", labelKey: "till.keys.priceOverride" },
   { key: "F7", action: "suspend", labelKey: "till.keys.suspend" },
   { key: "F8", action: "resume", labelKey: "till.keys.resume" },

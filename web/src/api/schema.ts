@@ -1695,11 +1695,28 @@ export interface components {
             /** Code */
             code: string;
         };
+        /**
+         * BasketCustomerOut
+         * @description The member attached; `points_balance` is None while loyalty points are switched off.
+         */
+        BasketCustomerOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string | null;
+            /** Phone Last4 */
+            phone_last4: string | null;
+            /** Points Balance */
+            points_balance: number | null;
+        };
         /** BasketOut */
         BasketOut: {
             /** Card Loads */
             card_loads: components["schemas"]["CardLoadOut"][];
-            customer: components["schemas"]["CustomerShortOut"] | null;
+            customer: components["schemas"]["BasketCustomerOut"] | null;
             /** Discount Minor */
             discount_minor: number;
             /** Expires At */

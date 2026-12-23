@@ -12,7 +12,10 @@ from supermarket.checkout import basket_service as service
 from supermarket.checkout.approval import ApprovalIn
 from supermarket.checkout.basket_models import Basket, BasketLine
 from supermarket.checkout.basket_pricing import PricedLine, price_lines
+from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.context import Ctx
+from supermarket.customers import loyalty
+from supermarket.customers.models import Customer
 from supermarket.customers.service import CustomerShortOut, short_out
 from supermarket.pricing.promotion_service import ApplicationOut
 from supermarket.pricing.promotions import Kind
@@ -117,6 +120,12 @@ class TotalsOut(BaseModel):
     bands: list[TaxBandOut]
 
 
+class BasketCustomerOut(CustomerShortOut):
+    """The member attached; `points_balance` is None while loyalty points are switched off."""
+
+    points_balance: int | None
+
+
 class CardLoadOut(BaseModel):
     id: UUID
     code_masked: str
@@ -130,7 +139,7 @@ class BasketOut(BaseModel):
     totals: TotalsOut  # of the net amounts
     promotions: list[BasketPromotionOut]
     discount_minor: int  # promotions only
-    customer: CustomerShortOut | None  # the member attached
+    customer: BasketCustomerOut | None  # the member attached
     card_loads: list[CardLoadOut]  # the live gift card loads, in the order added
     suspended_at: datetime | None
     expires_at: datetime | None
@@ -150,6 +159,16 @@ def _line_out(line: BasketLine, discount: int, priced: PricedLine | None) -> Lin
             for a in (priced.applications if priced else ())
         ],
     )
+
+
+def _customer_out(ctx: Ctx, customer: Customer) -> BasketCustomerOut:
+    """The till shows the balance without needing customers.view."""
+    assert ctx.store_id is not None
+    balance = None
+    if get_checkout_settings(ctx.session, ctx.store_id).loyalty_enabled:
+        account = loyalty.get_account(ctx.session, customer.id)
+        balance = account.balance if account else 0
+    return BasketCustomerOut(**short_out(customer).model_dump(), points_balance=balance)
 
 
 def basket_out(ctx: Ctx, basket: Basket) -> BasketOut:
@@ -185,7 +204,7 @@ def basket_out(ctx: Ctx, basket: Basket) -> BasketOut:
             for a in priced.applied
         ],
         discount_minor=priced.discount_minor,
-        customer=short_out(customer) if customer else None,
+        customer=_customer_out(ctx, customer) if customer else None,
         card_loads=[
             CardLoadOut(
                 id=ld.id, code_masked=mask_code(codes[ld.account_id]), amount_minor=ld.amount_minor

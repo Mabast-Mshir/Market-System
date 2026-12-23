@@ -14,6 +14,17 @@ afterEach(() => {
 const doc = (over: Partial<ReceiptDoc> = {}): ReceiptDoc => ({ ...(RECEIPT as ReceiptDoc), ...over });
 
 describe("Receipt", () => {
+  it("prints the points earned, used and the balance", () => {
+    const { container } = render(<Receipt doc={doc({ loyalty: { points_earned: 6, points_redeemed: 200, balance: 56 } })} />);
+    const rows = [...container.querySelectorAll(".receipt__loyalty .receipt__row")].map((r) => r.textContent);
+    expect(rows).toEqual(["Points earned6", "Points used200", "Points balance56"]);
+  });
+
+  it("prints no points block for a sale without a member", () => {
+    const { container } = render(<Receipt doc={doc({ loyalty: null })} />);
+    expect(container.querySelector(".receipt__loyalty")).toBeNull();
+  });
+
   it("receipt renders tax bands and copy marker", () => {
     render(<Receipt doc={doc({ is_copy: true })} />);
     expect(screen.getByText("COPY")).toBeInTheDocument();

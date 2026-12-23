@@ -141,6 +141,16 @@ export function Receipt({ doc }: { doc: ReceiptDoc }) {
       {doc.change_minor > 0 && (
         <div className="receipt__row"><span>{t("till.receipt.change")}</span><span>{num(money(doc.change_minor))}</span></div>
       )}
+      {doc.loyalty && (
+        <div className="receipt__loyalty">
+          {([["earned", doc.loyalty.points_earned], ["used", doc.loyalty.points_redeemed], ["balance", doc.loyalty.balance]] as const).map(([k, n]) => (
+            <div key={k} className="receipt__row">
+              <span>{t(`till.receipt.points.${k}`)}</span>
+              <span>{num(formatQuantity(n, "each", locale))}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {svg && <div className="receipt__barcode-box" dangerouslySetInnerHTML={{ __html: svg }} />}
       {text("footer") && <p className="receipt__footer" dir="auto">{text("footer")}</p>}
     </article>

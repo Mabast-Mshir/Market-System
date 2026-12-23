@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, ApprovalCancelled } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { apiErrorText } from "../../lib/errors";
 import { BasketView } from "./BasketView";
+import { CustomerDialog } from "./CustomerDialog";
 import { SuspendDialog, VoidBasketDialog, VoidLineDialog } from "./BasketDialogs";
 import { OverrideDialog } from "./OverrideDialog";
 import { ProductSearchDialog } from "./ProductSearchDialog";
@@ -16,12 +18,12 @@ import { SuspendedList } from "./SuspendedList";
 import { UnknownBarcodePrompt } from "./UnknownBarcodePrompt";
 import { printSaleReceipt } from "./checkoutApi";
 import { printDoc } from "./printDoc";
-import { useBasket, type BasketOut } from "./useBasket";
+import { basketKey, useBasket, type BasketOut } from "./useBasket";
 import { useScanQueue } from "./useScanQueue";
 import { useTillSession } from "./useTillSession";
 import { WeightDialog } from "./WeightDialog";
 
-type PanelKind = "search" | "quantity" | "override" | "voidLine" | "suspend" | "resume" | "voidBasket" | "pay" | "returns" | "noSale";
+type PanelKind = "search" | "quantity" | "override" | "voidLine" | "suspend" | "resume" | "voidBasket" | "pay" | "returns" | "noSale" | "customer";
 /** A dialog on screen. Line dialogs are about the line picked when they opened, whatever is selected later. */
 type Panel = { kind: PanelKind; lineId?: string; basket?: BasketOut };
 type Prompt =
@@ -38,6 +40,7 @@ export function SellScreen() {
   const { locked } = useTillSession();
   const api = useBasket();
   const { basket } = api;
+  const queryClient = useQueryClient();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -64,7 +67,12 @@ export function SellScreen() {
 
   const queue = useScanQueue({
     locked,
-    send: (code) => api.scan.mutateAsync(code),
+    send: async (code) => {
+      const before = queryClient.getQueryData<BasketOut | null>(basketKey)?.customer?.id;
+      const out = await api.scan.mutateAsync(code);
+      // A member card in the scan box attaches the member: say so, as no line appears.
+      if (out?.customer && out.customer.id !== before) setNotice(t("till.customer.attachedToast", { name: out.customer.name ?? "" }));
+    },
     onUnknownOutcome: (code) => {
       void api.refetch();
       setUnsure((u) => [...u, code]);
@@ -89,7 +97,7 @@ export function SellScreen() {
   const open = (kind: PanelKind, needsLine = false) => {
     if (needsLine && !selected) return;
     // These end or hide the basket: never while scans are still on their way to it.
-    if (scansPending && (kind === "suspend" || kind === "resume" || kind === "voidBasket" || kind === "pay")) {
+    if (scansPending && (kind === "suspend" || kind === "resume" || kind === "voidBasket" || kind === "pay" || kind === "customer")) {
       setNotice(t("till.sell.pendingScans"));
       return;
     }
@@ -138,6 +146,7 @@ export function SellScreen() {
     if (e.key === "F2") open("search");
     else if (e.key === "F3") open("quantity", true);
     else if (e.key === "F4") open("voidLine", true);
+    else if (e.key === "F5") open("customer");
     else if (e.key === "F6") open("override", true);
     else if (e.key === "F7") open("suspend");
     else if (e.key === "F8") open("resume");
@@ -162,6 +171,13 @@ export function SellScreen() {
       if (!(err instanceof ApiError && err.status === 401)) setNotice(apiErrorText(err));
     }
   }
+  async function removeCustomer() {
+    try {
+      await api.detachCustomer.mutateAsync();
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) setNotice(apiErrorText(err));
+    }
+  }
   const pending = scansPending ? "sell-pending" : undefined;
   const addProduct = (productId: string, quantity: number) => api.addProduct.mutateAsync({ productId, quantity });
 
@@ -182,7 +198,8 @@ export function SellScreen() {
       {queue.waiting > 0 && <p className="sell-waiting">{t("till.sell.waiting", { n: queue.waiting })}</p>}
       {scansPending && <p id="sell-pending" className="sell-waiting">{t("till.sell.pendingScans")}</p>}
       {api.error && !basket && <p role="alert" className="form-error">{apiErrorText(api.error)}</p>}
-      <BasketView basket={basket} selectedId={selected?.id ?? null} onSelect={setSelectedId} />
+      <BasketView basket={basket} selectedId={selected?.id ?? null} onSelect={setSelectedId}
+        onRemoveCustomer={() => void removeCustomer()} removeDisabled={scansPending || api.detachCustomer.isPending} />
       <div className="toolbar sell-actions">
         <button type="button" className="btn till-btn" aria-keyshortcuts="F2" onClick={() => open("search")}>
           {t("till.keys.search")} <kbd dir="ltr" aria-hidden="true">F2</kbd>
@@ -192,6 +209,9 @@ export function SellScreen() {
         </button>
         <button type="button" className="btn till-btn" aria-keyshortcuts="F4" disabled={!selected} onClick={() => open("voidLine", true)}>
           {t("till.keys.voidLine")} <kbd dir="ltr" aria-hidden="true">F4</kbd>
+        </button>
+        <button type="button" className="btn till-btn" aria-keyshortcuts="F5" disabled={scansPending} aria-describedby={pending} onClick={() => open("customer")}>
+          {t("till.keys.customer")} <kbd dir="ltr" aria-hidden="true">F5</kbd>
         </button>
         <button type="button" className="btn till-btn" aria-keyshortcuts="F6" disabled={!selected} onClick={() => open("override", true)}>
           {t("till.keys.priceOverride")} <kbd dir="ltr" aria-hidden="true">F6</kbd>
@@ -246,6 +266,7 @@ export function SellScreen() {
       {panel?.kind === "pay" && panel.basket && (
         <PayScreen basket={panel.basket} onPaid={(sale) => setLastSaleId(sale.id)} onClose={closePanel} />
       )}
+      {panel?.kind === "customer" && <CustomerDialog onAttach={(id) => api.attachCustomer.mutateAsync(id)} onClose={closePanel} />}
       {panel?.kind === "returns" && <ReturnsScreen onClose={closePanel} />}
       {panel?.kind === "noSale" && <NoSaleDialog onClose={closePanel} />}
 

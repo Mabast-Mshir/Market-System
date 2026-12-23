@@ -29,7 +29,8 @@
     "priceLists": "Price lists",
     "upcomingPrices": "Upcoming prices",
     "shelfLabels": "Shelf labels",
-    "markdowns": "Reduced stickers"
+    "markdowns": "Reduced stickers",
+    "customers": "Customers"
   },
   "shell": {
     "signOut": "Sign out",
@@ -659,7 +660,18 @@
     "markdownPrefixHint": "Two digits, 20 to 29, not used by a scale label",
     "markdownMax": "Largest reduction (basis points)",
     "stickerSize": "Sticker size",
-    "shelfSheet": "Shelf label sheet"
+    "shelfSheet": "Shelf label sheet",
+    "kindPoints": "Points",
+    "loyalty": "Loyalty",
+    "loyaltyEnabled": "Loyalty points",
+    "loyaltyFields": {
+      "earn_points": "Points earned",
+      "earn_per_minor": "For every amount spent",
+      "redeem_points": "Points to redeem",
+      "redeem_value_minor": "Are worth",
+      "min_redeem_points": "Fewest points per payment",
+      "points_expiry_months": "Points expire after (months)"
+    }
   },
   "till": {
     "notATill": {
@@ -779,7 +791,8 @@
       "cashMovement": "Cash movement",
       "noSale": "No sale",
       "pay": "Pay",
-      "cancelDialog": "Cancel dialog"
+      "cancelDialog": "Cancel dialog",
+      "customer": "Customer"
     },
     "sell": {
       "title": "Selling",
@@ -908,7 +921,10 @@
         "overpaid": "The rest is already covered; no cash is needed."
       },
       "cannotComplete": "The payments do not cover the sale yet. Add the missing payment first.",
-      "totalChanged": "The total changed to {{amount}} (a promotion started or ended). Check with the customer. If a card was already charged, adjust or cancel it on the card terminal."
+      "totalChanged": "The total changed to {{amount}} (a promotion started or ended). Check with the customer. If a card was already charged, adjust or cancel it on the card terminal.",
+      "belowMinimum": "At least {{n}} points must be used",
+      "pointsAvailable_one": "The member has {{count}} point; points can pay {{amount}}.",
+      "pointsAvailable_other": "The member has {{count}} points; points can pay {{amount}}."
     },
     "returns": {
       "title": "Returns",
@@ -974,7 +990,34 @@
       "barcode": "Barcode",
       "toPay": "To pay",
       "paidOut": "Paid out",
-      "saved": "You saved"
+      "saved": "You saved",
+      "points": {
+        "earned": "Points earned",
+        "used": "Points used",
+        "balance": "Points balance"
+      }
+    },
+    "customer": {
+      "title": "Customer",
+      "member": "Member",
+      "card": "Member card",
+      "phone": "Phone number",
+      "find": "Find member",
+      "none": "No member found",
+      "remove": "Remove",
+      "attachedToast": "Member added: {{name}}",
+      "points_one": "{{count}} point",
+      "points_other": "{{count}} points",
+      "enrol": {
+        "title": "New member",
+        "name": "Name",
+        "email": "Email",
+        "contactHint": "Give a phone number, an email or a member card",
+        "emailReceipts": "Send receipts by email",
+        "marketing": "Marketing messages",
+        "submit": "Add member",
+        "unknown": "The server did not answer. The member may have been added: look them up before adding again."
+      }
     }
   },
   "zreport": {
@@ -1318,6 +1361,58 @@
       "cancelTitle": "Cancel stickers?",
       "cancelMessage": "Stickers not yet sold will be refused at the till. This cannot be undone.",
       "cancelConfirm": "Cancel stickers"
+    }
+  },
+  "customers": {
+    "title": "Customers",
+    "search": "Name, phone, email or card",
+    "find": "Search",
+    "none": "No customers found",
+    "noName": "(no name)",
+    "name": "Name",
+    "phone": "Phone number",
+    "email": "Email",
+    "card": "Member card",
+    "newCard": "New member card",
+    "newCardHint": "Leave empty to keep the current card",
+    "removeCard": "Remove the member card",
+    "emailReceipts": "Send receipts by email",
+    "marketing": "Marketing messages",
+    "yes": "Yes",
+    "no": "No",
+    "edit": "Edit",
+    "save": "Save",
+    "cancel": "Cancel",
+    "export": "Export data",
+    "delete": "Delete customer",
+    "deleteConfirm": "Delete",
+    "deleteExplain": "The name, phone number, email and member card are erased and the points balance expires. Past sales are kept, without personal details. This cannot be undone.",
+    "deleted": "This customer was deleted",
+    "reason": "Reason",
+    "history": "Purchases",
+    "noHistory": "No purchases yet",
+    "points": "Points",
+    "balance_one": "Balance: {{count}} point",
+    "balance_other": "Balance: {{count}} points",
+    "adjust": "Adjust points",
+    "adjustPoints": "Points (use - to take away)",
+    "adjusted": "Points adjusted",
+    "adjustUnknown": "The server did not answer. The adjustment may have been recorded. Send the same entry again: it will not be applied twice.",
+    "col": {
+      "when": "When",
+      "kind": "Type",
+      "points": "Points",
+      "after": "Balance",
+      "receipt": "Receipt",
+      "total": "Total"
+    },
+    "kind": {
+      "earned": "Earned",
+      "redeemed": "Used",
+      "reversed": "Taken back",
+      "refunded": "Given back",
+      "expired": "Expired",
+      "adjusted": "Adjusted"
     }
   }
 }

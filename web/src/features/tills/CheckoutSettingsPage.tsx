@@ -18,6 +18,12 @@ const HEADER_KEYS = ["legal_name", "address", "tax_id", "phone", "footer"] as co
 type LayoutRow = { pattern: string; value_kind: string; value_scale: string; sample: string };
 
 const WHOLE = /^[0-9]+$/;
+/** The loyalty number fields, in screen order, and whether each is an amount of money. */
+const LOYALTY_FIELDS = [
+  ["earn_points", false], ["earn_per_minor", true], ["redeem_points", false],
+  ["redeem_value_minor", true], ["min_redeem_points", false], ["points_expiry_months", false],
+] as const;
+type LoyaltyKey = (typeof LOYALTY_FIELDS)[number][0];
 const STICKER_SIZES = ["58x40", "50x30", "40x30"] as const;
 
 /** JSON with sorted keys, so two equal values compare equal whatever their key order. */
@@ -82,6 +88,15 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
       sample: "",
     })),
   );
+  const [loyaltyOn, setLoyaltyOn] = useState(initial.loyalty_enabled);
+  const [loyalty, setLoyalty] = useState<Record<LoyaltyKey, string>>(() => ({
+    earn_points: String(initial.earn_points),
+    earn_per_minor: major(initial.earn_per_minor),
+    redeem_points: String(initial.redeem_points),
+    redeem_value_minor: major(initial.redeem_value_minor),
+    min_redeem_points: String(initial.min_redeem_points),
+    points_expiry_months: String(initial.points_expiry_months),
+  }));
   const [prefix, setPrefix] = useState(initial.markdown_prefix);
   const [markdownMax, setMarkdownMax] = useState(String(initial.markdown_max_bp));
   const [stickerSize, setStickerSize] = useState(initial.markdown_label_size);
@@ -135,6 +150,13 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
   }
   if (WHOLE.test(markdownMax.trim())) next.markdown_max_bp = Number(markdownMax);
   else errors.markdownMax = wholeError;
+  next.loyalty_enabled = loyaltyOn;
+  for (const [key, isMoney] of LOYALTY_FIELDS) {
+    const text = loyalty[key].trim();
+    const v = isMoney ? parseMoney(text, exponent) : WHOLE.test(text) ? Number(text) : null;
+    if (v === null) errors[key] = isMoney ? moneyError : wholeError;
+    else next[key] = v;
+  }
   next.markdown_prefix = prefix.trim();
   next.markdown_label_size = stickerSize;
   next.shelf_label_sheet = sheet;
@@ -213,13 +235,17 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
           return (
             <div key={i} className="panel">
               <Field label={t("checkout.tenderCode", { n })}>
-                {(p) => <input {...p} dir="ltr" value={x.code} onChange={(e) => setTender(i, { code: e.target.value })} />}
+                {(p) => <input {...p} dir="ltr" readOnly={x.kind === "points"} value={x.code} onChange={(e) => setTender(i, { code: e.target.value })} />}
               </Field>
               <Field label={t("checkout.tenderKind", { n })}>
                 {(p) => (
-                  <select {...p} value={x.kind} onChange={(e) => setTender(i, { kind: e.target.value })}>
+                  <select {...p} value={x.kind}
+                    onChange={(e) => setTender(i, e.target.value === "points"
+                      ? { kind: "points", code: "points", requires_reference: false } // the server's rule
+                      : { kind: e.target.value })}>
                     <option value="cash">{t("checkout.kindCash")}</option>
                     <option value="recorded">{t("checkout.kindRecorded")}</option>
+                    <option value="points">{t("checkout.kindPoints")}</option>
                   </select>
                 )}
               </Field>
@@ -230,7 +256,7 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
                 {(p) => <input {...p} dir="auto" value={x.label.ar ?? ""} onChange={(e) => setTender(i, { label: { ...x.label, ar: e.target.value } })} />}
               </Field>
               <label className="check">
-                <input type="checkbox" checked={x.requires_reference ?? false}
+                <input type="checkbox" checked={x.requires_reference ?? false} disabled={x.kind === "points"}
                   aria-label={t("checkout.tenderReference", { n })}
                   onChange={(e) => setTender(i, { requires_reference: e.target.checked })} />
                 {t("checkout.requiresReference")}
@@ -245,6 +271,22 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
           onClick={() => setTenders((all) => [...all, { code: "", kind: "recorded", label: { en: "", ar: "" }, requires_reference: false }])}>
           {t("checkout.addTender")}
         </button>
+      </fieldset>
+
+      <fieldset className="panel">
+        <legend>{t("checkout.loyalty")}</legend>
+        <label className="check">
+          <input type="checkbox" checked={loyaltyOn} onChange={(e) => setLoyaltyOn(e.target.checked)} />
+          {t("checkout.loyaltyEnabled")}
+        </label>
+        {LOYALTY_FIELDS.map(([key, isMoney]) => (
+          <Field key={key} label={t(`checkout.loyaltyFields.${key}`)} error={shown[key]}>
+            {(p) => (
+              <input {...p} dir="ltr" inputMode={isMoney ? "decimal" : "numeric"} value={loyalty[key]}
+                onChange={(e) => setLoyalty((v) => ({ ...v, [key]: e.target.value }))} />
+            )}
+          </Field>
+        ))}
       </fieldset>
 
       <fieldset className="panel">

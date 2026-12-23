@@ -1,5 +1,7 @@
 """Attaching a member to the till's basket: by scanning a member card or by choosing one."""
 
+from uuid import uuid4
+
 from sqlalchemy import select
 from test_basket_promotions import current, promo
 from test_customers import attach, enrol
@@ -8,6 +10,7 @@ from test_sales import add, cash, complete, err, product, setup
 from supermarket.audit.models import AuditLog
 from supermarket.checkout.basket_models import Basket
 from supermarket.checkout.sale_models import Sale
+from supermarket.checkout.settings_service import get_checkout_settings
 
 
 def scan(client, code):
@@ -31,7 +34,12 @@ def test_scan_member_card_attaches_and_prices_members_only_promotion(client, db,
     b = add(client, p)
     assert (b["customer"], b["discount_minor"], b["totals"]["total_minor"]) == (None, 0, 200)
     b = scan(client, "member77")
-    assert b["customer"] == {"id": c["id"], "name": "Layla Hassan", "phone_last4": "4567"}
+    assert b["customer"] == {
+        "id": c["id"],
+        "name": "Layla Hassan",
+        "phone_last4": "4567",
+        "points_balance": None,
+    }
     assert (b["discount_minor"], b["totals"]["total_minor"]) == (20, 180)
     assert len(b["lines"]) == 1  # the card is not a line
     (row,) = audits(db, "basket.customer_attach")
@@ -140,3 +148,25 @@ def test_deleted_member_on_open_basket_counts_as_absent(client, db, clock, clien
     assert db.get(Sale, r.json()["id"]).customer_id is None
     (done,) = audits(db, "sale.complete")
     assert done.after["customer_id"] is None
+
+
+def test_basket_customer_shows_the_points_balance_only_while_loyalty_is_on(
+    client, db, clock, client_as
+):
+    store, _, _ = setup(db, clock, client)
+    c = enrol(client, phone="07700900123")
+    b = attach(client, c["id"])
+    assert b["customer"]["points_balance"] is None  # loyalty is off
+    cfg = get_checkout_settings(db, store.id)
+    cfg.loyalty_enabled = True
+    db.commit()
+    assert current(client)["customer"]["points_balance"] == 0  # no account yet
+    r = client_as("manager").post(
+        f"/api/customers/{c['id']}/points/adjust",
+        json={"points": 250, "reason": "goodwill", "idempotency_key": str(uuid4())},
+    )
+    assert r.status_code == 201, r.text
+    assert current(client)["customer"]["points_balance"] == 250
+    # the till's own customer lookup and enrolment never carry a balance
+    r = client.post("/api/till/customers/lookup", json={"phone": "07700900123"})
+    assert "points_balance" not in r.json()[0]

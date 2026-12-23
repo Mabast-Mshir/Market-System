@@ -91,7 +91,8 @@ export function ManualSalePage() {
   const [pending, setPending] = useState<ManualSaleBody | null>(() => pendingManualSale());
   const [done, setDone] = useState<SaleOut | null>(null);
 
-  const tenderConf = settings.data?.tenders ?? [];
+  // No member on a manual sale, so no points tender (the server refuses one).
+  const tenderConf = (settings.data?.tenders ?? []).filter((x) => x.kind !== "points");
   const methodOf = (r: TenderRow) => r.method || tenderConf[0]?.code || "";
   const label = (code: string) => {
     const c = tenderConf.find((x) => x.code === code);

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import { initI18n } from "../../i18n";
-import { FakeCheckout, TENDERS } from "./checkoutTestUtils";
+import { FakeCheckout, POINTS_TENDER, TENDERS } from "./checkoutTestUtils";
 import { resetPaymentKey } from "./paymentKey";
 import { FakeBasket } from "./sellTestUtils";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
@@ -355,5 +355,85 @@ describe("PayScreen", () => {
       "POST /api/sales/sale1/receipt +approval",
     ]);
     expect(document.getElementById("receipt-print-root")?.textContent).toContain("COPY");
+  });
+});
+
+describe("PayScreen: points", () => {
+  beforeEach(() => {
+    server.tenders = [...TENDERS, POINTS_TENDER];
+  });
+
+  it("the points tender is hidden without a member", async () => {
+    renderTill();
+    const dlg = await openPay();
+    await within(dlg).findByRole("button", { name: "Cash" });
+    expect(within(dlg).queryByRole("button", { name: "Points" })).toBeNull();
+  });
+
+  it("is hidden while loyalty is off", async () => {
+    basket.memberId = "c1";
+    basket.members[0].points = null as unknown as number;
+    renderTill();
+    const dlg = await openPay();
+    await within(dlg).findByRole("button", { name: "Cash" });
+    expect(within(dlg).queryByRole("button", { name: "Points" })).toBeNull();
+  });
+
+  it("shows the balance and the maximum, and sends the amount with no reference", async () => {
+    basket.memberId = "c1"; // 250 points: at most 2.00 of the 2.50
+    renderTill();
+    const dlg = await openPay();
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Points" }));
+    expect(within(dlg).getByText(/250 points/)).toHaveTextContent("$2.00");
+    expect(within(dlg).getByLabelText("Amount")).toHaveValue("2.00");
+    expect(within(dlg).queryByLabelText("Reference")).toBeNull();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Add payment" }));
+    await addTender(dlg, "Cash", "0.50");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    await waitFor(() => expect(checkout.completes).toHaveLength(1));
+    expect(checkout.completes[0].tenders).toEqual([{ method: "points", amount_minor: 200 }, { method: "cash", amount_minor: 50 }]);
+  });
+
+  it("refuses an amount that is not a whole number of points", async () => {
+    basket.memberId = "c1";
+    server.loyalty = { ...server.loyalty, redeem_value_minor: 500 }; // 100 points = 5.00: only steps of 0.05
+    renderTill();
+    const dlg = await openPay();
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Points" }));
+    const amount = within(dlg).getByLabelText("Amount");
+    await userEvent.clear(amount);
+    await userEvent.type(amount, "1.03");
+    expect(within(dlg).getByText("That amount is not a whole number of points")).toBeInTheDocument();
+    expect(within(dlg).getByRole("button", { name: "Add payment" })).toBeDisabled();
+  });
+
+  it("refuses more than the balance covers, and too few points", async () => {
+    basket.memberId = "c1";
+    basket.members[0].points = 150; // at most 1.00 in whole blocks
+    server.loyalty = { ...server.loyalty, min_redeem_points: 120 };
+    renderTill();
+    const dlg = await openPay();
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Points" }));
+    expect(within(dlg).getByText("At least 120 points must be used")).toBeInTheDocument(); // the prefilled 1.00
+    const amount = within(dlg).getByLabelText("Amount");
+    await userEvent.clear(amount);
+    await userEvent.type(amount, "1.60");
+    expect(within(dlg).getByText("The member does not have enough points")).toBeInTheDocument();
+    expect(within(dlg).getByRole("button", { name: "Add payment" })).toBeDisabled();
+  });
+
+  it("points_insufficient shows the server's balance and drops the points payment", async () => {
+    basket.memberId = "c1";
+    checkout.completeErrors = [new ApiError(409, "points_insufficient", "x", { balance: 100 })];
+    renderTill();
+    const dlg = await openPay();
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Points" }));
+    await userEvent.click(within(dlg).getByRole("button", { name: "Add payment" }));
+    await addTender(dlg, "Cash", "0.50");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent("does not have enough points");
+    expect(within(dlg).queryByRole("button", { name: "Remove Points payment" })).toBeNull();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Points" }));
+    expect(within(dlg).getByText(/100 points/)).toHaveTextContent("$1.00");
   });
 });

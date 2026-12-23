@@ -4,7 +4,13 @@ import type { Call, FakeServer } from "./testUtils";
 export type FakeProduct = { id: string; name: string; unit: "each" | "weight"; price: number; sku?: string };
 
 /** The server's side of /api/baskets for the selling-screen tests. */
+export type FakeMember = { id: string; name: string; phone: string; card: string; points: number };
+
 export class FakeBasket {
+  members: FakeMember[] = [{ id: "c1", name: "Layla Hassan", phone: "07700900111", card: "MEMBER77", points: 250 }];
+  memberId: string | null = null;
+  /** The server's customer errors for the next lookup, enrol or attach. */
+  customerError: ApiError | null = null;
   lines: Array<Record<string, unknown>> = [];
   open = false;
   id = "b1";
@@ -40,6 +46,7 @@ export class FakeBasket {
 
   /** The sale went through: the till has no basket now. */
   finish() {
+    this.memberId = null;
     this.lines = [];
     this.open = false;
   }
@@ -59,8 +66,41 @@ export class FakeBasket {
       })),
       promotions: this.promotions, discount_minor: discount,
       totals: { amount_minor: total, tax_minor: 0, total_minor: total, goods_total_minor: total, bands: [] },
-      card_loads: [], suspended_at: null, expires_at: null,
+      card_loads: [], customer: this.customerOut(), suspended_at: null, expires_at: null,
     };
+  }
+
+  private short(m: FakeMember) {
+    return { id: m.id, name: m.name, phone_last4: m.phone ? m.phone.slice(-4) : null };
+  }
+
+  private customerOut() {
+    const m = this.members.find((x) => x.id === this.memberId);
+    return m ? { ...this.short(m), points_balance: m.points } : null;
+  }
+
+  /** /api/till/customers and the basket's member; undefined when the call is about neither. */
+  private customers(method: string, path: string, body: Record<string, unknown>) {
+    const lookup = method === "POST" && path === "/api/till/customers/lookup";
+    const enrol = method === "POST" && path === "/api/till/customers";
+    const member = path === "/api/baskets/current/customer";
+    if (!lookup && !enrol && !member) return undefined;
+    if (this.customerError) {
+      const e = this.customerError;
+      this.customerError = null;
+      throw e;
+    }
+    if (lookup) {
+      return this.members.filter((m) => m.phone === body.phone || m.card === String(body.card_code).toUpperCase()).map((m) => this.short(m));
+    }
+    if (enrol) {
+      const m = { id: `c${this.members.length + 1}`, name: String(body.name), phone: String(body.phone ?? ""), card: String(body.card_code ?? ""), points: 0 };
+      this.members.push(m);
+      return this.short(m);
+    }
+    this.memberId = method === "DELETE" ? null : String(body.customer_id);
+    this.open = true;
+    return this.out();
   }
 
   attach(server: FakeServer) {
@@ -79,6 +119,8 @@ export class FakeBasket {
         .map((p) => ({ id: p.id, sku: p.sku, name: { en: p.name }, unit_type: p.unit, current_price_minor: p.price, barcodes: [] }));
       return { items, next_cursor: null };
     }
+    const customers = this.customers(method, path, body);
+    if (customers !== undefined) return customers;
     if (!path.startsWith("/api/baskets/")) return undefined;
     if (this.failNext && (path.endsWith("/scan") || path.endsWith("/lines"))) {
       const e = this.failNext;
@@ -93,6 +135,12 @@ export class FakeBasket {
         if (this.scanGate) await this.scanGate();
         const code = String(body.code);
         this.scanned.push(code);
+        const card = this.members.find((m) => m.card !== "" && m.card === code.toUpperCase());
+        if (card) {
+          this.memberId = card.id;
+          this.open = true;
+          return this.out();
+        }
         const p = this.products[code];
         if (!p) throw new ApiError(404, "unknown_barcode", "x", { code });
         if (p.unit === "weight") throw new ApiError(409, "weight_required", "x", { product_id: p.id });

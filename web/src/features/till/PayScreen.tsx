@@ -9,7 +9,7 @@ import { formatMajor, parseMoney } from "../../lib/format";
 import { useTillSettings } from "./api";
 import { completeSale, printSaleReceipt, type SaleOut } from "./checkoutApi";
 import { dropPaymentKey, paymentKey } from "./paymentKey";
-import { cashDue, looksLikeCardNumber, quickAmounts } from "./payRules";
+import { cashDue, looksLikeCardNumber, maxPointsSpend, pointsFor, quickAmounts } from "./payRules";
 import { printDoc } from "./printDoc";
 import { isUnknownOutcome } from "./useScanQueue";
 import { basketKey, type BasketOut } from "./useBasket";
@@ -20,7 +20,7 @@ export const PAY_BACKOFF_MS = [500, 1000, 2000, 4000] as const;
 const MAX_TENDERS = 10;
 const REFERENCE_MAX = 40;
 
-type Entry = { id: number; code: string; cash: boolean; label: string; amount: number; reference: string };
+type Entry = { id: number; code: string; cash: boolean; points: boolean; label: string; amount: number; reference: string };
 type Phase = "edit" | "sending" | "checking" | "manual" | "done";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -58,6 +58,8 @@ export function PayScreen({ basket, onPaid, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const [sale, setSale] = useState<SaleOut | null>(null);
   const [printNote, setPrintNote] = useState<string | null>(null);
+  // The member's points balance; null without a member or while loyalty is off.
+  const [balance, setBalance] = useState<number | null>(basket.customer?.points_balance ?? null);
   const seq = useRef(0);
   const alive = useRef(true);
   const completeRef = useRef<HTMLButtonElement>(null);
@@ -70,10 +72,12 @@ export function PayScreen({ basket, onPaid, onClose }: {
     onSuccess: () => queryClient.setQueryData(basketKey, null),
   });
 
-  const tenders = settings.data?.tenders ?? [];
+  const rates = settings.data?.loyalty_enabled && balance !== null ? settings.data : null;
+  const tenders = (settings.data?.tenders ?? []).filter((x) => x.kind !== "points" || rates !== null);
   const increment = settings.data?.cash_rounding_minor ?? 1;
   const chosen = tenders.find((x) => x.code === code) ?? null;
   const isCash = chosen?.kind === "cash";
+  const isPoints = chosen?.kind === "points";
   const label = (x: { code: string; label: Record<string, string> }) => x.label[i18n.language] ?? x.label.en ?? Object.values(x.label)[0] ?? x.code;
 
   const nonCash = entries.filter((e) => !e.cash).reduce((s, e) => s + e.amount, 0);
@@ -89,17 +93,36 @@ export function PayScreen({ basket, onPaid, onClose }: {
   const exact = cashDue(Math.max(0, hasCash ? cashLeft - cashIn : due), increment);
   const quick = isCash ? quickAmounts(exact, settings.data?.denominations ?? [], increment) : [];
 
+  // What points may still pay: not the gift card loads, and not what points already pay here.
+  const pointsIn = entries.filter((e) => e.points).reduce((s, e) => s + e.amount, 0);
+  const spent = rates && pointsIn > 0 ? pointsFor(pointsIn, rates.redeem_points, rates.redeem_value_minor) ?? 0 : 0;
+  const goodsLeft = total - (basket.totals.total_minor - basket.totals.goods_total_minor) - pointsIn;
+  const owing = hasCash ? Math.max(0, total - nonCash - cashIn) : due;
+  const pointsMax = rates && balance !== null
+    ? maxPointsSpend(balance - spent, rates.redeem_points, rates.redeem_value_minor, Math.min(owing, goodsLeft))
+    : 0;
+
   const parsed = parseMoney(amount, exponent);
   const refText = reference.trim();
-  const refIsCard = !isCash && looksLikeCardNumber(reference);
-  const refBad = !isCash && (refText.length > REFERENCE_MAX || /[\u0000-\u001f\u007f]/.test(reference));
-  const refMissing = !isCash && chosen?.requires_reference === true && refText === "";
+  const needsReference = !isCash && !isPoints;
+  const refIsCard = needsReference && looksLikeCardNumber(reference);
+  const refBad = needsReference && (refText.length > REFERENCE_MAX || /[\u0000-\u001f\u007f]/.test(reference));
+  const refMissing = needsReference && chosen?.requires_reference === true && refText === "";
   const next: Entry | null =
     chosen && parsed !== null && parsed > 0
-      ? { id: -1, code: chosen.code, cash: isCash, label: label(chosen), amount: parsed, reference: isCash ? "" : refText }
+      ? { id: -1, code: chosen.code, cash: isCash, points: isPoints, label: label(chosen), amount: parsed, reference: needsReference ? refText : "" }
       : null;
   const nextProblem = next ? problem([...entries, next], total, increment) : null;
-  const canAdd = next !== null && !refIsCard && !refBad && !refMissing && nextProblem === null && phase === "edit";
+
+  // The server's points rules, told early: whole points, the balance, the minimum per sale.
+  let pointsProblem: string | null = null;
+  if (next?.points && rates && balance !== null) {
+    const cost = pointsFor(next.amount, rates.redeem_points, rates.redeem_value_minor);
+    if (cost === null) pointsProblem = t("errors.points_amount_invalid");
+    else if (spent + cost > balance) pointsProblem = t("errors.points_insufficient");
+    else if (spent + cost < rates.min_redeem_points) pointsProblem = t("till.pay.belowMinimum", { n: rates.min_redeem_points });
+  }
+  const canAdd = next !== null && !refIsCard && !refBad && !refMissing && nextProblem === null && pointsProblem === null && phase === "edit";
 
   useEffect(() => {
     if (settled && phase === "edit") completeRef.current?.focus();
@@ -108,8 +131,8 @@ export function PayScreen({ basket, onPaid, onClose }: {
   function choose(codeOf: string) {
     setCode(codeOf);
     setReference("");
-    const isC = tenders.find((x) => x.code === codeOf)?.kind === "cash";
-    const fill = isC ? exact : hasCash ? Math.max(0, total - nonCash - cashIn) : due;
+    const kind = tenders.find((x) => x.code === codeOf)?.kind;
+    const fill = kind === "cash" ? exact : kind === "points" ? pointsMax : owing;
     setAmount(fill > 0 ? formatMajor(fill, exponent) : "");
   }
 
@@ -180,6 +203,14 @@ export function PayScreen({ basket, onPaid, onClose }: {
             setReference("");
             setError(t("till.pay.totalChanged", { amount: money(changedTo) }));
           } else {
+            if (e instanceof ApiError && ["points_insufficient", "customer_required", "loyalty_disabled"].includes(e.code)) {
+              // The points payments no longer stand: show what the server has now.
+              const now = e.code === "points_insufficient" ? (e.details as { balance?: number } | null)?.balance : undefined;
+              setBalance(now ?? null);
+              setEntries((list) => list.filter((x) => !x.points));
+              setCode(null);
+              void queryClient.invalidateQueries({ queryKey: basketKey });
+            }
             setError(apiErrorText(e));
           }
           setPhase("edit");
@@ -261,7 +292,11 @@ export function PayScreen({ basket, onPaid, onClose }: {
                 ))}
               </div>
             )}
-            {!isCash && (
+            {isPoints && balance !== null && (
+              <p className="field__hint">{t("till.pay.pointsAvailable", { count: balance, amount: money(pointsMax) })}</p>
+            )}
+            {pointsProblem && <p role="alert" className="form-error">{pointsProblem}</p>}
+            {needsReference && (
               <Field label={t("till.pay.reference")} hint={chosen.requires_reference ? t("till.pay.referenceRequired") : t("till.pay.referenceOptional")}>
                 {(p) => (
                   <input {...p} maxLength={REFERENCE_MAX} autoComplete="off" spellCheck={false} dir="ltr" value={reference} onChange={(e) => setReference(e.target.value)} />

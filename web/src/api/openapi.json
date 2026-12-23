@@ -178,6 +178,57 @@
         "title": "BarcodeBody",
         "type": "object"
       },
+      "BasketCustomerOut": {
+        "description": "The member attached; `points_balance` is None while loyalty points are switched off.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "phone_last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Last4"
+          },
+          "points_balance": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points Balance"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "phone_last4",
+          "points_balance"
+        ],
+        "title": "BasketCustomerOut",
+        "type": "object"
+      },
       "BasketOut": {
         "properties": {
           "card_loads": {
@@ -190,7 +241,7 @@
           "customer": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/CustomerShortOut"
+                "$ref": "#/components/schemas/BasketCustomerOut"
               },
               {
                 "type": "null"

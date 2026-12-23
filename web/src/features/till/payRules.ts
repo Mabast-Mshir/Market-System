@@ -53,3 +53,26 @@ export function quickAmounts(exact: number, denominations: number[], _increment:
   }
   return [exact, ...[...above].sort((a, b) => a - b).slice(0, MAX_QUICK)];
 }
+
+/** The points a points payment of `minor` costs, or null when it is not worth a whole number of
+ *  points. Mirrors the server's points_for_amount, in integers only. */
+export function pointsFor(minor: number, redeemPoints: number, redeemValueMinor: number): number | null {
+  if (minor <= 0) return null;
+  const cost = BigInt(minor) * BigInt(redeemPoints);
+  const value = BigInt(redeemValueMinor);
+  return cost % value === 0n ? Number(cost / value) : null;
+}
+
+/** The most `balance` points can pay: whole redemption blocks, never more than `cap`, and
+ *  always an amount worth a whole number of points. */
+export function maxPointsSpend(balance: number, redeemPoints: number, redeemValueMinor: number, cap: number): number {
+  const points = BigInt(redeemPoints);
+  const value = BigInt(redeemValueMinor);
+  const owned = (BigInt(Math.max(0, balance)) / points) * value;
+  const limit = owned < BigInt(Math.max(0, cap)) ? owned : BigInt(Math.max(0, cap));
+  let a = value;
+  let b = points;
+  while (b !== 0n) [a, b] = [b, a % b];
+  const step = value / a; // the smallest amount worth a whole number of points
+  return Number((limit / step) * step);
+}

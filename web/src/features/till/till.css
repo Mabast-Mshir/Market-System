@@ -115,6 +115,7 @@
 .sell-row--voided { text-decoration: line-through; color: var(--muted); cursor: default; }
 .sell-row__mark { text-decoration: none; display: inline-block; font-weight: 700; color: var(--danger); }
 .sell-row__promo { font-size: 1.125rem; color: var(--muted); padding-inline-start: 0.75rem; }
+.sell-member { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; font-size: 1.25rem; }
 .sell-total__savings { font-size: 1.25rem; font-weight: 700; }
 .sell-total { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: var(--space); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .sell-total__label { font-size: 1.5rem; font-weight: 700; }
