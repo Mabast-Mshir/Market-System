@@ -10,6 +10,7 @@ from test_markdowns import sticker
 from test_sales import add, cash, complete, err, product, setup
 
 from supermarket.audit.models import AuditLog
+from supermarket.checkout.rules import is_card_number
 from supermarket.checkout.sale_models import Sale
 from supermarket.customers import service as customers
 from supermarket.customers.models import Customer
@@ -131,6 +132,8 @@ def test_card_code_clashing_with_barcode_refused(client, db, clock, client_as):
     # a markdown sticker
     p = product(db, clock, store, "YOGHURT", "2.00")
     _, (sticker_code,) = sticker(db, clock, store, p, "1.00")
+    while is_card_number(sticker_code):  # one in ten looks like a bank card: refused for that
+        _, (sticker_code,) = sticker(db, clock, store, p, "1.00")
     e = err(client.post(ENROL, json=body | {"card_code": sticker_code}), 409, "code_in_use")
     assert e["details"] == {"kind": "markdown"}
     # another member's card
