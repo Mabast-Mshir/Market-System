@@ -365,22 +365,27 @@ def job_send_receipt_emails(
     send: Callable[[Settings, EmailMessage], None] = sender.send,
 ) -> dict[str, Any]:
     """Send up to MAIL_BATCH due messages, one transaction each, so that a slow mail server
-    holds one row lock and a crash loses at most one message's bookkeeping."""
+    holds one row lock and a crash loses at most one message's bookkeeping. A connection
+    failure ends the run: the rest would only wait out the same timeouts."""
     if not settings.smtp_host:
         return {"skipped": "smtp_not_configured"}
-    if not (settings.smtp_from or settings.smtp_user):
-        raise RuntimeError("SM_SMTP_FROM is not set")  # no attempt is used up
+    # Configuration errors fail the run before any message's attempt is used up.
+    if not settings.smtp_from:
+        raise RuntimeError("SM_SMTP_FROM is not set")
+    sender.refuse_plaintext_login(settings)
     secrets = mail_secrets(settings)
     counts = {"sent": 0, "retrying": 0, "failed": 0}
     for _ in range(MAIL_BATCH):
         with engine.connect() as conn, Session(bind=conn) as session:
-            outcome = outbox.deliver_next(
+            delivery = outbox.deliver_next(
                 session, settings, clock.now(), send, lambda error: scrub(error, secrets)
             )
             session.commit()
-        if outcome is None:
+        if delivery is None:
             break
-        counts[outcome] += 1
+        counts[delivery.outcome] += 1
+        if delivery.unreachable:
+            break
     return {"attempted": sum(counts.values()), **counts}
 
 

@@ -292,11 +292,52 @@ def test_job_without_a_from_address_fails_without_using_attempts(db, clock, sett
     with pytest.raises(RuntimeError, match="SM_SMTP_FROM"):
         jobs.job_send_receipt_emails(
             RolledBackEngine(db.connection()),
-            mail_settings(settings, smtp_from=None, smtp_user=None),
+            mail_settings(settings, smtp_from=None, smtp_user="shop@example.com"),
             clock,
             send=FakeSend(),
         )
-    assert row.attempts == 0
+    db.expire_all()
+    assert (row.attempts, row.status) == (0, "pending")
+
+
+def test_job_with_a_login_but_no_starttls_fails_without_using_attempts(
+    db, clock, settings, monkeypatch
+):
+    row = queue(db, clock, make_store(db, clock))
+    FakeSMTP.calls = []
+    monkeypatch.setattr(sender.smtplib, "SMTP", FakeSMTP)
+    configured = mail_settings(settings, smtp_starttls=False)
+    with pytest.raises(RuntimeError, match="^smtp_login_requires_tls$"):
+        jobs.job_send_receipt_emails(RolledBackEngine(db.connection()), configured, clock)
+    db.expire_all()
+    assert (row.attempts, row.status, row.last_error) == (0, "pending", None)
+    assert FakeSMTP.calls == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConnectionRefusedError("refused"),
+        TimeoutError("timed out"),
+        smtplib.SMTPConnectError(421, "busy"),
+        smtplib.SMTPServerDisconnected("gone"),
+    ],
+)
+def test_a_connection_failure_stops_the_batch(db, clock, settings, error):
+    store = make_store(db, clock)
+    queued = [queue(db, clock, store) for _ in range(3)]
+    detail = run_send(db, settings, clock, FakeSend(error))
+    assert detail == {"attempted": 1, "sent": 0, "retrying": 1, "failed": 0}
+    db.expire_all()
+    assert sorted(row.attempts for row in queued) == [0, 0, 1]
+
+
+def test_a_refused_message_does_not_stop_the_batch(db, clock, settings):
+    store = make_store(db, clock)
+    for _ in range(3):
+        queue(db, clock, store)
+    error = smtplib.SMTPRecipientsRefused({EMAIL: (550, b"no such user")})
+    assert run_send(db, settings, clock, FakeSend(error))["retrying"] == 3
 
 
 def test_backoff_then_failed(db, clock, settings):
@@ -386,6 +427,20 @@ def test_each_message_is_its_own_transaction_and_locked_rows_are_skipped(
             assert conn.scalar(status) == "sent"
     finally:
         purge_store(owner_engine, store_id)
+
+
+def test_a_locked_customer_row_skips_the_receipt_and_says_so(
+    client, db, clock, monkeypatch, caplog
+):
+    _, p = shop(db, clock, client)
+    c = member(client)
+    monkeypatch.setattr(outbox, "recipient", lambda session, customer_id: None)  # locked
+    with caplog.at_level(logging.WARNING, logger="supermarket.mail.outbox"):
+        _, sale = sell_to(client, p, c)
+    assert rows(db) == []
+    (record,) = [r for r in caplog.records if r.name == "supermarket.mail.outbox"]
+    assert record.getMessage() == f"receipt e-mail skipped, customer row locked: sale {sale['id']}"
+    assert EMAIL not in caplog.text
 
 
 def test_a_customer_being_deleted_gets_nothing_queued(app_engine, owner_engine, clock):
@@ -538,6 +593,15 @@ def test_sender_uses_verified_starttls(monkeypatch, settings):
     context = tls[1]
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
     assert login == ("login", "shop", PASSWORD) and sent == ("send", message)
+
+
+def test_sender_never_logs_in_without_starttls(monkeypatch, settings):
+    FakeSMTP.calls = []
+    monkeypatch.setattr(sender.smtplib, "SMTP", FakeSMTP)
+    with pytest.raises(RuntimeError, match="^smtp_login_requires_tls$") as raised:
+        sender.send(mail_settings(settings, smtp_starttls=False), EmailMessage())
+    assert FakeSMTP.calls == []  # not even a connection
+    assert PASSWORD not in repr(raised.value)
 
 
 def test_sender_without_starttls_warns_without_secrets(monkeypatch, settings, caplog):

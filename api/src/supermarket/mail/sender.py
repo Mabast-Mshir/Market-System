@@ -22,13 +22,20 @@ def auth_forms(user: str, password: str) -> tuple[str, ...]:
     )
 
 
+def refuse_plaintext_login(settings: Settings) -> None:
+    """Credentials never travel in clear: a login needs STARTTLS."""
+    if settings.smtp_user and not settings.smtp_starttls:
+        raise RuntimeError("smtp_login_requires_tls")
+
+
 def send(settings: Settings, message: EmailMessage) -> None:
     assert settings.smtp_host
+    refuse_plaintext_login(settings)
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=TIMEOUT_SECONDS) as smtp:
         if settings.smtp_starttls:
             smtp.starttls(context=ssl.create_default_context())
         else:
-            log.warning("SMTP STARTTLS is off: mail and any SMTP login travel unencrypted")
+            log.warning("SMTP STARTTLS is off: mail travels unencrypted")
         if settings.smtp_user and settings.smtp_password:
             smtp.login(settings.smtp_user, settings.smtp_password.get_secret_value())
         smtp.send_message(message)

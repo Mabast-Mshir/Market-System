@@ -5,12 +5,15 @@ Delivery is at least once: a worker stopped between sending and committing sends
 Addresses are never logged, and are removed from stored errors.
 """
 
+import logging
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from email.headerregistry import Address
 from email.message import EmailMessage
 from email.utils import format_datetime
+from smtplib import SMTPConnectError, SMTPException, SMTPServerDisconnected
 from uuid import UUID
 
 from sqlalchemy import delete, select, update
@@ -24,6 +27,8 @@ from supermarket.customers.models import Customer
 from supermarket.fiscal import active_module
 from supermarket.mail import render
 from supermarket.mail.models import EmailOutbox
+
+log = logging.getLogger(__name__)
 
 BACKOFF_MINUTES = (1, 5, 30, 120)
 MAX_ATTEMPTS = len(BACKOFF_MINUTES) + 1
@@ -50,6 +55,11 @@ def recipient(session: Session, customer_id: UUID) -> Customer | None:
     ).scalar_one_or_none()
 
 
+def _is_live(session: Session, customer_id: UUID) -> bool:
+    live = select(Customer.id).where(Customer.id == customer_id, Customer.deleted_at.is_(None))
+    return session.scalar(live) is not None
+
+
 def enqueue_receipt(ctx: Ctx, sale: Sale) -> None:
     """Queue the sale's receipt if the store e-mails receipts and the customer wants them.
     Call inside the sale's transaction, after everything the receipt shows is written."""
@@ -59,7 +69,11 @@ def enqueue_receipt(ctx: Ctx, sale: Sale) -> None:
     if not get_checkout_settings(session, sale.store_id).receipt_email_enabled:
         return
     customer = recipient(session, sale.customer_id)
-    if customer is None or not customer.email or not customer.email_receipts:
+    if customer is None:
+        if _is_live(session, sale.customer_id):  # not deleted, so someone holds the row
+            log.warning("receipt e-mail skipped, customer row locked: sale %s", sale.id)
+        return
+    if not customer.email or not customer.email_receipts:
         return
     doc = active_module().sale_receipt(session, sale.id, copy=False)
     subject, body_text, body_html = render.receipt_email(doc)
@@ -87,7 +101,7 @@ def enqueue_receipt(ctx: Ctx, sale: Sale) -> None:
 
 def _message(settings: Settings, row: EmailOutbox, now: datetime) -> EmailMessage:
     message = EmailMessage()
-    message["From"] = settings.smtp_from or settings.smtp_user
+    message["From"] = settings.smtp_from
     # An addr_spec, so a stored value can never turn into a list of recipients.
     message["To"] = Address(addr_spec=row.to_address)
     message["Subject"] = row.subject
@@ -97,15 +111,28 @@ def _message(settings: Settings, row: EmailOutbox, now: datetime) -> EmailMessag
     return message
 
 
+@dataclass(frozen=True)
+class Delivery:
+    outcome: str  # sent, retrying or failed
+    unreachable: bool = False  # the server, not this message, failed
+
+
+def _is_connection_failure(exc: Exception) -> bool:
+    # Every SMTPException is an OSError: a refused message is not a dead connection.
+    if isinstance(exc, SMTPConnectError | SMTPServerDisconnected):
+        return True
+    return isinstance(exc, OSError) and not isinstance(exc, SMTPException)
+
+
 def deliver_next(
     session: Session,
     settings: Settings,
     now: datetime,
     send: Callable[[Settings, EmailMessage], None],
     scrub: Callable[[str], str],
-) -> str | None:
-    """Send the next due message, holding only its row lock. Returns "sent", "retrying"
-    or "failed", or None when nothing is due. The caller commits."""
+) -> Delivery | None:
+    """Send the next due message, holding only its row lock. Returns what happened, or None
+    when nothing is due. The caller commits."""
     row = session.execute(
         select(EmailOutbox)
         .where(EmailOutbox.status == "pending", EmailOutbox.next_attempt_at <= now)
@@ -122,16 +149,17 @@ def deliver_next(
         # Scrub and drop addresses before cutting: a cut could split a secret in two.
         error = scrub(repr(exc)).replace(row.to_address, "***")
         row.last_error = _ADDRESS.sub("***", error)[:ERROR_MAX]
+        unreachable = _is_connection_failure(exc)
         if row.attempts >= MAX_ATTEMPTS:
             row.status = "failed"
             row.next_attempt_at = now
-            return "failed"
+            return Delivery("failed", unreachable)
         row.next_attempt_at = now + timedelta(minutes=BACKOFF_MINUTES[row.attempts - 1])
-        return "retrying"
+        return Delivery("retrying", unreachable)
     row.status = "sent"
     row.sent_at = now
     row.last_error = None
-    return "sent"
+    return Delivery("sent")
 
 
 # ---- removing personal data -------------------------------------------------------------
