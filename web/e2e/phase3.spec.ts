@@ -627,12 +627,14 @@ test("8. the Z report shows promotions, loyalty and stored value, its tender ide
   expect(await moved("Loaded")).toEqual({ gift: 0, credit: 0 });
   expect(await moved("Redeemed")).toEqual({ gift: GIFT_PAID, credit: CREDIT });
   const points = office.getByRole("table", { name: "Points outstanding" });
-  await expect(points.getByRole("row").filter({ has: office.getByRole("rowheader", { name: "Points", exact: true }) })).toContainText(String(POINTS));
+  expect(await count(points, "Points")).toBe(POINTS);
 
   // Loyalty on the Z report: the points the day's sales earned.
   await nav(office, "Z report").click();
   await office.getByLabel("Till").selectOption({ label: "Whole store" });
   const loyalty = zSection(office, "Loyalty");
   await expect(loyalty, "the Z report has a loyalty section").toBeVisible();
-  await expect(loyalty).toContainText(String(POINTS));
+  expect(await count(loyalty, "Points earned")).toBe(POINTS);
+  expect(await count(loyalty, "Points redeemed")).toBe(0);
+  expect(await count(loyalty, "Points reversed")).toBe(0);
 });

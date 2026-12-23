@@ -95,13 +95,19 @@ JUI-1L,1.75,2027-01-05T08:00,2027-01-12
   (`2027-01-05T08:00`) means exactly then. It must be in the future.
 - `effective_to` is optional: the moment the price stops and the previous price returns. A date
   means the start of that business day, so with `2027-01-12` the last day at this price is the 11th.
-- At most 20,000 rows. A product may appear more than once only for periods that do not overlap.
+- At most 20,000 rows. A product may appear more than once, but not twice with the same start.
+
+**Overlapping periods are not checked.** While two prices for a product are both in force, the
+one that **started later** applies. This is useful: a one-week offer can sit inside a longer
+price, and the longer price returns when the offer ends. It also means that a mistyped date is
+not caught.
 
 The file is checked first and nothing is scheduled until you press **Schedule … price changes**.
-The check lists each change with the current and new price. If the screen says the list *may
+The check lists each change with the current and new price and its dates. **Read that table before
+you schedule**, the dates above all. If the screen says the list *may
 already have been scheduled* (the answer was lost), look at **Upcoming prices** before trying
-again. Pressing again on the same screen with the same file never schedules it twice. **Cancel this list** cancels
-the changes from that list that have not started yet.
+again. Pressing again on the same screen with the same file never schedules it twice. **Cancel
+this list** cancels the changes from that list that have not started yet.
 
 **Upcoming prices** lists the price changes due in the next 30 days, or between two dates.
 
@@ -193,16 +199,19 @@ The shop keeps only a member's name, phone number, email, card code and consent 
 ### Ordering and registering
 
 1. Order printed cards from the card printer with a **list of codes** you give them. Each code
-   is **8 to 24 letters or digits** and must be **unique**: never used for another card, a
-   member card, a sticker or a product barcode.
-2. Do **not** order codes that look like a bank card number (13 to 19 digits that pass the card
-   check digit test): the system refuses them, so that no card number is ever stored. Order
-   codes with letters in them, or numeric codes that do not look like bank card numbers. (The
-   owner may revisit this rule.)
+   is **8 to 24 letters or digits** (dashes are allowed too) and must be **unique**: never used
+   for another card, a member card, a sticker or a product barcode. Codes are stored in capitals,
+   so `gifta0001` and `GIFTA0001` are the same code.
+2. Do **not** order codes that look like a bank card number: the system refuses them, so that no
+   card number is ever stored. It looks at every stretch of 13 to 19 digits in the code (dashes
+   between digits do not break it), so most codes of 16 digits or more are refused, also with a
+   letter in front. The safe order is letters and digits mixed, with **never more than 12 digits
+   in a row**, or numeric codes of 8 to 12 digits. (The owner may revisit this rule.)
 3. Send the code list to the printer and **register the same list**: open **Gift cards**, give
    the batch a name, paste the codes (one per line) or choose a CSV file of codes, and press
    **Register cards**. If any code is refused, nothing is registered and the screen says which
-   code and why. Registered cards hold nothing until they are sold.
+   code and why. One registration holds at most **5,000 codes**: split a bigger order into
+   several batches. Registered cards hold nothing until they are sold.
 4. Keep the code list somewhere safe (it is as good as money once cards are loaded) and delete
    working copies.
 
@@ -218,8 +227,12 @@ The shop keeps only a member's name, phone number, email, card code and consent 
   what the card paid and its balance after.
 - **Card lookup** (managers) shows a card's balance and history; a lost or stolen card can be
   **Blocked**, and a mistake corrected with **Adjust balance** and a reason.
-- **Wrong codes**: after **10 unknown codes in 10 minutes** one user is blocked from looking up
-  cards for a while. This stops guessing. Wait, then try again with the card in hand.
+- **Wrong codes**: after **10 unknown codes in 10 minutes** the system refuses every card code
+  from that user, **even a valid one**. This stops guessing. Card lookups, gift card loads,
+  payments by gift card or store credit note, and refunds to a gift card all stop for that user;
+  the till says "Too many unknown card codes — wait a few minutes". It clears by itself within
+  10 minutes. Meanwhile take another payment method, or let another cashier serve the customer
+  under their own sign-in: the limit is per user, not per till.
 
 Codes appear masked (`•••• 1234`) everywhere except on the card itself.
 
