@@ -238,6 +238,18 @@ def test_apply_checks_and_writes_at_one_moment(env, db, clock, monkeypatch):
     assert price.created_at == checked_at < price.effective_from < clock.now()
 
 
+@pytest.mark.parametrize("chunk", [1, 2000])
+def test_rows_are_written_in_product_order_whatever_the_file_order(env, db, monkeypatch, chunk):
+    """Each insert share-locks its product row; the catalogue import locks in id order too."""
+    client, _, a, b = env
+    monkeypatch.setattr(pricing, "WRITE_CHUNK", chunk)
+    text = HEADER + "B2,2,2027-01-06,\nA1,1,2027-01-05,\nB2,3,2027-02-06,\nA1,4,2027-02-05,\n"
+    assert apply(client, text, 4).status_code == 200
+    written = sorted(scheduled(db), key=lambda p: p.id)  # ids are in creation order
+    assert [p.product_id for p in written] == sorted([a.id, a.id, b.id, b.id])
+    assert [p.amount_minor for p in written if p.product_id == b.id] == [200, 300]
+
+
 def test_card_number_filename_is_not_stored(env, db):
     client, *_ = env
     r = apply(client, HEADER + "A1,1,2027-01-05,\n", 1, name="4111111111111111.csv")

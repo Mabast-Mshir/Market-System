@@ -11,7 +11,7 @@ from sqlalchemy import event, func, select
 
 from supermarket.audit.models import AuditLog
 from supermarket.auth.permissions import Permission
-from supermarket.catalogue import importer
+from supermarket.catalogue import import_writer, importer
 from supermarket.catalogue.importer import import_products
 from supermarket.catalogue.models import Barcode, Category, Product
 from supermarket.pricing.models import Price
@@ -674,6 +674,28 @@ def test_bulk_write_matches_the_services(db, clock):
         ("products", "barcodes", "prices", "audit"), expected, actual, strict=True
     ):
         assert a == e, name
+
+
+def test_products_are_locked_in_id_order_across_chunks(env, db, monkeypatch):
+    """A price list share-locks products in id order: a later chunk must not go back."""
+    client, _ = env
+    head = "sku,name,unit_type,tax_class\n"
+    skus = ["L1", "L2", "L3"]
+    created = head + "".join(f"{s},Old,each,STD\n" for s in skus)
+    assert upload(client, created, dry_run=False).json()["creates"] == 3
+    monkeypatch.setattr(import_writer, "WRITE_CHUNK", 1)
+    seen, real = [], import_writer._lock_and_refresh
+
+    def spy(ctx, chunk, category_of):
+        seen.extend(p.existing.id if p.existing else None for p in chunk)
+        return real(ctx, chunk, category_of)
+
+    monkeypatch.setattr(import_writer, "_lock_and_refresh", spy)
+    changed = head + "".join(f"{s},New,each,STD\n" for s in ["L9", *reversed(skus)])
+    r = upload(client, changed, dry_run=False)
+    assert (r.json()["creates"], r.json()["updates"]) == (1, 3)
+    ids = sorted(db.scalars(select(Product.id).where(Product.sku.in_(skus))))
+    assert seen == [*ids, None]
 
 
 def test_commit_statement_count_does_not_scale_per_row(manager_ctx, db, clock):

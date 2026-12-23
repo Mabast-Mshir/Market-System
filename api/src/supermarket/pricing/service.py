@@ -131,9 +131,12 @@ def schedule_prices(ctx: Ctx, rows: Sequence[NewPrice], *, batch_id: UUID, now: 
     """Bulk `schedule_price` for one batch: the same rows and audits, in chunked inserts.
 
     The caller has already validated every row against `now`, with the parser and rules
-    `schedule_price` uses, and owns the transaction.
+    `schedule_price` uses, and owns the transaction. Rows are written in product order: each
+    insert share-locks its product (the foreign key), and the catalogue import locks products
+    in id order, so the two never deadlock.
     """
     store_id = _store_id(ctx)
+    rows = sorted(rows, key=lambda row: row.product_id)
     for i in range(0, len(rows), WRITE_CHUNK):
         prices: list[dict] = []
         trail: list[dict] = []
