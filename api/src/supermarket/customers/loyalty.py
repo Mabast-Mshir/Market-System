@@ -267,9 +267,8 @@ def adjust_points(
 
 def expire_balance(session: Session, customer_id: UUID, now: datetime) -> LoyaltyEntry | None:
     """Expire whatever positive balance the member has (deletion). The caller holds the
-    customer row lock."""
-    if get_account(session, customer_id) is None:
-        return None
+    customer row lock. The account is always locked (and so created if missing): the
+    member's first sale may be in flight with an account and points not visible yet."""
     account = lock_account(session, customer_id, now)
     if account.balance <= 0:
         return None

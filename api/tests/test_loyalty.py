@@ -189,9 +189,9 @@ def test_manual_sale_refuses_points(db, clock):
     assert e.value.code == "customer_required"  # R7: no loyalty on manual sales
 
 
-def _world(app_engine, clock, code):
+def _world(app_engine, clock, code, opening=100):
     """A committed store with two tills, each with an open shift and a basket holding one 1.00
-    product, and the same member (100 points) on both baskets."""
+    product, and the same member on both baskets (`opening` points; 0: no account yet)."""
     with Session(app_engine) as s:
         store = make_store(s, clock, code=code)
         ctx = system_ctx(s, clock, store.id)
@@ -205,7 +205,8 @@ def _world(app_engine, clock, code):
         member = customers.create_customer(
             ctx, customers.CustomerIn(name="Race", phone="07700900999", card_code=f"{code}CARD")
         )
-        loyalty.adjust_points(ctx, member.id, 100, "opening balance", uuid4())
+        if opening:
+            loyalty.adjust_points(ctx, member.id, opening, "opening balance", uuid4())
         who = []
         for i in range(2):
             till, _ = make_till(s, clock, store, code=f"T{i + 1}")
@@ -744,34 +745,50 @@ def _wait_until_blocked(app_engine, pid, timeout=10.0):
     raise AssertionError("the other transaction never waited for a lock")
 
 
-@pytest.mark.parametrize("action", ["delete", "adjust"])
-def test_sale_holding_points_lock_does_not_deadlock_with_customer_writes(
-    app_engine, owner_engine, clock, action
+@pytest.mark.parametrize(
+    "first, action, opening",
+    [
+        ("sale", "delete", 100),
+        ("sale", "adjust", 100),
+        ("sale", "delete", 0),  # the member's first sale: its account is not visible yet
+        ("writer", "delete", 0),
+        ("writer", "delete", 100),
+    ],
+)
+def test_sale_and_customer_writes_do_not_deadlock_or_lose_points(
+    app_engine, owner_engine, clock, first, action, opening
 ):
     """A member sale locks the points account, then its insert takes a key share on the
     customer row (the foreign key). A delete or adjust of the same member locks the customer
-    row, then the account. With FOR NO KEY UPDATE on the customer both finish (R27)."""
+    row, then the account. With FOR NO KEY UPDATE on the customer both finish (R27), whichever
+    (`first`) has the account when the other comes, and a deleted member keeps no points."""
     store_id = None
-    code = f"PTDL{action[0].upper()}"
+    code = f"PTDL{first[0]}{action[0]}{opening}".upper()
     skus = (f"{code}-A",)
     try:
-        store_id, who, baskets, ctx_for, member_id = _world(app_engine, clock, code)
-        sale_locked = threading.Event()
-        let_sale_go = threading.Event()
-        other_pid: list[int] = []
+        store_id, who, baskets, ctx_for, member_id = _world(app_engine, clock, code, opening)
+        first_locked = threading.Event()
+        let_first_go = threading.Event()
+        second_pid: list[int] = []
         results: dict[str, tuple] = {}
         real_lock = loyalty.lock_account
 
         def lock_and_pause(session, customer_id, now):
             acct = real_lock(session, customer_id, now)
-            if threading.current_thread().name == "sale":
-                sale_locked.set()
-                assert let_sale_go.wait(15)
+            if threading.current_thread().name == first:
+                first_locked.set()
+                assert let_first_go.wait(15)
             return acct
+
+        def begin(session):
+            if threading.current_thread().name != first:
+                assert first_locked.wait(15)
+                second_pid.append(session.execute(text("select pg_backend_pid()")).scalar())
 
         def sale():
             try:
                 with Session(app_engine) as session:
+                    begin(session)
                     s, _ = sale_service.complete_basket(
                         ctx_for(session, 0),
                         basket_id=baskets[0],
@@ -786,9 +803,8 @@ def test_sale_holding_points_lock_does_not_deadlock_with_customer_writes(
 
         def writer():
             try:
-                assert sale_locked.wait(15)
                 with Session(app_engine) as session:
-                    other_pid.append(session.execute(text("select pg_backend_pid()")).scalar())
+                    begin(session)
                     ctx = system_ctx(session, clock, store_id)
                     if action == "delete":
                         customers.delete_customer(ctx, member_id, "asked")
@@ -806,18 +822,18 @@ def test_sale_holding_points_lock_does_not_deadlock_with_customer_writes(
             ]
             for t in threads:
                 t.start()
-            assert sale_locked.wait(15)
-            while not other_pid:
+            assert first_locked.wait(15)
+            while not second_pid:
                 threading.Event().wait(0.02)
-            _wait_until_blocked(app_engine, other_pid[0])  # it holds the customer, waits
-            let_sale_go.set()
+            _wait_until_blocked(app_engine, second_pid[0])
+            let_first_go.set()
             for t in threads:
                 t.join(30)
                 assert not t.is_alive(), "a transaction hung"
         assert results == {"sale": ("ok", results["sale"][1]), "writer": ("ok",)}, results
         with Session(app_engine) as check:
             balance = check.get(LoyaltyAccount, member_id).balance
-            assert balance == (0 if action == "delete" else 100 + 1 + 5)
+            assert balance == (0 if action == "delete" else opening + 1 + 5)
             assert loyalty.verify_points_ledger(check.connection()) == []
     finally:
         purge_store(owner_engine, store_id, skus=skus, tax_codes=("STD",))
