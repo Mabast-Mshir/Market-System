@@ -503,6 +503,34 @@ def test_refund_to_gift_card_only_to_card_used(client, db, clock):
     assert r.status_code == 201, r.text
 
 
+def test_refund_of_a_free_line_to_a_gift_card_is_refused(client, db, clock):
+    """Nothing was paid for it, so there is nothing to put back; cash (0.00) still works."""
+    store, till, _ = gifted(db, clock, client)
+    staff(db, clock, store)
+    register(db, clock, store)
+    towel = product(db, clock, store, "TOWEL", "5.00")
+    gum = product(db, clock, store, "GUM", "1.00")
+    promo(db, clock, store, "percent_off", products=[gum], percent_bp=10000)
+    sell_load(client, CARD_A, 1000)
+    add(client, towel)
+    sale = complete(client, add(client, gum), [gift(CARD_A, 500)]).json()
+    assert [ln["amount_minor"] for ln in sale["lines"]] == [500, 0]
+    err(
+        refund(client, sale, [(1, 1, "sellable")], method="gift_card", code=CARD_A),
+        422,
+        "amount_invalid",
+    )
+    assert next_number(db, till) == 3  # no receipt number used
+    assert ledger(db, CARD_A)[-1] == ("redeemed", -500, 500)
+    r = refund(client, sale, [(1, 1, "sellable")])
+    assert r.status_code == 201, r.text
+    assert r.json()["refund_minor"] == 0
+    # together with a paid line it is fine
+    sale = complete(client, add(client, towel), [gift(CARD_A, 500)]).json()
+    r = refund(client, sale, [(0, 1, "sellable")], method="gift_card", code=CARD_A)
+    assert r.status_code == 201, r.text
+
+
 def test_expiry_job_and_ledger_check(client, db, clock):
     store, _, _ = gifted(db, clock, client, gift_card_expiry_months=1)
     register(db, clock, store)

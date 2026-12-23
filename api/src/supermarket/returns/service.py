@@ -564,8 +564,9 @@ def _write(
         )
     if not setup.is_cash and not setup.is_store_credit and setup.sale is not None:
         _check_tender_cap(ctx, setup.sale, body.method, plan.refund_minor)
-    if setup.is_store_credit and plan.refund_minor <= 0:
-        raise ValidationFailed("Nothing to put on a credit note", code="amount_invalid")
+    if (setup.is_store_credit or setup.card_id is not None) and plan.refund_minor <= 0:
+        # a line sold for nothing: no money to put on a note or a card (cash pays 0)
+        raise ValidationFailed("Nothing to put on a card or credit note", code="amount_invalid")
     if setup.is_cash:
         payout = rules.cash_due(plan.refund_minor, setup.cfg.cash_rounding_minor)
         rounding = payout - plan.refund_minor

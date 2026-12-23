@@ -361,6 +361,24 @@ def test_refund_to_points_only_when_sale_used_points(client, db, clock):
     assert loyalty.verify_points_ledger(db.connection()) == []
 
 
+def test_refund_of_a_free_line_to_points_writes_no_points(client, db, clock):
+    store, _, _ = loyal(db, clock, client)
+    staff(db, clock, store)
+    towel = product(db, clock, store, "TOWEL", "3.00")
+    gum = product(db, clock, store, "GUM", "1.00")
+    promo(db, clock, store, "percent_off", products=[gum], percent_bp=10000)
+    c = enrol(client, phone="07700900123")
+    give(db, clock, store, c["id"], 300)
+    attach(client, c["id"])
+    add(client, towel)
+    sale = complete(client, add(client, gum), [pts(300)]).json()
+    before = entries(db, c["id"])
+    r = refund(client, sale, [(1, 1, "sellable")], method="points")
+    assert r.status_code == 201, r.text
+    assert (r.json()["refund_minor"], r.json()["reference"]) == (0, "0 pts")
+    assert entries(db, c["id"]) == before
+
+
 def test_z_identity_holds_with_points_tender_and_refund(client, db, clock):
     store, till, _ = loyal(db, clock, client)
     staff(db, clock, store)
