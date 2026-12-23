@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
@@ -16,9 +16,10 @@ type Body = { lines: { product_id: string; quantity: number }[]; is_member: bool
 
 /**
  * Prices a trial basket with the saved promotions (POST /api/promotions/preview), at the
- * moment `at` or now. Nothing is written.
+ * moment `at` or now. Nothing is written. A new `revision` (the saved promotions changed)
+ * drops the result and keeps the basket.
  */
-export function PromotionPreview({ at }: { at?: string }) {
+export function PromotionPreview({ at, revision = 0 }: { at?: string; revision?: number }) {
   const { t, i18n } = useTranslation();
   const store = useAuth().me!.store;
   const [lines, setLines] = useState<Line[]>([]);
@@ -27,6 +28,8 @@ export function PromotionPreview({ at }: { at?: string }) {
   const preview = useMutation({
     mutationFn: (json: Body) => apiFetch<Preview>("/api/promotions/preview", { method: "POST", json }),
   });
+  const { reset } = preview;
+  useEffect(() => reset(), [revision, reset]);
   const money = (minor: number) => formatMoney(minor, store.currency_exponent, store.currency_code, i18n.language);
 
   // A result on screen always belongs to the basket on screen.

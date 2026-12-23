@@ -4,6 +4,7 @@ The file is `sku,price,effective_from,effective_to`. Times are local to the stor
 means the business-day cut-off of that date.
 """
 
+import hashlib
 import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -13,6 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select, tuple_
 
 from supermarket.audit import service as audit
+from supermarket.audit.models import AuditLog
 from supermarket.auth.models import User
 from supermarket.catalogue.csv_io import (
     ErrorList,
@@ -26,7 +28,6 @@ from supermarket.catalogue.models import Product
 from supermarket.checkout.rules import business_day_end, contains_card_number
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
-from supermarket.core.ids import uuid7
 from supermarket.core.money import InvalidAmount, parse_amount
 from supermarket.pricing.models import Price
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
@@ -255,10 +256,40 @@ def check_price_list(ctx: Ctx, data: bytes) -> PriceListCheck:
     return _validate(ctx, data, ctx.clock.now())
 
 
+def _replay(ctx: Ctx, batch_id: UUID, sha256: str, expected_rows: int) -> PriceListResult | None:
+    """The stored result if this batch was already applied; None if it has not been."""
+    in_batch = Price.batch_id == batch_id
+    count = ctx.session.scalar(select(func.count()).select_from(Price).where(in_batch))
+    if not count:
+        return None
+    applied = ctx.session.scalar(
+        select(AuditLog.after).where(
+            AuditLog.action == "price_list.apply",
+            AuditLog.entity_type == "price_list",
+            AuditLog.entity_id == str(batch_id),
+            AuditLog.store_id == _store(ctx).id,
+        )
+    )
+    if count != expected_rows or applied is None or applied.get("sha256") != sha256:
+        raise Conflict("This batch id was used for another price list", code="idempotency_conflict")
+    return PriceListResult(scheduled=count, batch_id=batch_id)
+
+
 def apply_price_list(
-    ctx: Ctx, data: bytes, *, expected_rows: int, filename: str = ""
+    ctx: Ctx, data: bytes, *, batch_id: UUID, expected_rows: int, filename: str = ""
 ) -> PriceListResult:
-    """Schedule every row as one batch, or nothing at all."""
+    """Schedule every row as one batch, or nothing at all.
+
+    The client names the batch, so a request repeated after an unknown outcome returns the
+    first result instead of scheduling the list twice.
+    """
+    # held to the end of the transaction: a concurrent twin waits, then replays
+    ctx.session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"price-list:{batch_id}", 0)))
+    )
+    sha256 = hashlib.sha256(data).hexdigest()
+    if replay := _replay(ctx, batch_id, sha256, expected_rows):
+        return replay
     now = ctx.clock.now()  # one moment for the check and the write
     check = _validate(ctx, data, now)
     if check.errors:
@@ -273,7 +304,6 @@ def apply_price_list(
             code="price_list_changed",
             details={"rows": check.rows},
         )
-    batch_id = uuid7()
     rows = [
         NewPrice(c.product_id, c.new_minor, c.effective_from, c.effective_to) for c in check.changes
     ]
@@ -288,6 +318,7 @@ def apply_price_list(
             after={
                 "batch_id": batch_id,
                 "rows": len(rows),
+                "sha256": sha256,
                 # §2: a card number is never stored, not even as a file name
                 "filename": None if contains_card_number(name) else name[:MAX_FILENAME],
             },

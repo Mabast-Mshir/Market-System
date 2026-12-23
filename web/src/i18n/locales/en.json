@@ -1205,7 +1205,8 @@
     "cancel": "Cancel this list",
     "cancelConfirm": "Price changes from this list that have not started will be cancelled.",
     "cancelled_one": "Cancelled {{count}} price change that had not started.",
-    "cancelled_other": "Cancelled {{count}} price changes that had not started."
+    "cancelled_other": "Cancelled {{count}} price changes that had not started.",
+    "maybeScheduled": "This list may already have been scheduled — check Upcoming prices before trying again."
   },
   "upcoming": {
     "title": "Upcoming price changes",

@@ -18,7 +18,7 @@ import { KINDS, type Kind, type Promotion, type PromotionIn } from "./types";
 const EXTRA_LOCALES = ["en", "ar"];
 
 /** A promotion can be changed only until it starts; a running one can be ended. */
-function PromotionForm({ promotion }: { promotion: Promotion | null }) {
+function PromotionForm({ promotion, onChanged }: { promotion: Promotion | null; onChanged: () => void }) {
   const { t, i18n } = useTranslation();
   const store = useAuth().me!.store;
   const navigate = useNavigate();
@@ -43,6 +43,7 @@ function PromotionForm({ promotion }: { promotion: Promotion | null }) {
   };
 
   const done = async (p: Promotion) => {
+    onChanged();
     queryClient.setQueryData(["promotions", "one", p.id], p);
     await queryClient.invalidateQueries({ queryKey: ["promotions"] });
   };
@@ -261,9 +262,6 @@ function PromotionForm({ promotion }: { promotion: Promotion | null }) {
           onClose={() => setConfirming(null)}
         />
       )}
-      <PromotionPreview
-        at={promotion?.status === "upcoming" ? promotion.starts_at : undefined}
-      />
     </>
   );
 }
@@ -271,6 +269,8 @@ function PromotionForm({ promotion }: { promotion: Promotion | null }) {
 export function PromotionEditor() {
   const { t } = useTranslation();
   const { id } = useParams();
+  const [revision, setRevision] = useState(0);
+  const changed = () => setRevision((n) => n + 1);
   const query = useQuery({
     queryKey: ["promotions", "one", id],
     enabled: id !== undefined,
@@ -282,12 +282,17 @@ export function PromotionEditor() {
       <h1>{t(id ? "promotions.editor.title" : "promotions.new")}</h1>
       {query.isError && <p role="alert" className="form-error">{apiErrorText(query.error)}</p>}
       {id === undefined ? (
-        <PromotionForm key="new" promotion={null} />
+        <PromotionForm key="new" promotion={null} onChanged={changed} />
       ) : query.data ? (
-        <PromotionForm key={query.data.id} promotion={query.data} />
+        <PromotionForm key={query.data.id} promotion={query.data} onChanged={changed} />
       ) : (
         !query.isError && <p className="center-note" role="status">{t("app.loading")}</p>
       )}
+      {/* Outside the form's key, so the trial basket survives a save, also the first one. */}
+      <PromotionPreview
+        at={query.data?.status === "upcoming" ? query.data.starts_at : undefined}
+        revision={revision}
+      />
     </section>
   );
 }

@@ -97,6 +97,42 @@ describe("PromotionEditor", () => {
     });
   });
 
+  it.each(["", "0", "10000"])("shows x_invalid on Y when X is fine and Y is %j", async (y) => {
+    failSave = new ApiError(422, "x_invalid", "nope");
+    show();
+    await kind("buy_x_get_y");
+    await userEvent.type(screen.getByLabelText("Quantity (X)"), "2");
+    if (y) await userEvent.type(screen.getByLabelText("Free or discounted (Y)"), y);
+    await userEvent.type(screen.getByLabelText("Ends"), "2099-02-01T10:30");
+    await userEvent.click(screen.getByRole("button", { name: "Create promotion" }));
+    await waitFor(() => expect(screen.getByLabelText("Free or discounted (Y)")).toHaveAttribute("aria-invalid", "true"));
+    expect(screen.getByLabelText("Quantity (X)")).not.toHaveAttribute("aria-invalid");
+  });
+
+  it.each([
+    ["Save promotion", "upcoming", "Save promotion"],
+    ["Cancel promotion", "upcoming", "Cancel promotion"],
+    ["End now", "active", "End now"],
+  ])("clears the preview result but keeps the basket after %s", async (_, status, action) => {
+    current = promotion({ status });
+    const preview = {
+      lines: [], applied: [], subtotal_minor: 600, discount_minor: 100, amount_minor: 500, tax_minor: 0, total_minor: 500,
+    };
+    const base = mocked.getMockImplementation()!;
+    mocked.mockImplementation(async (path: string, init?: ApiInit) =>
+      path === "/api/promotions/preview" ? preview : base(path, init));
+    show("/promotions/pr1");
+    await userEvent.type(await screen.findByLabelText("Add a product to the preview"), "milk");
+    await userEvent.click(await screen.findByRole("button", { name: /MILK1/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Calculate" }));
+    expect(await screen.findByText("You save")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: action }));
+    const dialog = screen.queryByRole("dialog");
+    if (dialog) await userEvent.click(within(dialog).getByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByText("You save")).toBeNull());
+    expect(screen.getByLabelText("Quantity of Milk")).toHaveValue("1");
+  });
+
   it("shows a 422 x_invalid on the X field", async () => {
     failSave = new ApiError(422, "x_invalid", "nope");
     show();

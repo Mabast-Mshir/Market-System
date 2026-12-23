@@ -137,6 +137,9 @@ export function toBody(
   };
 }
 
+/** The server's X_MAX. */
+const MAX_QUANTITY = 9_999;
+
 const API_FIELDS: Record<string, FieldKey> = {
   x: "x", y: "y", percent_bp: "percent", amount_minor: "amount", price_minor: "price",
   min_spend_minor: "minSpend", starts_at: "starts", ends_at: "ends",
@@ -148,8 +151,11 @@ export function fieldError(e: ApiError, body: PromotionIn, defaultLocale: string
   const fields = KIND_FIELDS[body.kind];
   const on = (field: FieldKey | undefined): FieldError => ({ field: field ?? null, code: e.code });
   switch (e.code) {
-    case "x_invalid":
-      return on("x");
+    case "x_invalid": {
+      // One code for both quantities: it is Y's fault only when X is fine and Y is not.
+      const fine = (v: number | null | undefined) => v != null && v >= 1 && v <= MAX_QUANTITY;
+      return on(body.kind === "buy_x_get_y" && fine(body.x) && !fine(body.y) ? "y" : "x");
+    }
     case "percent_invalid":
       return on("percent");
     case "value_conflict":

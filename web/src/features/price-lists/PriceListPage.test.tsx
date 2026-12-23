@@ -3,9 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
 import { ApiError, type ApiInit } from "../../api/client";
+import { clearSessionKeys } from "../../app/clearKeys";
 import { initI18n } from "../../i18n";
 import { renderAt } from "../products/testUtils";
 import { PriceListPage } from "./PriceListPage";
+import { clearPriceListKey } from "./priceListKey";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -28,9 +30,11 @@ const bad = {
 beforeAll(() => initI18n("en"));
 beforeEach(() => {
   mocked.mockReset();
+  clearPriceListKey();
 });
 
-const show = () => renderAt("/price-lists", <Route path="/price-lists" element={<PriceListPage />} />, ["prices.edit"]);
+const show = () =>
+  renderAt("/price-lists", <Route path="/price-lists" element={<PriceListPage />} />, ["prices.edit", "catalogue.view"]);
 const file = () => new File(["sku,price,effective_from\n"], "prices.csv", { type: "text/csv" });
 const pick = () => userEvent.upload(screen.getByLabelText("CSV file"), file());
 const paths = () => mocked.mock.calls.map((c) => c[0]);
@@ -94,5 +98,71 @@ describe("PriceListPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Schedule 2 price changes" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Schedule/ })).toBeDisabled());
     expect(screen.getByText("5")).toBeInTheDocument();
+  });
+
+  const ids = () => mocked.mock.calls.flatMap((c, i) => (c[0].endsWith("/apply") ? [bodyOf(i).get("batch_id")] : []));
+  const schedule = () => userEvent.click(screen.getByRole("button", { name: "Schedule 2 price changes" }));
+  const MAYBE = /may already have been scheduled/;
+
+  /** check succeeds; each apply fails with the next error, then succeeds. */
+  function applyFails(...errors: ApiError[]) {
+    mocked.mockImplementation(async (path: string) => {
+      if (path.endsWith("/check")) return good;
+      const e = errors.shift();
+      if (e) throw e;
+      return { scheduled: 2, batch_id: "b-123" };
+    });
+  }
+
+  it.each([
+    new ApiError(0, "network_error", "gone"),
+    new ApiError(500, "internal_error", "boom"),
+    new ApiError(504, "http_504", "timeout"),
+    new ApiError(200, "invalid_response", "html"),
+  ])("warns after an unknown outcome ($status) and retries with the same batch id", async (failure) => {
+    applyFails(failure);
+    show();
+    await pick();
+    await screen.findByText("A1");
+    expect(screen.queryByText(MAYBE)).toBeNull();
+    await schedule();
+    expect(await screen.findByText(MAYBE)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Upcoming prices" })).toHaveAttribute("href", "/prices/upcoming");
+    await schedule();
+    expect(await screen.findByText("b-123")).toBeInTheDocument();
+    expect(screen.queryByText(MAYBE)).toBeNull();
+    expect(ids()).toHaveLength(2);
+    expect(ids()[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids()[1]).toBe(ids()[0]);
+  });
+
+  it("keeps the id over leaving the page and signing out, for the same file only", async () => {
+    applyFails(new ApiError(0, "network_error", "gone"));
+    const first = show();
+    await pick();
+    await screen.findByText("A1");
+    await schedule();
+    await screen.findByText(MAYBE);
+    first.unmount();
+    clearSessionKeys();
+    show();
+    await pick();
+    expect(await screen.findByText(MAYBE)).toBeInTheDocument();
+    await screen.findByText("A1");
+    await schedule();
+    await screen.findByText("b-123");
+    expect(ids()[1]).toBe(ids()[0]);
+  });
+
+  it("uses a new batch id for a new file, and after success", async () => {
+    applyFails();
+    show();
+    for (const content of ["one", "two", "two"]) {
+      await userEvent.upload(screen.getByLabelText("CSV file"), new File([content], "p.csv", { type: "text/csv" }));
+      await screen.findByText("A1");
+      await schedule();
+      await screen.findByText("b-123");
+    }
+    expect(new Set(ids()).size).toBe(3);
   });
 });

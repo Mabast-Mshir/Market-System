@@ -1,5 +1,8 @@
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from factories import make_product, make_store, set_price
@@ -29,9 +32,10 @@ def check(client, content, name="prices.csv"):
     return client.post(CHECK, files={"file": (name, data)})
 
 
-def apply(client, content, expected_rows, name="prices.csv"):
+def apply(client, content, expected_rows, name="prices.csv", batch_id=None):
     data = content.encode() if isinstance(content, str) else content
-    return client.post(APPLY, data={"expected_rows": expected_rows}, files={"file": (name, data)})
+    form = {"expected_rows": expected_rows, "batch_id": str(batch_id or uuid4())}
+    return client.post(APPLY, data=form, files={"file": (name, data)})
 
 
 def when(value):
@@ -173,7 +177,12 @@ def test_apply_schedules_all_or_nothing(env, db):
     assert rows[1].effective_to == when("2027-01-10T01:00+00:00")
     (entry,) = audits(db, "price_list.apply")
     assert (entry.entity_type, entry.entity_id) == ("price_list", batch_id)
-    assert entry.after == {"batch_id": batch_id, "rows": 2, "filename": "january.csv"}
+    assert entry.after == {
+        "batch_id": batch_id,
+        "rows": 2,
+        "sha256": hashlib.sha256(good.encode()).hexdigest(),
+        "filename": "january.csv",
+    }
     per_row = [e for e in audits(db, "price.scheduled") if e.after.get("batch_id")]
     assert sorted(e.entity_id for e in per_row) == sorted(str(p.id) for p in rows)
     last = next(e for e in per_row if e.entity_id == str(rows[1].id))
@@ -359,3 +368,61 @@ def test_formula_injection_not_echoed(env):
         (error,) = check(client, HEADER + f"{raw},1,2027-01-05,\n").json()["errors"]
         assert error["code"] == "unknown_sku"
         assert error["message"] == f"Unknown SKU {cell!r}"  # quoted: never starts with "="
+
+
+def test_apply_replays_by_batch_id_without_writing(env, db, clock):
+    client, store, *_ = env
+    batch_id = uuid4()
+    soon = (clock.now() + timedelta(minutes=5)).astimezone(ZoneInfo(store.timezone))
+    text = HEADER + f"A1,1.50,{soon:%Y-%m-%dT%H:%M},\nB2,2.00,2027-01-06,\n"
+    first = apply(client, text, 2, batch_id=batch_id)
+    assert first.status_code == 200, first.text
+    assert first.json() == {"scheduled": 2, "batch_id": str(batch_id)}
+    clock.advance(timedelta(minutes=10))  # a row is now in the past: still the stored result
+    again = apply(client, text, 2, batch_id=batch_id)
+    assert again.status_code == 200, again.text
+    assert again.json() == first.json()
+    assert len(scheduled(db)) == 2
+    assert len(audits(db, "price_list.apply")) == 1
+    assert len([e for e in audits(db, "price.scheduled") if e.after.get("batch_id")]) == 2
+
+
+@pytest.mark.parametrize(
+    ("second", "expected_rows"),
+    [
+        (HEADER + "A1,1.50,2027-01-05,\n", 2),  # another row count
+        (HEADER + "A1,9.99,2027-01-05,\n", 1),  # same count, another file
+    ],
+)
+def test_apply_batch_id_reused_for_something_else_conflicts(env, db, second, expected_rows):
+    client, *_ = env
+    batch_id = uuid4()
+    r = apply(client, HEADER + "A1,1.50,2027-01-05,\n", 1, batch_id=batch_id)
+    assert r.status_code == 200, r.text
+    r = apply(client, second, expected_rows, batch_id=batch_id)
+    err(r, 409, "idempotency_conflict")
+    assert len(scheduled(db)) == 1
+
+
+def test_apply_needs_a_batch_id(env, db):
+    client, *_ = env
+    files = {"file": ("p.csv", (HEADER + "A1,1.50,2027-01-05,\n").encode())}
+    r = client.post(APPLY, data={"expected_rows": 1}, files=files)
+    assert r.status_code == 422, r.text
+    assert scheduled(db) == []
+
+
+def test_apply_takes_a_lock_on_the_batch_id(env, app_engine):
+    """A second apply with the same batch_id waits for the first, then replays it."""
+    client, *_ = env
+    text = HEADER + "A1,1.50,2027-01-05,\n"
+    batch_id = uuid4()
+    with app_engine.connect() as other:
+        key = func.hashtextextended(f"price-list:{batch_id}", 0)
+        other.execute(select(func.pg_advisory_xact_lock(key)))
+        with ThreadPoolExecutor(1) as pool:
+            running = pool.submit(apply, client, text, 1, batch_id=batch_id)
+            with pytest.raises(TimeoutError):
+                running.result(timeout=0.5)
+            other.rollback()  # releases the lock
+            assert running.result(timeout=30).status_code == 200

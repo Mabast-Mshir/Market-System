@@ -32,10 +32,18 @@ def check_price_list(request: Request, file: UploadFile, ctx: EditCtx) -> PriceL
 
 @router.post("/price-lists/apply", response_model=PriceListResult)
 def apply_price_list(
-    request: Request, file: UploadFile, expected_rows: Annotated[int, Form()], ctx: EditCtx
+    request: Request,
+    file: UploadFile,
+    batch_id: Annotated[UUID, Form()],
+    expected_rows: Annotated[int, Form()],
+    ctx: EditCtx,
 ) -> PriceListResult:
     return service.apply_price_list(
-        ctx, _data(request, file), expected_rows=expected_rows, filename=file.filename or ""
+        ctx,
+        _data(request, file),
+        batch_id=batch_id,
+        expected_rows=expected_rows,
+        filename=file.filename or "",
     )
 
 

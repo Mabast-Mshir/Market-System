@@ -370,6 +370,11 @@
       },
       "Body_apply_price_list_api_price_lists_apply_post": {
         "properties": {
+          "batch_id": {
+            "format": "uuid",
+            "title": "Batch Id",
+            "type": "string"
+          },
           "expected_rows": {
             "title": "Expected Rows",
             "type": "integer"
@@ -383,6 +388,7 @@
         },
         "required": [
           "file",
+          "batch_id",
           "expected_rows"
         ],
         "title": "Body_apply_price_list_api_price_lists_apply_post",

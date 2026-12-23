@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { ApiError, apiFetch } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
@@ -9,39 +10,66 @@ import { CsvErrorTable } from "../../components/CsvErrorTable";
 import { CsvUpload } from "../../components/CsvUpload";
 import { apiErrorText } from "../../lib/errors";
 import { formatDateTime, formatMoney } from "../../lib/format";
+import { clearPriceListKey, isPriceListUnknown, markPriceListUnknown, priceListKey } from "./priceListKey";
 
 type Check = components["schemas"]["PriceListCheck"];
 type Result = components["schemas"]["PriceListResult"];
 
+/** The server answered that it did not schedule this request's list. */
+const REFUSED = ["price_list_changed", "price_list_invalid", "idempotency_conflict"];
+
+/** No answer, or one that may come after the server committed. */
+const isUnknownOutcome = (e: unknown) =>
+  e instanceof ApiError && (e.status === 0 || e.status >= 500 || e.code === "invalid_response");
+
 /** A list can hold 20,000 rows; the screen shows the first of them. */
 const SHOWN = 200;
 
-function form(file: File, expectedRows?: number): FormData {
+function form(file: File, fields: Record<string, string> = {}): FormData {
   const body = new FormData();
   body.append("file", file);
-  if (expectedRows !== undefined) body.append("expected_rows", String(expectedRows));
+  for (const [name, value] of Object.entries(fields)) body.append(name, value);
   return body;
 }
 
 export function PriceListPage() {
   const { t, i18n } = useTranslation();
-  const store = useAuth().me!.store;
+  const { me, can } = useAuth();
+  const store = me!.store;
   const qc = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   /** The server's newer verdict when apply finds the file invalid after a clean check. */
   const [stale, setStale] = useState<Check | null>(null);
   const [changed, setChanged] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  /** An earlier attempt at this file got no answer. */
+  const [maybe, setMaybe] = useState(false);
 
   const check = useMutation({
-    mutationFn: (f: File) => apiFetch<Check>("/api/price-lists/check", { method: "POST", body: form(f) }),
+    mutationFn: async (f: File) => {
+      setMaybe(isPriceListUnknown(await f.text()));
+      return apiFetch<Check>("/api/price-lists/check", { method: "POST", body: form(f) });
+    },
     onSuccess: () => setStale(null),
   });
   const apply = useMutation({
     mutationFn: async ({ f, rows }: { f: File; rows: number }): Promise<Result | null> => {
+      const content = await f.text();
+      const batchId = priceListKey(content);
       try {
-        return await apiFetch<Result>("/api/price-lists/apply", { method: "POST", body: form(f, rows) });
+        const body = form(f, { batch_id: batchId, expected_rows: String(rows) });
+        const stored = await apiFetch<Result>("/api/price-lists/apply", { method: "POST", body });
+        clearPriceListKey();
+        setMaybe(false);
+        return stored;
       } catch (e) {
+        if (e instanceof ApiError && REFUSED.includes(e.code)) {
+          clearPriceListKey();
+          setMaybe(false);
+        } else if (isUnknownOutcome(e)) {
+          markPriceListUnknown(content, batchId);
+          setMaybe(true);
+        }
         if (e instanceof ApiError && e.code === "price_list_changed") {
           setChanged(true);
           check.mutate(f);
@@ -75,6 +103,7 @@ export function PriceListPage() {
     setFile(f);
     setStale(null);
     setChanged(false);
+    setMaybe(false);
     check.reset();
     apply.reset();
     cancel.reset();
@@ -88,6 +117,12 @@ export function PriceListPage() {
       <CsvUpload label={t("priceLists.file")} disabled={busy} onPick={pick} />
       {check.isPending && <p role="status" className="form-note">{t("priceLists.checking")}</p>}
       {error && <p role="alert" className="form-error">{apiErrorText(error)}</p>}
+      {maybe && !result && (
+        <p role="alert" className="form-error">
+          {t("priceLists.maybeScheduled")}{" "}
+          {can("catalogue.view") && <Link to="/prices/upcoming">{t("nav.upcomingPrices")}</Link>}
+        </p>
+      )}
       {changed && !result && <p role="alert" className="form-error">{t("errors.price_list_changed")}</p>}
 
       {report && !result && (

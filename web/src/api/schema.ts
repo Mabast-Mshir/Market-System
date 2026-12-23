@@ -1766,6 +1766,11 @@ export interface components {
         };
         /** Body_apply_price_list_api_price_lists_apply_post */
         Body_apply_price_list_api_price_lists_apply_post: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
             /** Expected Rows */
             expected_rows: number;
             /**
