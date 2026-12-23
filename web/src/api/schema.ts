@@ -2904,6 +2904,8 @@ export interface components {
             reference_id: string | null;
             /** Reference Type */
             reference_type: string | null;
+            /** Unit Cost Micro */
+            unit_cost_micro: number | null;
         };
         /**
          * MovementType

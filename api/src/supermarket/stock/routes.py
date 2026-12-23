@@ -12,6 +12,7 @@ from supermarket.checkout.free_text import refuse_card_text
 from supermarket.core.context import Ctx
 from supermarket.core.errors import ValidationFailed
 from supermarket.stock import service
+from supermarket.stock.costing import value_minor
 from supermarket.stock.models import StockMovement
 from supermarket.stock.rules import MovementType
 
@@ -34,6 +35,9 @@ class BalanceOut(BaseModel):
     unit_type: str
     unit: Literal["piece", "g"]
     quantity: int
+    # Null without costs.view; the average is also null while unknown.
+    avg_cost_micro: int | None
+    value_minor: int | None
 
 
 class MovementOut(BaseModel):
@@ -47,9 +51,10 @@ class MovementOut(BaseModel):
     created_by: UUID | None
     created_by_username: str | None = None
     occurred_at: datetime
+    unit_cost_micro: int | None  # null without costs.view, or unknown
 
 
-def movement_out(m: StockMovement, username: str | None = None) -> MovementOut:
+def movement_out(m: StockMovement, username: str | None = None, *, show_cost: bool) -> MovementOut:
     return MovementOut(
         id=m.id,
         product_id=m.product_id,
@@ -61,7 +66,12 @@ def movement_out(m: StockMovement, username: str | None = None) -> MovementOut:
         created_by=m.created_by,
         created_by_username=username,
         occurred_at=m.occurred_at,
+        unit_cost_micro=m.unit_cost_micro if show_cost else None,
     )
+
+
+def _shows_costs(ctx: Ctx) -> bool:
+    return Permission.COSTS_VIEW in ctx.permissions
 
 
 def _store(ctx: Ctx) -> UUID:
@@ -86,6 +96,7 @@ def list_stock(
         after=cursor,
         limit=limit,
     )
+    show_cost = _shows_costs(ctx)
     items = [
         BalanceOut(
             product_id=r.product_id,
@@ -94,6 +105,8 @@ def list_stock(
             unit_type=r.unit_type,
             unit="g" if r.unit_type == "weight" else "piece",
             quantity=r.quantity,
+            avg_cost_micro=r.avg_cost_micro if show_cost else None,
+            value_minor=value_minor(r.quantity, r.avg_cost_micro) if show_cost else None,
         )
         for r in page.items
     ]
@@ -108,7 +121,9 @@ def list_movements(
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
 ) -> dict:
     page = service.list_movements(ctx.session, _store(ctx), product_id, after=cursor, limit=limit)
-    return {"items": [movement_out(m, u) for m, u in page.items], "next_cursor": page.next_cursor}
+    show_cost = _shows_costs(ctx)
+    items = [movement_out(m, u, show_cost=show_cost) for m, u in page.items]
+    return {"items": items, "next_cursor": page.next_cursor}
 
 
 @router.post("/adjustments", status_code=201)
@@ -121,4 +136,4 @@ def adjust(body: AdjustmentBody, ctx: CtxDep) -> MovementOut:
         quantity_delta=body.quantity_delta,
         reason=body.reason,
     )
-    return movement_out(movement)
+    return movement_out(movement, show_cost=_shows_costs(ctx))

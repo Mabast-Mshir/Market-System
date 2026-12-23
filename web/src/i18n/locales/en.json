@@ -269,7 +269,9 @@
     "import_conflict": "The catalogue changed while importing. Nothing was imported; try again.",
     "unknown_sku": "No product has this SKU",
     "invalid_date": "Enter a valid date or date and time, for example 2026-12-31 or 2026-12-31T09:00",
-    "duplicate_sku_period": "The same SKU and start time appear on an earlier line"
+    "duplicate_sku_period": "The same SKU and start time appear on an earlier line",
+    "pack_cost_invalid": "The pack cost is not valid. Enter zero or more, within the allowed range.",
+    "pack_size_invalid": "The pack size must be a whole number from 1 to 1,000,000"
   },
   "products": {
     "list": {

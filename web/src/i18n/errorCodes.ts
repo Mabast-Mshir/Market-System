@@ -201,4 +201,6 @@ export const API_ERROR_CODES = [
   "duplicate_sku_period",
   "invalid_date",
   "unknown_sku",
+  "pack_cost_invalid",
+  "pack_size_invalid",
 ] as const;

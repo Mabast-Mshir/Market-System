@@ -23,6 +23,8 @@ class StockMovement(Base):
     reference_type: Mapped[str | None]
     reference_id: Mapped[UUID | None]
     created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    # Micro-minor per base unit; NULL = unknown (stock/costing.py).
+    unit_cost_micro: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class StockBalance(Base):
@@ -32,3 +34,5 @@ class StockBalance(Base):
     product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"), primary_key=True)
     quantity: Mapped[int] = mapped_column(BigInteger)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Weighted average cost, micro-minor per base unit; NULL = unknown.
+    avg_cost_micro: Mapped[int | None] = mapped_column(BigInteger)

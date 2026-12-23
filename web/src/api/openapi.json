@@ -3394,6 +3394,17 @@
               }
             ],
             "title": "Reference Type"
+          },
+          "unit_cost_micro": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Cost Micro"
           }
         },
         "required": [
@@ -3405,7 +3416,8 @@
           "reference_type",
           "reference_id",
           "created_by",
-          "occurred_at"
+          "occurred_at",
+          "unit_cost_micro"
         ],
         "title": "MovementOut",
         "type": "object"

@@ -32,6 +32,16 @@ class Permission(StrEnum):
     CUSTOMERS_MANAGE = "customers.manage"
     CUSTOMERS_ENROL = "customers.enrol"
     GIFT_CARDS_MANAGE = "gift_cards.manage"
+    SUPPLIERS_MANAGE = "suppliers.manage"
+    PURCHASE_ORDERS_MANAGE = "purchase_orders.manage"
+    GOODS_IN_RECEIVE = "goods_in.receive"
+    GOODS_IN_NO_ORDER = "goods_in.no_order"
+    GOODS_IN_CORRECT = "goods_in.correct"
+    SUPPLIER_RETURNS_MANAGE = "supplier_returns.manage"
+    COSTS_VIEW = "costs.view"
+    STOCK_COUNTS_COUNT = "stock_counts.count"
+    STOCK_COUNTS_POST = "stock_counts.post"
+    REFUNDS_CREDIT_AS_CASH = "refunds.credit_as_cash"
 
 
 P = Permission
@@ -45,6 +55,7 @@ _SUPERVISOR = _CASHIER | {
     P.TILL_CASH_MOVEMENT,
     P.REFUNDS_ISSUE,
     P.REFUNDS_NO_RECEIPT,
+    P.REFUNDS_CREDIT_AS_CASH,
     P.SHIFTS_FORCE_CLOSE,  # back office only: never in TILL_SESSION_PERMISSIONS
     P.MARKDOWNS_CREATE,  # back office only
     P.CUSTOMERS_VIEW,  # back office only
@@ -62,6 +73,7 @@ TILL_SESSION_PERMISSIONS = frozenset(
         P.REFUNDS_ISSUE,
         P.REFUNDS_NO_RECEIPT,
         P.REFUNDS_LARGE,
+        P.REFUNDS_CREDIT_AS_CASH,
         P.REPORTS_VIEW,
         P.CATALOGUE_VIEW,
         P.CUSTOMERS_ENROL,
@@ -72,7 +84,14 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
     "cashier": frozenset(_CASHIER),
     "supervisor": frozenset(_SUPERVISOR),
     "stock_clerk": frozenset(
-        {P.CATALOGUE_VIEW, P.STOCK_VIEW, P.STOCK_RECORD_WASTE, P.MARKDOWNS_CREATE}
+        {
+            P.CATALOGUE_VIEW,
+            P.STOCK_VIEW,
+            P.STOCK_RECORD_WASTE,
+            P.MARKDOWNS_CREATE,
+            P.GOODS_IN_RECEIVE,
+            P.STOCK_COUNTS_COUNT,
+        }
     ),
     "manager": frozenset(
         _SUPERVISOR
@@ -89,6 +108,15 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
             P.SALES_MANUAL_ENTRY,
             P.CUSTOMERS_MANAGE,
             P.GIFT_CARDS_MANAGE,
+            P.SUPPLIERS_MANAGE,
+            P.PURCHASE_ORDERS_MANAGE,
+            P.GOODS_IN_RECEIVE,
+            P.GOODS_IN_NO_ORDER,
+            P.GOODS_IN_CORRECT,
+            P.SUPPLIER_RETURNS_MANAGE,
+            P.COSTS_VIEW,
+            P.STOCK_COUNTS_COUNT,
+            P.STOCK_COUNTS_POST,
         }
     ),
     "admin": frozenset(Permission),

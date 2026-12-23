@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import func, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,7 @@ from supermarket.catalogue.service import (
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound, PermissionDenied, ValidationFailed
 from supermarket.core.ids import uuid7
+from supermarket.stock.costing import average_after_receipt
 from supermarket.stock.models import StockBalance, StockMovement
 from supermarket.stock.rules import ADJUSTMENT_PERMISSIONS, MovementType, validate_delta
 from supermarket.stores.models import Store
@@ -36,6 +37,7 @@ class BalanceRow:
     name: str
     unit_type: str
     quantity: int
+    avg_cost_micro: int | None
 
 
 def _store_id(ctx: Ctx) -> UUID:
@@ -62,6 +64,52 @@ def _check_limit(limit: int) -> None:
 # ---- recording --------------------------------------------------------------------------
 
 
+# One statement: the product FOR SHARE, then its balance row FOR UPDATE (locks are taken in
+# the order of the clauses). It finds nothing when either row is missing.
+_LOCK_PRODUCT_AND_BALANCE = text(
+    """
+    SELECT b.quantity, b.avg_cost_micro
+    FROM products p
+    JOIN stock_balances b ON b.product_id = p.id AND b.store_id = :store_id
+    WHERE p.id = :product_id
+    FOR SHARE OF p
+    FOR UPDATE OF b
+    """
+)
+
+
+def _lock_balance(
+    session: Session, store_id: UUID, product_id: UUID, now: datetime
+) -> tuple[int, int | None]:
+    """Lock the product and its balance row, creating the row at 0 if it is missing; returns
+    the quantity and the average cost.
+
+    FOR SHARE on the product: a concurrent unit-type change (which locks the row FOR UPDATE and
+    then looks for movements) waits for this transaction, or this one waits for it.
+    """
+    row = session.execute(
+        _LOCK_PRODUCT_AND_BALANCE, {"store_id": store_id, "product_id": product_id}
+    ).one_or_none()
+    if row is None:
+        # The product's first movement in this store, or no such product.
+        found = session.scalar(
+            select(Product.id).where(Product.id == product_id).with_for_update(read=True)
+        )
+        if found is None:
+            raise NotFound("Product not found")
+        # The no-op update locks and returns the row if another transaction creates it first.
+        row = session.execute(
+            insert(StockBalance)
+            .values(store_id=store_id, product_id=product_id, quantity=0, updated_at=now)
+            .on_conflict_do_update(
+                index_elements=[StockBalance.store_id, StockBalance.product_id],
+                set_={"quantity": StockBalance.quantity},
+            )
+            .returning(StockBalance.quantity, StockBalance.avg_cost_micro)
+        ).one()
+    return row.quantity, row.avg_cost_micro
+
+
 def record_movement(
     ctx: Ctx,
     *,
@@ -70,27 +118,25 @@ def record_movement(
     quantity_delta: int,
     reason: str | None,
     reference: tuple[str, UUID] | None = None,
+    unit_cost_micro: int | None = None,
 ) -> StockMovement:
     """Append a ledger row and move the balance, in the caller's transaction.
 
-    The balance change is one atomic upsert, so concurrent callers never lose an update.
+    The balance row is locked before anything is computed, so concurrent callers never lose an
+    update to the quantity or the average cost. `unit_cost_micro` is what a delivery cost (None:
+    unknown); every other movement is stamped with the average.
     """
+    received = movement_type == MovementType.RECEIVED
+    if unit_cost_micro is not None and not received:
+        raise ValueError(f"unit_cost_micro is not accepted for {movement_type.value}")
     store_id = _store_id(ctx)
     try:
         validate_delta(movement_type, quantity_delta)
     except ValueError as exc:
         raise ValidationFailed(str(exc), code="invalid_delta") from exc
     reason = _clean_reason(reason)
-    # FOR SHARE: a concurrent unit-type change (which locks the row FOR UPDATE and then looks
-    # for movements) waits for this transaction, or this one waits for it.
-    if (
-        ctx.session.scalar(
-            select(Product.id).where(Product.id == product_id).with_for_update(read=True)
-        )
-        is None
-    ):
-        raise NotFound("Product not found")
     now = ctx.clock.now()
+    quantity, average = _lock_balance(ctx.session, store_id, product_id, now)
     movement = StockMovement(
         id=uuid7(),
         occurred_at=now,
@@ -102,20 +148,16 @@ def record_movement(
         reference_type=reference[0] if reference else None,
         reference_id=reference[1] if reference else None,
         created_by=ctx.actor.user_id,
+        unit_cost_micro=unit_cost_micro if received else average,
     )
     ctx.session.add(movement)
     ctx.session.flush()
-    upsert = insert(StockBalance).values(
-        store_id=store_id, product_id=product_id, quantity=quantity_delta, updated_at=now
-    )
+    if received:
+        average = average_after_receipt(quantity, average, quantity_delta, unit_cost_micro)
     ctx.session.execute(
-        upsert.on_conflict_do_update(
-            index_elements=[StockBalance.store_id, StockBalance.product_id],
-            set_={
-                "quantity": StockBalance.quantity + upsert.excluded.quantity,
-                "updated_at": upsert.excluded.updated_at,
-            },
-        )
+        update(StockBalance)
+        .where(StockBalance.store_id == store_id, StockBalance.product_id == product_id)
+        .values(quantity=quantity + quantity_delta, avg_cost_micro=average, updated_at=now)
     )
     return movement
 
@@ -190,7 +232,12 @@ def list_balances(
     locale = session.scalar(select(Store.default_locale).where(Store.id == store_id)) or "en"
     quantity = func.coalesce(StockBalance.quantity, 0)
     stmt = select(
-        Product.id, Product.sku, Product.name, Product.unit_type, quantity.label("quantity")
+        Product.id,
+        Product.sku,
+        Product.name,
+        Product.unit_type,
+        quantity.label("quantity"),
+        StockBalance.avg_cost_micro,
     ).outerjoin(
         StockBalance,
         (StockBalance.product_id == Product.id) & (StockBalance.store_id == store_id),
@@ -205,7 +252,14 @@ def list_balances(
         stmt = stmt.where(tuple_(func.lower(Product.sku), Product.id) > tuple_(sku, last_id))
     rows = session.execute(stmt.order_by(func.lower(Product.sku), Product.id).limit(limit + 1))
     items = [
-        BalanceRow(r.id, r.sku, _display_name(r.name, locale), r.unit_type, r.quantity)
+        BalanceRow(
+            r.id,
+            r.sku,
+            _display_name(r.name, locale),
+            r.unit_type,
+            r.quantity,
+            r.avg_cost_micro,
+        )
         for r in rows
     ]
     more = len(items) > limit
