@@ -5958,6 +5958,52 @@
         "title": "RedeemedByKind",
         "type": "object"
       },
+      "RefundLimitsOut": {
+        "properties": {
+          "cash_max_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Max Minor"
+          },
+          "methods": {
+            "items": {
+              "$ref": "#/components/schemas/RefundMethodOut"
+            },
+            "title": "Methods",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cash_max_minor",
+          "methods"
+        ],
+        "title": "RefundLimitsOut",
+        "type": "object"
+      },
+      "RefundMethodOut": {
+        "properties": {
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "remaining_minor": {
+            "title": "Remaining Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "remaining_minor"
+        ],
+        "title": "RefundMethodOut",
+        "type": "object"
+      },
       "RefundsSection": {
         "properties": {
           "cash_rounding_minor": {
@@ -6366,6 +6412,26 @@
           "remaining_quantity"
         ],
         "title": "ReturnableLineOut",
+        "type": "object"
+      },
+      "ReturnableOut": {
+        "properties": {
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReturnableLineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "refund_limits": {
+            "$ref": "#/components/schemas/RefundLimitsOut"
+          }
+        },
+        "required": [
+          "lines",
+          "refund_limits"
+        ],
+        "title": "ReturnableOut",
         "type": "object"
       },
       "RowError": {
@@ -11559,11 +11625,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ReturnableLineOut"
-                  },
-                  "title": "Response Returnable Api Sales  Sale Id  Returnable Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/ReturnableOut"
                 }
               }
             },

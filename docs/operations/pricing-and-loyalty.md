@@ -249,8 +249,9 @@ A **store credit note** is a printed slip with a barcode that holds money for a 
 
 - **Settings** (Checkout settings, **Store credit**): **Refunds to store credit** is **Only
   without a receipt** by default: a return *without* a receipt can be refunded as store credit
-  (or cash); one *with* a receipt is refunded in cash or the way the sale was paid. The other choices are
-  **Never** and **With or without a receipt**. Notes can expire after a number of months
+  (or cash); one *with* a receipt follows the way the sale was paid (see below). The other choices are
+  **Never** and **With or without a receipt**. A sale that was paid with store credit can always go
+  back to store credit, whatever this setting says. Notes can expire after a number of months
   (0 = never). Add a payment method of kind **Store credit** so that notes can be refunded to
   and paid with.
 - **Returns without a receipt** refund **today's shelf price**, not what the customer paid: the
@@ -262,8 +263,29 @@ A **store credit note** is a printed slip with a barcode that holds money for a 
   customer. **Print receipt again** reprints it if the printer jammed.
 - **Redeeming**: in the payment screen choose **Store credit**, scan the note, and add the
   amount. Any rest is paid another way; what is left on the note stays on it.
-- Note: today a sale paid with a credit note *can* be refunded in cash when the customer brings
-  its receipt. (The owner may change this.)
+
+### Refunds go back the way they were paid
+
+When a sale with its receipt was paid by gift card, store credit or points, the refund goes back
+the same way, so that they cannot be turned into cash:
+
+- The till chooses that method and shows the **limits**: how much may go back to each method, and
+  how much in **cash**. Cash is limited to the part of the goods that was *not* paid by gift card,
+  store credit or points, less what was already refunded in cash or to a bank card. For example,
+  goods of 30.00 paid with 20.00 from a gift card and 10.00 in cash give at most 10.00 in cash.
+- **A refund larger than one method allows**: make **two returns**, for example two items to the gift
+  card and one in cash.
+- **Gift card**: the customer brings the card that paid. **Store credit**: a **new** note is printed,
+  up to what was paid that way (with the setting **With or without a receipt** there is no such
+  limit). **Points** go back to the member.
+- **Cash above the limit needs a supervisor** (permission **Refund gift cards, store credit or points
+  in cash**, `refunds.credit_as_cash`; supervisors and managers have it by default). Use it when the
+  gift card is lost, blocked or expired, when the member was deleted, or when a single item costs
+  more than a method allows. Check why before approving. Cash approved this way counts against
+  the limit of later returns of the same sale.
+- If the refund is also above the **refund limit**, one person must hold both that permission and
+  **Large refunds** (a manager by default) and approves once for both.
+- Sales paid only in cash or by bank card, and returns without a receipt, are not affected.
 
 ## 9. Emailed receipts
 

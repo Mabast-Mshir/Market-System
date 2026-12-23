@@ -10,7 +10,7 @@ import { useDebounced } from "../../lib/useDebounced";
 import { displayName, type Product } from "../products/types";
 import { useProductSearch } from "../products/useProductSearch";
 import { useTillSettings } from "./api";
-import { createReturn, fetchReturnable, findSaleByReceipt, printReturnReceipt, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
+import { createReturn, fetchReturnable, findSaleByReceipt, printReturnReceipt, type RefundLimits, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
 import { looksLikeCardNumber } from "./payRules";
 import { printDoc } from "./printDoc";
 import { clearReturnKey, markReturnUnknown, returnKey } from "./returnKey";
@@ -26,6 +26,10 @@ type Phase = "edit" | "sending" | "unknown" | "done";
 
 const REASON_MAX = 200;
 const REFERENCE_MAX = 40;
+/** Payments that hold value in the shop: refunded the way they were paid, else cash with approval. */
+const CREDIT_KINDS = ["gift_card", "store_credit", "points"];
+/** Refusals that mean the money cannot go back on the card. */
+const CARD_UNUSABLE = ["stored_value_blocked", "stored_value_expired"];
 
 /** What the cashier typed as a quantity: "" is none; whole items, or kg (3 decimals) for weighed lines. null is invalid. */
 export function parseReturnQty(text: string, unit: Unit): number | null {
@@ -35,7 +39,10 @@ export function parseReturnQty(text: string, unit: Unit): number | null {
   return parseKgUnbounded(s);
 }
 
-/** Takes goods back: by receipt (with an original-tender option) or, cash only, without one. */
+/**
+ * Takes goods back: by receipt or without one. A sale paid by gift card, store credit or points
+ * goes back that way first; the server's limits say how much, and cash above them needs a supervisor.
+ */
 export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const money = useTillMoney();
@@ -46,6 +53,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const [noReceipt, setNoReceipt] = useState(false);
   const [code, setCode] = useState("");
   const [sale, setSale] = useState<SaleOut | null>(null);
+  const [limits, setLimits] = useState<RefundLimits | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [method, setMethod] = useState("");
   const [reference, setReference] = useState("");
@@ -63,7 +71,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     gcTime: 0,
     mutationFn: async (receipt: string) => {
       const found = await findSaleByReceipt(receipt);
-      return { found, lines: await fetchReturnable(found.id) };
+      return { found, returnable: await fetchReturnable(found.id) };
     },
   });
   const submitReturn = useMutation({
@@ -80,23 +88,33 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     return x ? x.label[i18n.language] ?? x.label.en ?? Object.values(x.label)[0] ?? c : c;
   };
 
-  // Methods: cash always; with a receipt also each non-cash tender the sale was paid with. A new
-  // store credit note depends on the store's setting instead, not on how the sale was paid.
+  // Methods: cash always; with a receipt also each non-cash tender the sale was paid with, if it
+  // can still take a refund. A new store credit note may also be allowed by the store's setting.
   const creditRule = settings.data?.store_credit_refunds;
   const creditAllowed = creditRule === "always" || ((noReceipt || !sale) && creditRule === "no_receipt");
   const creditTender = creditAllowed ? tenders.find((x) => x.kind === "store_credit") : undefined;
   const used = noReceipt || !sale ? [] : [...new Set(sale.payments.filter((p) => !p.is_cash).map((p) => p.method))];
+  const openCredit = noReceipt || !sale ? [] : (limits?.methods ?? []);
+  const isOpen = (c: string) => !CREDIT_KINDS.includes(c) || openCredit.some((m) => m.method === c);
+  const closed = used.filter((c) => !isOpen(c));
   const methods = [
-    ...(cashTender ? [cashTender.code] : []),
-    ...used.filter((c) => tenders.some((x) => x.code === c && x.kind !== "store_credit")),
-    ...(creditTender ? [creditTender.code] : []),
+    ...new Set([
+      ...(cashTender ? [cashTender.code] : []),
+      ...used.filter((c) => isOpen(c) && tenders.some((x) => x.code === c)),
+      ...(creditTender ? [creditTender.code] : []),
+    ]),
   ];
-  const methodCode = methods.includes(method) ? method : methods[0] ?? "";
+  // The way the sale was paid comes first (the owner's rule), else cash.
+  const preselected = openCredit.find((m) => methods.includes(m.method))?.method ?? methods[0] ?? "";
+  const methodCode = methods.includes(method) ? method : preselected;
   const methodConf = tenders.find((x) => x.code === methodCode);
   const methodIsCash = methodConf?.kind === "cash";
   const needsCard = methodConf?.kind === "gift_card";
   // Cash, points and card refunds have no reference of the cashier's (the server writes its own).
   const needsReference = !methodIsCash && !["points", "gift_card", "store_credit"].includes(methodConf?.kind ?? "");
+
+  // null: the sale used no gift card, store credit or points, so there is nothing to show
+  const cashMax = noReceipt || !sale ? null : (limits?.cash_max_minor ?? null);
 
   function chooseMethod(c: string) {
     setMethod(c);
@@ -125,6 +143,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   function reset(toNoReceipt: boolean) {
     setNoReceipt(toNoReceipt);
     setSale(null);
+    setLimits(null);
     setRows([]);
     setMethod("");
     setReference("");
@@ -140,13 +159,14 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     if (receipt === "" || lookup.isPending) return;
     setError(null);
     try {
-      const { found, lines } = await lookup.mutateAsync(receipt);
+      const { found, returnable } = await lookup.mutateAsync(receipt);
       setSale(found);
+      setLimits(returnable.refund_limits);
       setMethod("");
       setReference("");
       setCardCode("");
       setRows(
-        lines.map((l) => ({
+        returnable.lines.map((l) => ({
           id: l.line.id,
           saleLineId: l.line.id,
           name: displayName(l.line.name as Record<string, string>, i18n.language),
@@ -160,6 +180,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
       setSale(null);
+      setLimits(null);
       setRows([]);
       setError(apiErrorText(err));
     } finally {
@@ -219,7 +240,8 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       submitReturn.reset();
       setCardCode("");
       setPhase("edit");
-      setError(apiErrorText(err));
+      const useCash = err instanceof ApiError && CARD_UNUSABLE.includes(err.code);
+      setError(useCash ? `${apiErrorText(err)}. ${t("till.returns.useCash")}` : apiErrorText(err));
     }
   }
 
@@ -364,6 +386,18 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
                   </select>
                 )}
               </Field>
+            )}
+            {cashMax !== null && (
+              <div className="returns-limits">
+                <ul aria-label={t("till.returns.limits")}>
+                  {openCredit.map((m) => (
+                    <li key={m.method}>{t("till.returns.limit", { method: tenderLabel(m.method), amount: money(m.remaining_minor) })}</li>
+                  ))}
+                  <li>{t("till.returns.limit", { method: tenderLabel(cashTender?.code ?? "cash"), amount: money(cashMax) })}</li>
+                </ul>
+                {closed.map((c) => <p key={c}>{t("till.returns.closed", { method: tenderLabel(c) })}</p>)}
+                <p>{t("till.returns.overLimit")}</p>
+              </div>
             )}
             {needsReference && methodCode !== "" && (
               <Field label={t("till.pay.reference")} hint={methodConf?.requires_reference ? t("till.pay.referenceRequired") : t("till.pay.referenceOptional")}>

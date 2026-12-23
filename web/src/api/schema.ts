@@ -3873,6 +3873,20 @@ export interface components {
             /** Store Credit */
             store_credit: number;
         };
+        /** RefundLimitsOut */
+        RefundLimitsOut: {
+            /** Cash Max Minor */
+            cash_max_minor: number | null;
+            /** Methods */
+            methods: components["schemas"]["RefundMethodOut"][];
+        };
+        /** RefundMethodOut */
+        RefundMethodOut: {
+            /** Method */
+            method: string;
+            /** Remaining Minor */
+            remaining_minor: number;
+        };
         /** RefundsSection */
         RefundsSection: {
             /** Cash Rounding Minor */
@@ -4024,6 +4038,12 @@ export interface components {
             remaining_quantity: number;
             /** Returned Quantity */
             returned_quantity: number;
+        };
+        /** ReturnableOut */
+        ReturnableOut: {
+            /** Lines */
+            lines: components["schemas"]["ReturnableLineOut"][];
+            refund_limits: components["schemas"]["RefundLimitsOut"];
         };
         /** RowError */
         RowError: {
@@ -7104,7 +7124,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReturnableLineOut"][];
+                    "application/json": components["schemas"]["ReturnableOut"];
                 };
             };
             /** @description Validation Error */

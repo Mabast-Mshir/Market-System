@@ -4,7 +4,8 @@ import type { components } from "../../api/schema";
 export type SaleOut = components["schemas"]["SaleOut"];
 export type ReceiptDoc = components["schemas"]["ReceiptDoc"];
 export type ReturnOut = components["schemas"]["ReturnOut"];
-export type ReturnableLine = components["schemas"]["ReturnableLineOut"];
+export type Returnable = components["schemas"]["ReturnableOut"];
+export type RefundLimits = components["schemas"]["RefundLimitsOut"];
 export type CompleteBody = components["schemas"]["CompleteBody"];
 export type ReturnBody = components["schemas"]["ReturnBody"];
 
@@ -32,6 +33,6 @@ export const printReturnReceipt = (returnId: string) => printReceipt(`/api/retur
 export const findSaleByReceipt = (code: string) =>
   apiFetch<SaleOut>("/api/sales/lookup", { method: "POST", json: { receipt_code: code } });
 
-export const fetchReturnable = (saleId: string) => apiFetch<ReturnableLine[]>(`/api/sales/${saleId}/returnable`);
+export const fetchReturnable = (saleId: string) => apiFetch<Returnable>(`/api/sales/${saleId}/returnable`);
 
 export const createReturn = (body: ReturnBody) => apiFetch<ReturnOut>("/api/returns", { method: "POST", json: body });

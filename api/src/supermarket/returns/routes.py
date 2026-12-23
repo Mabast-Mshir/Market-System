@@ -64,6 +64,21 @@ class ReturnableLineOut(BaseModel):
     remaining_quantity: int
 
 
+class RefundMethodOut(BaseModel):
+    method: str
+    remaining_minor: int
+
+
+class RefundLimitsOut(BaseModel):
+    cash_max_minor: int | None  # null: the sale used no gift card, store credit or points
+    methods: list[RefundMethodOut]  # those of them that can still take a refund
+
+
+class ReturnableOut(BaseModel):
+    lines: list[ReturnableLineOut]
+    refund_limits: RefundLimitsOut
+
+
 def return_out(ctx: Ctx, ret: Return) -> ReturnOut:
     cols = {c.key: getattr(ret, c.key) for c in Return.__table__.columns}
     return ReturnOut(
@@ -83,13 +98,17 @@ def create(body: ReturnBody, ctx: TillCtx, response: Response) -> ReturnOut:
     return return_out(ctx, ret)
 
 
-@router.get("/sales/{sale_id}/returnable", response_model=list[ReturnableLineOut])
-def returnable(sale_id: UUID, ctx: ReturnableCtx) -> list[ReturnableLineOut]:
-    return [
-        ReturnableLineOut(
-            line=SaleLineOut.model_validate(r.line, from_attributes=True),
-            returned_quantity=r.returned_quantity,
-            remaining_quantity=r.remaining_quantity,
-        )
-        for r in service.returnable(ctx, sale_id)
-    ]
+@router.get("/sales/{sale_id}/returnable", response_model=ReturnableOut)
+def returnable(sale_id: UUID, ctx: ReturnableCtx) -> ReturnableOut:
+    lines, limits = service.returnable(ctx, sale_id)
+    return ReturnableOut(
+        lines=[
+            ReturnableLineOut(
+                line=SaleLineOut.model_validate(r.line, from_attributes=True),
+                returned_quantity=r.returned_quantity,
+                remaining_quantity=r.remaining_quantity,
+            )
+            for r in lines
+        ],
+        refund_limits=RefundLimitsOut.model_validate(limits.as_details()),
+    )

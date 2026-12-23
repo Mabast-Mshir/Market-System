@@ -247,7 +247,7 @@
     "sale_line_required": "Choose which lines to return",
     "shift_not_yours": "This shift belongs to another cashier",
     "shift_open": "A shift is already open",
-    "refund_over_tender": "That is more than the sale took by this method. Refund the rest in cash.",
+    "refund_over_tender": "That is more than this method can take back. Make two returns: one up to its limit, and one for the rest another way.",
     "shift_closed": "This shift is already closed",
     "shift_has_basket": "The till has a sale in progress or a basket suspended in this shift. Finish or void it first.",
     "tax_class_exists": "A tax class with that code already exists",
@@ -535,7 +535,8 @@
     "refunds": {
       "issue": "Issue refunds",
       "no_receipt": "Refund without a receipt",
-      "large": "Large refunds"
+      "large": "Large refunds",
+      "credit_as_cash": "Refund gift cards, store credit or points in cash"
     },
     "reports": {
       "view": "View reports"
@@ -976,6 +977,11 @@
       "all": "All",
       "method": "Refund method",
       "cashOnly": "Cash only",
+      "limits": "Refund limits",
+      "limit": "{{method}}: up to {{amount}}",
+      "overLimit": "If the refund is over a limit, make two returns. Cash over the limit needs a supervisor, for example when the card is lost or one item costs more than the limit.",
+      "closed": "{{method}} cannot take a refund: all of it is refunded already, the card is blocked or expired, or the member was deleted. Choose cash; over the limit, a supervisor must approve.",
+      "useCash": "Choose cash instead; a supervisor may have to approve.",
       "reasonOptional": "Reason (optional)",
       "refund": "Refund",
       "unknown": "The server did not answer. Press Retry to find out whether the refund was recorded.",

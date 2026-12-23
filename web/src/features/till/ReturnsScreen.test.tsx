@@ -313,12 +313,86 @@ describe("ReturnsScreen: gift cards and store credit", () => {
     checkout.soldSale = () => ({ ...sold, payments: [{ id: "pay9", method, is_cash: false, amount_minor: 1000, reference: "•••• 0001" }] });
   };
 
-  it("offers store credit with a receipt only when always allowed, even if the sale used it", async () => {
+  it("a sale paid with store credit offers it whatever the setting, and preselects it", async () => {
+    server.storedValue = { ...server.storedValue, store_credit_refunds: "off" };
     paidBy("store_credit");
     renderTill();
     const dlg = await openReturns();
     await lookup(dlg);
+    expect(methods(dlg)).toEqual(["Cash", "Store credit"]);
+    expect(within(dlg).getByLabelText("Refund method")).toHaveValue("store_credit");
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(1));
+    expect(checkout.returnBodies[0]).toMatchObject({ method: "store_credit" });
+  });
+
+  it("shows how much may go back each way, and preselects the card", async () => {
+    paidBy("gift_card");
+    checkout.limits = { cash_max_minor: 1000, methods: [{ method: "gift_card", remaining_minor: 2000 }] };
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(within(dlg).getByLabelText("Refund method")).toHaveValue("gift_card");
+    const list = within(dlg).getByRole("list", { name: "Refund limits" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Gift card: up to $20.00", "Cash: up to $10.00"]);
+    expect(within(dlg).getByText(/make two returns/)).toBeInTheDocument();
+  });
+
+  it("shows no limits when the sale used no gift card, store credit or points", async () => {
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(within(dlg).queryByRole("list", { name: "Refund limits" })).toBeNull();
+    expect(within(dlg).getByLabelText("Refund method")).toHaveValue("cash");
+  });
+
+  it("offers a supervisor's approval for cash above the limit, naming what is approved", async () => {
+    paidBy("gift_card");
+    checkout.limits = { cash_max_minor: 0, methods: [{ method: "gift_card", remaining_minor: 1000 }] };
+    checkout.returnErrors = [new ApiError(403, "approval_required", "x", { permission: "refunds.credit_as_cash", ...checkout.limits })];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "cash");
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
+    expect(approval).toHaveTextContent("Refund gift cards, store credit or points in cash");
+    await userEvent.type(within(approval).getByLabelText("Supervisor username"), "boss");
+    await userEvent.type(within(approval).getByLabelText("PIN"), "4321");
+    await userEvent.click(within(approval).getByRole("button", { name: "Approve" }));
+    await within(dlg).findByTestId("return-refund");
+    expect(checkout.returnBodies[1]).toMatchObject({ method: "cash", approval: { username: "boss", pin: "4321" } });
+    expect(checkout.returnBodies[1].idempotency_key).toBe(checkout.returnBodies[0].idempotency_key);
+  });
+
+  it("a card that cannot take the money back is not offered, and the till says to use cash", async () => {
+    paidBy("gift_card");
+    checkout.limits = { cash_max_minor: 0, methods: [] };
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
     expect(methods(dlg)).toEqual(["Cash"]);
+    expect(within(dlg).getByText(/^Gift card cannot take a refund/)).toHaveTextContent("a supervisor must approve");
+  });
+
+  it("a card blocked meanwhile, or a refund over the limit, says what to do instead", async () => {
+    paidBy("gift_card");
+    checkout.returnErrors = [
+      new ApiError(409, "stored_value_blocked", "x"),
+      new ApiError(409, "refund_over_tender", "x", { method: "gift_card", available_minor: 500 }),
+    ];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    for (const [i, text] of ["Choose cash instead", "two returns"].entries()) {
+      await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0001");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+      await waitFor(() => expect(checkout.returnBodies).toHaveLength(i + 1));
+      expect(await within(dlg).findByRole("alert")).toHaveTextContent(text);
+    }
   });
 
   it("offers store credit when the setting allows it, and not when it is off", async () => {

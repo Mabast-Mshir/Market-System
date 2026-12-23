@@ -281,6 +281,41 @@ def test_wasted_return_leaves_the_batches_alone(client, db, clock):
     assert verify_ledger(db.connection(), store.id) == []
 
 
+def test_two_wasted_lines_of_one_product_leave_the_batches_alone(client, db, clock):
+    """Two sale lines of one product in one return: each write-off takes its own units."""
+    store, till, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    a = product(db, clock, store, "A", "1.00")
+    record_movement(
+        system_ctx(db, clock, store.id),
+        product_id=a.id,
+        movement_type=MovementType.RECEIVED,
+        quantity_delta=10,
+        reason=None,
+        new_batch=NewBatch(None, date(2027, 1, 10)),
+    )
+    add(client, a, 2)
+    b = client.get("/api/baskets/current").json()
+    first = b["lines"][0]["id"]
+    override = {"unit_price_minor": 90, "reason": "dented", "approval": SUE}
+    r = client.post(f"/api/baskets/current/lines/{first}/override", json=override)
+    assert r.status_code == 200, r.text
+    sale = complete(client, add(client, a, 3), [cash(480)]).json()
+    assert sorted(ln["quantity"] for ln in sale["lines"]) == [2, 3]
+    r = refund(client, sale, [(0, 2, "waste"), (1, 3, "waste")])
+    assert r.status_code == 201, r.text
+    assert db.scalar(select(StockBalance.quantity).where(StockBalance.product_id == a.id)) == 5
+    assert db.scalars(select(StockBatch.quantity_remaining)).all() == [5]
+    changes = select(StockBatchEntry.quantity_delta).order_by(StockBatchEntry.id)
+    assert db.scalars(changes).all()[0] == 10
+    assert sum(db.scalars(changes).all()[1:]) == -5  # only the sale drew from the batch
+    moves = select(StockMovement.movement_type, StockMovement.quantity_delta)
+    moves = moves.where(StockMovement.reference_type == "return").order_by(StockMovement.id)
+    signs = [(kind, delta > 0) for kind, delta in db.execute(moves)]
+    assert signs == [("customer_return", True), ("damaged", False)] * 2
+    assert verify_ledger(db.connection(), store.id) == []
+
+
 def test_sellable_disposition_returns_to_stock(client, db, clock):
     store, till, _ = setup(db, clock, client)
     staff(db, clock, store)
@@ -498,7 +533,8 @@ def test_returnable_lists_remaining_quantities(client, db, clock):
     refund(client, sale, [(0, 2, "sellable")])
     r = client.get(f"/api/sales/{sale['id']}/returnable")
     assert r.status_code == 200, r.text
-    (row,) = r.json()
+    assert r.json()["refund_limits"] == {"cash_max_minor": None, "methods": []}
+    (row,) = r.json()["lines"]
     assert (row["returned_quantity"], row["remaining_quantity"]) == (2, 1)
     assert row["line"]["id"] == sale["lines"][0]["id"]
 

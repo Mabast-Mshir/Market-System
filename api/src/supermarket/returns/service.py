@@ -11,10 +11,16 @@ nothing behind. The member's `loyalty_accounts` row is locked after the counter 
 step 6): a return of a member's sale reverses its share of the points the sale earned, and a
 refund to `points` gives back its share of the points the sale spent. A refund to
 `gift_card` goes back to a card the sale was paid with; that card's `stored_value_accounts`
-row is locked after the points account (step 7). A refund to `store_credit` (allowed by the
-store's `store_credit_refunds` setting, not capped by the sale's payments, like cash) issues
-a new credit note: a new account, so nothing to wait for, inserted after those locks. Gift
-card loads are never returned: a return's lines are sale lines (goods) only.
+row is locked after the points account (step 7). A refund to `store_credit` issues a new
+credit note: a new account, so nothing to wait for, inserted after those locks. It is allowed
+by the store's `store_credit_refunds` setting, and for a sale that was paid with store credit
+whatever the setting says, then up to what was paid that way (uncapped when the setting is
+`always`). Gift card loads are never returned: a return's lines are sale lines (goods) only.
+
+A sale paid with a gift card, store credit or points (its "credit tenders") gives cash only up
+to the part that was not paid that way (`refund_limits`); more needs `refunds.credit_as_cash`.
+Like the refund limit, this is checked in the preview, to ask for the approval, and again
+under the per-sale lock. Amounts are compared before cash rounding.
 
 Quantities are grams for weight products and pieces for each products, like stock balances.
 Stores whose prices exclude tax refund the line tax on top of the amount, mirroring the sale
@@ -68,6 +74,9 @@ KEY_CONSTRAINT = "returns_idempotency_key_key"
 REASON_MAX = 200
 MAX_LINES = 100
 WASTE_REASON = "customer return: waste"
+# Tenders that hold value in the shop. Each kind has one tender, whose code is the kind (the
+# settings enforce it), so a sale payment's method tells them even if the tender was removed.
+CREDIT_TENDERS = frozenset({"gift_card", "store_credit", "points"})
 
 
 class ReturnLineBody(BaseModel):
@@ -177,11 +186,8 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
     is_points = conf is not None and conf["kind"] == "points"
     is_credit = conf is not None and conf["kind"] == "store_credit"
     allowed = is_cash
-    if is_credit:
-        # with a receipt only when the store says "always"; without one also "no_receipt"
-        allowed = cfg.store_credit_refunds == "always" or (
-            sale is None and cfg.store_credit_refunds == "no_receipt"
-        )
+    if is_credit and sale is None:
+        allowed = cfg.store_credit_refunds in ("always", "no_receipt")
     elif conf is not None and not is_cash and sale is not None:
         # A recorded method may only go back to where the money came from.
         used = set(
@@ -191,7 +197,7 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
                 )
             )
         )
-        allowed = body.method in used
+        allowed = body.method in used or (is_credit and cfg.store_credit_refunds == "always")
         if is_points:  # points go back only to a member who still exists (R21)
             allowed = allowed and _live_member(ctx, sale) is not None
     if conf is None or not allowed:
@@ -370,10 +376,105 @@ def _plan(ctx: Ctx, body: ReturnBody, setup: _Setup, *, lock: bool) -> _Plan:
     return _Plan(planned, refund, sum(p.tax_minor for p in planned))
 
 
+@dataclass
+class RefundLimits:
+    """How a sale's refunds may be paid: see `refund_limits`."""
+
+    cash_max_minor: int | None  # None: no limit, nothing was paid with a credit tender
+    methods: list[tuple[str, int]]  # each credit tender still open, with what may go back to it
+
+    def allows_cash(self, refund_minor: int) -> bool:
+        return self.cash_max_minor is None or refund_minor <= self.cash_max_minor
+
+    def as_details(self) -> dict[str, Any]:
+        return {
+            "cash_max_minor": self.cash_max_minor,
+            "methods": [{"method": m, "remaining_minor": left} for m, left in self.methods],
+        }
+
+
+def refund_limits(ctx: Ctx, sale: Sale) -> RefundLimits:
+    """Cash is limited to the goods not paid with credit tenders, less every earlier refund that
+    did not go back to one of them: cash a supervisor approved above the limit counts too, so
+    the limit never grows back. What a credit tender may still take is what it paid less what
+    went back to it, and never more than the goods not refunded yet. Reads only: call it under
+    the per-sale lock for an answer that holds."""
+    paid: dict[str, int] = {}
+    cards: set[UUID] = set()
+    for pay in ctx.session.scalars(
+        select(SalePayment).where(SalePayment.sale_id == sale.id).order_by(SalePayment.id)
+    ):
+        if pay.method in CREDIT_TENDERS:
+            paid[pay.method] = paid.get(pay.method, 0) + pay.amount_minor
+            if pay.method == "gift_card" and pay.stored_value_account_id is not None:
+                cards.add(pay.stored_value_account_id)
+    if not paid:
+        return RefundLimits(None, [])
+    refunded: dict[str, int] = {
+        method: int(amount)
+        for method, amount in ctx.session.execute(
+            select(Return.method, func.sum(Return.refund_minor))
+            .where(Return.sale_id == sale.id)
+            .group_by(Return.method)
+        )
+    }
+    goods = sale.total_minor - sale.card_loads_minor
+    other = sum(amount for method, amount in refunded.items() if method not in paid)
+    goods_left = goods - sum(refunded.values())
+    cfg = get_checkout_settings(ctx.session, sale.store_id)
+    configured = {t["code"] for t in cfg.tenders}
+    methods = []
+    for method, amount in paid.items():
+        left = min(amount - refunded.get(method, 0), goods_left)
+        if method == "store_credit" and cfg.store_credit_refunds == "always":
+            left = goods_left
+        usable = method in configured
+        if method == "points":
+            usable = usable and _live_member(ctx, sale) is not None
+        elif method == "gift_card":
+            usable = usable and _any_card_usable(ctx, cards)
+        if usable and left > 0:
+            methods.append((method, left))
+    return RefundLimits(max(0, goods - sum(paid.values()) - other), methods)
+
+
+def _any_card_usable(ctx: Ctx, card_ids: set[UUID]) -> bool:
+    now = ctx.clock.now()
+    for card in ctx.session.scalars(
+        select(StoredValueAccount).where(StoredValueAccount.id.in_(card_ids))
+    ):
+        try:
+            stored_value.refuse_unusable(card, now)
+        except Conflict:
+            continue
+        return True
+    return False
+
+
+def _credit_as_cash_required(limits: RefundLimits) -> PermissionDenied:
+    return PermissionDenied(
+        "Cash for what was paid with a gift card, store credit or points needs approval",
+        code="approval_required",
+        details={"permission": str(Permission.REFUNDS_CREDIT_AS_CASH), **limits.as_details()},
+    )
+
+
+def _approve_credit_as_cash(
+    ctx: Ctx, limits: RefundLimits, approval: ApprovalIn | None
+) -> UUID | None:
+    """authorize(refunds.credit_as_cash), whose refusal also says what may be refunded how."""
+    try:
+        return authorize(ctx, Permission.REFUNDS_CREDIT_AS_CASH, approval, escalate=True)
+    except PermissionDenied as exc:
+        if exc.code != "approval_required":
+            raise
+        raise _credit_as_cash_required(limits) from None
+
+
 def _check_tender_cap(ctx: Ctx, sale: Sale, method: str, refund_minor: int) -> None:
     """Ruling F-4: a refund to a non-cash method is capped at what the sale took by that method
     less what earlier returns already sent back to it. Called under the per-sale lock, so the
-    earlier returns read here are all of them. Cash is always allowed."""
+    earlier returns read here are all of them. Cash has its own limit (`refund_limits`)."""
     taken = ctx.session.scalar(
         select(func.coalesce(func.sum(SalePayment.amount_minor), 0)).where(
             SalePayment.sale_id == sale.id, SalePayment.method == method
@@ -524,7 +625,17 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
             return _replay_or_conflict(ctx, found)
         raise
     issue_perm = Permission.REFUNDS_ISSUE if setup.sale else Permission.REFUNDS_NO_RECEIPT
-    # Before any lock: the approval check uses its own session.
+    limits = (
+        refund_limits(ctx, setup.sale)
+        if setup.is_cash and setup.sale is not None
+        else RefundLimits(None, [])
+    )
+    over_cash = not limits.allows_cash(preview)
+    if over_cash and body.approval is None:
+        # Named before refunds.issue, so the supervisor sees what they are asked to approve.
+        _approve_credit_as_cash(ctx, limits, None)
+    # Before any lock: the approval checks use their own session. The one approval in the
+    # request must satisfy every permission it is needed for.
     approver = authorize(ctx, issue_perm, body.approval)
     limit = setup.cfg.refund_limit_minor
     large_cleared = Permission.REFUNDS_LARGE in ctx.permissions
@@ -533,7 +644,12 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
         # escalate: a supervisor's valid PIN without refunds.large asks for a manager (M3)
         large_approver = authorize(ctx, Permission.REFUNDS_LARGE, body.approval, escalate=True)
         large_cleared = True
-    approved_by = large_approver or approver
+    credit_cleared = Permission.REFUNDS_CREDIT_AS_CASH in ctx.permissions
+    credit_approver: UUID | None = None
+    if over_cash:
+        credit_approver = _approve_credit_as_cash(ctx, limits, body.approval)
+        credit_cleared = True
+    approved_by = large_approver or credit_approver or approver
 
     shift = require_own_shift(ctx, lock=True)
     existing = _by_key(ctx, body.idempotency_key)
@@ -541,7 +657,7 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
         return _replay_or_conflict(ctx, existing)
     try:
         with ctx.session.begin_nested():
-            ret = _write(ctx, body, setup, shift, approved_by, large_cleared)
+            ret = _write(ctx, body, setup, shift, approved_by, large_cleared, credit_cleared)
     except DomainError:
         # Planned under the sale's lock: a request with this key from another till, whose shift
         # lock is not ours, may have committed while we waited for it.
@@ -566,6 +682,7 @@ def _write(
     shift: Any,
     approved_by: UUID | None,
     large_cleared: bool,
+    credit_cleared: bool,
 ) -> Return:
     session = ctx.session
     store = setup.store
@@ -580,8 +697,14 @@ def _write(
             code="approval_required",
             details={"permission": str(Permission.REFUNDS_LARGE)},
         )
-    if not setup.is_cash and not setup.is_store_credit and setup.sale is not None:
-        _check_tender_cap(ctx, setup.sale, body.method, plan.refund_minor)
+    if setup.sale is not None:
+        if setup.is_cash:
+            # another till may have refunded part of this sale in cash since the preview
+            limits = refund_limits(ctx, setup.sale)
+            if not limits.allows_cash(plan.refund_minor) and not credit_cleared:
+                raise _credit_as_cash_required(limits)
+        elif not (setup.is_store_credit and setup.cfg.store_credit_refunds == "always"):
+            _check_tender_cap(ctx, setup.sale, body.method, plan.refund_minor)
     if (setup.is_store_credit or setup.card_id is not None) and plan.refund_minor <= 0:
         # a line sold for nothing: no money to put on a note or a card (cash pays 0)
         raise ValidationFailed("Nothing to put on a card or credit note", code="amount_invalid")
@@ -730,11 +853,11 @@ class Returnable:
     remaining_quantity: int
 
 
-def returnable(ctx: Ctx, sale_id: UUID) -> list[Returnable]:
+def returnable(ctx: Ctx, sale_id: UUID) -> tuple[list[Returnable], RefundLimits]:
     sale = get_sale(ctx, sale_id)
     lines = _sale_lines(ctx, sale, lock=False)
     hist: dict[UUID, tuple[int, int, int]] = defaultdict(
         lambda: (0, 0, 0), _history(ctx, list(lines))
     )
     out = [Returnable(ln, hist[ln.id][0], ln.quantity - hist[ln.id][0]) for ln in lines.values()]
-    return sorted(out, key=lambda r: r.line.position)
+    return sorted(out, key=lambda r: r.line.position), refund_limits(ctx, sale)
