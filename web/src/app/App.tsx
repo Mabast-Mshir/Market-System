@@ -4,6 +4,8 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { TillApp } from "../features/till/TillApp";
 import { LoginPage } from "../features/auth/LoginPage";
 import { ImportPage } from "../features/import/ImportPage";
+import { MarkdownPage } from "../features/labels/MarkdownPage";
+import { ShelfLabelsPage } from "../features/labels/ShelfLabelsPage";
 import { PriceListPage } from "../features/price-lists/PriceListPage";
 import { UpcomingPricesPage } from "../features/price-lists/UpcomingPricesPage";
 import { PromotionEditor } from "../features/promotions/PromotionEditor";
@@ -32,6 +34,8 @@ const PAGES: Record<string, ReactElement> = {
   "/promotions": <PromotionListPage />,
   "/price-lists": <PriceListPage />,
   "/prices/upcoming": <UpcomingPricesPage />,
+  "/labels/markdowns": <MarkdownPage />,
+  "/labels/shelf": <ShelfLabelsPage />,
   "/import": <ImportPage />,
   "/stock": <StockPage />,
   "/users": <UsersPage />,

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { ApiError } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
@@ -10,12 +11,14 @@ import {
   type CheckoutSettings, type CheckoutSettingsPatch, type Tender,
 } from "./api";
 import { parseLayouts, readScaleBarcode } from "./scale";
+import { SHEETS } from "../labels/sheets";
 
 const HEADER_KEYS = ["legal_name", "address", "tax_id", "phone", "footer"] as const;
 
 type LayoutRow = { pattern: string; value_kind: string; value_scale: string; sample: string };
 
 const WHOLE = /^[0-9]+$/;
+const STICKER_SIZES = ["58x40", "50x30", "40x30"] as const;
 
 /** JSON with sorted keys, so two equal values compare equal whatever their key order. */
 function canonical(v: unknown): string {
@@ -79,6 +82,10 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
       sample: "",
     })),
   );
+  const [prefix, setPrefix] = useState(initial.markdown_prefix);
+  const [markdownMax, setMarkdownMax] = useState(String(initial.markdown_max_bp));
+  const [stickerSize, setStickerSize] = useState(initial.markdown_label_size);
+  const [sheet, setSheet] = useState(initial.shelf_label_sheet);
   const [base, setBase] = useState(initial); // the values as last loaded or saved
   const [showErrors, setShowErrors] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -126,6 +133,11 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
       value_scale: Number(l.value_scale),
     }));
   }
+  if (WHOLE.test(markdownMax.trim())) next.markdown_max_bp = Number(markdownMax);
+  else errors.markdownMax = wholeError;
+  next.markdown_prefix = prefix.trim();
+  next.markdown_label_size = stickerSize;
+  next.shelf_label_sheet = sheet;
   next.tax_rounding = taxRounding;
   next.blind_close = blind;
   next.receipt_email_enabled = emailReceipts;
@@ -145,6 +157,8 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
   }
   const hasErrors = Object.keys(errors).length > 0;
   const shown = showErrors ? errors : {};
+  // The server refuses a prefix that a scale layout uses: say so next to the prefix.
+  const prefixClash = mutation.error instanceof ApiError && mutation.error.code === "markdown_prefix_clash";
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -284,7 +298,42 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
         </label>
       </fieldset>
 
-      {mutation.isError && <p role="alert" className="form-error">{apiErrorText(mutation.error)}</p>}
+      <fieldset className="panel">
+        <legend>{t("checkout.labels")}</legend>
+        <Field label={t("checkout.markdownPrefix")} hint={t("checkout.markdownPrefixHint")}
+          error={prefixClash ? apiErrorText(mutation.error) : undefined}>
+          {(p) => (
+            <input {...p} dir="ltr" inputMode="numeric" maxLength={2} value={prefix}
+              onChange={(e) => {
+                setPrefix(e.target.value);
+                if (prefixClash) mutation.reset();
+              }} />
+          )}
+        </Field>
+        <Field label={t("checkout.markdownMax")} hint={t("checkout.priceOverrideHint")} error={shown.markdownMax}>
+          {(p) => <input {...p} dir="ltr" inputMode="numeric" value={markdownMax} onChange={(e) => setMarkdownMax(e.target.value)} />}
+        </Field>
+        <Field label={t("checkout.stickerSize")}>
+          {(p) => (
+            <select {...p} dir="ltr" value={stickerSize} onChange={(e) => setStickerSize(e.target.value)}>
+              {STICKER_SIZES.map((s) => (
+                <option key={s} value={s}>{t(`labels.size.${s}`)}</option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label={t("checkout.shelfSheet")}>
+          {(p) => (
+            <select {...p} value={sheet} onChange={(e) => setSheet(e.target.value)}>
+              {Object.keys(SHEETS).map((s) => (
+                <option key={s} value={s}>{t(`labels.sheet.${s}`)}</option>
+              ))}
+            </select>
+          )}
+        </Field>
+      </fieldset>
+
+      {mutation.isError && !prefixClash && <p role="alert" className="form-error">{apiErrorText(mutation.error)}</p>}
       {saved && <p role="status" className="form-note">{t("checkout.saved")}</p>}
       <button type="submit" className="btn btn--primary"
         disabled={mutation.isPending || (!hasErrors && Object.keys(patch).length === 0)}>

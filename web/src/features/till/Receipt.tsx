@@ -7,7 +7,7 @@ import "./receipt.css";
 
 export type { ReceiptDoc };
 
-function usableLocale(locale: string): string {
+export function usableLocale(locale: string): string {
   try {
     return Intl.getCanonicalLocales(locale)[0] ?? "en";
   } catch {

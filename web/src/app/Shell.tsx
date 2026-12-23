@@ -8,6 +8,8 @@ export const NAV_ITEMS = [
   { to: "/promotions", label: "nav.promotions", permission: "promotions.manage" },
   { to: "/price-lists", label: "nav.priceLists", permission: "prices.edit" },
   { to: "/prices/upcoming", label: "nav.upcomingPrices", permission: "catalogue.view" },
+  { to: "/labels/shelf", label: "nav.shelfLabels", permission: "catalogue.view" },
+  { to: "/labels/markdowns", label: "nav.markdowns", permission: "markdowns.create" },
   { to: "/import", label: "nav.import", permission: "catalogue.import" },
   { to: "/stock", label: "nav.stock", permission: "stock.view" },
   { to: "/users", label: "nav.users", permission: "users.manage" },

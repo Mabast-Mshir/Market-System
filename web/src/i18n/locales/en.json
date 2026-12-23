@@ -27,7 +27,9 @@
     "openShifts": "Open shifts",
     "promotions": "Promotions",
     "priceLists": "Price lists",
-    "upcomingPrices": "Upcoming prices"
+    "upcomingPrices": "Upcoming prices",
+    "shelfLabels": "Shelf labels",
+    "markdowns": "Reduced stickers"
   },
   "shell": {
     "signOut": "Sign out",
@@ -651,7 +653,13 @@
       "phone": "Phone",
       "footer": "Footer"
     },
-    "emailReceipts": "Email receipts to members who ask for them"
+    "emailReceipts": "Email receipts to members who ask for them",
+    "labels": "Stickers and shelf labels",
+    "markdownPrefix": "Sticker prefix",
+    "markdownPrefixHint": "Two digits, 20 to 29, not used by a scale label",
+    "markdownMax": "Largest reduction (basis points)",
+    "stickerSize": "Sticker size",
+    "shelfSheet": "Shelf label sheet"
   },
   "till": {
     "notATill": {
@@ -1223,5 +1231,94 @@
     "name": "Name",
     "setBy": "Set by",
     "empty": "No price changes in this period"
+  },
+  "labels": {
+    "size": {
+      "58x40": "58 × 40 mm",
+      "50x30": "50 × 30 mm",
+      "40x30": "40 × 30 mm"
+    },
+    "sheet": {
+      "a4_3x8": "3 × 8 (70 × 37 mm)",
+      "a4_3x7": "3 × 7 (70 × 42.4 mm)",
+      "a4_2x7": "2 × 7 (99.1 × 38.1 mm)",
+      "a4_4x10": "4 × 10 (48.5 × 25.4 mm)"
+    },
+    "settingUnknown": "Your account cannot read the shop's setting. Check the choice before printing.",
+    "barcode": "Barcode",
+    "print": {
+      "perKg": "{{price}} per kg",
+      "each": "{{price}} each",
+      "until": "until {{date}}",
+      "member": "Members: {{price}}",
+      "reduced": "REDUCED",
+      "useBy": "Use by {{date}}"
+    },
+    "shelf": {
+      "title": "Shelf labels",
+      "at": "Prices on",
+      "atHint": "Leave empty for tomorrow's opening",
+      "category": "Category",
+      "allCategories": "All categories",
+      "outOfDate": "Out of date",
+      "none": "All labels are up to date",
+      "add": "Add a product",
+      "added": "Added products",
+      "selectAll": "Select all shown",
+      "select": "Select {{name}}",
+      "clear": "Clear selection",
+      "start": "Start at label",
+      "startHint": "For a part-used sheet: 1 to {{max}}",
+      "startInvalid": "Enter a number from 1 to {{max}}",
+      "print_one": "Print {{count}} label",
+      "print_other": "Print {{count}} labels",
+      "tooMany": "Select at most {{max}} products",
+      "skipped": "Not printed, no price on that date: {{names}}",
+      "mark_one": "Mark {{count}} label as printed",
+      "mark_other": "Mark {{count}} labels as printed",
+      "markHint": "Mark them only after they have come out of the printer.",
+      "marked_one": "{{count}} label marked as printed",
+      "marked_other": "{{count}} labels marked as printed",
+      "printFailed": "Printing failed. Try again.",
+      "product": "Product",
+      "sku": "SKU",
+      "price": "Price"
+    },
+    "markdown": {
+      "title": "Reduced stickers",
+      "product": "Product",
+      "current": "Current price: {{price}}",
+      "noPrice": "This product has no price",
+      "change": "Choose another product",
+      "price": "Reduced price",
+      "priceHint": "For one pack or item",
+      "weight": "Weight (kg)",
+      "weightInvalid": "Enter a weight from 0.001 to 100 kg",
+      "useBy": "Use by (optional)",
+      "reason": "Reason",
+      "count": "Number of stickers",
+      "countInvalid": "Enter 1 to 200",
+      "required": "Required",
+      "create": "Create and print",
+      "creating": "Creating…",
+      "created_one": "Created {{count}} sticker",
+      "created_other": "Created {{count}} stickers",
+      "recent": "Recent reductions",
+      "none": "No reductions yet",
+      "was": "Was",
+      "now": "Now",
+      "created": "Created",
+      "useByColumn": "Use by",
+      "stickers": "Stickers",
+      "counts": "{{unsold}} unsold · {{sold}} sold · {{voided}} voided",
+      "cancelled": "Cancelled",
+      "print": "Print",
+      "printFor": "Print stickers for {{name}}",
+      "cancel": "Cancel",
+      "cancelFor": "Cancel markdown for {{name}}",
+      "cancelTitle": "Cancel stickers?",
+      "cancelMessage": "Stickers not yet sold will be refused at the till. This cannot be undone.",
+      "cancelConfirm": "Cancel stickers"
+    }
   }
 }

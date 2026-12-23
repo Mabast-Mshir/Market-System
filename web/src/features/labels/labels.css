@@ -1,0 +1,94 @@
+/* Shelf label sheets (A4) and markdown stickers (label printer). Print only; hidden on screen. */
+@page labels { size: A4; margin: 0 }
+/* One named page per sticker size in the checkout settings; "stickers" is the default 58 x 40. */
+@page stickers { size: 58mm 40mm; margin: 0 }
+@page stickers-50x30 { size: 50mm 30mm; margin: 0 }
+@page stickers-40x30 { size: 40mm 30mm; margin: 0 }
+
+#labels-print-root, #stickers-print-root { display: none; }
+
+.label-sheet { display: grid; align-content: start; justify-content: start; box-sizing: border-box; inline-size: 210mm; color: #000; background: #fff; }
+.label-cell { overflow: hidden; }
+.label {
+  box-sizing: border-box;
+  block-size: 100%;
+  padding: 1mm 3mm;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  text-align: center;
+  font-family: system-ui, sans-serif;
+  font-size: 8pt;
+  line-height: 1.15;
+}
+.label__name {
+  font-weight: 600;
+  font-size: 9pt;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.label__price { font-size: 18pt; font-weight: 800; }
+.label__unit { font-size: 7pt; }
+.label__promo, .label__member { font-weight: 700; }
+.label__code { margin-block-start: auto; display: flex; flex-direction: column; align-items: center; }
+.label__barcode { inline-size: 32mm; block-size: 7mm; }
+.label__digits { font-size: 7pt; font-variant-numeric: tabular-nums; }
+/* 25.4 mm labels: smaller type and a shorter barcode. */
+.label-sheet--a4_4x10 .label { padding: 0.8mm 1.5mm; font-size: 6pt; line-height: 1.05; }
+.label-sheet--a4_4x10 .label__name { font-size: 6.5pt; }
+.label-sheet--a4_4x10 .label__price { font-size: 12pt; }
+.label-sheet--a4_4x10 .label__unit, .label-sheet--a4_4x10 .label__digits { font-size: 5pt; }
+.label-sheet--a4_4x10 .label__barcode { inline-size: 26mm; block-size: 5mm; }
+
+.sticker {
+  box-sizing: border-box;
+  inline-size: 58mm;
+  block-size: 40mm;
+  padding: 1.5mm 2mm;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  text-align: center;
+  font-family: system-ui, sans-serif;
+  font-size: 8pt;
+  line-height: 1.15;
+  color: #000;
+  background: #fff;
+}
+.sticker__title { font-weight: 800; font-size: 11pt; }
+.sticker__name { max-inline-size: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sticker__prices { display: flex; align-items: baseline; gap: 2mm; }
+.sticker__new { font-size: 18pt; }
+.sticker__small, .sticker__digits { font-size: 7pt; }
+.sticker__barcode { display: block; inline-size: 36mm; block-size: 9mm; }
+.sticker--50x30, .sticker--40x30 { block-size: 30mm; padding: 1mm; font-size: 7pt; line-height: 1.05; }
+.sticker--50x30 { inline-size: 50mm; }
+.sticker--40x30 { inline-size: 40mm; }
+.sticker--50x30 .sticker__title, .sticker--40x30 .sticker__title { font-size: 9pt; }
+.sticker--50x30 .sticker__new, .sticker--40x30 .sticker__new { font-size: 13pt; }
+.sticker--50x30 .sticker__small, .sticker--40x30 .sticker__small,
+.sticker--50x30 .sticker__digits, .sticker--40x30 .sticker__digits { font-size: 6pt; }
+.sticker--50x30 .sticker__barcode, .sticker--40x30 .sticker__barcode { inline-size: 32mm; block-size: 6mm; }
+
+/* Every print rule is scoped to the body class that is set only while these print. */
+@media print {
+  body.printing-labels > * { display: none !important; }
+  body.printing-labels > #labels-print-root { display: block !important; page: labels; }
+  body.printing-labels { margin: 0; padding: 0; background: #fff; }
+  body.printing-labels .label-sheet { break-after: page; }
+  body.printing-labels .label-sheet:last-child { break-after: auto; }
+
+  body.printing-stickers > * { display: none !important; }
+  body.printing-stickers > #stickers-print-root { display: block !important; }
+  body.printing-stickers { margin: 0; padding: 0; background: #fff; }
+  body.printing-stickers .sticker { break-after: page; break-inside: avoid; }
+  body.printing-stickers .sticker:last-child { break-after: auto; }
+  body.printing-stickers .sticker--58x40 { page: stickers; }
+  body.printing-stickers .sticker--50x30 { page: stickers-50x30; }
+  body.printing-stickers .sticker--40x30 { page: stickers-40x30; }
+}

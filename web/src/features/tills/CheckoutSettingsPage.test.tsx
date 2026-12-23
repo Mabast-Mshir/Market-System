@@ -27,6 +27,10 @@ const settings = () => ({
   blind_close: false,
   receipt_email_enabled: false,
   till_idle_lock_minutes: 5,
+  markdown_prefix: "29",
+  markdown_max_bp: 9000,
+  markdown_label_size: "58x40",
+  shelf_label_sheet: "a4_3x8",
   receipt_header: { legal_name: "Shop" },
   scale_layouts: [{ pattern: "21IIIIIVVVVVC", value_kind: "weight_g", value_scale: 1 }],
 });
@@ -135,6 +139,40 @@ describe("CheckoutSettingsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(puts()[0][1]!.json).toEqual({ receipt_email_enabled: true });
+  });
+
+  it("sends the sticker and label sheet settings", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    const prefix = await screen.findByLabelText("Sticker prefix");
+    await userEvent.clear(prefix);
+    await userEvent.type(prefix, "28");
+    const limit = screen.getByLabelText("Largest reduction (basis points)");
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "5000");
+    await userEvent.selectOptions(screen.getByLabelText("Sticker size"), "40x30");
+    await userEvent.selectOptions(screen.getByLabelText("Shelf label sheet"), "a4_2x7");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({
+      markdown_prefix: "28", markdown_max_bp: 5000, markdown_label_size: "40x30", shelf_label_sheet: "a4_2x7",
+    });
+  });
+
+  it("shows a prefix clash on the prefix field until it is edited", async () => {
+    mocked.mockImplementation(async (_p: string, init?: RequestInit) => {
+      if (init?.method === "PUT") throw new ApiError(422, "markdown_prefix_clash", "clash");
+      return settings();
+    });
+    renderAt("/settings/checkout", routes, PERMS);
+    const prefix = await screen.findByLabelText("Sticker prefix");
+    await userEvent.clear(prefix);
+    await userEvent.type(prefix, "21");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(prefix).toHaveAttribute("aria-invalid", "true"));
+    expect(prefix).toHaveAccessibleDescription("A scale label already uses that prefix");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await userEvent.type(prefix, "{Backspace}2");
+    expect(prefix).not.toHaveAttribute("aria-invalid");
   });
 
   it("edits the tender list", async () => {

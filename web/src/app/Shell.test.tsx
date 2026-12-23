@@ -108,12 +108,13 @@ describe("Shell", () => {
 });
 
 describe("Shell pricing navigation", () => {
-  const links = () => ["Promotions", "Price lists", "Upcoming prices"].filter((n) => screen.queryByRole("link", { name: n }));
+  const links = () => ["Promotions", "Price lists", "Upcoming prices", "Shelf labels", "Reduced stickers"].filter((n) => screen.queryByRole("link", { name: n }));
 
   it.each([
     [["promotions.manage"], ["Promotions"]],
     [["prices.edit"], ["Price lists"]],
-    [["catalogue.view"], ["Upcoming prices"]],
+    [["catalogue.view"], ["Upcoming prices", "Shelf labels"]],
+    [["markdowns.create"], ["Reduced stickers"]],
     [["stock.view"], []],
   ])("%j shows %j", async (permissions, expected) => {
     await initI18n("en");
