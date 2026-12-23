@@ -27,6 +27,10 @@ const report = (over: Record<string, unknown> = {}) => ({
   shifts: [{ id: "sh1", till_code: "T1", cashier: "Sara", opened_at: "2026-12-20T05:00:00Z", closed_at: "2026-12-20T15:00:00Z",
     expected_minor: 4000, counted_minor: 3800, variance_minor: -200, spans_cutoff: false }],
   variance_minor: -200, open_shifts: 0, shifts_spanning_cutoff: 0, manual: { count: 1, total_minor: 700 },
+  promotions: [
+    { promotion_id: "pr1", name: { en: "Milk week" }, count_sales: 7, discount_minor: 350 },
+    { promotion_id: "pr2", name: { ar: "عرض الخبز" }, count_sales: 2, discount_minor: 40 },
+  ],
   ...over,
 });
 
@@ -64,6 +68,13 @@ describe("ZReportPage", () => {
     const section = (await screen.findByRole("heading", { name: "Drawer openings" })).closest("section")!;
     expect(within(section).getByRole("row", { name: /No sales/ })).toHaveTextContent("4");
     expect(within(section).getByRole("row", { name: /Receipt reprints/ })).toHaveTextContent("3");
+  });
+
+  it("lists the day's promotions with their sales and discount", async () => {
+    renderAt("/reports/z", routes, ["reports.view"]);
+    const section = (await screen.findByRole("heading", { name: "Promotions" })).closest("section")!;
+    const rows = within(section).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((c) => c.textContent));
+    expect(rows).toEqual([["Milk week", "7", "$3.50"], ["عرض الخبز", "2", "$0.40"]]);
   });
 
   it("makes no tills request without tills.manage", async () => {

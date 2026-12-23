@@ -7,6 +7,7 @@ import { useAuth } from "../../app/auth";
 import { apiErrorText } from "../../lib/errors";
 import { formatMoney } from "../../lib/format";
 import { useCheckoutSettings } from "../tills/api";
+import { promotionName } from "../promotions/promotionText";
 import { printWithBodyClass } from "../till/printDoc";
 import { businessDayAt } from "./storeTime";
 import "./zreport.css";
@@ -145,6 +146,24 @@ export function ZReportPage() {
               </tbody>
             </table>
             <p className="form-note">{t("zreport.identity")}</p>
+          </section>
+
+          <section className="zreport__section" aria-labelledby="z-promotions">
+            <h2 id="z-promotions">{t("zreport.promotions")}</h2>
+            <table className="table">
+              <thead><tr>
+                <th>{t("zreport.promotion")}</th><th className="num">{t("zreport.sales")}</th><th className="num">{t("zreport.discount")}</th>
+              </tr></thead>
+              <tbody>
+                {r.promotions.map((p) => (
+                  <tr key={p.promotion_id}>
+                    <td dir="auto">{promotionName(p.name, i18n.language, store.default_locale)}</td>
+                    <td className="num">{num(String(p.count_sales))}</td>
+                    <td className="num">{cell(p.discount_minor)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </section>
 
           <section className="zreport__section" aria-labelledby="z-refunds">

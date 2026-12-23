@@ -650,7 +650,8 @@
       "tax_id": "Tax ID",
       "phone": "Phone",
       "footer": "Footer"
-    }
+    },
+    "emailReceipts": "Email receipts to members who ask for them"
   },
   "till": {
     "notATill": {
@@ -865,7 +866,8 @@
           "damaged": "Damaged"
         }
       },
-      "reprint": "Reprint last"
+      "reprint": "Reprint last",
+      "savings": "Savings {{amount}}"
     },
     "pay": {
       "title": "Payment",
@@ -897,7 +899,8 @@
         "tooMuch": "That is more than is left to pay.",
         "overpaid": "The rest is already covered; no cash is needed."
       },
-      "cannotComplete": "The payments do not cover the sale yet. Add the missing payment first."
+      "cannotComplete": "The payments do not cover the sale yet. Add the missing payment first.",
+      "totalChanged": "The total changed to {{amount}} (a promotion started or ended). Check with the customer."
     },
     "returns": {
       "title": "Returns",
@@ -962,7 +965,8 @@
       "change": "Change",
       "barcode": "Barcode",
       "toPay": "To pay",
-      "paidOut": "Paid out"
+      "paidOut": "Paid out",
+      "saved": "You saved"
     }
   },
   "zreport": {
@@ -1021,7 +1025,9 @@
     },
     "drawer": "Drawer openings",
     "noSales": "No sales",
-    "reprints": "Receipt reprints"
+    "reprints": "Receipt reprints",
+    "promotions": "Promotions",
+    "promotion": "Promotion"
   },
   "manual": {
     "title": "Manual sales",

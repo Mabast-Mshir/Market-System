@@ -114,6 +114,33 @@ describe("PayScreen", () => {
     expect(within(dlg).queryByText("Checking…")).toBeNull();
   });
 
+  it("total_changed shows the new total, clears the payments and does not lock to Retry", async () => {
+    checkout.completeErrors = [new ApiError(409, "total_changed", "x", { total_minor: 300 })];
+    renderTill();
+    const dlg = await openPay();
+    await addTender(dlg, "Cash", "2.50");
+    basket.forcedTotal = 300; // the promotion has ended
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent(
+      "The total changed to $3.00 (a promotion started or ended). Check with the customer.",
+    );
+    expect(within(dlg).getByTestId("pay-total")).toHaveTextContent("$3.00");
+    expect(within(dlg).getByTestId("pay-remaining")).toHaveTextContent("$3.00");
+    expect(within(dlg).queryByRole("list", { name: "Payments" })).toBeNull();
+    expect(within(dlg).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(dlg).getByRole("button", { name: "Complete sale" })).toBeDisabled();
+    expect(within(dlg).getByRole("button", { name: "Cash" })).toBeEnabled();
+    // the basket behind the dialog is read again
+    await waitFor(() => expect(screen.getByRole("group", { name: "Total", hidden: true })).toHaveTextContent("$3.00"));
+    await addTender(dlg, "Cash", "3.00");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    await screen.findByTestId("pay-change");
+    const [a, b] = checkout.completes;
+    expect(checkout.completes).toHaveLength(2);
+    expect(b.idempotency_key).toBe(a.idempotency_key);
+    expect([a.expected_total_minor, b.expected_total_minor]).toEqual([250, 300]);
+  });
+
   it("new basket gets new key", async () => {
     renderTill();
     let dlg = await openPay();

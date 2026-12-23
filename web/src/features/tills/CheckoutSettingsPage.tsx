@@ -68,6 +68,7 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
   const [override, setOverride] = useState(String(initial.price_override_max_bp));
   const [idle, setIdle] = useState(String(initial.till_idle_lock_minutes));
   const [blind, setBlind] = useState(initial.blind_close);
+  const [emailReceipts, setEmailReceipts] = useState(initial.receipt_email_enabled);
   const [header, setHeader] = useState<Record<string, string>>({ ...initial.receipt_header });
   const [tenders, setTenders] = useState<Tender[]>(initial.tenders.map((x) => ({ ...x, label: { ...x.label } })));
   const [layouts, setLayouts] = useState<LayoutRow[]>(
@@ -127,6 +128,7 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
   }
   next.tax_rounding = taxRounding;
   next.blind_close = blind;
+  next.receipt_email_enabled = emailReceipts;
   next.tenders = tenders;
   next.receipt_header = Object.fromEntries(
     HEADER_KEYS.map((k) => [k, (header[k] ?? "").trim()] as const).filter(([, v]) => v !== ""),
@@ -276,6 +278,10 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
             {(p) => <input {...p} dir="auto" maxLength={200} value={header[k] ?? ""} onChange={(e) => setHeader((h) => ({ ...h, [k]: e.target.value }))} />}
           </Field>
         ))}
+        <label className="check">
+          <input type="checkbox" checked={emailReceipts} onChange={(e) => setEmailReceipts(e.target.checked)} />
+          {t("checkout.emailReceipts")}
+        </label>
       </fieldset>
 
       {mutation.isError && <p role="alert" className="form-error">{apiErrorText(mutation.error)}</p>}

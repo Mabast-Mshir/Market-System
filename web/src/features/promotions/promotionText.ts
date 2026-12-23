@@ -3,6 +3,14 @@ import type { components } from "../../api/schema";
 
 export type PromotionSummary = components["schemas"]["SummaryOut"];
 
+/**
+ * A promotion's stored {locale: text} name, picked as the server picks it for receipts: the
+ * screen's locale (or its language), else the store default's, else any.
+ */
+export function promotionName(name: Record<string, string>, locale: string, defaultLocale: string): string {
+  return name[locale] || name[locale.split("-")[0]] || name[defaultLocale] || Object.values(name)[0] || "";
+}
+
 /** Basis points as a percentage: 1250 -> 12.5. */
 const percent = (bp: number) => bp / 100;
 

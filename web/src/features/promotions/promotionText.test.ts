@@ -1,7 +1,7 @@
 import i18next from "i18next";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { initI18n } from "../../i18n";
-import { promotionText, type PromotionSummary } from "./promotionText";
+import { promotionName, promotionText, type PromotionSummary } from "./promotionText";
 
 const money = (minor: number) => (minor / 100).toFixed(2);
 const summary = (over: Partial<PromotionSummary>): PromotionSummary => ({
@@ -43,5 +43,16 @@ describe("promotionText (ar)", () => {
     [{ kind: "basket_threshold", min_spend_minor: 2000, percent_bp: 500 }, "أنفق 20.00 واحصل على خصم 5%"],
   ] as const)("%o", (over, expected) => {
     expect(text(over)).toBe(expected);
+  });
+});
+
+describe("promotionName", () => {
+  const name = { ar: "عرض", en: "Deal", ku: "داشکاندن" };
+  it("takes the locale's name, then its language, then the store default, then any", () => {
+    expect(promotionName(name, "en", "ar")).toBe("Deal");
+    expect(promotionName(name, "en-GB", "ar")).toBe("Deal");
+    expect(promotionName(name, "fr", "ar")).toBe("عرض");
+    expect(promotionName({ ku: "داشکاندن" }, "fr", "ar")).toBe("داشکاندن");
+    expect(promotionName({}, "en", "ar")).toBe("");
   });
 });

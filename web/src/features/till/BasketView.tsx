@@ -1,8 +1,9 @@
 import { useTranslation } from "react-i18next";
 import { formatQuantity } from "../../lib/format";
 import { displayName } from "../products/types";
+import { promotionName } from "../promotions/promotionText";
 import type { BasketLine, BasketOut } from "./useBasket";
-import { useTillMoney } from "./useTillSession";
+import { useTillMoney, useTillSession } from "./useTillSession";
 
 /** A quantity as the cashier reads it: whole items, or grams as kg. */
 export function lineQuantity(line: BasketLine, locale: string): string {
@@ -17,7 +18,11 @@ export function BasketView({ basket, selectedId, onSelect }: {
 }) {
   const { t, i18n } = useTranslation();
   const money = useTillMoney();
+  const defaultLocale = useTillSession().device.store.default_locale;
   const lines = basket?.lines ?? [];
+  const nameOfPromotion = new Map(
+    basket?.promotions.map((p) => [p.promotion_id, promotionName(p.name, i18n.language, defaultLocale)]),
+  );
   const num = (text: string) => <bdi dir="ltr">{text}</bdi>;
   return (
     <>
@@ -48,6 +53,11 @@ export function BasketView({ basket, selectedId, onSelect }: {
                 <td>
                   {displayName(line.name as Record<string, string>, i18n.language)}
                   {voided && <span className="sell-row__mark"> {t("till.sell.voided")}</span>}
+                  {line.applications.map((a) => (
+                    <div key={a.promotion_id} className="sell-row__promo">
+                      <span dir="auto">{nameOfPromotion.get(a.promotion_id)}</span> {num(`-${money(a.discount_minor)}`)}
+                    </div>
+                  ))}
                 </td>
                 <td className="num">{num(lineQuantity(line, i18n.language))}</td>
                 <td className="num">{num(money(line.unit_price_minor))}</td>
@@ -61,6 +71,9 @@ export function BasketView({ basket, selectedId, onSelect }: {
       <div role="group" aria-label={t("till.sell.total")} className="sell-total">
         <span className="sell-total__label">{t("till.sell.total")}</span>
         <span className="sell-total__amount" dir="ltr">{money(basket?.totals.total_minor ?? 0)}</span>
+        {basket && basket.discount_minor > 0 && (
+          <span className="sell-total__savings">{t("till.sell.savings", { amount: money(basket.discount_minor) })}</span>
+        )}
         {basket && basket.totals.tax_minor > 0 && (
           <span className="sell-total__tax">{t("till.sell.tax", { amount: money(basket.totals.tax_minor) })}</span>
         )}

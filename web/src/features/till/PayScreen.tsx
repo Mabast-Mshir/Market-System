@@ -47,7 +47,8 @@ export function PayScreen({ basket, onPaid, onClose }: {
   const exponent = device.store.currency_exponent;
   const settings = useTillSettings(true);
   const queryClient = useQueryClient();
-  const total = basket.totals.total_minor;
+  // The total this screen shows and sends; a total_changed refusal replaces it with the server's.
+  const [total, setTotal] = useState(basket.totals.total_minor);
 
   const [entries, setEntries] = useState<Entry[]>([]);
   const [code, setCode] = useState<string | null>(null);
@@ -164,10 +165,23 @@ export function PayScreen({ basket, onPaid, onClose }: {
           return;
         }
         if (!isUnknownOutcome(e)) {
-          if (e instanceof ApiError && (e.code === "basket_changed" || e.code === "basket_empty")) {
+          if (e instanceof ApiError && (e.code === "basket_changed" || e.code === "basket_empty" || e.code === "total_changed")) {
             void queryClient.invalidateQueries({ queryKey: basketKey });
           }
-          setError(apiErrorText(e));
+          const changedTo = e instanceof ApiError && e.code === "total_changed"
+            ? (e.details as { total_minor?: number } | null)?.total_minor
+            : undefined;
+          if (changedTo !== undefined) {
+            // Nothing was written, so the payment key stays. The payments were for the old total.
+            setTotal(changedTo);
+            setEntries([]);
+            setCode(null);
+            setAmount("");
+            setReference("");
+            setError(t("till.pay.totalChanged", { amount: money(changedTo) }));
+          } else {
+            setError(apiErrorText(e));
+          }
           setPhase("edit");
           return;
         }

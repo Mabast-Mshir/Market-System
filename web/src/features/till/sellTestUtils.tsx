@@ -12,6 +12,8 @@ export class FakeBasket {
   suspended: Array<Record<string, unknown>> = [];
   /** Forces the totals (to prove the client never sums lines). */
   forcedTotal: number | null = null;
+  /** Applied promotions as the server reports them; each one's saving sits on its first line. */
+  promotions: Array<{ promotion_id: string; name: Record<string, string>; kind: string; saving_minor: number; line_ids: string[] }> = [];
   products: Record<string, FakeProduct> = {
     "111": { id: "p1", name: "Milk", unit: "each", price: 250, sku: "MILK" },
     "222": { id: "p2", name: "Apples", unit: "weight", price: 400, sku: "APPL" },
@@ -32,7 +34,7 @@ export class FakeBasket {
     this.lines.push({
       id: `l${++this.seq}`, position: this.seq, product_id: p.id, sku: p.sku ?? p.id, name: { en: p.name },
       unit_type: p.unit, quantity, unit_price_minor: p.price, original_price_minor: p.price,
-      price_source: "catalogue", amount_minor: amount, discount_minor: 0, voided_at: null, barcode: null,
+      price_source: "catalogue", amount_minor: amount, discount_minor: 0, voided_at: null, barcode: null, applications: [],
     });
   }
 
@@ -45,9 +47,17 @@ export class FakeBasket {
   out(status = "open") {
     const live = this.lines.filter((l) => !l.voided_at);
     const sum = live.reduce((s, l) => s + (l.amount_minor as number), 0);
-    const total = this.forcedTotal ?? sum;
+    const discount = this.promotions.reduce((s, p) => s + p.saving_minor, 0);
+    const total = this.forcedTotal ?? sum - discount;
     return {
-      id: this.id, status, lines: this.lines.map((l) => ({ ...l })),
+      id: this.id, status,
+      lines: this.lines.map((l) => ({
+        ...l,
+        applications: this.promotions
+          .filter((p) => p.line_ids[0] === l.id)
+          .map((p) => ({ promotion_id: p.promotion_id, discount_minor: p.saving_minor })),
+      })),
+      promotions: this.promotions, discount_minor: discount,
       totals: { amount_minor: total, tax_minor: 0, total_minor: total, goods_total_minor: total, bands: [] },
       card_loads: [], suspended_at: null, expires_at: null,
     };

@@ -25,6 +25,7 @@ const settings = () => ({
   refund_limit_minor: null,
   price_override_max_bp: 1000,
   blind_close: false,
+  receipt_email_enabled: false,
   till_idle_lock_minutes: 5,
   receipt_header: { legal_name: "Shop" },
   scale_layouts: [{ pattern: "21IIIIIVVVVVC", value_kind: "weight_g", value_scale: 1 }],
@@ -124,6 +125,16 @@ describe("CheckoutSettingsPage", () => {
     });
     await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Some of the values are not valid");
+  });
+
+  it("turns emailed receipts on", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    const box = await screen.findByRole("checkbox", { name: "Email receipts to members who ask for them" });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({ receipt_email_enabled: true });
   });
 
   it("edits the tender list", async () => {

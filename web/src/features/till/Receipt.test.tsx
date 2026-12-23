@@ -50,6 +50,33 @@ describe("Receipt", () => {
     expect(labels).toEqual(["الإجمالي", "تقريب النقد", "المطلوب دفعه"]);
   });
 
+  it("prints each line's promotions and what was saved", () => {
+    const base = RECEIPT as ReceiptDoc;
+    const lines = [{ ...base.lines[0], promotions: [{ name: "Milk week", discount_minor: 50 }] }, base.lines[1]];
+    const { container } = render(
+      <Receipt doc={doc({ lines, promotions: [{ name: "Milk week", saving_minor: 50 }], savings_minor: 50, total_minor: 600, cash_rounding_minor: 0 })} />,
+    );
+    const rows = [...container.querySelectorAll(".receipt__lines .receipt__row, .receipt__totals .receipt__row, .receipt__saved")];
+    expect(rows.map((r) => r.textContent)).toMatchInlineSnapshot(`
+      [
+        "Milk$5.00",
+        "Milk week-$0.50",
+        "Bread$1.50",
+        "Subtotal$6.50",
+        "Total$6.00",
+        "You saved$0.50",
+      ]
+    `);
+    expect(screen.getByText("-$0.50")).toHaveAttribute("dir", "ltr");
+  });
+
+  it("prints no savings row when nothing was saved, and labels it in the receipt's locale", () => {
+    const { container, rerender } = render(<Receipt doc={doc()} />);
+    expect(container.querySelector(".receipt__saved")).toBeNull();
+    rerender(<Receipt doc={doc({ locale: "ar", savings_minor: 50 })} />);
+    expect(container.querySelector(".receipt__saved")).toHaveTextContent("وفّرت");
+  });
+
   it("has no copy marker on an original and a barcode drawn from the receipt code", () => {
     const { container } = render(<Receipt doc={doc()} />);
     expect(screen.queryByText("COPY")).toBeNull();

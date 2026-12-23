@@ -112,6 +112,33 @@ describe("SellScreen", () => {
     expect(calls("POST", "/api/baskets/current/lines")).toHaveLength(0);
   });
 
+  it("shows each line's promotions and savings under it, and the basket's savings", async () => {
+    basket.promotions = [
+      { promotion_id: "pr1", name: { en: "Milk week" }, kind: "amount_off", saving_minor: 50, line_ids: ["l1"] },
+      { promotion_id: "pr2", name: { ar: "عرض الخبز" }, kind: "percent_off", saving_minor: 15, line_ids: ["l2"] },
+    ];
+    renderTill();
+    await scan("111");
+    await scan("333");
+    await screen.findByText("Bread");
+    const [milk, bread] = within(screen.getByRole("table", { name: "Basket" })).getAllByRole("row").slice(1);
+    expect(within(milk).getByText("Milk week")).toBeInTheDocument();
+    expect(within(milk).getByText("-$0.50")).toHaveAttribute("dir", "ltr");
+    expect(within(milk).queryByText("-$0.15")).toBeNull();
+    expect(within(bread).getByText("عرض الخبز")).toBeInTheDocument(); // no English name: any will do
+    expect(within(bread).getByText("-$0.15")).toBeInTheDocument();
+    const totals = screen.getByRole("group", { name: "Total" });
+    expect(totals).toHaveTextContent("Savings $0.65");
+    expect(totals).toHaveTextContent("$3.35");
+  });
+
+  it("shows no savings line when nothing is saved", async () => {
+    renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    expect(screen.getByRole("group", { name: "Total" })).not.toHaveTextContent("Savings");
+  });
+
   it("totals come from server response", async () => {
     basket.forcedTotal = 9999;
     renderTill();

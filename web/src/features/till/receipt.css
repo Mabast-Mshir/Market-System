@@ -30,6 +30,7 @@
 .receipt__sub { padding-inline-start: 3mm; font-size: 8pt; }
 .receipt__totals { border-block-start: 1px dashed #000; padding-block: 1mm; margin-block-end: 2mm; }
 .receipt__row--total { font-weight: 700; font-size: 11pt; }
+.receipt__saved { font-weight: 700; margin-block-end: 2mm; }
 .receipt__bands { inline-size: 100%; border-collapse: collapse; margin-block-end: 2mm; font-size: 8pt; }
 .receipt__bands th, .receipt__bands td { text-align: start; padding: 0; }
 .receipt__bands td:last-child, .receipt__bands th:last-child { text-align: end; }

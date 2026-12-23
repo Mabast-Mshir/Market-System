@@ -75,6 +75,12 @@ export function Receipt({ doc }: { doc: ReceiptDoc }) {
                 {num(`${qty(line)} × ${money(line.unit_price_minor)}`)}
                 {line.discount_minor > 0 && <> · {t("till.receipt.discount")} {num(`-${money(line.discount_minor)}`)}</>}
               </div>
+              {line.promotions?.map((p, j) => (
+                <div key={j} className="receipt__sub receipt__row">
+                  <span dir="auto">{p.name}</span>
+                  <span>{num(`-${money(p.discount_minor)}`)}</span>
+                </div>
+              ))}
             </li>
           ))}
         </ul>
@@ -95,6 +101,9 @@ export function Receipt({ doc }: { doc: ReceiptDoc }) {
           </>
         )}
       </div>
+      {doc.savings_minor > 0 && (
+        <div className="receipt__row receipt__saved"><span>{t("till.receipt.saved")}</span><span>{num(money(doc.savings_minor))}</span></div>
+      )}
       {doc.bands.length > 0 && (
         <table className="receipt__bands" aria-label={t("till.receipt.bands")}>
           <thead>
