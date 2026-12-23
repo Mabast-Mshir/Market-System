@@ -70,7 +70,9 @@ class RefundMethodOut(BaseModel):
 
 
 class RefundLimitsOut(BaseModel):
-    cash_max_minor: int | None  # null: the sale used no gift card, store credit or points
+    # what may still go out in cash or by bank card, together; null: the sale used no gift card,
+    # store credit or points
+    non_credit_max_minor: int | None
     methods: list[RefundMethodOut]  # those of them that can still take a refund
 
 

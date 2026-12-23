@@ -267,22 +267,26 @@ A **store credit note** is a printed slip with a barcode that holds money for a 
 ### Refunds go back the way they were paid
 
 When a sale with its receipt was paid by gift card, store credit or points, the refund goes back
-the same way, so that they cannot be turned into cash:
+the same way, so that they cannot be turned into money outside the shop:
 
 - The till chooses that method and shows the **limits**: how much may go back to each method, and
-  how much in **cash**. Cash is limited to the part of the goods that was *not* paid by gift card,
-  store credit or points, less what was already refunded in cash or to a bank card. For example,
-  goods of 30.00 paid with 20.00 from a gift card and 10.00 in cash give at most 10.00 in cash.
+  how much in **cash and to a bank card together**. That shared limit is the part of the goods that
+  was *not* paid by gift card, store credit or points, less what was already refunded in cash or to
+  a bank card. For example, goods of 30.00 paid with 20.00 from a gift card and 10.00 by bank card
+  give at most 10.00 in cash and to the bank card, however the two are combined. Refunds to a gift
+  card, points or a credit note do not use up this limit.
 - **A refund larger than one method allows**: make **two returns**, for example two items to the gift
   card and one in cash.
 - **Gift card**: the customer brings the card that paid. **Store credit**: a **new** note is printed,
   up to what was paid that way (with the setting **With or without a receipt** there is no such
   limit). **Points** go back to the member.
-- **Cash above the limit needs a supervisor** (permission **Refund gift cards, store credit or points
-  in cash**, `refunds.credit_as_cash`; supervisors and managers have it by default). Use it when the
+- **Cash or a bank card refund above the limit needs a supervisor** (permission **Refund gift cards, store credit or points
+  in cash or to a bank card**, `refunds.credit_as_cash`; supervisors and managers have it by default). Use it when the
   gift card is lost, blocked or expired, when the member was deleted, or when a single item costs
-  more than a method allows. Check why before approving. Cash approved this way counts against
-  the limit of later returns of the same sale.
+  more than a method allows. Check why before approving. A refund approved this way counts against
+  the limit of later returns of the same sale. No approval lets a bank card take back more than it
+  paid. The audit log shows the amount above the limit (`credit_as_cash_minor`).
+- **A free item** (0.00) cannot go to a gift card or credit note: choose **Cash**.
 - If the refund is also above the **refund limit**, one person must hold both that permission and
   **Large refunds** (a manager by default) and approves once for both.
 - Sales paid only in cash or by bank card, and returns without a receipt, are not affected.

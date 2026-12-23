@@ -5960,7 +5960,14 @@
       },
       "RefundLimitsOut": {
         "properties": {
-          "cash_max_minor": {
+          "methods": {
+            "items": {
+              "$ref": "#/components/schemas/RefundMethodOut"
+            },
+            "title": "Methods",
+            "type": "array"
+          },
+          "non_credit_max_minor": {
             "anyOf": [
               {
                 "type": "integer"
@@ -5969,18 +5976,11 @@
                 "type": "null"
               }
             ],
-            "title": "Cash Max Minor"
-          },
-          "methods": {
-            "items": {
-              "$ref": "#/components/schemas/RefundMethodOut"
-            },
-            "title": "Methods",
-            "type": "array"
+            "title": "Non Credit Max Minor"
           }
         },
         "required": [
-          "cash_max_minor",
+          "non_credit_max_minor",
           "methods"
         ],
         "title": "RefundLimitsOut",

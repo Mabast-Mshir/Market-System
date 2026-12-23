@@ -45,7 +45,7 @@ export class FakeCheckout {
   remaining = 3;
   lookupError: ApiError | null = null;
   /** The server's refund limits; by default those of a sale nothing was returned from. */
-  limits: { cash_max_minor: number | null; methods: { method: string; remaining_minor: number }[] } | null = null;
+  limits: { non_credit_max_minor: number | null; methods: { method: string; remaining_minor: number }[] } | null = null;
   basket: FakeBasket | null = null;
 
   saleOut(body: Record<string, unknown>) {
@@ -63,9 +63,9 @@ export class FakeCheckout {
   saleLimits() {
     const { payments, total_minor } = this.soldSale();
     const credit = payments.filter((p) => ["gift_card", "store_credit", "points"].includes(p.method));
-    if (credit.length === 0) return { cash_max_minor: null, methods: [] };
+    if (credit.length === 0) return { non_credit_max_minor: null, methods: [] };
     return {
-      cash_max_minor: Math.max(0, total_minor - credit.reduce((n, p) => n + p.amount_minor, 0)),
+      non_credit_max_minor: Math.max(0, total_minor - credit.reduce((n, p) => n + p.amount_minor, 0)),
       methods: credit.map((p) => ({ method: p.method, remaining_minor: p.amount_minor })),
     };
   }

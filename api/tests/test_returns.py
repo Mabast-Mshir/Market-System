@@ -533,7 +533,7 @@ def test_returnable_lists_remaining_quantities(client, db, clock):
     refund(client, sale, [(0, 2, "sellable")])
     r = client.get(f"/api/sales/{sale['id']}/returnable")
     assert r.status_code == 200, r.text
-    assert r.json()["refund_limits"] == {"cash_max_minor": None, "methods": []}
+    assert r.json()["refund_limits"] == {"non_credit_max_minor": None, "methods": []}
     (row,) = r.json()["lines"]
     assert (row["returned_quantity"], row["remaining_quantity"]) == (2, 1)
     assert row["line"]["id"] == sale["lines"][0]["id"]

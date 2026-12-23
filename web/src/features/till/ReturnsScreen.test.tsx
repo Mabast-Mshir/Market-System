@@ -329,7 +329,7 @@ describe("ReturnsScreen: gift cards and store credit", () => {
 
   it("shows how much may go back each way, and preselects the card", async () => {
     paidBy("gift_card");
-    checkout.limits = { cash_max_minor: 1000, methods: [{ method: "gift_card", remaining_minor: 2000 }] };
+    checkout.limits = { non_credit_max_minor: 1000, methods: [{ method: "gift_card", remaining_minor: 2000 }] };
     renderTill();
     const dlg = await openReturns();
     await lookup(dlg);
@@ -349,7 +349,7 @@ describe("ReturnsScreen: gift cards and store credit", () => {
 
   it("offers a supervisor's approval for cash above the limit, naming what is approved", async () => {
     paidBy("gift_card");
-    checkout.limits = { cash_max_minor: 0, methods: [{ method: "gift_card", remaining_minor: 1000 }] };
+    checkout.limits = { non_credit_max_minor: 0, methods: [{ method: "gift_card", remaining_minor: 1000 }] };
     checkout.returnErrors = [new ApiError(403, "approval_required", "x", { permission: "refunds.credit_as_cash", ...checkout.limits })];
     renderTill();
     const dlg = await openReturns();
@@ -358,7 +358,7 @@ describe("ReturnsScreen: gift cards and store credit", () => {
     await userEvent.type(qty(dlg, "Milk"), "1");
     await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
     const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
-    expect(approval).toHaveTextContent("Refund gift cards, store credit or points in cash");
+    expect(approval).toHaveTextContent("Refund gift cards, store credit or points in cash or to a bank card");
     await userEvent.type(within(approval).getByLabelText("Supervisor username"), "boss");
     await userEvent.type(within(approval).getByLabelText("PIN"), "4321");
     await userEvent.click(within(approval).getByRole("button", { name: "Approve" }));
@@ -369,12 +369,77 @@ describe("ReturnsScreen: gift cards and store credit", () => {
 
   it("a card that cannot take the money back is not offered, and the till says to use cash", async () => {
     paidBy("gift_card");
-    checkout.limits = { cash_max_minor: 0, methods: [] };
+    checkout.limits = { non_credit_max_minor: 0, methods: [] };
     renderTill();
     const dlg = await openReturns();
     await lookup(dlg);
     expect(methods(dlg)).toEqual(["Cash"]);
     expect(within(dlg).getByText(/^Gift card cannot take a refund/)).toHaveTextContent("a supervisor must approve");
+  });
+
+  it("cash and the bank card share one limit line, and over it the text names both", async () => {
+    const sold = checkout.soldSale();
+    checkout.soldSale = () => ({
+      ...sold,
+      payments: [sold.payments[0], { id: "pay9", method: "gift_card", is_cash: false, amount_minor: 400, reference: "•••• 0001" }],
+    });
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    const list = within(dlg).getByRole("list", { name: "Refund limits" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Gift card: up to $4.00", "Cash + Card: up to $6.00"]);
+    expect(within(dlg).getByText(/Cash or a bank card refund over the limit needs a supervisor/)).toBeInTheDocument();
+  });
+
+  it("a free item on the gift card tells the cashier to choose cash", async () => {
+    paidBy("gift_card");
+    checkout.returnErrors = [new ApiError(422, "nothing_to_refund", "x")];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0001");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent("Choose cash");
+  });
+
+  const lookups = () => server.calls.filter((c) => c.path.endsWith("/returnable")).length;
+
+  it("reads the limits and quantities again after a refund over the limit", async () => {
+    paidBy("gift_card");
+    checkout.returnErrors = [new ApiError(409, "refund_over_tender", "x")];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0001");
+    // meanwhile another till took one back to the card
+    checkout.remaining = 2;
+    checkout.limits = { non_credit_max_minor: 0, methods: [{ method: "gift_card", remaining_minor: 300 }] };
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    expect(await within(dlg).findByText("Gift card: up to $3.00")).toBeInTheDocument();
+    expect(within(dlg).getByText("2 left")).toBeInTheDocument();
+    expect(qty(dlg, "Milk")).toHaveValue("1"); // what was typed stays
+    expect(within(dlg).getByRole("alert")).toHaveTextContent("two returns");
+    expect(lookups()).toBe(2);
+  });
+
+  it("reads them again after a cancelled approval, keeping the chosen method", async () => {
+    paidBy("gift_card");
+    checkout.returnErrors = [new ApiError(403, "approval_required", "x", { permission: "refunds.credit_as_cash" })];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "cash");
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    checkout.limits = { non_credit_max_minor: 0, methods: [{ method: "gift_card", remaining_minor: 300 }] };
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
+    await userEvent.click(within(approval).getByRole("button", { name: "Cancel" }));
+    expect(await within(dlg).findByText("Gift card: up to $3.00")).toBeInTheDocument();
+    expect(within(dlg).getByLabelText("Refund method")).toHaveValue("cash");
+    expect(within(dlg).getByRole("button", { name: "Refund" })).toBeEnabled();
+    expect(lookups()).toBe(2);
   });
 
   it("a card blocked meanwhile, or a refund over the limit, says what to do instead", async () => {

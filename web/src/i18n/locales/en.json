@@ -232,6 +232,7 @@
     "no_price": "This product has no price right now",
     "no_shift": "There is no open shift. Open a shift first.",
     "no_tax_rate": "This product's tax class has no rate set",
+    "nothing_to_refund": "Nothing was paid for this, so there is nothing to put on a card or credit note. Choose cash.",
     "note_invalid": "The note is too long or has a character that is not allowed",
     "note_required": "A note is required",
     "occurred_at_out_of_range": "The sale time is outside the allowed range",
@@ -536,7 +537,7 @@
       "issue": "Issue refunds",
       "no_receipt": "Refund without a receipt",
       "large": "Large refunds",
-      "credit_as_cash": "Refund gift cards, store credit or points in cash"
+      "credit_as_cash": "Refund gift cards, store credit or points in cash or to a bank card"
     },
     "reports": {
       "view": "View reports"
@@ -979,7 +980,7 @@
       "cashOnly": "Cash only",
       "limits": "Refund limits",
       "limit": "{{method}}: up to {{amount}}",
-      "overLimit": "If the refund is over a limit, make two returns. Cash over the limit needs a supervisor, for example when the card is lost or one item costs more than the limit.",
+      "overLimit": "If the refund is over a limit, make two returns. Cash or a bank card refund over the limit needs a supervisor, for example when the card is lost or one item costs more than the limit.",
       "closed": "{{method}} cannot take a refund: all of it is refunded already, the card is blocked or expired, or the member was deleted. Choose cash; over the limit, a supervisor must approve.",
       "useCash": "Choose cash instead; a supervisor may have to approve.",
       "reasonOptional": "Reason (optional)",

@@ -3875,10 +3875,10 @@ export interface components {
         };
         /** RefundLimitsOut */
         RefundLimitsOut: {
-            /** Cash Max Minor */
-            cash_max_minor: number | null;
             /** Methods */
             methods: components["schemas"]["RefundMethodOut"][];
+            /** Non Credit Max Minor */
+            non_credit_max_minor: number | null;
         };
         /** RefundMethodOut */
         RefundMethodOut: {

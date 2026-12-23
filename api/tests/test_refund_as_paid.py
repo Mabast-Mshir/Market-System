@@ -1,5 +1,6 @@
 """Refunds go back the way the customer paid: a sale paid with store credit, a gift card or
-points gives cash only up to its cash part, unless a supervisor approves more."""
+points gives cash and bank card refunds, together, only up to the part paid that way, unless a
+supervisor approves more."""
 
 import threading
 from dataclasses import replace
@@ -18,6 +19,7 @@ from test_returns import MAX, SUE, nothing_returned, refund
 from test_sales import add, card, cash, complete, err, product
 from test_store_credit import TENDERS, credit, credited, no_receipt, note_of, sell, settings
 
+from supermarket.audit.models import AuditLog
 from supermarket.auth.models import RolePermission
 from supermarket.checkout import basket_service, sale_service
 from supermarket.checkout.sale_service import TenderBody
@@ -39,16 +41,16 @@ def limits(client, sale):
     return r.json()["refund_limits"]
 
 
-def open_(cash_max, **methods):
+def open_(shared, **methods):
     return {
-        "cash_max_minor": cash_max,
+        "non_credit_max_minor": shared,
         "methods": [{"method": m, "remaining_minor": n} for m, n in methods.items()],
     }
 
 
-def needs_approval(r, cash_max, **methods):
+def needs_approval(r, shared, **methods):
     e = err(r, 403, "approval_required")
-    assert e["details"] == {"permission": CREDIT_AS_CASH, **open_(cash_max, **methods)}
+    assert e["details"] == {"permission": CREDIT_AS_CASH, **open_(shared, **methods)}
 
 
 def ok(r):
@@ -207,19 +209,111 @@ def test_card_refunds_use_up_the_cash_part(client, db, clock):
     needs_approval(refund(client, sale, ONE, approval=None), 0, gift_card=2000)
 
 
+def card_split(db, clock, client):
+    """A 3 x 10.00 sale: 20.00 by gift card, 10.00 by bank card."""
+    store, _, _ = credited(db, clock, client)
+    register(db, clock, store)
+    p = product(db, clock, store, "TOWEL", "10.00")
+    sell_load(client, CARD_A, 5000)
+    return sell(client, p, 3, [gift(CARD_A, 2000), card(1000, "AUTH-1")])
+
+
+def test_cash_refunds_use_up_the_card_part(client, db, clock):
+    """Cash first, then the bank card: the card's own cap is open, the shared limit is not."""
+    sale = card_split(db, clock, client)
+    ok(refund(client, sale, ONE))
+    to_card = {"method": "card", "reference": "R1"}
+    needs_approval(refund(client, sale, ONE, approval=None, **to_card), 0, gift_card=2000)
+    drop_permission(db, "supervisor", CREDIT_AS_CASH)
+    needs_approval(refund(client, sale, ONE, **to_card), 0, gift_card=2000)
+    ok(refund(client, sale, ONE, approval=MAX, **to_card))
+    # the approval lifted the shared limit; the card took 10.00 and has it back
+    e = err(refund(client, sale, ONE, approval=MAX, **to_card), 409, "refund_over_tender")
+    assert e["details"] == {"method": "card", "available_minor": 0}
+
+
+def test_over_the_card_cap_is_refused_before_a_pin_is_asked(client, db, clock):
+    sale = card_split(db, clock, client)
+    to_card = {"method": "card", "reference": "R1"}
+    for approval in (None, MAX):
+        r = refund(client, sale, [(0, 2, "sellable")], approval=approval, **to_card)
+        e = err(r, 409, "refund_over_tender")
+        assert e["details"] == {"method": "card", "available_minor": 1000}
+
+
+def test_gift_card_and_points_sale(client, db, clock):
+    """Both are credit tenders: each takes its own part, cash takes what neither paid."""
+    store, _, _ = credited(
+        db, clock, client, tenders=[*TENDERS, POINTS_TENDER], loyalty_enabled=True
+    )
+    register(db, clock, store)
+    p = product(db, clock, store, "TOWEL", "3.00")
+    member = enrol(client, phone="07700900123")
+    give(db, clock, store, member["id"], 300)
+    sell_load(client, CARD_A, 1000)
+    attach(client, member["id"])
+    sale = sell(client, p, 3, [gift(CARD_A, 300), pts(300), cash(300)])
+    assert limits(client, sale) == open_(300, gift_card=300, points=300)
+    ok(refund(client, sale, ONE, method="points"))
+    assert limits(client, sale) == open_(300, gift_card=300)
+    ok(refund(client, sale, ONE, method="gift_card", code=CARD_A))
+    assert limits(client, sale) == open_(300)
+    ok(refund(client, sale, ONE))
+
+
+def test_a_note_for_a_sale_not_paid_by_note_leaves_the_limit(client, db, clock):
+    """R14: the value stays in the shop, so it does not use up the cash and bank card part."""
+    store, _, sale = gift_split(db, clock, client)
+    settings(db, clock, store, store_credit_refunds="always")
+    drop_permission(db, "supervisor", CREDIT_AS_CASH)
+    ok(refund(client, sale, [(0, 2, "sellable")], method="store_credit"))  # over 10.00: exempt
+    assert limits(client, sale) == open_(1000, gift_card=1000)
+    ok(refund(client, sale, ONE))
+
+
+def test_audit_tells_the_amount_above_the_limit(client, db, clock):
+    _, _, sale = gift_split(db, clock, client)
+    ok(refund(client, sale, [(0, 2, "sellable")]))  # 20.00, 10.00 above the limit
+    ok(refund(client, sale, ONE, method="gift_card", code=CARD_A))
+    rows = db.scalars(select(AuditLog).where(AuditLog.action == "refund.issue"))
+    assert sorted(r.after["credit_as_cash_minor"] for r in rows) == [0, 1000]
+
+
+@pytest.mark.parametrize("over", ["shared limit", "tender cap"])
+def test_retry_that_lost_the_race_is_replayed_not_refused(client, db, clock, over):
+    """The first request committed after the retry looked its key up: the retry must get the
+    stored return, not a refusal caused by that very return."""
+    sale = card_split(db, clock, client)
+    how = {} if over == "shared limit" else {"method": "card", "reference": "R1"}
+    key = uuid4()
+    first = ok(refund(client, sale, ONE, key=key, **how))
+    real, calls = return_service._by_key, []
+
+    def miss_once(ctx, k):
+        calls.append(k)
+        return None if len(calls) == 1 else real(ctx, k)
+
+    with patch.object(return_service, "_by_key", miss_once):
+        again = refund(client, sale, ONE, key=key, approval=None, **how)
+    assert (again.status_code, again.json()["id"]) == (200, first["id"])
+
+
 def test_cash_only_sale_unchanged(client, db, clock):
     store, _, _ = credited(db, clock, client)
     p = product(db, clock, store, "SOAP", "5.00")
     drop_permission(db, "supervisor", CREDIT_AS_CASH)
     sale = sell(client, p, 2, [cash(1000)])
-    assert limits(client, sale) == {"cash_max_minor": None, "methods": []}
+    assert limits(client, sale) == {"non_credit_max_minor": None, "methods": []}
     e = err(refund(client, sale, ONE, approval=None), 403, "approval_required")
     assert e["details"] == {"permission": "refunds.issue"}
     err(refund(client, sale, ONE, method="store_credit"), 422, "method_not_allowed")
     ok(refund(client, sale, ONE))
     # a sale paid by bank card may still be refunded in cash, and so may a no-receipt return
     sale = sell(client, p, 1, [card(500, "AUTH-1")])
-    assert limits(client, sale)["cash_max_minor"] is None
+    assert limits(client, sale)["non_credit_max_minor"] is None
+    ok(refund(client, sale, ONE))
+    sale = sell(client, p, 2, [card(1000, "AUTH-2")])  # a bank-card-only sale, back to the card
+    ok(refund(client, sale, ONE, method="card", reference="R1"))
     ok(refund(client, sale, ONE))
     ok(no_receipt(client, p, 1, method="cash"))
 
@@ -318,18 +412,25 @@ def test_replay_answers_the_stored_cash_refund(client, db, clock):
     assert (again.status_code, again.json()["id"]) == (200, first["id"])
 
 
-def test_two_tills_cannot_both_take_the_cash_part(app_engine, owner_engine, clock):
-    """Both pass the unlocked check (1.00 of cash is left), then meet at the sale's lock."""
+@pytest.mark.parametrize("second", ["cash", "card"])
+def test_two_tills_cannot_both_take_the_shared_part(app_engine, owner_engine, clock, second):
+    """Both pass the unlocked check (1.00 may leave as money), then meet at the sale's lock.
+    With one in cash and one to the bank card, only the shared limit stops the second."""
     store_id = None
     skus = ("RPAID-A",)
     try:
         store_id, who, baskets, ctx_for, member_id = _world(app_engine, clock, "RPAID", 200)
 
+        paid_with = {
+            "cash": TenderBody(method="cash", amount_minor=100),
+            "card": TenderBody(method="card", amount_minor=100, reference="AUTH-1"),
+        }
+
         def till_ctx(session, i) -> Ctx:
             may = frozenset({"till.sell", "refunds.issue"})
             return replace(ctx_for(session, i), permissions=may)
 
-        with Session(app_engine) as s:  # 3 x 1.00: 2.00 in points, 1.00 in cash
+        with Session(app_engine) as s:  # 3 x 1.00: 2.00 in points, 1.00 in money
             ctx = ctx_for(s, 0)
             (line,) = basket_service.lines_of(s, baskets[0])
             basket_service.add_product(ctx, line.product_id, 2)
@@ -339,7 +440,7 @@ def test_two_tills_cannot_both_take_the_cash_part(app_engine, owner_engine, cloc
                 idempotency_key=uuid4(),
                 tenders=[
                     TenderBody(method="points", amount_minor=200),
-                    TenderBody(method="cash", amount_minor=100),
+                    paid_with[second],
                 ],
                 expected_total_minor=300,
             )
@@ -367,7 +468,8 @@ def test_two_tills_cannot_both_take_the_cash_part(app_engine, owner_engine, cloc
                             lines=[
                                 {"sale_line_id": line_id, "quantity": 1, "disposition": "sellable"}
                             ],
-                            method="cash",
+                            method=("cash", second)[i],
+                            reference="R1" if ("cash", second)[i] == "card" else None,
                         ),
                     )
                     session.commit()
@@ -389,7 +491,7 @@ def test_two_tills_cannot_both_take_the_cash_part(app_engine, owner_engine, cloc
         details = {"permission": CREDIT_AS_CASH, **open_(0, points=200)}
         assert outcomes[0][1:] == (403, "approval_required", details)
         with Session(app_engine) as check:
-            paid = select(func.count()).where(Return.store_id == store_id, Return.is_cash)
+            paid = select(func.count()).where(Return.store_id == store_id)
             assert check.scalar(paid) == 1
     finally:
         purge_store(owner_engine, store_id, skus=skus, tax_codes=("STD",))

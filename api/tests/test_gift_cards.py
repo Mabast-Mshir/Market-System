@@ -518,7 +518,7 @@ def test_refund_of_a_free_line_to_a_gift_card_is_refused(client, db, clock):
     err(
         refund(client, sale, [(1, 1, "sellable")], method="gift_card", code=CARD_A),
         422,
-        "amount_invalid",
+        "nothing_to_refund",
     )
     assert next_number(db, till) == 3  # no receipt number used
     assert ledger(db, CARD_A)[-1] == ("redeemed", -500, 500)

@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, ApprovalCancelled, withApproval } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
@@ -41,7 +41,8 @@ export function parseReturnQty(text: string, unit: Unit): number | null {
 
 /**
  * Takes goods back: by receipt or without one. A sale paid by gift card, store credit or points
- * goes back that way first; the server's limits say how much, and cash above them needs a supervisor.
+ * goes back that way first; the server's limits say how much, and more than the rest in cash or to a
+ * bank card needs a supervisor.
  */
 export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
@@ -53,6 +54,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const [noReceipt, setNoReceipt] = useState(false);
   const [code, setCode] = useState("");
   const [sale, setSale] = useState<SaleOut | null>(null);
+  const saleShown = useRef<string | null>(null); // the sale a late refresh must still belong to
   const [limits, setLimits] = useState<RefundLimits | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [method, setMethod] = useState("");
@@ -114,7 +116,9 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const needsReference = !methodIsCash && !["points", "gift_card", "store_credit"].includes(methodConf?.kind ?? "");
 
   // null: the sale used no gift card, store credit or points, so there is nothing to show
-  const cashMax = noReceipt || !sale ? null : (limits?.cash_max_minor ?? null);
+  const sharedMax = noReceipt || !sale ? null : (limits?.non_credit_max_minor ?? null);
+  // Cash and the recorded methods of the sale (bank card) share that one limit.
+  const sharedLabel = [cashTender?.code ?? "cash", ...used.filter((c) => !CREDIT_KINDS.includes(c))].map(tenderLabel).join(" + ");
 
   function chooseMethod(c: string) {
     setMethod(c);
@@ -142,6 +146,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
 
   function reset(toNoReceipt: boolean) {
     setNoReceipt(toNoReceipt);
+    saleShown.current = null;
     setSale(null);
     setLimits(null);
     setRows([]);
@@ -161,6 +166,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     try {
       const { found, returnable } = await lookup.mutateAsync(receipt);
       setSale(found);
+      saleShown.current = found.id;
       setLimits(returnable.refund_limits);
       setMethod("");
       setReference("");
@@ -179,12 +185,26 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      saleShown.current = null;
       setSale(null);
       setLimits(null);
       setRows([]);
       setError(apiErrorText(err));
     } finally {
       lookup.reset(); // a credit note may be scanned here: drop the code from the mutation's state
+    }
+  }
+
+  /** Another till may have refunded part of the sale: read what is left again, keep what was typed. */
+  async function refresh(saleId: string) {
+    try {
+      const now = await fetchReturnable(saleId);
+      if (saleShown.current !== saleId) return;
+      setLimits(now.refund_limits);
+      const left = new Map(now.lines.map((l) => [l.line.id, l.remaining_quantity]));
+      setRows((list) => list.map((r) => ({ ...r, remaining: left.get(r.id) ?? r.remaining })));
+    } catch {
+      // the figures shown stay; the server checks the refund again anyway
     }
   }
 
@@ -226,6 +246,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     } catch (err) {
       if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) {
         setPhase("edit");
+        if (err instanceof ApprovalCancelled && core.sale_id) void refresh(core.sale_id);
         return;
       }
       if (isUnknownOutcome(err)) {
@@ -241,6 +262,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       setCardCode("");
       setPhase("edit");
       const useCash = err instanceof ApiError && CARD_UNUSABLE.includes(err.code);
+      if (err instanceof ApiError && err.code === "refund_over_tender" && core.sale_id) void refresh(core.sale_id);
       setError(useCash ? `${apiErrorText(err)}. ${t("till.returns.useCash")}` : apiErrorText(err));
     }
   }
@@ -387,13 +409,13 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
                 )}
               </Field>
             )}
-            {cashMax !== null && (
+            {sharedMax !== null && (
               <div className="returns-limits">
                 <ul aria-label={t("till.returns.limits")}>
                   {openCredit.map((m) => (
                     <li key={m.method}>{t("till.returns.limit", { method: tenderLabel(m.method), amount: money(m.remaining_minor) })}</li>
                   ))}
-                  <li>{t("till.returns.limit", { method: tenderLabel(cashTender?.code ?? "cash"), amount: money(cashMax) })}</li>
+                  <li>{t("till.returns.limit", { method: sharedLabel, amount: money(sharedMax) })}</li>
                 </ul>
                 {closed.map((c) => <p key={c}>{t("till.returns.closed", { method: tenderLabel(c) })}</p>)}
                 <p>{t("till.returns.overLimit")}</p>

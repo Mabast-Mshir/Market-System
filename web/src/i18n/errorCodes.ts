@@ -65,6 +65,7 @@ export const API_ERROR_CODES = [
   "non_positive",
   "not_a_till",
   "not_adjustable",
+  "nothing_to_refund",
   "note_invalid",
   "note_required",
   "occurred_at_out_of_range",
