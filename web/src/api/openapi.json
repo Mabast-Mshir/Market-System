@@ -2083,8 +2083,81 @@
         "title": "EntryPageOut",
         "type": "object"
       },
+      "ExportEmailOut": {
+        "properties": {
+          "body_text": {
+            "title": "Body Text",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "sale_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Id"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "to_address": {
+            "title": "To Address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "to_address",
+          "subject",
+          "status",
+          "sale_id",
+          "created_at",
+          "sent_at",
+          "body_text"
+        ],
+        "title": "ExportEmailOut",
+        "type": "object"
+      },
       "ExportOut": {
         "properties": {
+          "emails": {
+            "items": {
+              "$ref": "#/components/schemas/ExportEmailOut"
+            },
+            "title": "Emails",
+            "type": "array"
+          },
           "points_ledger": {
             "items": {
               "$ref": "#/components/schemas/PointsEntryOut"
@@ -2118,7 +2191,8 @@
           "sales",
           "sales_summary",
           "points_ledger",
-          "stored_value_accounts"
+          "stored_value_accounts",
+          "emails"
         ],
         "title": "ExportOut",
         "type": "object"

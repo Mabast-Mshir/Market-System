@@ -2429,8 +2429,35 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /** ExportEmailOut */
+        ExportEmailOut: {
+            /** Body Text */
+            body_text: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Sale Id */
+            sale_id: string | null;
+            /** Sent At */
+            sent_at: string | null;
+            /** Status */
+            status: string;
+            /** Subject */
+            subject: string;
+            /** To Address */
+            to_address: string;
+        };
         /** ExportOut */
         ExportOut: {
+            /** Emails */
+            emails: components["schemas"]["ExportEmailOut"][];
             /** Points Ledger */
             points_ledger: components["schemas"]["PointsEntryOut"][];
             profile: components["schemas"]["ProfileOut"];

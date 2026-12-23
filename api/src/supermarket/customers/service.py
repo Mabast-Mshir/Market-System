@@ -402,7 +402,8 @@ def update_customer(ctx: Ctx, customer_id: UUID, patch: CustomerPatch) -> Custom
 
 def export_customer(ctx: Ctx, customer_id: UUID) -> dict[str, Any]:
     """Everything held about the customer (a subject access request): the profile, their
-    sales, the points ledger and the stored-value accounts held in their name (masked)."""
+    sales, the points ledger, the stored-value accounts held in their name (masked) and the
+    e-mails to them that are still kept."""
     customer = get_customer(ctx.session, customer_id)
     sales = [
         {
@@ -431,6 +432,7 @@ def export_customer(ctx: Ctx, customer_id: UUID) -> dict[str, Any]:
         }
         for a in stored_value.accounts_of_customer(ctx.session, customer.id)
     ]
+    emails = outbox.emails_of_customer(ctx.session, customer.id)
     audit.record(
         ctx,
         action="customer.export",
@@ -440,6 +442,7 @@ def export_customer(ctx: Ctx, customer_id: UUID) -> dict[str, Any]:
             "sales": len(sales),
             "points_entries": len(points),
             "stored_value_accounts": len(cards),
+            "emails": len(emails),
         },
     )
     return {
@@ -460,6 +463,7 @@ def export_customer(ctx: Ctx, customer_id: UUID) -> dict[str, Any]:
         "sales_summary": {"count": len(sales), "total_minor": sum(s["total_minor"] for s in sales)},
         "points_ledger": points,
         "stored_value_accounts": cards,
+        "emails": emails,
     }
 
 

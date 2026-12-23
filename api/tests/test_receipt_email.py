@@ -18,6 +18,7 @@ from test_loyalty import TENDERS
 from test_ops_jobs import RolledBackEngine
 from test_sales import add, cash, complete, err, product, setup
 
+from supermarket.audit.models import AuditLog
 from supermarket.core.settings import Settings
 from supermarket.customers import service as customers
 from supermarket.fiscal.document import ReceiptDoc
@@ -595,6 +596,35 @@ def test_delete_purges_pending_emails(client, db, clock, client_as):
     assert (str(kept.customer_id), kept.to_address) == (other["id"], "other@example.com")
 
 
+def test_export_includes_the_emails_held(client, db, clock, client_as):
+    store, p = shop(db, clock, client)
+    c = member(client)
+    _, sale = sell_to(client, p, c)
+    clock.advance(timedelta(minutes=1))
+    queue(db, clock, store, customer_id=UUID(c["id"]), status="sent")
+    queue(db, clock, store)  # nobody's
+    r = client_as("manager").post(f"/api/customers/{c['id']}/export")
+    assert r.status_code == 200, r.text
+    waiting, sent = r.json()["emails"]
+    assert sale["receipt_code"] in waiting["body_text"]
+    assert waiting["sale_id"] == sale["id"] and sale["receipt_code"] in waiting["subject"]
+    assert (waiting["to_address"], waiting["status"], waiting["sent_at"]) == (
+        EMAIL,
+        "pending",
+        None,
+    )
+    assert {k: v for k, v in sent.items() if k not in ("id", "created_at", "sent_at")} == {
+        "to_address": EMAIL,
+        "subject": "Receipt",
+        "status": "sent",
+        "body_text": "text",
+        "sale_id": None,
+    }
+    assert sent["created_at"] == sent["sent_at"] is not None
+    row = db.scalar(select(AuditLog).where(AuditLog.action == "customer.export"))
+    assert row.after["emails"] == 2 and EMAIL not in json.dumps(row.after)
+
+
 def test_retention_job(db, clock):
     store = make_store(db, clock)
     now = clock.now()
@@ -603,17 +633,21 @@ def test_retention_job(db, clock):
     new_sent = queue(db, clock, store, status="sent", sent_at=recent).id
     old_failed = queue(db, clock, store, status="failed", next_attempt_at=old, last_error="e").id
     new_failed = queue(db, clock, store, status="failed", next_attempt_at=recent).id
-    old_pending = queue(db, clock, store, next_attempt_at=old, created_at=old).id
+    # never sent (mail not set up): a stale receipt must not go out once it is
+    week = now - timedelta(days=7)
+    stale = queue(db, clock, store, created_at=week - timedelta(seconds=1)).id
+    new_pending = queue(db, clock, store, created_at=week).id
     engine = RolledBackEngine(db.connection())
-    assert jobs.job_mail_retention(engine, clock) == {"deleted_sent": 1, "blanked_failed": 1}
+    done = {"deleted_sent": 1, "blanked_failed": 1, "deleted_pending": 1}
+    assert jobs.job_mail_retention(engine, clock) == done
     left = {row.id: row for row in rows(db)}
-    assert set(left) == {new_sent, old_failed, new_failed, old_pending}
-    assert old_sent not in left
+    assert set(left) == {new_sent, old_failed, new_failed, new_pending}
+    assert old_sent not in left and stale not in left
     f = left[old_failed]
     assert (f.to_address, f.subject, f.body_text, f.body_html) == ("", "", "", "")
     assert f.status == "failed"
-    assert left[new_failed].to_address == left[old_pending].to_address == EMAIL
-    assert jobs.job_mail_retention(engine, clock) == {"deleted_sent": 0, "blanked_failed": 0}
+    assert left[new_failed].to_address == left[new_pending].to_address == EMAIL
+    assert jobs.job_mail_retention(engine, clock) == dict.fromkeys(done, 0)
 
 
 def test_app_role_cannot_rewrite_who_a_message_belongs_to(db, clock):

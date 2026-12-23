@@ -192,7 +192,8 @@ reason.
 The shop keeps only a member's name, phone number, email, card code and consent choices.
 
 - **"What do you hold about me?"** Open the customer and press **Export data**. A JSON file is
-  saved with their details, purchases, points history and any cards in their name. Give it to the
+  saved with their details, purchases, points history, any cards in their name and the emails
+  still kept. Give it to the
   member in person or by a secure route; do not leave copies on shared PCs.
 - **"Delete me."** Press **Delete customer** and give a reason (do not write the customer's name
   in the reason). Their name, phone number, email and member card are erased, any points
@@ -252,6 +253,10 @@ A **store credit note** is a printed slip with a barcode that holds money for a 
   **Never** and **With or without a receipt**. Notes can expire after a number of months
   (0 = never). Add a payment method of kind **Store credit** so that notes can be refunded to
   and paid with.
+- **Returns without a receipt** refund **today's shelf price**, not what the customer paid: the
+  till cannot know about a sticker or a promotion. Before approving one, the supervisor checks the
+  item for a **reduced sticker** and whether a **promotion** is or was running on it, and if so asks
+  for the receipt or refuses.
 - **Issuing**: in Returns choose **Store credit** as the refund method. The note prints with the
   refund receipt. That printout is the only place its code appears in full: give it to the
   customer. **Print receipt again** reprints it if the printer jammed.
@@ -290,6 +295,8 @@ Set these in `.env` (they reach the worker as environment variables):
   settings and the waiting receipts go out.
 - A message that cannot be sent is tried again after 1, 5, 30 and 120 minutes, then given up.
   Emails are in English.
+- A receipt still waiting after **7 days** is deleted, not sent, so setting mail up later never
+  sends old receipts. Sent emails are deleted after 30 days.
 
 ## 10. The money-owed report
 

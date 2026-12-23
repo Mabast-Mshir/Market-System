@@ -20,6 +20,7 @@ from smtplib import (
     SMTPNotSupportedError,
     SMTPServerDisconnected,
 )
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
@@ -40,6 +41,7 @@ BACKOFF_MINUTES = (1, 5, 30, 120)
 MAX_ATTEMPTS = len(BACKOFF_MINUTES) + 1
 ERROR_MAX = 500
 RETENTION = timedelta(days=30)
+PENDING_RETENTION = timedelta(days=7)
 
 _ADDRESS = re.compile(r"[^\s<>'\"(),;:]+@[^\s<>'\"(),;:]+")
 _BLANK = {"to_address": "", "subject": "", "body_text": "", "body_html": "", "last_error": None}
@@ -195,8 +197,31 @@ def purge_customer(session: Session, customer_id: UUID) -> None:
     session.execute(update(EmailOutbox).where(mine).values(**_BLANK))
 
 
+def emails_of_customer(session: Session, customer_id: UUID) -> list[dict[str, Any]]:
+    """Every message held for the customer, oldest first, for their data export."""
+    return [
+        {
+            "id": m.id,
+            "to_address": m.to_address,
+            "subject": m.subject,
+            "status": m.status,
+            "sale_id": m.sale_id,
+            "created_at": m.created_at,
+            "sent_at": m.sent_at,
+            "body_text": m.body_text,
+        }
+        for m in session.scalars(
+            select(EmailOutbox)
+            .where(EmailOutbox.customer_id == customer_id)
+            .order_by(EmailOutbox.created_at, EmailOutbox.id)
+        )
+    ]
+
+
 def apply_retention(session: Session, now: datetime) -> dict[str, int]:
-    """Delete sent messages after 30 days; blank failed ones 30 days after giving up."""
+    """Delete sent messages after 30 days; blank failed ones 30 days after giving up. Delete
+    messages still waiting after 7 days (mail not set up, or down): a stale receipt must not
+    go out when mail works again."""
     cutoff = now - RETENTION
     deleted = session.execute(
         delete(EmailOutbox).where(EmailOutbox.status == "sent", EmailOutbox.sent_at < cutoff)
@@ -210,4 +235,9 @@ def apply_retention(session: Session, now: datetime) -> dict[str, int]:
         )
         .values(**_BLANK)
     ).rowcount
-    return {"deleted_sent": deleted, "blanked_failed": blanked}
+    stale = session.execute(
+        delete(EmailOutbox).where(
+            EmailOutbox.status == "pending", EmailOutbox.created_at < now - PENDING_RETENTION
+        )
+    ).rowcount
+    return {"deleted_sent": deleted, "blanked_failed": blanked, "deleted_pending": stale}

@@ -132,12 +132,24 @@ class StoredValueAccountOut(BaseModel):
     expires_at: datetime | None
 
 
+class ExportEmailOut(BaseModel):
+    id: UUID
+    to_address: str
+    subject: str
+    status: str
+    sale_id: UUID | None
+    created_at: datetime
+    sent_at: datetime | None
+    body_text: str
+
+
 class ExportOut(BaseModel):
     profile: ProfileOut
     sales: list[ExportSaleOut]
     sales_summary: SalesSummaryOut
     points_ledger: list[PointsEntryOut]  # oldest first
     stored_value_accounts: list[StoredValueAccountOut]
+    emails: list[ExportEmailOut]  # oldest first
 
 
 def customer_out(c: Customer) -> CustomerOut:
