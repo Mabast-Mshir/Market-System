@@ -111,6 +111,33 @@ def _lock_balance(
     return row.quantity, row.avg_cost_micro
 
 
+# In Session.info: the last movement this session recorded, and its transaction.
+_LAST_MOVEMENT = "stock.last_movement"
+
+
+def _check_wasted_return(
+    ctx: Ctx, returned: StockMovement, product_id: UUID, movement_type: MovementType, delta: int
+) -> None:
+    """ValueError unless the movement throws away exactly what `returned`, the movement recorded
+    just before it in this transaction, brought back. The two then cancel out while the balance
+    row stays locked, so leaving the batches alone cannot make them exceed the stock; with
+    anything in between, or a second use, it could."""
+    last, transaction = ctx.session.info.get(_LAST_MOVEMENT, (None, None))
+    if not (
+        movement_type == MovementType.DAMAGED
+        and returned is last
+        and transaction is ctx.session.get_transaction()
+        and returned in ctx.session  # not rolled back with a savepoint
+        and returned.movement_type == MovementType.CUSTOMER_RETURN.value
+        and (returned.store_id, returned.product_id) == (ctx.store_id, product_id)
+        and returned.quantity_delta == -delta
+    ):
+        raise ValueError(
+            "wasted_return is only accepted for damaging all of a customer return recorded just "
+            "before in the same transaction"
+        )
+
+
 def record_movement(
     ctx: Ctx,
     *,
@@ -122,6 +149,7 @@ def record_movement(
     unit_cost_micro: int | None = None,
     new_batch: NewBatch | None = None,
     batch_id: UUID | None = None,
+    wasted_return: StockMovement | None = None,
 ) -> StockMovement:
     """Append a ledger row and move the balance, in the caller's transaction.
 
@@ -133,6 +161,9 @@ def record_movement(
     `batch_id` names, then from the open batches by earliest expiry; one that is empty, or not
     of this store and product, is passed over, since a batch never blocks a sale. Stock coming
     in without a batch has no known batch.
+
+    `wasted_return` is the customer return whose goods this `damaged` movement throws away at
+    once: they are the returned units themselves, so nothing is drawn from the batches.
     """
     received = movement_type == MovementType.RECEIVED
     if unit_cost_micro is not None and not received:
@@ -141,6 +172,10 @@ def record_movement(
         raise ValueError(f"new_batch is not accepted for {movement_type.value}")
     if batch_id is not None and quantity_delta > 0:
         raise ValueError("batch_id is only accepted for stock going out")
+    if wasted_return is not None:
+        if batch_id is not None:
+            raise ValueError("wasted_return draws from no batch: batch_id is not accepted")
+        _check_wasted_return(ctx, wasted_return, product_id, movement_type, quantity_delta)
     store_id = _store_id(ctx)
     try:
         validate_delta(movement_type, quantity_delta)
@@ -182,8 +217,9 @@ def record_movement(
     )
     if new_batch is not None:
         open_batch(ctx.session, movement, new_batch, quantity)
-    elif quantity_delta < 0 and has_open_batches:
+    elif quantity_delta < 0 and has_open_batches and wasted_return is None:
         draw_down(ctx.session, movement, batch_id)
+    ctx.session.info[_LAST_MOVEMENT] = (movement, ctx.session.get_transaction())
     return movement
 
 

@@ -178,6 +178,72 @@ def test_stock_coming_in_without_a_batch_changes_no_batch(world, db):
     assert on_hand(db, product.id) == 15
 
 
+def give_back(ctx, product_id, quantity):
+    return move(ctx, product_id, MovementType.CUSTOMER_RETURN, quantity)
+
+
+def test_wasted_return_draws_from_no_batch(world, db):
+    """The returned units are thrown away themselves: the batch they were sold from does not
+    change again, also when the stock is at or below zero."""
+    _, store, product, ctx = world
+    batch = deliver(ctx, product.id, 10, JAN)
+    move(ctx, product.id, MovementType.SOLD, -2)
+
+    def waste_two():
+        returned = give_back(ctx, product.id, 2)
+        move(ctx, product.id, MovementType.DAMAGED, -2, wasted_return=returned)
+        assert verify_ledger(db.connection(), store.id) == []
+
+    waste_two()
+    assert (on_hand(db, product.id), entries(db, batch)) == (8, [10, -2])
+    assert remaining(db, product.id) == {JAN: 8}
+    for sold, left in ((8, 0), (1, -1), (4, -5)):
+        move(ctx, product.id, MovementType.SOLD, -sold)
+        waste_two()
+        assert (on_hand(db, product.id), entries(db, batch)) == (left, [10, -2, -8])
+
+
+def test_wasted_return_is_refused_where_the_batches_could_break(world, db, clock):
+    _, store, product, ctx = world
+    other = make_product(db, clock, store, sku="P2")
+    batch = deliver(ctx, product.id, 10, JAN)
+
+    def refused(
+        returned, movement_type=MovementType.DAMAGED, delta=-2, product_id=product.id, **kw
+    ):
+        before = db.scalar(text("select count(*) from stock_movements"))
+        with pytest.raises(ValueError, match="wasted_return"):
+            move(ctx, product_id, movement_type, delta, wasted_return=returned, **kw)
+        assert db.scalar(text("select count(*) from stock_movements")) == before
+
+    returned = give_back(ctx, product.id, 2)
+    for movement_type in MovementType:
+        if movement_type != MovementType.DAMAGED:
+            refused(returned, movement_type)
+    refused(returned, delta=-3)
+    refused(returned, delta=-1)
+    refused(returned, product_id=other.id)
+    refused(returned, batch_id=batch)
+    move(ctx, product.id, MovementType.DAMAGED, -2, wasted_return=returned)
+    refused(returned)  # only once
+    refused(move(ctx, product.id, MovementType.OPENING_BALANCE, 2))  # not a return
+
+    # another movement came in between
+    returned = give_back(ctx, product.id, 2)
+    move(ctx, product.id, MovementType.SOLD, -1)
+    refused(returned)
+
+    # the return belongs to an earlier transaction, or was rolled back
+    returned = give_back(ctx, product.id, 2)
+    db.commit()
+    refused(returned)
+    savepoint = db.begin_nested()
+    returned = give_back(ctx, product.id, 2)
+    savepoint.rollback()
+    refused(returned)
+    assert verify_ledger(db.connection(), store.id) == []
+
+
 def test_new_batch_and_batch_id_only_where_they_make_sense(world, db):
     _, _, product, ctx = world
     with pytest.raises(ValueError, match="new_batch"):
@@ -212,7 +278,14 @@ def test_invariant_holds_after_every_movement(world, db):
     seen: set[str] = set()
     for step in range(400):
         roll = rng.random()
-        if roll < 0.2:
+        if roll < 0.05:
+            quantity = rng.randint(1, 8)
+            returned = give_back(ctx, product.id, quantity)
+            move(ctx, product.id, MovementType.DAMAGED, -quantity, wasted_return=returned)
+            quantity = 0
+            expected = held
+            seen.add("wasted return")
+        elif roll < 0.2:
             quantity = rng.randint(1, 30)
             expiry = JAN + timedelta(days=rng.randint(0, 5))
             known.append(deliver(ctx, product.id, quantity, expiry))
@@ -244,7 +317,7 @@ def test_invariant_holds_after_every_movement(world, db):
         assert held == expected, step
         assert on_hand(db, product.id) == balance, step
         assert verify_ledger(db.connection(), store.id) == [], step
-    assert len(seen) == 2 + len(out) + len(back), seen  # every kind of step happened
+    assert len(seen) == 3 + len(out) + len(back), seen  # every kind of step happened
 
 
 # ---- cost of a movement -------------------------------------------------------------------
@@ -274,6 +347,8 @@ def test_statements_per_movement_with_batches(world, db):
         batch = db.scalars(select(StockBatch.id).where(StockBatch.expiry_date == FEB)).one()
         assert cost(MovementType.CUSTOMER_RETURN, 1) == 3
         assert cost(MovementType.SOLD, -1) == 6
+        returned = move(ctx, product.id, MovementType.CUSTOMER_RETURN, 1)
+        assert cost(MovementType.DAMAGED, -1, wasted_return=returned) == 3
         assert cost(MovementType.SOLD, -1, batch_id=batch) == 6
         assert cost(MovementType.SOLD, -12) == 6  # over both batches
     finally:
@@ -338,6 +413,24 @@ def test_category_setting_is_inherited_and_overridden(world, db, clock):
     assert tracked() == [False, True, True, True]
     listed = {c["id"]: c["track_expiry"] for c in manager.get("/api/categories").json()}
     assert listed == {str(food.id): True, str(dairy.id): None, str(milk.id): None}
+
+
+def test_a_category_cycle_does_not_hang(owner_conn, clock):
+    """The API cannot make one, but a corrupt tree must still give an answer."""
+    session = Session(bind=owner_conn, join_transaction_mode="create_savepoint")
+    store = make_store(session, clock, code="CYCLE")
+    product = make_product(session, clock, store, sku="CYCLE-1")
+    ctx = system_ctx(session, clock, store.id)
+    top = catalogue.get_or_create_category_path(ctx, ["Food"])
+    low = catalogue.get_or_create_category_path(ctx, ["Food", "Dairy"])
+    product.category_id = low.id
+    top.parent_id = low.id
+    session.flush()
+    assert tracks_expiry(session, [product.id]) == {product.id: False}
+    top.track_expiry = True
+    session.flush()
+    assert tracks_expiry(session, [product.id]) == {product.id: True}
+    session.close()
 
 
 def test_tracks_expiry_takes_two_queries(world, db, clock):
@@ -551,6 +644,55 @@ def test_sale_waiting_for_a_delivery_draws_its_batch(owner_engine, app_engine, c
     finally:
         purge_store(owner_engine, ids.get("store"), skus=["CONCWT-1"], tax_codes=["STD"])
     assert_purged(owner_engine, ids.get("store"), skus=["CONCWT-1"], tax_codes=["STD"])
+
+
+@pytest.mark.concurrency
+def test_delivery_and_sale_waiting_for_a_sale_see_what_it_left(owner_engine, app_engine, clock):
+    """An uncommitted sale empties the batch and takes the stock below zero. A delivery and a
+    second sale wait for it; whichever goes next, the result is the same."""
+    ids: dict = {}
+    try:
+        with Session(owner_engine) as setup:
+            store = make_store(setup, clock, code="CONCRV")
+            product = make_product(setup, clock, store, sku="CONCRV-1")
+            ids.update(store=store.id, product=product.id)
+            deliver(system_ctx(setup, clock, store.id), product.id, 3, JAN)
+            setup.commit()
+        errors: list[BaseException] = []
+
+        def run(work) -> None:
+            try:
+                with Session(app_engine) as s:
+                    work(system_ctx(s, clock, ids["store"]))
+                    s.commit()
+            except BaseException as exc:  # noqa: BLE001 - surfaced below
+                errors.append(exc)
+
+        def sell(ctx) -> None:
+            move(ctx, ids["product"], MovementType.SOLD, -4)
+
+        def receive(ctx) -> None:
+            deliver(ctx, ids["product"], 10, FEB)
+
+        threads = [threading.Thread(target=run, args=(work,)) for work in (receive, sell)]
+        with Session(app_engine) as s:
+            move(system_ctx(s, clock, ids["store"]), ids["product"], MovementType.SOLD, -5)
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=1)
+                assert t.is_alive(), errors or "it must wait for the first sale"
+            s.commit()
+        for t in threads:
+            t.join(timeout=30)
+        assert not any(t.is_alive() for t in threads) and not errors, errors
+        with Session(app_engine) as check:
+            assert on_hand(check, ids["product"]) == 4
+            assert remaining(check, ids["product"]) == {JAN: 0, FEB: 4}
+            assert verify_ledger(check.connection(), ids["store"]) == []
+    finally:
+        purge_store(owner_engine, ids.get("store"), skus=["CONCRV-1"], tax_codes=["STD"])
+    assert_purged(owner_engine, ids.get("store"), skus=["CONCRV-1"], tax_codes=["STD"])
 
 
 @pytest.mark.concurrency

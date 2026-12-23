@@ -43,7 +43,10 @@ def tracks_expiry(session: Session, product_ids: Collection[UUID]) -> dict[UUID,
     }
     tracked: dict[UUID, bool] = {}
     for product_id, setting, category_id in products:
-        while setting is None and category_id is not None:
+        seen: set[UUID] = set()
+        # `in seen` guards a corrupt cycle
+        while setting is None and category_id is not None and category_id not in seen:
+            seen.add(category_id)
             setting, category_id = tree[category_id]
         tracked[product_id] = bool(setting)
     return tracked

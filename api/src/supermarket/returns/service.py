@@ -656,7 +656,7 @@ def _write(
     # Sorted product order (then line order), like sales, so two tills never deadlock.
     ordered = sorted(enumerate(plan.lines), key=lambda x: (x[1].product_id, x[0]))
     for _, p in ordered:
-        record_movement(
+        returned = record_movement(
             ctx,
             product_id=p.product_id,
             movement_type=MovementType.CUSTOMER_RETURN,
@@ -672,6 +672,7 @@ def _write(
                 quantity_delta=-p.quantity,
                 reason=WASTE_REASON,
                 reference=("return", ret.id),
+                wasted_return=returned,
             )
     if setup.is_cash and payout > 0:
         add_drawer_entry(

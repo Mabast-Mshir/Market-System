@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -18,7 +18,11 @@ from supermarket.returns.models import Return, ReturnLine
 from supermarket.returns.service import ReturnBody
 from supermarket.shifts.models import DrawerEntry, Shift
 from supermarket.shifts.service import expected_cash
-from supermarket.stock.models import StockBalance, StockMovement
+from supermarket.stock.batches import NewBatch
+from supermarket.stock.ledger_check import verify_ledger
+from supermarket.stock.models import StockBalance, StockBatch, StockBatchEntry, StockMovement
+from supermarket.stock.rules import MovementType
+from supermarket.stock.service import record_movement
 
 SUE = {"username": "sue", "pin": "4821"}
 MAX = {"username": "max", "pin": "4821"}
@@ -253,6 +257,28 @@ def test_waste_disposition_writes_return_and_damage(client, db, clock):
     ]
     assert {str(m.reference_id) for m in moves} == {r.json()["id"]}
     assert balance(db, p) == -2  # sold 2, back 2, written off 2
+
+
+def test_wasted_return_leaves_the_batches_alone(client, db, clock):
+    """Batch of 10, sell 2, return both as waste: 8 are left, of the batch and in stock."""
+    store, till, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    a = product(db, clock, store, "A", "1.00")
+    record_movement(
+        system_ctx(db, clock, store.id),
+        product_id=a.id,
+        movement_type=MovementType.RECEIVED,
+        quantity_delta=10,
+        reason=None,
+        new_batch=NewBatch(None, date(2027, 1, 10)),
+    )
+    sale = sell(client, a, 2, [cash(200)])
+    assert refund(client, sale, [(0, 2, "waste")]).status_code == 201
+    assert db.scalar(select(StockBalance.quantity).where(StockBalance.product_id == a.id)) == 8
+    assert db.scalars(select(StockBatch.quantity_remaining)).all() == [8]
+    changes = select(StockBatchEntry.quantity_delta).order_by(StockBatchEntry.id)
+    assert db.scalars(changes).all() == [10, -2]
+    assert verify_ledger(db.connection(), store.id) == []
 
 
 def test_sellable_disposition_returns_to_stock(client, db, clock):
