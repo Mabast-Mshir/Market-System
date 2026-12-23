@@ -86,10 +86,20 @@ code, a weight or price, and a check digit. Set up the same layout in two places
 
 On **Checkout settings** (needs `settings.manage`), also check:
 
-- **Payment methods** (tenders): the code, whether it is cash or recorded, an English and
-  an Arabic label, and whether it needs a reference. Cards are *recorded* only: type the
-  slip's approval reference, never a card number. The system refuses anything that looks like
-  one.
+- **Payment methods** (tenders): the code, the kind, an English and an Arabic label, and
+  whether it needs a reference. The kinds are:
+  - **Cash**: counted in the drawer.
+  - **Recorded**: for example the card terminal. Cards are *recorded* only: type the slip's
+    approval reference, never a card number. The system refuses anything that looks like one.
+  - **Gift card**: the cashier scans the gift card and sees its balance before adding the payment.
+  - **Store credit**: the cashier scans a store credit note. Needed also to refund a return as
+    store credit.
+  - **Points**: a member pays with loyalty points (loyalty must be switched on).
+
+  Gift card, store credit and points pay for goods only, never for a gift card load. Their
+  codes are fixed (`gift_card`, `store_credit`, `points`). See
+  [Prices, promotions, members, gift cards and store credit](pricing-and-loyalty.md) for their
+  settings.
 - **Denominations**: the notes and coins offered when a shift opens and closes. Counting by
   denomination is optional: a shift can also be opened or closed by typing the total counted.
 - **Cash rounding**, **tax rounding**, **refund limit**, **price override limit**, **idle lock**
@@ -99,13 +109,39 @@ On **Checkout settings** (needs `settings.manage`), also check:
   may approve refunds can approve one of any amount. Set a limit so that a larger refund needs
   someone with **Large refunds** (`refunds.large`, a manager by default).
 
-## 7. Staff PINs
+## 7. The till keys
+
+| Key | Action |
+| --- | --- |
+| F1 | **Gift card**: sell or top up a gift card |
+| F2 | **Search** for a product by name |
+| F3 | **Quantity** of the selected line |
+| F4 | **Void line** |
+| F5 | **Customer**: find a member, or sign up a new one |
+| F6 | **Price override** |
+| F7 | **Suspend** the basket |
+| F8 | **Resume** a suspended basket |
+| F9 | **Returns** |
+| F10 | **Cash movement** (paid in, paid out, pickup) |
+| F11 | **No sale** |
+| F12 | **Pay** |
+| Esc | Close the open window |
+
+Each key also has a button on the screen. The browser's own use of these keys (F5 reloads the
+page, F11 goes full screen, F1 opens help) is switched off on the till.
+
+Besides product barcodes and scale labels, the scan box takes a **reduced-price sticker** (it
+sells at the sticker's price, once) and a **member card** (it attaches the member). A gift card
+or store credit note scanned there is not sold: the till says to use **Gift card** (F1) to load
+it or **Pay** (F12) to pay with it.
+
+## 8. Staff PINs
 
 Cashiers sign in at the till with their username and a PIN. In **Users**, choose **Set PIN**
 for the user and enter 4 to 8 digits. A supervisor's PIN is also what approves an action the
 cashier may not do alone. A wrong PIN counts towards the lockout, like a wrong password.
 
-## 8. The daily routine
+## 9. The daily routine
 
 1. **Open the shifts.** Each cashier signs in at the till, chooses **Open shift** and counts the
    drawer. The count is the opening float.
