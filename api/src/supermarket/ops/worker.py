@@ -56,7 +56,7 @@ def build_scheduler(
     zone = ZoneInfo(timezone or store_timezone(settings))
     app_engine = make_engine(settings.database_url)
     owner_engine = make_engine(settings.owner_url)
-    secrets = _passwords(settings)
+    secrets = (*_passwords(settings), *jobs.mail_secrets(settings))
 
     work: dict[str, Callable[[], dict[str, Any]]] = {
         "partitions": lambda: jobs.job_partitions(owner_engine, clock),
@@ -66,6 +66,8 @@ def build_scheduler(
         "verify_ledger": lambda: jobs.job_verify_ledger(app_engine),
         "loyalty_expiry": lambda: jobs.job_loyalty_expiry(app_engine, clock),
         "stored_value_expiry": lambda: jobs.job_stored_value_expiry(app_engine, clock),
+        "mail_retention": lambda: jobs.job_mail_retention(app_engine, clock),
+        "send_receipt_emails": lambda: jobs.job_send_receipt_emails(app_engine, settings, clock),
         "wal_offsite_sync": lambda: jobs.job_wal_offsite_sync(settings, clock),
         "disk_space": lambda: jobs.job_disk_space(settings),
     }

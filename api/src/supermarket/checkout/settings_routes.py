@@ -48,6 +48,7 @@ class CheckoutSettingsOut(BaseModel):
     gift_card_expiry_months: int
     store_credit_refunds: str
     store_credit_expiry_months: int
+    receipt_email_enabled: bool
 
 
 def settings_out(row: CheckoutSettings) -> CheckoutSettingsOut:

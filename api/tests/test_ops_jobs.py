@@ -98,6 +98,8 @@ def test_job_schedule_values():
         "verify_ledger": timedelta(hours=36),
         "loyalty_expiry": timedelta(hours=36),
         "stored_value_expiry": timedelta(hours=36),
+        "mail_retention": timedelta(hours=36),
+        "send_receipt_emails": timedelta(hours=24),
         "wal_offsite_sync": None,  # never stale by age: a closed shop makes no WAL (R37c)
         "disk_space": timedelta(hours=3),
     }

@@ -109,6 +109,7 @@ def purge_store(
     with owner_engine.begin() as conn:
         if store_id is not None:
             p = {"s": store_id, "sid": str(store_id)}
+            conn.execute(text("delete from email_outbox where store_id = :s"), p)
             conn.execute(text("delete from audit_log where store_id = :s"), p)
             conn.execute(
                 text("delete from audit_log where entity_type = 'store' and entity_id = :sid"), p

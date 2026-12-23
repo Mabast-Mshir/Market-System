@@ -23,6 +23,7 @@ from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.customers import loyalty
 from supermarket.customers.models import Customer
+from supermarket.mail import outbox
 from supermarket.pricing.codes import code_forms, code_in_use, mask_code
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.stored_value import service as stored_value
@@ -469,6 +470,9 @@ def delete_customer(ctx: Ctx, customer_id: UUID, reason: str) -> Customer:
     customer = _live(ctx.session, customer_id, lock=True)
     card_before = customer.card_code
     now = ctx.clock.now()
+    # Before the points account: this may wait for the worker, which holds a message's row
+    # while it sends, and sales must not queue behind that on the account.
+    outbox.purge_customer(ctx.session, customer.id)
     # The points account first (lock order: customer, then account), before clearing
     # card_code: that UPDATE upgrades our row lock and would block a sale's FK key share.
     expired = loyalty.expire_balance(ctx.session, customer.id, now)

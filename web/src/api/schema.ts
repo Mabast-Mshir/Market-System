@@ -1991,6 +1991,8 @@ export interface components {
             points_expiry_months: number;
             /** Price Override Max Bp */
             price_override_max_bp: number;
+            /** Receipt Email Enabled */
+            receipt_email_enabled: boolean;
             /** Receipt Header */
             receipt_header: {
                 [key: string]: string;
@@ -2055,6 +2057,8 @@ export interface components {
             points_expiry_months?: number | null;
             /** Price Override Max Bp */
             price_override_max_bp?: number | null;
+            /** Receipt Email Enabled */
+            receipt_email_enabled?: boolean | null;
             /** Receipt Header */
             receipt_header?: {
                 [key: string]: string;

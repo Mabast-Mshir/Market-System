@@ -544,7 +544,9 @@
       "verify_ledger": "Ledger verification",
       "wal_offsite_sync": "Off-site log sync",
       "disk_space": "Disk space check",
-      "loyalty_expiry": "Loyalty points expiry"
+      "loyalty_expiry": "Loyalty points expiry",
+      "mail_retention": "Old email clean-up",
+      "send_receipt_emails": "Receipt emails"
     },
     "jobNever": "{{job}} has not run yet.",
     "diskLow": "Disk space is low where backups or database logs are kept. Free some space or add a disk."

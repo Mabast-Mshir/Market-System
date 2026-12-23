@@ -8,6 +8,8 @@ sorted id order), then stock inside `record_movement`. The counter is locked and
 only after every check has passed, so a refused completion never consumes a receipt number;
 a sticker already sold, a points balance too small, or a card that cannot take a load or
 pay, is refused right after its lock, before anything is written.
+Last, an e-mailed receipt is queued under a share lock on the customer row that never waits
+(`mail.outbox.recipient`), so it adds no wait to this order.
 
 Gift card loads are not goods: the sale's `total_minor` includes them (`card_loads_minor`),
 its amount, tax and lines do not, and only cash or recorded tenders may pay for them.
@@ -43,6 +45,7 @@ from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.customers import loyalty
 from supermarket.customers.loyalty_rules import points_earned, points_for_amount
 from supermarket.customers.models import Customer, LoyaltyAccount
+from supermarket.mail import outbox
 from supermarket.pricing.markdown_models import MarkdownLabel
 from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.shifts.models import Shift
@@ -645,6 +648,7 @@ def _write(
             ],
         },
     )
+    outbox.enqueue_receipt(ctx, sale)  # in this transaction: a rolled-back sale queues nothing
     return sale
 
 

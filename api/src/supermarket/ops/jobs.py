@@ -14,6 +14,7 @@ import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from supermarket.core.ids import uuid7
 from supermarket.core.partitions import PARTITIONED_TABLES, ensure_monthly_partitions
 from supermarket.core.settings import Settings
 from supermarket.customers.loyalty import expire_inactive, verify_points_ledger
+from supermarket.mail import outbox, sender
 from supermarket.ops.backup import encrypt_file_atomic, run_backup
 from supermarket.ops.base_backup import newest_base_start_file, run_base_backup
 from supermarket.ops.restore_check import latest_backup, run_restore_check
@@ -75,6 +77,10 @@ def _wal_sync_idle(detail: dict[str, Any]) -> bool:
     return not detail.get("uploaded")
 
 
+def _mail_idle(detail: dict[str, Any]) -> bool:
+    return not detail.get("attempted")
+
+
 JOB_SCHEDULE: dict[str, JobSpec] = {
     "partitions": JobSpec(timedelta(hours=48), cron={"hour": 1, "minute": 0}),
     "backup": JobSpec(timedelta(hours=36), cron={"hour": 2, "minute": 30}),
@@ -85,6 +91,14 @@ JOB_SCHEDULE: dict[str, JobSpec] = {
     "verify_ledger": JobSpec(timedelta(hours=36), cron={"hour": 5, "minute": 0}),
     "loyalty_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 30}),
     "stored_value_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 45}),
+    "mail_retention": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 15}),
+    # Every minute; a run that had nothing to send is recorded only every 12 h.
+    "send_receipt_emails": JobSpec(
+        timedelta(hours=24),
+        interval_minutes=1,
+        idle=_mail_idle,
+        heartbeat=timedelta(hours=12),
+    ),
     # Runs every 5 minutes but records a run only when it uploaded something or failed
     # (R37c): a closed shop produces no WAL. An idle run is still recorded every 12 h, so
     # the latest run says whether a target is configured. Without one it is never stale by
@@ -328,6 +342,52 @@ def job_stored_value_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
     idempotent (see `expire_due`)."""
     with engine.connect() as conn, Session(bind=conn) as session:
         detail = expire_due(session, clock.now())
+        session.commit()
+    return detail
+
+
+# At most this many messages are sent in one run.
+MAIL_BATCH = 50
+
+
+def mail_secrets(settings: Settings) -> tuple[str, ...]:
+    """What must never appear in a stored or logged mail error."""
+    if settings.smtp_password is None:
+        return ()
+    password = settings.smtp_password.get_secret_value()
+    return (password, *sender.auth_forms(settings.smtp_user or "", password))
+
+
+def job_send_receipt_emails(
+    engine: Engine,
+    settings: Settings,
+    clock: Clock,
+    send: Callable[[Settings, EmailMessage], None] = sender.send,
+) -> dict[str, Any]:
+    """Send up to MAIL_BATCH due messages, one transaction each, so that a slow mail server
+    holds one row lock and a crash loses at most one message's bookkeeping."""
+    if not settings.smtp_host:
+        return {"skipped": "smtp_not_configured"}
+    if not (settings.smtp_from or settings.smtp_user):
+        raise RuntimeError("SM_SMTP_FROM is not set")  # no attempt is used up
+    secrets = mail_secrets(settings)
+    counts = {"sent": 0, "retrying": 0, "failed": 0}
+    for _ in range(MAIL_BATCH):
+        with engine.connect() as conn, Session(bind=conn) as session:
+            outcome = outbox.deliver_next(
+                session, settings, clock.now(), send, lambda error: scrub(error, secrets)
+            )
+            session.commit()
+        if outcome is None:
+            break
+        counts[outcome] += 1
+    return {"attempted": sum(counts.values()), **counts}
+
+
+def job_mail_retention(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Remove old mail: see `outbox.apply_retention`. One transaction; idempotent."""
+    with engine.connect() as conn, Session(bind=conn) as session:
+        detail = outbox.apply_retention(session, clock.now())
         session.commit()
     return detail
 

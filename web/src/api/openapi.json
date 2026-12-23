@@ -865,6 +865,10 @@
             "title": "Price Override Max Bp",
             "type": "integer"
           },
+          "receipt_email_enabled": {
+            "title": "Receipt Email Enabled",
+            "type": "boolean"
+          },
           "receipt_header": {
             "additionalProperties": {
               "type": "string"
@@ -954,7 +958,8 @@
           "gift_card_reload",
           "gift_card_expiry_months",
           "store_credit_refunds",
-          "store_credit_expiry_months"
+          "store_credit_expiry_months",
+          "receipt_email_enabled"
         ],
         "title": "CheckoutSettingsOut",
         "type": "object"
@@ -1141,6 +1146,17 @@
               }
             ],
             "title": "Price Override Max Bp"
+          },
+          "receipt_email_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Email Enabled"
           },
           "receipt_header": {
             "anyOf": [

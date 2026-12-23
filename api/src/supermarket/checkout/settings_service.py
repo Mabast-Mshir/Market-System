@@ -67,6 +67,7 @@ class CheckoutSettingsPatch(BaseModel):
     gift_card_expiry_months: int | None = None
     store_credit_refunds: str | None = None
     store_credit_expiry_months: int | None = None
+    receipt_email_enabled: bool | None = None
 
 
 # Loyalty field ranges (the migration's CHECKs say the same).
