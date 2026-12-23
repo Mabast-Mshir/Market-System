@@ -912,3 +912,30 @@ def test_miss_is_recorded_in_its_own_transaction(app_engine, owner_engine, clock
     with Session(app_engine) as s:
         ctx = Ctx(session=s, clock=clock, actor=Actor(user_id, "probe", "till"), store_id=None)
         assert stored_value.lookup_failures(ctx) == 1
+
+
+def test_card_history_newest_first_and_paged(client, db, clock, client_as, monkeypatch):
+    store, _, _ = gifted(db, clock, client)
+    register(db, clock, store)
+    sell_load(client, CARD_A, 2000)
+    clock.advance(timedelta(minutes=1))
+    manager = client_as("manager")
+    a = card(db, CARD_A)
+    r = manager.post(
+        f"/api/gift-cards/{a.id}/adjust",
+        json={"idempotency_key": str(uuid4()), "amount_minor": -500, "reason": "till error"},
+    )
+    assert r.status_code == 201, r.text
+    url = f"/api/gift-cards/{a.id}/entries"
+    monkeypatch.setattr(stored_value, "ENTRY_PAGE_SIZE", 1)
+    first = manager.get(url).json()
+    assert [(e["kind"], e["amount_minor"], e["balance_after"]) for e in first["entries"]] == [
+        ("adjusted", -500, 1500)
+    ]
+    assert first["entries"][0]["reason"] == "till error"
+    second = manager.get(url, params={"cursor": first["next_cursor"]}).json()
+    assert [(e["kind"], e["amount_minor"]) for e in second["entries"]] == [("issued", 2000)]
+    assert second["next_cursor"] is None
+    assert CARD_A not in str(first) + str(second)
+    assert client.get(url).status_code == 403  # a cashier's till session
+    err(manager.get(f"/api/gift-cards/{uuid4()}/entries"), 404, "stored_value_unknown")

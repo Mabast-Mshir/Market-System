@@ -33,6 +33,8 @@ export class FakeServer {
   permissions = ["till.sell"];
   /** The checkout settings' loyalty fields: 100 points are worth 1.00. */
   loyalty = { loyalty_enabled: true, redeem_points: 100, redeem_value_minor: 100, min_redeem_points: 0 };
+  /** The checkout settings' gift card and store credit fields. */
+  storedValue = { gift_card_min_load_minor: 100, gift_card_max_balance_minor: 100000, gift_card_reload: true, store_credit_refunds: "no_receipt" };
   /** Extra handlers run first; return undefined to fall through. */
   hook: (c: Call) => unknown | Promise<unknown> = () => undefined;
   closeResult: Record<string, unknown> = { ...SHIFT, closed_at: "2026-12-21T16:00:00Z", expected_minor: 12345, counted_minor: 12000, variance_minor: -345 };
@@ -71,7 +73,7 @@ export class FakeServer {
           return {
             denominations: this.denominations, till_idle_lock_minutes: this.idleMinutes, blind_close: true,
             tenders: this.tenders, cash_rounding_minor: 5, price_override_max_bp: 1000, refund_limit_minor: null,
-            receipt_header: {}, scale_layouts: [], tax_rounding: "half_up", ...this.loyalty,
+            receipt_header: {}, scale_layouts: [], tax_rounding: "half_up", ...this.loyalty, ...this.storedValue,
           };
         case "GET /api/shifts/current":
           return this.shift;

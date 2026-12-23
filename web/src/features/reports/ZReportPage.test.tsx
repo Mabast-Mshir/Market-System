@@ -17,7 +17,8 @@ beforeAll(() => initI18n("en"));
 
 const report = (over: Record<string, unknown> = {}) => ({
   business_day: "2026-12-20", till: null,
-  sales: { count: 3, amount_minor: 9000, tax_minor: 500, total_minor: 10000, discount_minor: 100, cash_rounding_minor: -5 },
+  sales: { count: 3, amount_minor: 9000, tax_minor: 500, total_minor: 10000, discount_minor: 100, cash_rounding_minor: -5, goods_total_minor: 8000, card_loads_minor: 2000 },
+  stored_value: { gift_cards_activated: 2, loads_minor: 2000, redeemed_by_kind: { gift_card: 700, store_credit: 300 }, refunded_to_cards_minor: 150, store_credit_issued_minor: 450 },
   tax_bands: [{ rate_bp: 500, amount_minor: 9000, tax_minor: 500 }],
   tenders: [{ method: "cash", sales_minor: 6000, refunds_minor: 1000, net_minor: 5000 }],
   refunds: { count: 1, with_receipt_minor: 1000, without_receipt_minor: 0, total_minor: 1000, cash_rounding_minor: 0 },
@@ -111,5 +112,17 @@ describe("ZReportPage", () => {
     expect(printWithBodyClass).toHaveBeenCalledWith("printing-zreport-a4");
     await userEvent.click(screen.getByRole("button", { name: "Print 80 mm" }));
     expect(printWithBodyClass).toHaveBeenCalledWith("printing-zreport-slip");
+  });
+
+  it("shows goods sales and gift cards sold apart", async () => {
+    renderAt("/reports/z", routes, ["reports.view"]);
+    const sales = (await screen.findByRole("heading", { name: "Sales" })).closest("section")!;
+    expect(within(sales).getByRole("row", { name: /Goods sales/ })).toHaveTextContent("$80.00");
+    expect(within(sales).getByRole("row", { name: /Gift cards sold/ })).toHaveTextContent("$20.00");
+    const stored = screen.getByRole("heading", { name: "Gift cards and store credit" }).closest("section")!;
+    for (const [name, value] of [["Gift cards activated", "2"], ["Loaded onto cards", "$20.00"], ["Paid by gift card", "$7.00"],
+      ["Paid by store credit", "$3.00"], ["Refunded to cards", "$1.50"], ["Store credit issued", "$4.50"]]) {
+      expect(within(stored).getByRole("row", { name: new RegExp(name) })).toHaveTextContent(value);
+    }
   });
 });

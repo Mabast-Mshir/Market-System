@@ -73,16 +73,16 @@ describe("ManualSalePage", () => {
     expect(await screen.findByTestId("manual-code")).toHaveTextContent("M-000007");
   });
 
-  it("does not offer points: a manual sale has no member (the server refuses it)", async () => {
+  it("does not offer points, gift cards or store credit (the server refuses them)", async () => {
     mocked.mockImplementation(async (path: string) => {
       if (path === "/api/settings/checkout") {
-        return { ...settings, tenders: [...settings.tenders, { code: "points", kind: "points", label: { en: "Points" }, requires_reference: false }] };
+        return { ...settings, tenders: [...settings.tenders, { code: "points", kind: "points", label: { en: "Points" }, requires_reference: false }, { code: "gift_card", kind: "gift_card", label: { en: "Gift card" }, requires_reference: false }, { code: "store_credit", kind: "store_credit", label: { en: "Store credit" }, requires_reference: false }] };
       }
       throw new Error(`unexpected ${path}`);
     });
     renderAt("/sales/manual", routes, ["sales.manual_entry"], baghdad);
     await screen.findByRole("option", { name: "Card" });
-    expect(screen.queryByRole("option", { name: "Points" })).toBeNull();
+    for (const name of ["Points", "Gift card", "Store credit"]) expect(screen.queryByRole("option", { name })).toBeNull();
   });
 
   it("manual sale reuses key on retry", async () => {

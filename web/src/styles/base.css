@@ -183,3 +183,6 @@ fieldset.plain legend { font-weight: 600; padding: 0; margin-block-end: 0.25rem;
 .banner--warning { background: #fff1d6; border-color: #c27c00; color: #5c3a00; }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgb(0 0 0 / 0.45); padding: var(--space); }
 .dialog { margin: 0; inline-size: 100%; max-block-size: 90vh; overflow: auto; }
+/* What a looked-up gift card or store credit note is (till and back office). */
+.card-summary { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; margin: 0; }
+.card-summary dd { margin: 0; }

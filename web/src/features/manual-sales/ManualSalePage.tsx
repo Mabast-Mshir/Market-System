@@ -91,8 +91,8 @@ export function ManualSalePage() {
   const [pending, setPending] = useState<ManualSaleBody | null>(() => pendingManualSale());
   const [done, setDone] = useState<SaleOut | null>(null);
 
-  // No member on a manual sale, so no points tender (the server refuses one).
-  const tenderConf = (settings.data?.tenders ?? []).filter((x) => x.kind !== "points");
+  // No member and no card scan on a manual sale: the server refuses points, gift card and store credit.
+  const tenderConf = (settings.data?.tenders ?? []).filter((x) => !["points", "gift_card", "store_credit"].includes(x.kind));
   const methodOf = (r: TenderRow) => r.method || tenderConf[0]?.code || "";
   const label = (code: string) => {
     const c = tenderConf.find((x) => x.code === code);

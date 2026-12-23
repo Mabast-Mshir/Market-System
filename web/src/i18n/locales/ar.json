@@ -30,7 +30,10 @@
     "upcomingPrices": "الأسعار القادمة",
     "shelfLabels": "بطاقات الرفوف",
     "markdowns": "ملصقات التخفيض",
-    "customers": "العملاء"
+    "customers": "العملاء",
+    "giftCards": "بطاقات الهدية",
+    "cardLookup": "البحث عن بطاقة",
+    "moneyOwed": "المبالغ المستحقة"
   },
   "shell": {
     "signOut": "تسجيل الخروج",
@@ -189,10 +192,10 @@
     "gift_card_expiry_invalid": "مدة صلاحية بطاقة الهدية من 0 إلى 120 شهرًا",
     "gift_card_limit_invalid": "تحقق من الحد الأدنى للشحن والحد الأقصى للرصيد",
     "load_invalid": "المبلغ أقل من الحد الأدنى أو يتجاوز الحد الأقصى للرصيد",
-    "lookup_throttled": "رموز غير معروفة كثيرة. انتظر بضع دقائق.",
+    "lookup_throttled": "رموز بطاقات غير معروفة كثيرة — انتظر بضع دقائق",
     "not_a_gift_card": "هذا الرمز ليس بطاقة هدية",
     "reload_disabled": "لا يمكن إعادة شحن بطاقات الهدية هنا",
-    "scanned_gift_card": "هذه بطاقة هدية. استخدم الدفع أو شحن البطاقة.",
+    "scanned_gift_card": "هذه بطاقة هدية. استخدم الدفع أو زر بطاقة هدية.",
     "stored_value_blocked": "البطاقة موقوفة",
     "stored_value_expired": "انتهت صلاحية البطاقة",
     "stored_value_for_card_load": "لا يمكن دفع شحن البطاقة ببطاقة هدية أو رصيد متجر أو نقاط",
@@ -690,6 +693,23 @@
       "redeem_value_minor": "تساوي",
       "min_redeem_points": "أقل عدد نقاط لكل دفعة",
       "points_expiry_months": "تنتهي النقاط بعد (أشهر)"
+    },
+    "kindGiftCard": "بطاقة هدية",
+    "kindStoreCredit": "رصيد المتجر",
+    "giftCards": "بطاقات الهدية",
+    "giftCardReload": "يمكن إعادة شحن البطاقات",
+    "storeCredit": "رصيد المتجر",
+    "creditRefunds": "الرد إلى رصيد المتجر",
+    "creditRefundsOption": {
+      "off": "أبداً",
+      "no_receipt": "دون إيصال فقط",
+      "always": "بإيصال أو دونه"
+    },
+    "cardFields": {
+      "gift_card_min_load_minor": "أقل مبلغ شحن",
+      "gift_card_max_balance_minor": "أعلى رصيد للبطاقة",
+      "gift_card_expiry_months": "انتهاء بطاقات الهدية بعد (أشهر، 0 = أبداً)",
+      "store_credit_expiry_months": "انتهاء رصيد المتجر بعد (أشهر، 0 = أبداً)"
     }
   },
   "till": {
@@ -811,7 +831,8 @@
       "noSale": "بدون بيع",
       "pay": "دفع",
       "cancelDialog": "إغلاق النافذة",
-      "customer": "العميل"
+      "customer": "العميل",
+      "giftCard": "بطاقة هدية"
     },
     "sell": {
       "title": "البيع",
@@ -941,7 +962,8 @@
       "problem": {
         "count": "يمكن إضافة 10 دفعات على الأكثر.",
         "tooMuch": "هذا أكثر من المتبقي للدفع.",
-        "overpaid": "المتبقي مغطى بالفعل؛ لا حاجة إلى نقد."
+        "overpaid": "المتبقي مغطى بالفعل؛ لا حاجة إلى نقد.",
+        "cardLoad": "لا يمكن لبطاقة الهدية أو رصيد المتجر أو النقاط دفع شحن بطاقة"
       },
       "cannotComplete": "الدفعات لا تغطي البيع بعد. أضف الدفعة الناقصة أولاً.",
       "totalChanged": "تغيّر المجموع إلى {{amount}} (بدأ عرض أو انتهى). راجعه مع الزبون. إذا خُصم المبلغ من البطاقة بالفعل، فعدّل العملية أو ألغها من جهاز الدفع.",
@@ -951,7 +973,10 @@
       "pointsAvailable_two": "لدى العضو نقطتان؛ يمكن الدفع بالنقاط حتى {{amount}}.",
       "pointsAvailable_few": "لدى العضو {{count}} نقاط؛ يمكن الدفع بالنقاط حتى {{amount}}.",
       "pointsAvailable_many": "لدى العضو {{count}} نقطة؛ يمكن الدفع بالنقاط حتى {{amount}}.",
-      "pointsAvailable_other": "لدى العضو {{count}} نقطة؛ يمكن الدفع بالنقاط حتى {{amount}}."
+      "pointsAvailable_other": "لدى العضو {{count}} نقطة؛ يمكن الدفع بالنقاط حتى {{amount}}.",
+      "cardCode": "رمز البطاقة",
+      "cardBalance": "رصيد البطاقة {{amount}} فقط",
+      "cardCap": "أقصى ما تدفعه البطاقات هنا {{amount}}"
     },
     "returns": {
       "title": "المرتجعات",
@@ -984,7 +1009,8 @@
       "printFailed": "تم تسجيل الاسترداد لكن تعذرت طباعة الإيصال.",
       "removeCol": "إزالة",
       "remove": "إزالة {{name}}",
-      "closeLocked": "قد يكون الاسترداد مسجلاً بالفعل. اضغط إعادة المحاولة؛ تُغلق هذه النافذة عند رد الخادم."
+      "closeLocked": "قد يكون الاسترداد مسجلاً بالفعل. اضغط إعادة المحاولة؛ تُغلق هذه النافذة عند رد الخادم.",
+      "printAgain": "اطبع الإيصال مرة أخرى"
     },
     "noSale": {
       "title": "بدون بيع",
@@ -1022,7 +1048,14 @@
         "earned": "النقاط المكتسبة",
         "used": "النقاط المستخدمة",
         "balance": "رصيد النقاط"
-      }
+      },
+      "cardLoads": "شحن بطاقات الهدية",
+      "cardBalance": "الرصيد",
+      "creditNote": "قسيمة رصيد المتجر",
+      "creditAmount": "الرصيد",
+      "creditBarcode": "باركود رصيد المتجر",
+      "creditExpires": "تنتهي في {{date}}",
+      "creditNoExpiry": "بلا تاريخ انتهاء"
     },
     "customer": {
       "title": "العميل",
@@ -1049,6 +1082,16 @@
         "submit": "إضافة العضو",
         "unknown": "لم يرد الخادم. ربما أُضيف العضو: ابحث عنه قبل إضافته مرة أخرى."
       }
+    },
+    "giftCard": {
+      "title": "بطاقة هدية",
+      "code": "رمز بطاقة الهدية",
+      "amount": "المبلغ المراد شحنه",
+      "range": "من {{min}} إلى {{max}}",
+      "full": "رصيد البطاقة بلغ الحد الأقصى",
+      "add": "أضف إلى السلة",
+      "load": "شحن بطاقة هدية",
+      "removeLoad": "إزالة شحن البطاقة {{code}}"
     }
   },
   "zreport": {
@@ -1117,7 +1160,18 @@
     "noSales": "فتح بدون بيع",
     "reprints": "إعادة طباعة الإيصالات",
     "promotions": "العروض",
-    "promotion": "العرض"
+    "promotion": "العرض",
+    "goodsSales": "مبيعات السلع",
+    "cardsSold": "بطاقات الهدية المباعة",
+    "storedValue": {
+      "title": "بطاقات الهدية ورصيد المتجر",
+      "activated": "بطاقات هدية مفعّلة",
+      "loads": "المشحون على البطاقات",
+      "redeemedGiftCard": "المدفوع ببطاقة هدية",
+      "redeemedStoreCredit": "المدفوع برصيد المتجر",
+      "refundedToCards": "المردود إلى البطاقات",
+      "creditIssued": "رصيد المتجر الصادر"
+    }
   },
   "manual": {
     "title": "المبيعات اليدوية",
@@ -1492,6 +1546,91 @@
       "refunded": "مُعادة",
       "expired": "منتهية",
       "adjusted": "معدلة"
+    }
+  },
+  "storedValue": {
+    "card": "البطاقة",
+    "kindLabel": "النوع",
+    "statusLabel": "الحالة",
+    "balance": "الرصيد",
+    "expires": "تنتهي في",
+    "check": "تحقق من البطاقة",
+    "kind": {
+      "gift_card": "بطاقة هدية",
+      "store_credit": "رصيد المتجر"
+    },
+    "status": {
+      "inactive": "غير مفعّلة",
+      "active": "مفعّلة",
+      "blocked": "محظورة"
+    },
+    "lookupTitle": "البحث عن بطاقة",
+    "code": "رمز البطاقة",
+    "history": "السجل",
+    "reason": "السبب",
+    "block": "حظر البطاقة",
+    "unblock": "رفع الحظر",
+    "adjust": "تعديل الرصيد",
+    "adjustAmount": "المبلغ (استخدم - للخصم)",
+    "adjusted": "تم تعديل الرصيد",
+    "adjustUnknown": "لم يرد الخادم. ربما سُجل التعديل: أرسل التعديل نفسه مرة أخرى للتأكد.",
+    "col": {
+      "when": "الوقت",
+      "kind": "العملية",
+      "amount": "المبلغ",
+      "after": "الرصيد بعدها"
+    },
+    "entry": {
+      "issued": "إصدار",
+      "loaded": "شحن",
+      "redeemed": "استخدام",
+      "refunded": "رد",
+      "expired": "انتهاء",
+      "adjusted": "تعديل"
+    },
+    "batches": {
+      "title": "دفعات بطاقات الهدية",
+      "name": "اسم الدفعة",
+      "codes": "رموز البطاقات، رمز في كل سطر",
+      "register": "سجّل البطاقات",
+      "file": "أو ملف CSV للرموز",
+      "registerFile": "سجّل الملف",
+      "registered_zero": "لم تُسجل أي بطاقة",
+      "registered_one": "سُجلت بطاقة واحدة",
+      "registered_two": "سُجلت بطاقتان",
+      "registered_few": "سُجلت {{count}} بطاقات",
+      "registered_many": "سُجلت {{count}} بطاقة",
+      "registered_other": "سُجلت {{count}} بطاقة",
+      "inUse": "الرمز رقم {{n}} مستخدم من قبل ({{kind}}). لم يُسجل شيء.",
+      "atCode": "الرمز رقم {{n}}: {{problem}}",
+      "heldBy": {
+        "product": "باركود منتج",
+        "markdown": "ملصق تخفيض",
+        "member_card": "بطاقة عضوية",
+        "stored_value": "بطاقة هدية أو رصيد متجر"
+      }
+    },
+    "report": {
+      "title": "المبالغ المستحقة للزبائن",
+      "from": "من",
+      "to": "إلى",
+      "outstanding": "المستحق الآن",
+      "giftCards": "بطاقات الهدية",
+      "storeCredit": "رصيد المتجر",
+      "total": "المجموع",
+      "accounts": "بطاقات فيها رصيد",
+      "period": "حركات الفترة",
+      "movement": {
+        "issued": "الإصدار",
+        "loaded": "الشحن",
+        "redeemed": "الاستخدام",
+        "refunded": "الرد",
+        "expired": "الانتهاء",
+        "adjusted": "التعديلات"
+      },
+      "points": "النقاط المستحقة",
+      "pointsCount": "النقاط",
+      "pointsValue": "القيمة"
     }
   }
 }

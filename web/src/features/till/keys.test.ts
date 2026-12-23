@@ -7,7 +7,7 @@ describe("TILL_KEYS", () => {
   beforeAll(() => initI18n("en"));
   it("matches the brief's table", () => {
     expect(TILL_KEYS.map((k) => [k.key, k.action])).toEqual([
-      ["F2", "search"], ["F3", "quantity"], ["F4", "void line"], ["F5", "customer"], ["F6", "price override"],
+      ["F1", "gift card"], ["F2", "search"], ["F3", "quantity"], ["F4", "void line"], ["F5", "customer"], ["F6", "price override"],
       ["F7", "suspend"], ["F8", "resume"], ["F9", "returns"], ["F10", "cash movement"],
       ["F11", "no-sale"], ["F12", "pay"], ["Escape", "cancel dialog"],
     ]);

@@ -9,6 +9,9 @@ export const TENDERS = [
 ];
 export const POINTS_TENDER = { code: "points", kind: "points", label: { en: "Points", ar: "النقاط" }, requires_reference: false };
 
+export const GIFT_TENDER = { code: "gift_card", kind: "gift_card", label: { en: "Gift card", ar: "بطاقة هدية" }, requires_reference: false };
+export const CREDIT_TENDER = { code: "store_credit", kind: "store_credit", label: { en: "Store credit", ar: "رصيد المتجر" }, requires_reference: false };
+
 export const RECEIPT = {
   kind: "sale", header: { legal_name: "Main Store", address: "1 High St", tax_id: "TX-9", footer: "Thank you" },
   receipt_code: "R0001", till_code: "T01", cashier: "Mona", local_time: "2026-12-21T09:30:00+00:00",

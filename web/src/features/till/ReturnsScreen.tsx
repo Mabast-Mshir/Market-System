@@ -48,6 +48,8 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [method, setMethod] = useState("");
   const [reference, setReference] = useState("");
+  // The gift card a refund goes back to: a secret, so it is cleared once the server answers.
+  const [cardCode, setCardCode] = useState("");
   const [reason, setReason] = useState("");
   const [phase, setPhase] = useState<Phase>("edit");
   const [error, setError] = useState<string | null>(null);
@@ -81,18 +83,27 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     return x ? x.label[i18n.language] ?? x.label.en ?? Object.values(x.label)[0] ?? c : c;
   };
 
-  // Methods: cash always; with a receipt also each non-cash tender the sale was paid with.
-  const methods = noReceipt || !sale
-    ? cashTender ? [cashTender.code] : []
-    : [...(cashTender ? [cashTender.code] : []), ...new Set(sale.payments.filter((p) => !p.is_cash).map((p) => p.method))].filter((c) => tenders.some((x) => x.code === c));
-  const methodCode = noReceipt ? cashTender?.code ?? "" : method || methods[0] || "";
+  // Methods: cash always; with a receipt also each non-cash tender the sale was paid with. A new
+  // store credit note depends on the store's setting instead, not on how the sale was paid.
+  const creditRule = settings.data?.store_credit_refunds;
+  const creditAllowed = creditRule === "always" || ((noReceipt || !sale) && creditRule === "no_receipt");
+  const creditTender = creditAllowed ? tenders.find((x) => x.kind === "store_credit") : undefined;
+  const used = noReceipt || !sale ? [] : [...new Set(sale.payments.filter((p) => !p.is_cash).map((p) => p.method))];
+  const methods = [
+    ...(cashTender ? [cashTender.code] : []),
+    ...used.filter((c) => tenders.some((x) => x.code === c && x.kind !== "store_credit")),
+    ...(creditTender ? [creditTender.code] : []),
+  ];
+  const methodCode = methods.includes(method) ? method : methods[0] ?? "";
   const methodConf = tenders.find((x) => x.code === methodCode);
   const methodIsCash = methodConf?.kind === "cash";
-  // A cash or points refund has no reference of the cashier's (the server writes "N pts").
-  const needsReference = !methodIsCash && methodConf?.kind !== "points";
+  const needsCard = methodConf?.kind === "gift_card";
+  // Cash, points and card refunds have no reference of the cashier's (the server writes its own).
+  const needsReference = !methodIsCash && !["points", "gift_card", "store_credit"].includes(methodConf?.kind ?? "");
 
   function chooseMethod(c: string) {
     setMethod(c);
+    setCardCode("");
     const paid = sale?.payments.find((p) => !p.is_cash && p.method === c);
     setReference(paid?.reference ?? "");
   }
@@ -112,7 +123,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const refMissing = needsReference && methodConf?.requires_reference === true && refText === "";
   const reasonText = reason.trim();
   const reasonBad = reasonText.length > REASON_MAX || (noReceipt && reasonText === "");
-  const canSubmit = phase === "edit" && chosen.length > 0 && !firstProblem && methodCode !== "" && !refIsCard && !refBad && !refMissing && !reasonBad;
+  const canSubmit = phase === "edit" && chosen.length > 0 && !firstProblem && methodCode !== "" && !refIsCard && !refBad && !refMissing && !reasonBad && !(needsCard && cardCode.trim() === "");
 
   function reset(toNoReceipt: boolean) {
     setNoReceipt(toNoReceipt);
@@ -120,6 +131,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     setRows([]);
     setMethod("");
     setReference("");
+    setCardCode("");
     setReason("");
     setError(null);
     setSearch("");
@@ -135,6 +147,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       setSale(found);
       setMethod("");
       setReference("");
+      setCardCode("");
       setRows(
         lines.map((l) => ({
           id: l.line.id,
@@ -175,6 +188,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       })),
       method: methodCode,
       ...(needsReference && refText !== "" ? { reference: refText } : {}),
+      ...(needsCard ? { code: cardCode.trim() } : {}),
       ...(reasonText !== "" ? { reason: reasonText } : {}),
     };
     const sig = JSON.stringify(core);
@@ -184,14 +198,11 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     try {
       const ret = await submitReturn.mutateAsync({ key, core, permission: noReceipt ? "refunds.no_receipt" : "refunds.issue" });
       clearReturnKey();
+      submitReturn.reset(); // drop the card code from the mutation's state
+      setCardCode("");
       setResult(ret);
       setPhase("done");
-      try {
-        printDoc(await printReturnReceipt(ret.id));
-      } catch (e) {
-        if (e instanceof ApprovalCancelled) return;
-        setPrintNote(`${t("till.returns.printFailed")} ${e instanceof ApiError ? apiErrorText(e) : ""}`.trim());
-      }
+      await printSlip(ret.id);
     } catch (err) {
       if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) {
         setPhase("edit");
@@ -203,8 +214,21 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
         setError(t("till.returns.unknown"));
         return;
       }
+      submitReturn.reset();
+      setCardCode("");
       setPhase("edit");
       setError(apiErrorText(err));
+    }
+  }
+
+  /** The receipt is the only place a new credit note's code appears, so it can be asked for again. */
+  async function printSlip(returnId: string) {
+    setPrintNote(null);
+    try {
+      printDoc(await printReturnReceipt(returnId));
+    } catch (e) {
+      if (e instanceof ApprovalCancelled) return;
+      setPrintNote(`${t("till.returns.printFailed")} ${e instanceof ApiError ? apiErrorText(e) : ""}`.trim());
     }
   }
 
@@ -219,6 +243,9 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
           </div>
           {printNote && <p role="alert" className="form-error">{printNote}</p>}
           <div className="toolbar">
+            {tenders.some((x) => x.code === result.method && x.kind === "store_credit") && (
+              <button type="button" className="btn till-btn" onClick={() => void printSlip(result.id)}>{t("till.returns.printAgain")}</button>
+            )}
             <button type="button" data-autofocus className="btn btn--primary till-btn" onClick={onClose}>{t("till.pay.done")}</button>
           </div>
         </div>
@@ -325,7 +352,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
 
         {(showTable || noReceipt) && (
           <>
-            {noReceipt ? (
+            {noReceipt && methods.length <= 1 ? (
               <p className="returns-cash-only">{t("till.returns.cashOnly")}</p>
             ) : (
               <Field label={t("till.returns.method")}>
@@ -339,6 +366,11 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
             {needsReference && methodCode !== "" && (
               <Field label={t("till.pay.reference")} hint={methodConf?.requires_reference ? t("till.pay.referenceRequired") : t("till.pay.referenceOptional")}>
                 {(p) => <input {...p} maxLength={REFERENCE_MAX} autoComplete="off" spellCheck={false} dir="ltr" disabled={locked} value={reference} onChange={(e) => setReference(e.target.value)} />}
+              </Field>
+            )}
+            {needsCard && (
+              <Field label={t("till.giftCard.code")}>
+                {(p) => <input {...p} dir="ltr" autoComplete="off" spellCheck={false} disabled={locked} value={cardCode} onChange={(e) => setCardCode(e.target.value)} />}
               </Field>
             )}
             {refIsCard && <p role="alert" className="form-error">{t("till.pay.cardNumber")}</p>}

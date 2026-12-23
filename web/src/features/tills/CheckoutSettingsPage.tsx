@@ -24,6 +24,12 @@ const LOYALTY_FIELDS = [
   ["redeem_value_minor", true], ["min_redeem_points", false], ["points_expiry_months", false],
 ] as const;
 type LoyaltyKey = (typeof LOYALTY_FIELDS)[number][0];
+/** The gift card and store credit number fields, and whether each is an amount of money. */
+const CARD_FIELDS = [["gift_card_min_load_minor", true], ["gift_card_max_balance_minor", true], ["gift_card_expiry_months", false]] as const;
+const CREDIT_REFUNDS = ["off", "no_receipt", "always"] as const;
+/** Tender kinds the server knows by one fixed code, with no reference. */
+const FIXED_KINDS = ["points", "gift_card", "store_credit"];
+type CardKey = (typeof CARD_FIELDS)[number][0] | "store_credit_expiry_months";
 const STICKER_SIZES = ["58x40", "50x30", "40x30"] as const;
 
 /** JSON with sorted keys, so two equal values compare equal whatever their key order. */
@@ -97,6 +103,14 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
     min_redeem_points: String(initial.min_redeem_points),
     points_expiry_months: String(initial.points_expiry_months),
   }));
+  const [cards, setCards] = useState<Record<CardKey, string>>(() => ({
+    gift_card_min_load_minor: major(initial.gift_card_min_load_minor),
+    gift_card_max_balance_minor: major(initial.gift_card_max_balance_minor),
+    gift_card_expiry_months: String(initial.gift_card_expiry_months),
+    store_credit_expiry_months: String(initial.store_credit_expiry_months),
+  }));
+  const [reload, setReload] = useState(initial.gift_card_reload);
+  const [creditRefunds, setCreditRefunds] = useState(initial.store_credit_refunds);
   const [prefix, setPrefix] = useState(initial.markdown_prefix);
   const [markdownMax, setMarkdownMax] = useState(String(initial.markdown_max_bp));
   const [stickerSize, setStickerSize] = useState(initial.markdown_label_size);
@@ -157,6 +171,14 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
     if (v === null) errors[key] = isMoney ? moneyError : wholeError;
     else next[key] = v;
   }
+  for (const [key, isMoney] of [...CARD_FIELDS, ["store_credit_expiry_months", false] as const]) {
+    const text = cards[key].trim();
+    const v = isMoney ? parseMoney(text, exponent) : WHOLE.test(text) ? Number(text) : null;
+    if (v === null) errors[key] = isMoney ? moneyError : wholeError;
+    else next[key] = v;
+  }
+  next.gift_card_reload = reload;
+  next.store_credit_refunds = creditRefunds;
   next.markdown_prefix = prefix.trim();
   next.markdown_label_size = stickerSize;
   next.shelf_label_sheet = sheet;
@@ -235,17 +257,19 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
           return (
             <div key={i} className="panel">
               <Field label={t("checkout.tenderCode", { n })}>
-                {(p) => <input {...p} dir="ltr" readOnly={x.kind === "points"} value={x.code} onChange={(e) => setTender(i, { code: e.target.value })} />}
+                {(p) => <input {...p} dir="ltr" readOnly={FIXED_KINDS.includes(x.kind)} value={x.code} onChange={(e) => setTender(i, { code: e.target.value })} />}
               </Field>
               <Field label={t("checkout.tenderKind", { n })}>
                 {(p) => (
                   <select {...p} value={x.kind}
-                    onChange={(e) => setTender(i, e.target.value === "points"
-                      ? { kind: "points", code: "points", requires_reference: false } // the server's rule
+                    onChange={(e) => setTender(i, FIXED_KINDS.includes(e.target.value)
+                      ? { kind: e.target.value, code: e.target.value, requires_reference: false } // the server's rule
                       : { kind: e.target.value })}>
                     <option value="cash">{t("checkout.kindCash")}</option>
                     <option value="recorded">{t("checkout.kindRecorded")}</option>
                     <option value="points">{t("checkout.kindPoints")}</option>
+                    <option value="gift_card">{t("checkout.kindGiftCard")}</option>
+                    <option value="store_credit">{t("checkout.kindStoreCredit")}</option>
                   </select>
                 )}
               </Field>
@@ -256,7 +280,7 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
                 {(p) => <input {...p} dir="auto" value={x.label.ar ?? ""} onChange={(e) => setTender(i, { label: { ...x.label, ar: e.target.value } })} />}
               </Field>
               <label className="check">
-                <input type="checkbox" checked={x.requires_reference ?? false} disabled={x.kind === "points"}
+                <input type="checkbox" checked={x.requires_reference ?? false} disabled={FIXED_KINDS.includes(x.kind)}
                   aria-label={t("checkout.tenderReference", { n })}
                   onChange={(e) => setTender(i, { requires_reference: e.target.checked })} />
                 {t("checkout.requiresReference")}
@@ -287,6 +311,39 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
             )}
           </Field>
         ))}
+      </fieldset>
+
+      <fieldset className="panel">
+        <legend>{t("checkout.giftCards")}</legend>
+        {CARD_FIELDS.map(([key, isMoney]) => (
+          <Field key={key} label={t(`checkout.cardFields.${key}`)} error={shown[key]}>
+            {(p) => (
+              <input {...p} dir="ltr" inputMode={isMoney ? "decimal" : "numeric"} value={cards[key]}
+                onChange={(e) => setCards((v) => ({ ...v, [key]: e.target.value }))} />
+            )}
+          </Field>
+        ))}
+        <label className="check">
+          <input type="checkbox" checked={reload} onChange={(e) => setReload(e.target.checked)} />
+          {t("checkout.giftCardReload")}
+        </label>
+      </fieldset>
+
+      <fieldset className="panel">
+        <legend>{t("checkout.storeCredit")}</legend>
+        <Field label={t("checkout.creditRefunds")}>
+          {(p) => (
+            <select {...p} value={creditRefunds} onChange={(e) => setCreditRefunds(e.target.value)}>
+              {CREDIT_REFUNDS.map((v) => <option key={v} value={v}>{t(`checkout.creditRefundsOption.${v}`)}</option>)}
+            </select>
+          )}
+        </Field>
+        <Field label={t("checkout.cardFields.store_credit_expiry_months")} error={shown.store_credit_expiry_months}>
+          {(p) => (
+            <input {...p} dir="ltr" inputMode="numeric" value={cards.store_credit_expiry_months}
+              onChange={(e) => setCards((v) => ({ ...v, store_credit_expiry_months: e.target.value }))} />
+          )}
+        </Field>
       </fieldset>
 
       <fieldset className="panel">

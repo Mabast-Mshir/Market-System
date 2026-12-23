@@ -14,6 +14,39 @@ afterEach(() => {
 const doc = (over: Partial<ReceiptDoc> = {}): ReceiptDoc => ({ ...(RECEIPT as ReceiptDoc), ...over });
 
 describe("Receipt", () => {
+  it("prints the credit note's code as text and a barcode, with its expiry", () => {
+    const { container } = render(
+      <Receipt doc={doc({ kind: "return", store_credit: { code: "SCABCDEFGHJK", amount_minor: 750, expires_at: "2027-06-30T12:00:00Z" } })} />,
+    );
+    const note = container.querySelector(".receipt__credit") as HTMLElement;
+    expect(within(note).getByText("Store credit note")).toBeInTheDocument();
+    expect(within(note).getByText("SCABCDEFGHJK")).toHaveAttribute("dir", "ltr");
+    expect(note).toHaveTextContent("$7.50");
+    expect(note).toHaveTextContent("Expires Jun 30, 2027");
+    expect(within(note).getByRole("img", { name: "Store credit barcode" }).querySelectorAll("rect").length).toBeGreaterThan(10);
+  });
+
+  it("says when a credit note has no expiry, and prints none for other receipts", () => {
+    const { container, rerender } = render(<Receipt doc={doc({ kind: "return", store_credit: { code: "SCABCDEFGHJK", amount_minor: 1, expires_at: null } })} />);
+    expect(container.querySelector(".receipt__credit")).toHaveTextContent("No expiry date");
+    rerender(<Receipt doc={doc()} />);
+    expect(container.querySelector(".receipt__credit")).toBeNull();
+  });
+
+  it("prints gift card loads with their new balance, and a paying card's balance", () => {
+    const { container } = render(
+      <Receipt doc={doc({
+        card_loads: [{ code_masked: "•••• 0001", amount_minor: 2000, balance_after: 2500 }],
+        payments: [{ method: "gift_card", label: "Gift card", amount_minor: 300, reference: "•••• 0002", balance_after: 700 }],
+      })} />,
+    );
+    const loads = container.querySelector(".receipt__loads") as HTMLElement;
+    expect(loads).toHaveTextContent("Gift card load •••• 0001");
+    expect(loads).toHaveTextContent("$20.00");
+    expect(loads).toHaveTextContent("Balance $25.00");
+    expect(container.querySelector(".receipt__payments")).toHaveTextContent("Balance $7.00");
+  });
+
   it("prints the points earned, used and the balance", () => {
     const { container } = render(<Receipt doc={doc({ loyalty: { points_earned: 6, points_redeemed: 200, balance: 56 } })} />);
     const rows = [...container.querySelectorAll(".receipt__loyalty .receipt__row")].map((r) => r.textContent);

@@ -106,6 +106,9 @@ export function ZReportPage() {
               <tr><th scope="row">{t("zreport.discount")}</th><td className="num">{cell(r.sales.discount_minor)}</td></tr>
               <tr><th scope="row">{t("zreport.cashRounding")}</th><td className="num">{cell(r.sales.cash_rounding_minor)}</td></tr>
               <tr><th scope="row">{t("zreport.total")}</th><td className="num">{cell(r.sales.total_minor)}</td></tr>
+              {/* The total takes in gift cards sold, which are money owed and not goods. */}
+              <tr><th scope="row">{t("zreport.goodsSales")}</th><td className="num">{cell(r.sales.goods_total_minor)}</td></tr>
+              <tr><th scope="row">{t("zreport.cardsSold")}</th><td className="num">{cell(r.sales.card_loads_minor)}</td></tr>
             </tbody></table>
           </section>
 
@@ -174,6 +177,18 @@ export function ZReportPage() {
               <tr><th scope="row">{t("zreport.withoutReceipt")}</th><td className="num">{cell(r.refunds.without_receipt_minor)}</td></tr>
               <tr><th scope="row">{t("zreport.cashRounding")}</th><td className="num">{cell(r.refunds.cash_rounding_minor)}</td></tr>
               <tr><th scope="row">{t("zreport.total")}</th><td className="num">{cell(r.refunds.total_minor)}</td></tr>
+            </tbody></table>
+          </section>
+
+          <section className="zreport__section" aria-labelledby="z-stored">
+            <h2 id="z-stored">{t("zreport.storedValue.title")}</h2>
+            <table className="table"><tbody>
+              <tr><th scope="row">{t("zreport.storedValue.activated")}</th><td className="num">{num(String(r.stored_value.gift_cards_activated))}</td></tr>
+              <tr><th scope="row">{t("zreport.storedValue.loads")}</th><td className="num">{cell(r.stored_value.loads_minor)}</td></tr>
+              <tr><th scope="row">{t("zreport.storedValue.redeemedGiftCard")}</th><td className="num">{cell(r.stored_value.redeemed_by_kind.gift_card)}</td></tr>
+              <tr><th scope="row">{t("zreport.storedValue.redeemedStoreCredit")}</th><td className="num">{cell(r.stored_value.redeemed_by_kind.store_credit)}</td></tr>
+              <tr><th scope="row">{t("zreport.storedValue.refundedToCards")}</th><td className="num">{cell(r.stored_value.refunded_to_cards_minor)}</td></tr>
+              <tr><th scope="row">{t("zreport.storedValue.creditIssued")}</th><td className="num">{cell(r.stored_value.store_credit_issued_minor)}</td></tr>
             </tbody></table>
           </section>
 

@@ -5,6 +5,7 @@ import { ApiError, ApprovalCancelled } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { apiErrorText } from "../../lib/errors";
 import { BasketView } from "./BasketView";
+import { CardLoadDialog } from "./CardLoadDialog";
 import { CustomerDialog } from "./CustomerDialog";
 import { SuspendDialog, VoidBasketDialog, VoidLineDialog } from "./BasketDialogs";
 import { OverrideDialog } from "./OverrideDialog";
@@ -19,11 +20,11 @@ import { UnknownBarcodePrompt } from "./UnknownBarcodePrompt";
 import { printSaleReceipt } from "./checkoutApi";
 import { printDoc } from "./printDoc";
 import { basketKey, useBasket, type BasketOut } from "./useBasket";
-import { useScanQueue } from "./useScanQueue";
+import { isUnknownOutcome, useScanQueue } from "./useScanQueue";
 import { useTillSession } from "./useTillSession";
 import { WeightDialog } from "./WeightDialog";
 
-type PanelKind = "search" | "quantity" | "override" | "voidLine" | "suspend" | "resume" | "voidBasket" | "pay" | "returns" | "noSale" | "customer";
+type PanelKind = "search" | "quantity" | "override" | "voidLine" | "suspend" | "resume" | "voidBasket" | "pay" | "returns" | "noSale" | "customer" | "giftCard";
 /** A dialog on screen. Line dialogs are about the line picked when they opened, whatever is selected later. */
 type Panel = { kind: PanelKind; lineId?: string; basket?: BasketOut };
 type Prompt =
@@ -52,6 +53,8 @@ export function SellScreen() {
   const lines = basket?.lines ?? [];
   const live = useMemo(() => lines.filter((l) => l.voided_at === null), [lines]);
   const selected = live.find((l) => l.id === selectedId) ?? live[live.length - 1] ?? null;
+  // A basket holding only gift card loads is still a basket: it is paid, parked or voided.
+  const empty = live.length === 0 && (basket?.card_loads ?? []).length === 0;
 
   // A line was added or taken: the selection follows the newest live line again.
   const lineCount = lines.length;
@@ -97,11 +100,11 @@ export function SellScreen() {
   const open = (kind: PanelKind, needsLine = false) => {
     if (needsLine && !selected) return;
     // These end or hide the basket: never while scans are still on their way to it.
-    if (scansPending && (kind === "suspend" || kind === "resume" || kind === "voidBasket" || kind === "pay" || kind === "customer")) {
+    if (scansPending && (kind === "suspend" || kind === "resume" || kind === "voidBasket" || kind === "pay" || kind === "customer" || kind === "giftCard")) {
       setNotice(t("till.sell.pendingScans"));
       return;
     }
-    if (kind === "pay" && (!basket || live.length === 0)) return;
+    if (kind === "pay" && (!basket || empty)) return;
     setPanel({ kind, lineId: needsLine ? selected?.id : undefined, basket: kind === "pay" ? basket ?? undefined : undefined });
   };
 
@@ -115,7 +118,7 @@ export function SellScreen() {
   }, [panelLost, panel?.kind, t]);
 
   // A reload would silently drop scans that are still queued, or an open basket.
-  const guard = scansPending || live.length > 0;
+  const guard = scansPending || !empty;
   useEffect(() => {
     if (!guard) return;
     const on = (e: BeforeUnloadEvent) => {
@@ -143,7 +146,8 @@ export function SellScreen() {
       return;
     }
     if (!fkey) return;
-    if (e.key === "F2") open("search");
+    if (e.key === "F1") open("giftCard");
+    else if (e.key === "F2") open("search");
     else if (e.key === "F3") open("quantity", true);
     else if (e.key === "F4") open("voidLine", true);
     else if (e.key === "F5") open("customer");
@@ -178,6 +182,23 @@ export function SellScreen() {
       if (!(err instanceof ApiError && err.status === 401)) setNotice(apiErrorText(err));
     }
   }
+  async function removeLoad(loadId: string) {
+    try {
+      await api.voidCardLoad.mutateAsync(loadId);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 401)) setNotice(apiErrorText(err));
+    }
+  }
+  async function addLoad(code: string, amountMinor: number) {
+    try {
+      await api.addCardLoad.mutateAsync({ code, amountMinor });
+    } catch (err) {
+      if (isUnknownOutcome(err)) void api.refetch(); // the load may be in the basket: show what is
+      throw err;
+    } finally {
+      api.addCardLoad.reset(); // drop the code from the mutation's state
+    }
+  }
   const pending = scansPending ? "sell-pending" : undefined;
   const addProduct = (productId: string, quantity: number) => api.addProduct.mutateAsync({ productId, quantity });
 
@@ -199,8 +220,12 @@ export function SellScreen() {
       {scansPending && <p id="sell-pending" className="sell-waiting">{t("till.sell.pendingScans")}</p>}
       {api.error && !basket && <p role="alert" className="form-error">{apiErrorText(api.error)}</p>}
       <BasketView basket={basket} selectedId={selected?.id ?? null} onSelect={setSelectedId}
-        onRemoveCustomer={() => void removeCustomer()} removeDisabled={scansPending || api.detachCustomer.isPending} />
+        onRemoveCustomer={() => void removeCustomer()} onRemoveLoad={(id) => void removeLoad(id)}
+        removeDisabled={scansPending || api.detachCustomer.isPending || api.voidCardLoad.isPending} />
       <div className="toolbar sell-actions">
+        <button type="button" className="btn till-btn" aria-keyshortcuts="F1" disabled={scansPending} aria-describedby={pending} onClick={() => open("giftCard")}>
+          {t("till.keys.giftCard")} <kbd dir="ltr" aria-hidden="true">F1</kbd>
+        </button>
         <button type="button" className="btn till-btn" aria-keyshortcuts="F2" onClick={() => open("search")}>
           {t("till.keys.search")} <kbd dir="ltr" aria-hidden="true">F2</kbd>
         </button>
@@ -216,13 +241,13 @@ export function SellScreen() {
         <button type="button" className="btn till-btn" aria-keyshortcuts="F6" disabled={!selected} onClick={() => open("override", true)}>
           {t("till.keys.priceOverride")} <kbd dir="ltr" aria-hidden="true">F6</kbd>
         </button>
-        <button type="button" className="btn till-btn" aria-keyshortcuts="F7" disabled={live.length === 0 || scansPending} aria-describedby={pending} onClick={() => open("suspend")}>
+        <button type="button" className="btn till-btn" aria-keyshortcuts="F7" disabled={empty || scansPending} aria-describedby={pending} onClick={() => open("suspend")}>
           {t("till.keys.suspend")} <kbd dir="ltr" aria-hidden="true">F7</kbd>
         </button>
         <button type="button" className="btn till-btn" aria-keyshortcuts="F8" disabled={scansPending} aria-describedby={pending} onClick={() => open("resume")}>
           {t("till.keys.resume")} <kbd dir="ltr" aria-hidden="true">F8</kbd>
         </button>
-        <button type="button" className="btn btn--primary till-btn" aria-keyshortcuts="F12" disabled={live.length === 0 || scansPending} aria-describedby={pending} onClick={() => open("pay")}>
+        <button type="button" className="btn btn--primary till-btn" aria-keyshortcuts="F12" disabled={empty || scansPending} aria-describedby={pending} onClick={() => open("pay")}>
           {t("till.keys.pay")} <kbd dir="ltr" aria-hidden="true">F12</kbd>
         </button>
         <button type="button" className="btn till-btn" aria-keyshortcuts="F9" onClick={() => open("returns")}>
@@ -234,7 +259,7 @@ export function SellScreen() {
         <button type="button" className="btn till-btn" disabled={!lastSaleId} onClick={() => void reprintLast()}>
           {t("till.sell.reprint")}
         </button>
-        <button type="button" className="btn till-btn" disabled={live.length === 0 || scansPending} aria-describedby={pending} onClick={() => open("voidBasket")}>
+        <button type="button" className="btn till-btn" disabled={empty || scansPending} aria-describedby={pending} onClick={() => open("voidBasket")}>
           {t("till.sell.voidBasket.open")}
         </button>
       </div>
@@ -267,6 +292,7 @@ export function SellScreen() {
         <PayScreen basket={panel.basket} onPaid={(sale) => setLastSaleId(sale.id)} onClose={closePanel} />
       )}
       {panel?.kind === "customer" && <CustomerDialog onAttach={(id) => api.attachCustomer.mutateAsync(id)} onClose={closePanel} />}
+      {panel?.kind === "giftCard" && <CardLoadDialog onLoad={addLoad} onClose={closePanel} />}
       {panel?.kind === "returns" && <ReturnsScreen onClose={closePanel} />}
       {panel?.kind === "noSale" && <NoSaleDialog onClose={closePanel} />}
 

@@ -4,6 +4,7 @@ import type { Call, FakeServer } from "./testUtils";
 export type FakeProduct = { id: string; name: string; unit: "each" | "weight"; price: number; sku?: string };
 
 /** The server's side of /api/baskets for the selling-screen tests. */
+export type FakeCard = { id: string; code: string; kind: "gift_card" | "store_credit"; status: string; balance_minor: number; expires_at: string | null };
 export type FakeMember = { id: string; name: string; phone: string; card: string; points: number };
 
 export class FakeBasket {
@@ -12,6 +13,14 @@ export class FakeBasket {
   /** The server's customer errors for the next lookup, enrol or attach. */
   customerError: ApiError | null = null;
   lines: Array<Record<string, unknown>> = [];
+  cards: FakeCard[] = [
+    { id: "g1", code: "GIFTCARD0001", kind: "gift_card", status: "active", balance_minor: 2000, expires_at: null },
+    { id: "g2", code: "GIFTCARD0002", kind: "gift_card", status: "inactive", balance_minor: 0, expires_at: null },
+    { id: "s1", code: "SCNOTE000001", kind: "store_credit", status: "active", balance_minor: 100, expires_at: "2027-06-30T00:00:00Z" },
+  ];
+  cardLoads: Array<{ id: string; code_masked: string; amount_minor: number }> = [];
+  /** The server's error for the next card lookup or load. */
+  cardError: ApiError | null = null;
   open = false;
   id = "b1";
   seq = 0;
@@ -48,6 +57,7 @@ export class FakeBasket {
   finish() {
     this.memberId = null;
     this.lines = [];
+    this.cardLoads = [];
     this.open = false;
   }
 
@@ -65,9 +75,38 @@ export class FakeBasket {
           .map((p) => ({ promotion_id: p.promotion_id, discount_minor: p.saving_minor })),
       })),
       promotions: this.promotions, discount_minor: discount,
-      totals: { amount_minor: total, tax_minor: 0, total_minor: total, goods_total_minor: total, bands: [] },
-      card_loads: [], customer: this.customerOut(), suspended_at: null, expires_at: null,
+      totals: { amount_minor: total, tax_minor: 0, total_minor: total + this.loadsTotal(), goods_total_minor: total, bands: [] },
+      card_loads: this.cardLoads, customer: this.customerOut(), suspended_at: null, expires_at: null,
     };
+  }
+
+  private loadsTotal() {
+    return this.cardLoads.reduce((s, l) => s + l.amount_minor, 0);
+  }
+
+  /** /api/stored-value/lookup and the card loads; undefined when the call is about neither. */
+  private storedValue(method: string, path: string, body: Record<string, unknown>) {
+    const lookup = method === "POST" && path === "/api/stored-value/lookup";
+    const add = method === "POST" && path === "/api/baskets/current/card-loads";
+    const voided = /^\/api\/baskets\/current\/card-loads\/([^/]+)\/void$/.exec(path);
+    if (!lookup && !add && !voided) return undefined;
+    if (voided) {
+      this.cardLoads = this.cardLoads.filter((l) => l.id !== voided[1]);
+      return this.out();
+    }
+    if (this.cardError) {
+      const e = this.cardError;
+      this.cardError = null;
+      throw e;
+    }
+    const card = this.cards.find((c) => c.code === String(body.code).toUpperCase());
+    if (!card) throw new ApiError(404, "stored_value_unknown", "x");
+    const { code, ...rest } = card;
+    const code_masked = `•••• ${code.slice(-4)}`;
+    if (lookup) return { ...rest, code_masked };
+    this.cardLoads = [...this.cardLoads, { id: `cl${++this.seq}`, code_masked, amount_minor: body.amount_minor as number }];
+    this.open = true;
+    return this.out();
   }
 
   private short(m: FakeMember) {
@@ -119,6 +158,8 @@ export class FakeBasket {
         .map((p) => ({ id: p.id, sku: p.sku, name: { en: p.name }, unit_type: p.unit, current_price_minor: p.price, barcodes: [] }));
       return { items, next_cursor: null };
     }
+    const stored = this.storedValue(method, path, body);
+    if (stored !== undefined) return stored;
     const customers = this.customers(method, path, body);
     if (customers !== undefined) return customers;
     if (!path.startsWith("/api/baskets/")) return undefined;

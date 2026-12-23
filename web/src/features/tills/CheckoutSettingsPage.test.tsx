@@ -34,6 +34,12 @@ const settings = () => ({
   redeem_value_minor: 100,
   min_redeem_points: 0,
   points_expiry_months: 0,
+  gift_card_min_load_minor: 100,
+  gift_card_max_balance_minor: 100000,
+  gift_card_reload: true,
+  gift_card_expiry_months: 0,
+  store_credit_refunds: "no_receipt",
+  store_credit_expiry_months: 0,
   markdown_prefix: "29",
   markdown_max_bp: 9000,
   markdown_label_size: "58x40",
@@ -261,5 +267,45 @@ describe("CheckoutSettingsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(puts()[0][1]!.json.tenders[2]).toEqual({ code: "points", kind: "points", label: { en: "Points", ar: "" }, requires_reference: false });
+  });
+});
+
+describe("CheckoutSettingsPage: gift cards and store credit", () => {
+  it("sends only the changed gift card and store credit settings, money in minor units", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    const min = await screen.findByLabelText("Smallest load");
+    expect(min).toHaveValue("1.00");
+    await userEvent.clear(min);
+    await userEvent.type(min, "5");
+    await userEvent.clear(screen.getByLabelText("Largest card balance"));
+    await userEvent.type(screen.getByLabelText("Largest card balance"), "500.00");
+    await userEvent.click(screen.getByLabelText("Cards can be topped up"));
+    await userEvent.clear(screen.getByLabelText("Gift cards expire after (months, 0 = never)"));
+    await userEvent.type(screen.getByLabelText("Gift cards expire after (months, 0 = never)"), "24");
+    await userEvent.selectOptions(screen.getByLabelText("Refunds to store credit"), "always");
+    await userEvent.clear(screen.getByLabelText("Store credit expires after (months, 0 = never)"));
+    await userEvent.type(screen.getByLabelText("Store credit expires after (months, 0 = never)"), "12");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({
+      gift_card_min_load_minor: 500, gift_card_max_balance_minor: 50000, gift_card_reload: false,
+      gift_card_expiry_months: 24, store_credit_refunds: "always", store_credit_expiry_months: 12,
+    });
+  });
+
+  it("a gift card or store credit tender takes the kind as its code and no reference", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await userEvent.selectOptions(await screen.findByLabelText("Tender kind 2"), "gift_card");
+    expect(screen.getByLabelText("Tender code 2")).toHaveValue("gift_card");
+    expect(screen.getByLabelText("Tender code 2")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Needs a reference 2")).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Add tender" }));
+    await userEvent.selectOptions(screen.getByLabelText("Tender kind 3"), "store_credit");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect((puts()[0][1]!.json as { tenders: object[] }).tenders.slice(1)).toMatchObject([
+      { code: "gift_card", kind: "gift_card", requires_reference: false },
+      { code: "store_credit", kind: "store_credit", requires_reference: false },
+    ]);
   });
 });

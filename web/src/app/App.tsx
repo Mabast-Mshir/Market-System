@@ -8,6 +8,9 @@ import { CustomerListPage } from "../features/customers/CustomerListPage";
 import { ImportPage } from "../features/import/ImportPage";
 import { MarkdownPage } from "../features/labels/MarkdownPage";
 import { ShelfLabelsPage } from "../features/labels/ShelfLabelsPage";
+import { CardLookupPage } from "../features/stored-value/CardLookupPage";
+import { GiftCardBatchesPage } from "../features/stored-value/GiftCardBatchesPage";
+import { StoredValueReportPage } from "../features/stored-value/StoredValueReportPage";
 import { PriceListPage } from "../features/price-lists/PriceListPage";
 import { UpcomingPricesPage } from "../features/price-lists/UpcomingPricesPage";
 import { PromotionEditor } from "../features/promotions/PromotionEditor";
@@ -40,6 +43,9 @@ const PAGES: Record<string, ReactElement> = {
   "/labels/shelf": <ShelfLabelsPage />,
   "/customers": <CustomerListPage />,
   "/import": <ImportPage />,
+  "/gift-cards/batches": <GiftCardBatchesPage />,
+  "/gift-cards/lookup": <CardLookupPage />,
+  "/reports/stored-value": <StoredValueReportPage />,
   "/stock": <StockPage />,
   "/users": <UsersPage />,
   "/roles": <RolesPage />,

@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import Connection, func, insert, select, text
+from sqlalchemy import Connection, func, insert, select, text, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -34,6 +34,7 @@ from supermarket.core.money import MAX_AMOUNT_MINOR
 
 # the one mask, shared with member cards: callers use `stored_value.service.mask_code`
 from supermarket.pricing.codes import code_in_use, mask_code, shop_codes_in_use
+from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.stored_value.models import (
     GiftCardBatch,
     StoredValueAccount,
@@ -395,7 +396,28 @@ def post(
     return entry
 
 
-# ---- the back office: block, unblock, adjust --------------------------------------------
+# ---- the back office: history, block, unblock, adjust -----------------------------------
+
+ENTRY_PAGE_SIZE = 50
+
+
+def entries_page(
+    ctx: Ctx, account_id: UUID, cursor: str | None
+) -> tuple[list[StoredValueEntry], str | None]:
+    """A card's ledger entries, newest first, and the cursor of the next page."""
+    if ctx.session.get(StoredValueAccount, account_id) is None:
+        raise NotFound("Card not found", code="stored_value_unknown")
+    stmt = select(StoredValueEntry).where(StoredValueEntry.account_id == account_id)
+    if cursor:
+        at, last_id = decode_time_cursor(cursor)
+        stmt = stmt.where(
+            tuple_(StoredValueEntry.created_at, StoredValueEntry.id) < tuple_(at, last_id)
+        )
+    order = (StoredValueEntry.created_at.desc(), StoredValueEntry.id.desc())
+    rows = list(ctx.session.scalars(stmt.order_by(*order).limit(ENTRY_PAGE_SIZE + 1)))
+    items = rows[:ENTRY_PAGE_SIZE]
+    more = len(rows) > ENTRY_PAGE_SIZE
+    return items, encode_time_cursor(items[-1].created_at, items[-1].id) if more else None
 
 
 def _set_blocked(ctx: Ctx, account_id: UUID, reason: str, *, blocked: bool) -> StoredValueAccount:

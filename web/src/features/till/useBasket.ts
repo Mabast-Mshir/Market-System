@@ -68,6 +68,13 @@ export function useBasket() {
       "till.void_basket",
     ),
   );
+  // The card's code is a secret: callers reset this mutation once it has answered.
+  const addCardLoad = useReplacing((v: { code: string; amountMinor: number }) =>
+    apiFetch<BasketOut>(`${BASE}/current/card-loads`, { method: "POST", json: { code: v.code, amount_minor: v.amountMinor } }),
+  );
+  const voidCardLoad = useReplacing((loadId: string) =>
+    apiFetch<BasketOut>(`${BASE}/current/card-loads/${loadId}/void`, { method: "POST" }),
+  );
   const suspend = useReplacing((_: void) => apiFetch<BasketOut>(`${BASE}/current/suspend`, { method: "POST" }));
   const resume = useReplacing((id: string) => apiFetch<BasketOut>(`${BASE}/${id}/resume`, { method: "POST" }));
 
@@ -76,7 +83,7 @@ export function useBasket() {
     isPending: query.isPending,
     error: query.error,
     refetch: () => queryClient.invalidateQueries({ queryKey: basketKey }),
-    scan, attachCustomer, detachCustomer, addProduct, setQuantity, voidLine, override, voidBasket, suspend, resume,
+    scan, attachCustomer, detachCustomer, addCardLoad, voidCardLoad, addProduct, setQuantity, voidLine, override, voidBasket, suspend, resume,
   };
 }
 

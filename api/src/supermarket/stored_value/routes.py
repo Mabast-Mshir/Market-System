@@ -83,6 +83,11 @@ class EntryOut(BaseModel):
     created_at: datetime
 
 
+class EntryPageOut(BaseModel):
+    entries: list[EntryOut]
+    next_cursor: str | None
+
+
 def batch_out(batch: GiftCardBatch) -> BatchOut:
     return BatchOut.model_validate(batch, from_attributes=True)
 
@@ -127,6 +132,16 @@ def register_upload(
 @router.post("/stored-value/lookup", response_model=CardOut)
 def lookup(body: CardLookupBody, ctx: LookupCtx) -> CardOut:
     return card_out(service.lookup(ctx, body.code))
+
+
+@router.get("/gift-cards/{account_id}/entries", response_model=EntryPageOut)
+def entries(account_id: UUID, ctx: ManageCtx, cursor: str | None = None) -> EntryPageOut:
+    """The card's history, newest first. The card is named by its id, never by its code."""
+    rows, next_cursor = service.entries_page(ctx, account_id, cursor)
+    return EntryPageOut(
+        entries=[EntryOut.model_validate(e, from_attributes=True) for e in rows],
+        next_cursor=next_cursor,
+    )
 
 
 @router.post("/gift-cards/{account_id}/block", response_model=CardOut)

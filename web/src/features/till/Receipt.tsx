@@ -48,6 +48,9 @@ export function Receipt({ doc }: { doc: ReceiptDoc }) {
   const title = doc.kind === "return" ? t("till.receipt.return") : doc.kind === "no_sale" ? t("till.receipt.noSale") : doc.is_manual ? t("till.receipt.manual") : null;
   const svg = barcodeSvg(doc.barcode, t("till.receipt.barcode"));
   const time = doc.local_time.slice(0, 16).replace("T", " ");
+  const credit = doc.store_credit;
+  const creditSvg = credit ? barcodeSvg(credit.code, t("till.receipt.creditBarcode")) : "";
+  const date = (iso: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(iso));
 
   return (
     <article className="receipt" dir={isRtl(locale) ? "rtl" : "ltr"} lang={locale}>
@@ -85,6 +88,19 @@ export function Receipt({ doc }: { doc: ReceiptDoc }) {
                   <span>{num(`-${money(p.discount_minor)}`)}</span>
                 </div>
               ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(doc.card_loads?.length ?? 0) > 0 && (
+        <ul className="receipt__lines receipt__loads" aria-label={t("till.receipt.cardLoads")}>
+          {doc.card_loads!.map((l, i) => (
+            <li key={i}>
+              <div className="receipt__row">
+                <span>{t("till.giftCard.load")} {num(l.code_masked)}</span>
+                <span>{num(money(l.amount_minor))}</span>
+              </div>
+              <div className="receipt__sub">{t("till.receipt.cardBalance")} {num(money(l.balance_after))}</div>
             </li>
           ))}
         </ul>
@@ -131,6 +147,9 @@ export function Receipt({ doc }: { doc: ReceiptDoc }) {
             <li key={i}>
               <div className="receipt__row"><span dir="auto">{p.label}</span><span>{num(money(p.amount_minor))}</span></div>
               {p.reference && <div className="receipt__sub">{num(p.reference)}</div>}
+              {typeof p.balance_after === "number" && (
+                <div className="receipt__sub">{t("till.receipt.cardBalance")} {num(money(p.balance_after))}</div>
+              )}
             </li>
           ))}
         </ul>
@@ -150,6 +169,17 @@ export function Receipt({ doc }: { doc: ReceiptDoc }) {
             </div>
           ))}
         </div>
+      )}
+      {credit && (
+        <section className="receipt__credit">
+          <p className="receipt__title">{t("till.receipt.creditNote")}</p>
+          <div className="receipt__row receipt__row--total"><span>{t("till.receipt.creditAmount")}</span><span>{num(money(credit.amount_minor))}</span></div>
+          {creditSvg && <div className="receipt__barcode-box" dangerouslySetInnerHTML={{ __html: creditSvg }} />}
+          <div className="receipt__credit-code"><span className="receipt__code" dir="ltr">{credit.code}</span></div>
+          <div className="receipt__credit-expiry">
+            {credit.expires_at ? t("till.receipt.creditExpires", { date: date(credit.expires_at) }) : t("till.receipt.creditNoExpiry")}
+          </div>
+        </section>
       )}
       {svg && <div className="receipt__barcode-box" dangerouslySetInnerHTML={{ __html: svg }} />}
       {text("footer") && <p className="receipt__footer" dir="auto">{text("footer")}</p>}

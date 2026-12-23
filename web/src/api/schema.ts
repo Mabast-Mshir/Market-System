@@ -571,6 +571,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gift-cards/{account_id}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Entries
+         * @description The card's history, newest first. The card is named by its id, never by its code.
+         */
+        get: operations["entries_api_gift_cards__account_id__entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gift-cards/{account_id}/unblock": {
         parameters: {
             query?: never;
@@ -2380,6 +2400,13 @@ export interface components {
             kind: string;
             /** Reason */
             reason: string | null;
+        };
+        /** EntryPageOut */
+        EntryPageOut: {
+            /** Entries */
+            entries: components["schemas"]["EntryOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** ExportOut */
         ExportOut: {
@@ -5486,6 +5513,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CardOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    entries_api_gift_cards__account_id__entries_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryPageOut"];
                 };
             };
             /** @description Validation Error */

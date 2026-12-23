@@ -11,17 +11,19 @@ export function lineQuantity(line: BasketLine, locale: string): string {
 }
 
 /** The basket's lines and the server's totals. Nothing here adds anything up. */
-export function BasketView({ basket, selectedId, onSelect, onRemoveCustomer, removeDisabled }: {
+export function BasketView({ basket, selectedId, onSelect, onRemoveCustomer, onRemoveLoad, removeDisabled }: {
   basket: BasketOut | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onRemoveCustomer: () => void;
+  onRemoveLoad: (loadId: string) => void;
   removeDisabled: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const money = useTillMoney();
   const defaultLocale = useTillSession().device.store.default_locale;
   const lines = basket?.lines ?? [];
+  const loads = basket?.card_loads ?? [];
   const nameOfPromotion = new Map(
     basket?.promotions.map((p) => [p.promotion_id, promotionName(p.name, i18n.language, defaultLocale)]),
   );
@@ -46,7 +48,7 @@ export function BasketView({ basket, selectedId, onSelect, onRemoveCustomer, rem
           </tr>
         </thead>
         <tbody>
-          {lines.length === 0 && (
+          {lines.length === 0 && loads.length === 0 && (
             <tr><td colSpan={5} className="sell-table__empty">{t("till.sell.empty")}</td></tr>
           )}
           {lines.map((line) => {
@@ -75,6 +77,16 @@ export function BasketView({ basket, selectedId, onSelect, onRemoveCustomer, rem
               </tr>
             );
           })}
+          {loads.map((l) => (
+            <tr key={l.id} className="sell-row">
+              <td colSpan={4}>
+                {t("till.giftCard.load")} <bdi dir="ltr">{l.code_masked}</bdi>{" "}
+                <button type="button" className="btn till-btn" disabled={removeDisabled}
+                  aria-label={t("till.giftCard.removeLoad", { code: l.code_masked })} onClick={() => onRemoveLoad(l.id)}>×</button>
+              </td>
+              <td className="num">{num(money(l.amount_minor))}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
       <div role="group" aria-label={t("till.sell.total")} className="sell-total">

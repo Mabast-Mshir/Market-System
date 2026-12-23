@@ -58,7 +58,7 @@ export function SuspendedList({ onResume, onClose }: { onResume: (id: string) =>
               {list.data.map((b) => (
                 <tr key={b.id}>
                   <td><bdi dir="ltr">{time(b.suspended_at)}</bdi></td>
-                  <td className="num">{t("till.sell.resume.itemCount", { count: b.lines.filter((l) => l.voided_at === null).length })}</td>
+                  <td className="num">{t("till.sell.resume.itemCount", { count: b.lines.filter((l) => l.voided_at === null).length + b.card_loads.length })}</td>
                   <td className="num"><bdi dir="ltr">{money(b.totals.total_minor)}</bdi></td>
                   <td><bdi dir="ltr">{time(b.expires_at)}</bdi></td>
                   <td>

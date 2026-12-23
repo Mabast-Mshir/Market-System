@@ -2055,6 +2055,34 @@
         "title": "EntryOut",
         "type": "object"
       },
+      "EntryPageOut": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/EntryOut"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "entries",
+          "next_cursor"
+        ],
+        "title": "EntryPageOut",
+        "type": "object"
+      },
       "ExportOut": {
         "properties": {
           "points_ledger": {
@@ -8960,6 +8988,66 @@
           }
         },
         "summary": "Block",
+        "tags": [
+          "gift cards"
+        ]
+      }
+    },
+    "/api/gift-cards/{account_id}/entries": {
+      "get": {
+        "description": "The card's history, newest first. The card is named by its id, never by its code.",
+        "operationId": "entries_api_gift_cards__account_id__entries_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Entries",
         "tags": [
           "gift cards"
         ]
