@@ -6,6 +6,7 @@ import pytest
 
 from supermarket.checkout.rules import (
     Rounding,
+    Settlement,
     TaxedLine,
     TenderError,
     TenderIn,
@@ -100,9 +101,21 @@ def test_settle_exact_card_only():
     assert (s.cash_applied_minor, s.change_minor, s.rounding_minor) == (0, 0, 0)
 
 
+def test_settle_nothing_due_needs_no_tender():
+    assert settle(0, [], 250) == Settlement(0, 0, 0, 0, 0)
+    for tender, code in [
+        (TenderIn("cash", True, 100), "overpaid"),
+        (TenderIn("card", False, 1), "non_cash_over_total"),
+    ]:
+        with pytest.raises(TenderError) as e:
+            settle(0, [tender], 1)
+        assert e.value.code == code
+
+
 def test_settle_refusals():
     for total, tenders, code in [
         (100, [], "no_tenders"),
+        (1, [], "no_tenders"),
         (100, [TenderIn("card", False, 150)], "non_cash_over_total"),
         (100, [TenderIn("cash", True, 50)], "underpaid"),
         (100, [TenderIn("card", False, 100), TenderIn("cash", True, 10)], "overpaid"),

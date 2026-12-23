@@ -74,6 +74,27 @@ describe("PayScreen", () => {
     await screen.findByTestId("pay-change");
   });
 
+  it("a free basket completes without a payment", async () => {
+    renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    basket.forcedTotal = 0;
+    const dlg = await openPay("333");
+    expect(within(dlg).getByTestId("pay-total")).toHaveTextContent("$0.00");
+    const done = within(dlg).getByRole("button", { name: "Complete sale" });
+    await waitFor(() => expect(done).toHaveFocus());
+    await userEvent.click(done);
+    await waitFor(() => expect(checkout.completes).toHaveLength(1));
+    expect(checkout.completes[0]).toMatchObject({ tenders: [], expected_total_minor: 0 });
+    expect(await screen.findByTestId("pay-change")).toHaveTextContent("$0.00");
+  });
+
+  it("with something to pay, Complete sale waits for a payment", async () => {
+    renderTill();
+    const dlg = await openPay();
+    expect(within(dlg).getByRole("button", { name: "Complete sale" })).toBeDisabled();
+  });
+
   it("after 4 retries it offers a manual retry with the same key, and a 5xx counts as unknown", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });

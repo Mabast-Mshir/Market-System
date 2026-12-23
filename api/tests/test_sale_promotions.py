@@ -9,8 +9,9 @@ from factories import make_pin_user, make_till, system_ctx
 from sqlalchemy import select, text
 from sqlalchemy.exc import ProgrammingError
 from test_basket_promotions import SUE, promo
-from test_returns import refund, staff
+from test_returns import balance, refund, staff
 from test_sales import add, cash, complete, err, nothing_written, product, setup
+from test_z_report import check_identity
 
 from supermarket.audit.models import AuditLog
 from supermarket.checkout import sale_service
@@ -18,6 +19,7 @@ from supermarket.checkout.sale_models import Sale, SaleDiscount
 from supermarket.fiscal import active_module
 from supermarket.pricing import promotion_service as promos
 from supermarket.reports.z_report import z_report
+from supermarket.shifts.models import DrawerEntry
 
 DAY = date(2026, 12, 18)
 
@@ -181,6 +183,42 @@ def test_returning_one_of_a_buy_one_get_one_pair_refunds_about_half(client, db, 
     # both at once
     assert refunded(sold(1, 1), [(0, 1), (1, 1)]) == 199
     assert refunded(sold(2), [(0, 2)]) == 199
+
+
+def test_a_free_basket_completes_without_a_tender(client, db, clock):
+    store, till, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    gum = product(db, clock, store, "GUM", "1.00")
+    free = promo(db, clock, store, "percent_off", products=[gum], percent_bp=10000)
+    b = add(client, gum, 2)
+    assert b["totals"]["total_minor"] == 0
+    err(complete(client, b, [cash(100)], expected=0), 422, "overpaid")
+    r = complete(client, b, [], expected=0)
+    assert r.status_code == 201, r.text
+    sale = r.json()
+    assert (sale["total_minor"], sale["tax_minor"], sale["discount_minor"]) == (0, 0, 200)
+    assert (sale["payments"], sale["change_minor"], sale["cash_rounding_minor"]) == ([], 0, 0)
+    doc = active_module().sale_receipt(db, UUID(sale["id"]), copy=False)
+    assert (doc.total_minor, doc.savings_minor, doc.payments) == (0, 200, [])
+    after = db.scalar(select(AuditLog.after).where(AuditLog.action == "sale.complete"))
+    assert (after["total_minor"], after["discount_minor"], after["lines"]) == (0, 200, 1)
+    assert after["promotions"] == [{"promotion_id": str(free.id), "saving_minor": 200}]
+    # the goods left the stock; no money entered the drawer
+    assert balance(db, gum) == -2
+    assert db.scalar(select(DrawerEntry.id).where(DrawerEntry.kind == "sale")) is None
+    z = z_report(db, store.id, DAY, None)
+    assert (z.sales.count, z.sales.total_minor, z.cash.sales_minor) == (1, 0, 0)
+    check_identity(z)
+    # it can come back, for nothing
+    r = refund(client, sale, [(0, 2, "sellable")])
+    assert (r.status_code, r.json()["refund_minor"]) == (201, 0)
+    check_identity(z_report(db, store.id, DAY, None))
+    # an empty basket, or a voided line, is still refused
+    b = add(client, gum)
+    line = b["lines"][0]["id"]
+    r = client.post(f"/api/baskets/current/lines/{line}/void", json={"reason": "no"})
+    assert r.status_code == 200, r.text
+    err(complete(client, b, [], expected=0), 422, "basket_empty")
 
 
 def test_receipt_lists_promotions_and_savings(client, db, clock):

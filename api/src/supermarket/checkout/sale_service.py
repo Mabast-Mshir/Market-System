@@ -268,6 +268,7 @@ def complete_basket(
             details={"goods_total_minor": totals.total_minor},
         )
     try:
+        # No tenders settle a total of 0 (all free); the basket has a live line, checked above.
         settlement = rules.settle(total, paid.inputs, paid.increment)
     except rules.TenderError as exc:
         raise ValidationFailed("The tenders do not settle the sale", code=exc.code) from exc

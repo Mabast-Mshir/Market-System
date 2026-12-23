@@ -121,6 +121,8 @@ class TenderError(ValueError):
 
 def settle(total_minor: int, tenders: Sequence[TenderIn], cash_increment_minor: int) -> Settlement:
     if not tenders:
+        if total_minor == 0:  # everything was free: there is nothing to pay
+            return Settlement(0, 0, 0, 0, 0)
         raise TenderError("no_tenders")
     if any(t.amount_minor <= 0 for t in tenders):
         raise TenderError("non_positive")

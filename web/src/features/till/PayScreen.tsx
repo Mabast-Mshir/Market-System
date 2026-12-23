@@ -101,7 +101,8 @@ export function PayScreen({ basket, onPaid, onClose }: {
   const remaining = hasCash ? Math.max(0, cashLeft - cashIn) : due;
   const loads = basket.totals.total_minor - basket.totals.goods_total_minor;
   const entryProblem = problem(entries, total, increment, loads);
-  const settled = entries.length > 0 && entryProblem === null && (hasCash ? cashIn >= cashLeft : nonCash === total);
+  // A basket that costs nothing is settled without a payment.
+  const settled = entries.length === 0 ? total === 0 : entryProblem === null && (hasCash ? cashIn >= cashLeft : nonCash === total);
 
   // What a cash tender would be: exact is what is still due, rounded to the cash increment.
   const exact = cashDue(Math.max(0, hasCash ? cashLeft - cashIn : due), increment);
