@@ -1,11 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, apiFetch } from "../../api/client";
+import { ApiError } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { apiErrorText } from "../../lib/errors";
 import { useDebounced } from "../../lib/useDebounced";
-import { displayName, type Product, type ProductPage } from "../products/types";
+import { displayName, type Product } from "../products/types";
+import { useProductSearch } from "../products/useProductSearch";
 import { useTillMoney } from "./useTillSession";
 import { WeightDialog } from "./WeightDialog";
 
@@ -25,11 +25,7 @@ export function ProductSearchDialog({ onAdd, onClose }: {
   const [weighing, setWeighing] = useState<Product | null>(null);
   const [error, setError] = useState<string | null>(null);
   const term = useDebounced(text.trim(), DEBOUNCE_MS);
-  const results = useQuery({
-    queryKey: ["till", "products", term],
-    enabled: term !== "",
-    queryFn: () => apiFetch<ProductPage>(`/api/products?${new URLSearchParams({ search: term, limit: "20", status: "active" })}`),
-  });
+  const results = useProductSearch(term);
 
   async function add(p: Product, quantity: number) {
     setError(null);

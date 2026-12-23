@@ -17,6 +17,7 @@ from supermarket.core.context import Actor, Ctx
 from supermarket.core.db import make_engine
 from supermarket.core.errors import DomainError
 from supermarket.core.settings import OwnerDatabaseUrlMissing, Settings
+from supermarket.customers.loyalty import verify_points_ledger
 from supermarket.ops.backup import run_backup
 from supermarket.ops.jobs import job_partitions, run_job_detail
 from supermarket.ops.restore_check import latest_backup, run_restore_check
@@ -202,21 +203,28 @@ def openapi_command() -> None:
 
 @app.command("verify-ledger")
 def verify_ledger_command() -> None:
-    """Check every stock balance against the sum of its movements (exit 1 on mismatch)."""
+    """Check every stock balance against the sum of its movements, and every points balance
+    against the sum of its entries (exit 1 on mismatch)."""
     settings = Settings()  # type: ignore[call-arg]
     engine = make_engine(settings.database_url)
     try:
         with engine.connect() as conn:
             mismatches = verify_ledger(conn)
+            points = verify_points_ledger(conn)
     finally:
         engine.dispose()
-    if not mismatches:
+    if not mismatches and not points:
         typer.echo("Ledger OK: every balance matches its movements.")
         return
     for m in mismatches:
         typer.echo(
             f"MISMATCH store={m.store_id} product={m.product_id} "
             f"balance={m.balance} ledger_sum={m.ledger_sum}"
+        )
+    for p in points:
+        typer.echo(
+            f"POINTS MISMATCH customer={p.customer_id} balance={p.balance} "
+            f"ledger_sum={p.ledger_sum}"
         )
     raise typer.Exit(1)
 

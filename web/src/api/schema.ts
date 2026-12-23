@@ -89,6 +89,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/baskets/current/card-loads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Load */
+        post: operations["add_load_api_baskets_current_card_loads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/baskets/current/card-loads/{load_id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Void Load */
+        post: operations["void_load_api_baskets_current_card_loads__load_id__void_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/baskets/current/complete": {
         parameters: {
             query?: never;
@@ -101,6 +135,24 @@ export interface paths {
         /** Complete */
         post: operations["complete_api_baskets_current_complete_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/baskets/current/customer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach Customer */
+        post: operations["attach_customer_api_baskets_current_customer_post"];
+        /** Detach Customer */
+        delete: operations["detach_customer_api_baskets_current_customer_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -311,6 +363,251 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/customers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create */
+        post: operations["create_api_customers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search */
+        post: operations["search_api_customers_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/{customer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get */
+        get: operations["get_api_customers__customer_id__get"];
+        /** Update */
+        put: operations["update_api_customers__customer_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/{customer_id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete */
+        post: operations["delete_api_customers__customer_id__delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/{customer_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Export */
+        post: operations["export_api_customers__customer_id__export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/{customer_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History */
+        get: operations["history_api_customers__customer_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/{customer_id}/points": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Points */
+        get: operations["points_api_customers__customer_id__points_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/customers/{customer_id}/points/adjust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adjust Points
+         * @description 201 when written, 200 when the key replays a stored adjustment.
+         */
+        post: operations["adjust_points_api_customers__customer_id__points_adjust_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register */
+        post: operations["register_api_gift_cards_batches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/batches/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Register Upload */
+        post: operations["register_upload_api_gift_cards_batches_upload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/{account_id}/adjust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Adjust */
+        post: operations["adjust_api_gift_cards__account_id__adjust_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/{account_id}/block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Block */
+        post: operations["block_api_gift_cards__account_id__block_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/{account_id}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Entries
+         * @description The card's history, newest first. The card is named by its id, never by its code.
+         */
+        get: operations["entries_api_gift_cards__account_id__entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gift-cards/{account_id}/unblock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Unblock */
+        post: operations["unblock_api_gift_cards__account_id__unblock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -322,6 +619,58 @@ export interface paths {
         get: operations["health_api_health_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/markdowns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Markdowns */
+        get: operations["list_markdowns_api_markdowns_get"];
+        put?: never;
+        /** Create Markdown */
+        post: operations["create_markdown_api_markdowns_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/markdowns/{markdown_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Markdown */
+        post: operations["cancel_markdown_api_markdowns__markdown_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/markdowns/{markdown_id}/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Print Labels */
+        post: operations["print_labels_api_markdowns__markdown_id__labels_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -362,6 +711,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/price-lists/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Price List */
+        post: operations["apply_price_list_api_price_lists_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/price-lists/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Price List */
+        post: operations["check_price_list_api_price_lists_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/price-lists/{batch_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Price List */
+        post: operations["cancel_price_list_api_price_lists__batch_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/prices/upcoming": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Upcoming Prices */
+        get: operations["upcoming_prices_api_prices_upcoming_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/prices/{price_id}/cancel": {
         parameters: {
             query?: never;
@@ -391,6 +808,27 @@ export interface paths {
         put?: never;
         /** Create Product */
         post: operations["create_product_api_products_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/products/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Products
+         * @description The first page of `GET /products?search=`, with the text in the body: scanner boxes use
+         *     it, where a gift card or credit note may be scanned by mistake (a URL is logged).
+         */
+        post: operations["search_products_api_products_search_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -461,6 +899,113 @@ export interface paths {
         put?: never;
         /** Schedule Price */
         post: operations["schedule_price_api_products__product_id__prices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Promotions */
+        get: operations["list_promotions_api_promotions_get"];
+        put?: never;
+        /** Create Promotion */
+        post: operations["create_promotion_api_promotions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview */
+        post: operations["preview_api_promotions_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions/{promotion_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Promotion */
+        get: operations["get_promotion_api_promotions__promotion_id__get"];
+        /** Update Promotion */
+        put: operations["update_promotion_api_promotions__promotion_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions/{promotion_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Promotion */
+        post: operations["cancel_promotion_api_promotions__promotion_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/promotions/{promotion_id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End Promotion */
+        post: operations["end_promotion_api_promotions__promotion_id__end_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reports/stored-value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stored Value Report
+         * @description Money owed to customers: gift card and store credit balances and points now, and what moved on the cards from business day `from` to `to` (default today). A liability, never sales.
+         */
+        get: operations["stored_value_report_api_reports_stored_value_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -556,17 +1101,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sales/by-receipt/{code}": {
+    "/api/sales/lookup": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** By Receipt */
-        get: operations["by_receipt_api_sales_by_receipt__code__get"];
+        get?: never;
         put?: never;
-        post?: never;
+        /** Lookup */
+        post: operations["lookup_api_sales_lookup_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -654,6 +1199,57 @@ export interface paths {
         /** Put Settings */
         put: operations["put_settings_api_settings_checkout_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shelf-labels/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Content */
+        post: operations["content_api_shelf_labels_content_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shelf-labels/out-of-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Out Of Date */
+        get: operations["out_of_date_api_shelf_labels_out_of_date_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shelf-labels/printed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Printed */
+        post: operations["printed_api_shelf_labels_printed_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -797,6 +1393,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stored-value/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lookup */
+        post: operations["lookup_api_stored_value_lookup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tax-classes": {
         parameters: {
             query?: never;
@@ -826,6 +1439,40 @@ export interface paths {
         put?: never;
         /** Schedule Rate */
         post: operations["schedule_rate_api_tax_classes__code__rates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/till/customers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enrol */
+        post: operations["enrol_api_till_customers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/till/customers/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lookup */
+        post: operations["lookup_api_till_customers_lookup_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1018,6 +1665,18 @@ export interface components {
             /** Quantity */
             quantity?: number | null;
         };
+        /** AdjustBody */
+        AdjustBody: {
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
+            /** Points */
+            points: number;
+            /** Reason */
+            reason: string;
+        };
         /** AdjustmentBody */
         AdjustmentBody: {
             movement_type: components["schemas"]["MovementType"];
@@ -1030,6 +1689,37 @@ export interface components {
             quantity_delta: number;
             /** Reason */
             reason: string;
+        };
+        /** ApplicationOut */
+        ApplicationOut: {
+            /** Discount Minor */
+            discount_minor: number;
+            /**
+             * Promotion Id
+             * Format: uuid
+             */
+            promotion_id: string;
+        };
+        /** AppliedOut */
+        AppliedOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent_off" | "amount_off" | "fixed_price" | "x_for_price" | "buy_x_get_y" | "basket_threshold";
+            /** Line Positions */
+            line_positions: number[];
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Promotion Id
+             * Format: uuid
+             */
+            promotion_id: string;
+            /** Saving Minor */
+            saving_minor: number;
         };
         /**
          * ApprovalIn
@@ -1046,8 +1736,30 @@ export interface components {
             /** Code */
             code: string;
         };
+        /**
+         * BasketCustomerOut
+         * @description The member attached; `points_balance` is None while loyalty points are switched off.
+         */
+        BasketCustomerOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string | null;
+            /** Phone Last4 */
+            phone_last4: string | null;
+            /** Points Balance */
+            points_balance: number | null;
+        };
         /** BasketOut */
         BasketOut: {
+            /** Card Loads */
+            card_loads: components["schemas"]["CardLoadOut"][];
+            customer: components["schemas"]["BasketCustomerOut"] | null;
+            /** Discount Minor */
+            discount_minor: number;
             /** Expires At */
             expires_at: string | null;
             /**
@@ -1057,11 +1769,81 @@ export interface components {
             id: string;
             /** Lines */
             lines: components["schemas"]["LineOut"][];
+            /** Promotions */
+            promotions: components["schemas"]["BasketPromotionOut"][];
             /** Status */
             status: string;
             /** Suspended At */
             suspended_at: string | null;
             totals: components["schemas"]["TotalsOut"];
+        };
+        /** BasketPromotionOut */
+        BasketPromotionOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent_off" | "amount_off" | "fixed_price" | "x_for_price" | "buy_x_get_y" | "basket_threshold";
+            /** Line Ids */
+            line_ids: string[];
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Promotion Id
+             * Format: uuid
+             */
+            promotion_id: string;
+            /** Saving Minor */
+            saving_minor: number;
+        };
+        /** BatchBody */
+        BatchBody: {
+            /** Codes */
+            codes: string[];
+            /** Name */
+            name: string;
+        };
+        /** BatchOut */
+        BatchOut: {
+            /** Card Count */
+            card_count: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** Body_apply_price_list_api_price_lists_apply_post */
+        Body_apply_price_list_api_price_lists_apply_post: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Expected Rows */
+            expected_rows: number;
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
+        /** Body_check_price_list_api_price_lists_check_post */
+        Body_check_price_list_api_price_lists_check_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
         };
         /** Body_import_csv_api_catalogue_import_post */
         Body_import_csv_api_catalogue_import_post: {
@@ -1070,6 +1852,80 @@ export interface components {
              * Format: binary
              */
             file: string;
+        };
+        /** Body_register_upload_api_gift_cards_batches_upload_post */
+        Body_register_upload_api_gift_cards_batches_upload_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+            /** Name */
+            name: string;
+        };
+        /** CancelBatchOut */
+        CancelBatchOut: {
+            /** Cancelled */
+            cancelled: number;
+        };
+        /** CancelOut */
+        CancelOut: {
+            /** Voided */
+            voided: number;
+        };
+        /** CardAdjustBody */
+        CardAdjustBody: {
+            /** Amount Minor */
+            amount_minor: number;
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
+            /** Reason */
+            reason: string;
+        };
+        /** CardLoadBody */
+        CardLoadBody: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Code */
+            code: string;
+        };
+        /** CardLoadOut */
+        CardLoadOut: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Code Masked */
+            code_masked: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        };
+        /** CardLookupBody */
+        CardLookupBody: {
+            /** Code */
+            code: string;
+        };
+        /** CardOut */
+        CardOut: {
+            /** Balance Minor */
+            balance_minor: number;
+            /** Code Masked */
+            code_masked: string;
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
         };
         /** CashMovementBody */
         CashMovementBody: {
@@ -1146,6 +2002,24 @@ export interface components {
             /** Parent Id */
             parent_id?: string | null;
         };
+        /** CategoryTargetOut */
+        CategoryTargetOut: {
+            /**
+             * Category Id
+             * Format: uuid
+             */
+            category_id: string;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Type
+             * @default category
+             * @constant
+             */
+            type: "category";
+        };
         /** CheckoutSettingsOut */
         CheckoutSettingsOut: {
             /** Blind Close */
@@ -1154,18 +2028,54 @@ export interface components {
             cash_rounding_minor: number;
             /** Denominations */
             denominations: number[];
+            /** Earn Per Minor */
+            earn_per_minor: number;
+            /** Earn Points */
+            earn_points: number;
+            /** Gift Card Expiry Months */
+            gift_card_expiry_months: number;
+            /** Gift Card Max Balance Minor */
+            gift_card_max_balance_minor: number;
+            /** Gift Card Min Load Minor */
+            gift_card_min_load_minor: number;
+            /** Gift Card Reload */
+            gift_card_reload: boolean;
+            /** Loyalty Enabled */
+            loyalty_enabled: boolean;
+            /** Markdown Label Size */
+            markdown_label_size: string;
+            /** Markdown Max Bp */
+            markdown_max_bp: number;
+            /** Markdown Prefix */
+            markdown_prefix: string;
+            /** Min Redeem Points */
+            min_redeem_points: number;
+            /** Points Expiry Months */
+            points_expiry_months: number;
             /** Price Override Max Bp */
             price_override_max_bp: number;
+            /** Receipt Email Enabled */
+            receipt_email_enabled: boolean;
             /** Receipt Header */
             receipt_header: {
                 [key: string]: string;
             };
+            /** Redeem Points */
+            redeem_points: number;
+            /** Redeem Value Minor */
+            redeem_value_minor: number;
             /** Refund Limit Minor */
             refund_limit_minor: number | null;
             /** Scale Layouts */
             scale_layouts: {
                 [key: string]: unknown;
             }[];
+            /** Shelf Label Sheet */
+            shelf_label_sheet: string;
+            /** Store Credit Expiry Months */
+            store_credit_expiry_months: number;
+            /** Store Credit Refunds */
+            store_credit_refunds: string;
             /** Tax Rounding */
             tax_rounding: string;
             /** Tenders */
@@ -1184,18 +2094,54 @@ export interface components {
             cash_rounding_minor?: number | null;
             /** Denominations */
             denominations?: number[] | null;
+            /** Earn Per Minor */
+            earn_per_minor?: number | null;
+            /** Earn Points */
+            earn_points?: number | null;
+            /** Gift Card Expiry Months */
+            gift_card_expiry_months?: number | null;
+            /** Gift Card Max Balance Minor */
+            gift_card_max_balance_minor?: number | null;
+            /** Gift Card Min Load Minor */
+            gift_card_min_load_minor?: number | null;
+            /** Gift Card Reload */
+            gift_card_reload?: boolean | null;
+            /** Loyalty Enabled */
+            loyalty_enabled?: boolean | null;
+            /** Markdown Label Size */
+            markdown_label_size?: string | null;
+            /** Markdown Max Bp */
+            markdown_max_bp?: number | null;
+            /** Markdown Prefix */
+            markdown_prefix?: string | null;
+            /** Min Redeem Points */
+            min_redeem_points?: number | null;
+            /** Points Expiry Months */
+            points_expiry_months?: number | null;
             /** Price Override Max Bp */
             price_override_max_bp?: number | null;
+            /** Receipt Email Enabled */
+            receipt_email_enabled?: boolean | null;
             /** Receipt Header */
             receipt_header?: {
                 [key: string]: string;
             } | null;
+            /** Redeem Points */
+            redeem_points?: number | null;
+            /** Redeem Value Minor */
+            redeem_value_minor?: number | null;
             /** Refund Limit Minor */
             refund_limit_minor?: number | null;
             /** Scale Layouts */
             scale_layouts?: {
                 [key: string]: unknown;
             }[] | null;
+            /** Shelf Label Sheet */
+            shelf_label_sheet?: string | null;
+            /** Store Credit Expiry Months */
+            store_credit_expiry_months?: number | null;
+            /** Store Credit Refunds */
+            store_credit_refunds?: string | null;
             /** Tax Rounding */
             tax_rounding?: string | null;
             /** Tenders */
@@ -1222,6 +2168,8 @@ export interface components {
              * Format: uuid
              */
             basket_id: string;
+            /** Expected Total Minor */
+            expected_total_minor: number;
             /**
              * Idempotency Key
              * Format: uuid
@@ -1229,6 +2177,23 @@ export interface components {
             idempotency_key: string;
             /** Tenders */
             tenders: components["schemas"]["TenderBody"][];
+        };
+        /** ContentIn */
+        ContentIn: {
+            /** At */
+            at?: string | null;
+            /** Product Ids */
+            product_ids: string[];
+        };
+        /**
+         * ContentOut
+         * @description The labels, with the store's sheet: who may print need not read the settings.
+         */
+        ContentOut: {
+            /** Labels */
+            labels: components["schemas"]["LabelContent"][];
+            /** Sheet */
+            sheet: string;
         };
         /** CreateTaxClassBody */
         CreateTaxClassBody: {
@@ -1249,6 +2214,129 @@ export interface components {
             role_code: string;
             /** Username */
             username: string;
+        };
+        /** CustomerBody */
+        CustomerBody: {
+            /**
+             * Customer Id
+             * Format: uuid
+             */
+            customer_id: string;
+        };
+        /** CustomerIn */
+        CustomerIn: {
+            /** Card Code */
+            card_code?: string | null;
+            /** Email */
+            email?: string | null;
+            /**
+             * Email Receipts
+             * @default false
+             */
+            email_receipts: boolean;
+            /**
+             * Marketing Consent
+             * @default false
+             */
+            marketing_consent: boolean;
+            /** Name */
+            name?: string | null;
+            /** Phone */
+            phone?: string | null;
+        };
+        /**
+         * CustomerOut
+         * @description A customer as the back office sees it; the card code is masked. A deleted customer has
+         *     `deleted: true` and every personal field null.
+         */
+        CustomerOut: {
+            /** Card Code */
+            card_code: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Created Store Id
+             * Format: uuid
+             */
+            created_store_id: string;
+            /** Deleted */
+            deleted: boolean;
+            /** Deleted At */
+            deleted_at: string | null;
+            /** Email */
+            email: string | null;
+            /** Email Receipts */
+            email_receipts: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Marketing Consent */
+            marketing_consent: boolean;
+            /** Name */
+            name: string | null;
+            /** Phone */
+            phone: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** CustomerPageOut */
+        CustomerPageOut: {
+            /** Items */
+            items: components["schemas"]["CustomerOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
+         * CustomerPatch
+         * @description Only the fields sent are changed; `null` clears a field.
+         */
+        CustomerPatch: {
+            /** Card Code */
+            card_code?: string | null;
+            /** Email */
+            email?: string | null;
+            /**
+             * Email Receipts
+             * @default false
+             */
+            email_receipts: boolean;
+            /**
+             * Marketing Consent
+             * @default false
+             */
+            marketing_consent: boolean;
+            /** Name */
+            name?: string | null;
+            /** Phone */
+            phone?: string | null;
+        };
+        /**
+         * CustomerShortOut
+         * @description What the till sees of a customer: a name and the last 4 phone digits.
+         */
+        CustomerShortOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string | null;
+            /** Phone Last4 */
+            phone_last4: string | null;
+        };
+        /** DeleteBody */
+        DeleteBody: {
+            /** Reason */
+            reason: string;
         };
         /** DeviceOut */
         DeviceOut: {
@@ -1293,6 +2381,114 @@ export interface components {
             /** Reprints */
             reprints: number;
         };
+        /** EnrolBody */
+        EnrolBody: {
+            /** Card Code */
+            card_code?: string | null;
+            /** Email */
+            email?: string | null;
+            /** Email Receipts */
+            email_receipts: boolean;
+            /** Marketing Consent */
+            marketing_consent: boolean;
+            /** Name */
+            name: string;
+            /** Phone */
+            phone?: string | null;
+        };
+        /** EntryOut */
+        EntryOut: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Amount Minor */
+            amount_minor: number;
+            /** Balance After */
+            balance_after: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Reason */
+            reason: string | null;
+        };
+        /** EntryPageOut */
+        EntryPageOut: {
+            /** Entries */
+            entries: components["schemas"]["EntryOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** ExportEmailOut */
+        ExportEmailOut: {
+            /** Body Text */
+            body_text: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Sale Id */
+            sale_id: string | null;
+            /** Sent At */
+            sent_at: string | null;
+            /** Status */
+            status: string;
+            /** Subject */
+            subject: string;
+            /** To Address */
+            to_address: string;
+        };
+        /** ExportOut */
+        ExportOut: {
+            /** Emails */
+            emails: components["schemas"]["ExportEmailOut"][];
+            /** Points Ledger */
+            points_ledger: components["schemas"]["PointsEntryOut"][];
+            profile: components["schemas"]["ProfileOut"];
+            /** Sales */
+            sales: components["schemas"]["ExportSaleOut"][];
+            sales_summary: components["schemas"]["SalesSummaryOut"];
+            /** Stored Value Accounts */
+            stored_value_accounts: components["schemas"]["StoredValueAccountOut"][];
+        };
+        /** ExportSaleOut */
+        ExportSaleOut: {
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Receipt Code */
+            receipt_code: string;
+            /**
+             * Sale Id
+             * Format: uuid
+             */
+            sale_id: string;
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /** Total Minor */
+            total_minor: number;
+        };
         /**
          * ForceCloseBody
          * @description A blind count: exactly one of counts or counted_minor, and why the shift was left open.
@@ -1311,6 +2507,30 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HistoryItemOut */
+        HistoryItemOut: {
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Receipt Code */
+            receipt_code: string;
+            /**
+             * Sale Id
+             * Format: uuid
+             */
+            sale_id: string;
+            /** Total Minor */
+            total_minor: number;
+        };
+        /** HistoryPageOut */
+        HistoryPageOut: {
+            /** Items */
+            items: components["schemas"]["HistoryItemOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** ImportReport */
         ImportReport: {
@@ -1344,10 +2564,77 @@ export interface components {
             /** Stale */
             stale: boolean;
         };
-        /** LineOut */
+        /** LabelContent */
+        LabelContent: {
+            /** Barcode */
+            barcode: string | null;
+            /** Content Hash */
+            content_hash: string;
+            /** Member Price Minor */
+            member_price_minor: number | null;
+            /** Name */
+            name: string;
+            /** Price Minor */
+            price_minor: number | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            promotion: components["schemas"]["LabelPromotion"] | null;
+            /** Sku */
+            sku: string;
+            /**
+             * Unit Price Text Kind
+             * @enum {string}
+             */
+            unit_price_text_kind: "per_kg" | "each";
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** LabelPageOut */
+        LabelPageOut: {
+            /** Items */
+            items: components["schemas"]["LabelContent"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Sheet */
+            sheet: string;
+        };
+        /** LabelPromotion */
+        LabelPromotion: {
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            summary: components["schemas"]["SummaryOut"];
+        };
+        /** LiabilityReport */
+        LiabilityReport: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            outstanding: components["schemas"]["Outstanding"];
+            period: components["schemas"]["Period"];
+            points: components["schemas"]["PointsOwed"];
+        };
+        /**
+         * LineOut
+         * @description `discount_minor` is the override or label difference (original - amount); the
+         *     promotions' discount is `promotion_discount_minor`, and `net_minor` is what is paid.
+         *     A voided line is not priced: no promotion discount, net = amount.
+         */
         LineOut: {
             /** Amount Minor */
             amount_minor: number;
+            /** Applications */
+            applications: components["schemas"]["ApplicationOut"][];
             /** Barcode */
             barcode: string | null;
             /**
@@ -1362,10 +2649,14 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Markdown Label Id */
+            markdown_label_id: string | null;
             /** Name */
             name: {
                 [key: string]: unknown;
             };
+            /** Net Minor */
+            net_minor: number;
             /** Original Price Minor */
             original_price_minor: number;
             /** Override Approved By */
@@ -1383,6 +2674,8 @@ export interface components {
              * Format: uuid
              */
             product_id: string;
+            /** Promotion Discount Minor */
+            promotion_discount_minor: number;
             /** Quantity */
             quantity: number;
             /** Sku */
@@ -1411,12 +2704,42 @@ export interface components {
             /** Voided Till Id */
             voided_till_id: string | null;
         };
+        /**
+         * LinePromotion
+         * @description A promotion's discount on one line, its name in the receipt's locale.
+         */
+        LinePromotion: {
+            /** Discount Minor */
+            discount_minor: number;
+            /** Name */
+            name: string;
+        };
         /** LoginBody */
         LoginBody: {
             /** Password */
             password: string;
             /** Username */
             username: string;
+        };
+        /** LookupBody */
+        LookupBody: {
+            /** Card Code */
+            card_code?: string | null;
+            /** Phone */
+            phone?: string | null;
+        };
+        /**
+         * LoyaltySection
+         * @description Points moved by the day's sales (earned, redeemed) and returns (reversed), as positive
+         *     numbers. The money a points tender took is in `tenders` like any other method.
+         */
+        LoyaltySection: {
+            /** Points Earned */
+            points_earned: number;
+            /** Points Redeemed */
+            points_redeemed: number;
+            /** Points Reversed */
+            points_reversed: number;
         };
         /** ManualLineBody */
         ManualLineBody: {
@@ -1457,6 +2780,83 @@ export interface components {
             count: number;
             /** Total Minor */
             total_minor: number;
+        };
+        /** MarkdownIn */
+        MarkdownIn: {
+            /** Label Count */
+            label_count: number;
+            /** Price */
+            price: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity Grams */
+            quantity_grams?: number | null;
+            /** Reason */
+            reason: string;
+            /** Use By */
+            use_by?: string | null;
+        };
+        /**
+         * MarkdownOut
+         * @description A markdown with its sticker counts. Sticker codes are never listed.
+         */
+        MarkdownOut: {
+            /** Cancelled At */
+            cancelled_at: string | null;
+            /** Cancelled By */
+            cancelled_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Created By
+             * Format: uuid
+             */
+            created_by: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Label Count */
+            label_count: number;
+            /** Original Minor */
+            original_minor: number;
+            /** Price Minor */
+            price_minor: number;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity Grams */
+            quantity_grams: number | null;
+            /** Reason */
+            reason: string;
+            /** Shelf Price Minor */
+            shelf_price_minor: number;
+            /** Sold */
+            sold: number;
+            /** Unit Type */
+            unit_type: string;
+            /** Unsold */
+            unsold: number;
+            /** Use By */
+            use_by: string | null;
+            /** Voided */
+            voided: number;
+        };
+        /** MarkdownPageOut */
+        MarkdownPageOut: {
+            /** Items */
+            items: components["schemas"]["MarkdownOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** MeOut */
         MeOut: {
@@ -1565,6 +2965,15 @@ export interface components {
              */
             user_id: string;
         };
+        /** Outstanding */
+        Outstanding: {
+            /** Accounts */
+            accounts: number;
+            /** Gift Card Minor */
+            gift_card_minor: number;
+            /** Store Credit Minor */
+            store_credit_minor: number;
+        };
         /** OverrideBody */
         OverrideBody: {
             approval?: components["schemas"]["ApprovalIn"] | null;
@@ -1577,6 +2986,54 @@ export interface components {
         PasswordBody: {
             /** New Password */
             new_password: string;
+        };
+        /** Period */
+        Period: {
+            /**
+             * From
+             * Format: date
+             */
+            from: string;
+            gift_card: components["schemas"]["PeriodKind"];
+            store_credit: components["schemas"]["PeriodKind"];
+            /**
+             * To
+             * Format: date
+             */
+            to: string;
+        };
+        /** PeriodKind */
+        PeriodKind: {
+            /**
+             * Adjusted Minor
+             * @default 0
+             */
+            adjusted_minor: number;
+            /**
+             * Expired Minor
+             * @default 0
+             */
+            expired_minor: number;
+            /**
+             * Issued Minor
+             * @default 0
+             */
+            issued_minor: number;
+            /**
+             * Loaded Minor
+             * @default 0
+             */
+            loaded_minor: number;
+            /**
+             * Redeemed Minor
+             * @default 0
+             */
+            redeemed_minor: number;
+            /**
+             * Refunded Minor
+             * @default 0
+             */
+            refunded_minor: number;
         };
         /** PermissionsBody */
         PermissionsBody: {
@@ -1594,6 +3051,170 @@ export interface components {
             pin: string;
             /** Username */
             username: string;
+        };
+        /** PointsEntryOut */
+        PointsEntryOut: {
+            /** Balance After */
+            balance_after: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Points */
+            points: number;
+            /** Reason */
+            reason: string | null;
+            /** Return Id */
+            return_id: string | null;
+            /** Sale Id */
+            sale_id: string | null;
+        };
+        /** PointsOwed */
+        PointsOwed: {
+            /** Outstanding Points */
+            outstanding_points: number;
+            /** Outstanding Value Minor */
+            outstanding_value_minor: number;
+        };
+        /** PointsPageOut */
+        PointsPageOut: {
+            /** Balance */
+            balance: number;
+            /** Entries */
+            entries: components["schemas"]["PointsEntryOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** PreviewIn */
+        PreviewIn: {
+            /** At */
+            at?: string | null;
+            /**
+             * Is Member
+             * @default false
+             */
+            is_member: boolean;
+            /** Lines */
+            lines: components["schemas"]["PreviewLineIn"][];
+        };
+        /** PreviewLineIn */
+        PreviewLineIn: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+        };
+        /** PreviewLineOut */
+        PreviewLineOut: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Applications */
+            applications: components["schemas"]["ApplicationOut"][];
+            /** Discount Minor */
+            discount_minor: number;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Net Minor */
+            net_minor: number;
+            /** Position */
+            position: number;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /** Tax Rate Bp */
+            tax_rate_bp: number;
+            /** Unit Price Minor */
+            unit_price_minor: number;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** PreviewOut */
+        PreviewOut: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Applied */
+            applied: components["schemas"]["AppliedOut"][];
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Discount Minor */
+            discount_minor: number;
+            /** Is Member */
+            is_member: boolean;
+            /** Lines */
+            lines: components["schemas"]["PreviewLineOut"][];
+            /** Subtotal Minor */
+            subtotal_minor: number;
+            /** Tax Bands */
+            tax_bands: components["schemas"]["TaxBandOut"][];
+            /** Tax Minor */
+            tax_minor: number;
+            /** Total Minor */
+            total_minor: number;
+        };
+        /** PriceChange */
+        PriceChange: {
+            /** Current Minor */
+            current_minor: number | null;
+            /**
+             * Effective From
+             * Format: date-time
+             */
+            effective_from: string;
+            /** Effective To */
+            effective_to: string | null;
+            /** New Minor */
+            new_minor: number;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Sku */
+            sku: string;
+        };
+        /** PriceListCheck */
+        PriceListCheck: {
+            /** Changes */
+            changes: components["schemas"]["PriceChange"][];
+            /** Errors */
+            errors: components["schemas"]["RowError"][];
+            /** Rows */
+            rows: number;
+        };
+        /** PriceListResult */
+        PriceListResult: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Scheduled */
+            scheduled: number;
         };
         /** PriceOut */
         PriceOut: {
@@ -1627,6 +3248,53 @@ export interface components {
             /** History */
             history: components["schemas"]["PriceOut"][];
         };
+        /** PrintLabelOut */
+        PrintLabelOut: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: {
+                [key: string]: unknown;
+            };
+            /** Original Minor */
+            original_minor: number;
+            /** Price Minor */
+            price_minor: number;
+            /** Quantity Grams */
+            quantity_grams: number | null;
+            /** Use By */
+            use_by: string | null;
+        };
+        /**
+         * PrintOut
+         * @description The print data, with the store's sticker size: who may print need not read the settings.
+         */
+        PrintOut: {
+            /** Label Size */
+            label_size: string;
+            /** Labels */
+            labels: components["schemas"]["PrintLabelOut"][];
+        };
+        /** PrintedBody */
+        PrintedBody: {
+            /** Items */
+            items: components["schemas"]["PrintedIn"][];
+        };
+        /** PrintedIn */
+        PrintedIn: {
+            /** Content Hash */
+            content_hash: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+        };
+        /** PrintedOut */
+        PrintedOut: {
+            /** Count */
+            count: number;
+        };
         /** ProductInput */
         ProductInput: {
             /** Brand */
@@ -1655,6 +3323,49 @@ export interface components {
              */
             unit_type: "each" | "weight";
         };
+        /** ProductOut */
+        ProductOut: {
+            /** Barcodes */
+            barcodes: string[];
+            /** Brand */
+            brand: string | null;
+            /** Category Id */
+            category_id: string | null;
+            /** Current Price Minor */
+            current_price_minor: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Plu */
+            plu: string | null;
+            /** Sku */
+            sku: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "discontinued";
+            /** Tax Class Code */
+            tax_class_code: string;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** ProductPageOut */
+        ProductPageOut: {
+            /** Items */
+            items: components["schemas"]["ProductOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /**
          * ProductPatch
          * @description Every field optional; the SKU cannot be changed. Only fields that were sent apply.
@@ -1677,10 +3388,249 @@ export interface components {
             /** Unit Type */
             unit_type?: ("each" | "weight") | null;
         };
+        /** ProductSearchBody */
+        ProductSearchBody: {
+            /**
+             * Limit
+             * @default 50
+             */
+            limit: number;
+            /** Search */
+            search: string;
+            /** Status */
+            status?: ("active" | "discontinued") | null;
+        };
+        /** ProductTargetOut */
+        ProductTargetOut: {
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Sku */
+            sku: string;
+            /**
+             * Type
+             * @default product
+             * @constant
+             */
+            type: "product";
+        };
+        /** ProfileOut */
+        ProfileOut: {
+            /** Card Code */
+            card_code: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Created Store Id
+             * Format: uuid
+             */
+            created_store_id: string;
+            /** Deleted At */
+            deleted_at: string | null;
+            /** Email */
+            email: string | null;
+            /** Email Receipts */
+            email_receipts: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Marketing Consent */
+            marketing_consent: boolean;
+            /** Name */
+            name: string | null;
+            /** Phone */
+            phone: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * PromotionIn
+         * @description A promotion as the back office sends it; PUT replaces every field. Money is in minor
+         *     units. `starts_at` omitted means now.
+         */
+        PromotionIn: {
+            /** Amount Minor */
+            amount_minor?: number | null;
+            /** Category Ids */
+            category_ids?: string[];
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent_off" | "amount_off" | "fixed_price" | "x_for_price" | "buy_x_get_y" | "basket_threshold";
+            /**
+             * Members Only
+             * @default false
+             */
+            members_only: boolean;
+            /** Min Spend Minor */
+            min_spend_minor?: number | null;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Percent Bp */
+            percent_bp?: number | null;
+            /** Price Minor */
+            price_minor?: number | null;
+            /**
+             * Priority
+             * @default 0
+             */
+            priority: number;
+            /** Product Ids */
+            product_ids?: string[];
+            /**
+             * Stackable
+             * @default false
+             */
+            stackable: boolean;
+            /** Starts At */
+            starts_at?: string | null;
+            /** X */
+            x?: number | null;
+            /** Y */
+            y?: number | null;
+        };
+        /** PromotionOut */
+        PromotionOut: {
+            /** Amount Minor */
+            amount_minor: number | null;
+            /** Cancelled At */
+            cancelled_at: string | null;
+            /** Cancelled By */
+            cancelled_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Ended Early At */
+            ended_early_at: string | null;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent_off" | "amount_off" | "fixed_price" | "x_for_price" | "buy_x_get_y" | "basket_threshold";
+            /** Members Only */
+            members_only: boolean;
+            /** Min Spend Minor */
+            min_spend_minor: number | null;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Percent Bp */
+            percent_bp: number | null;
+            /** Price Minor */
+            price_minor: number | null;
+            /** Priority */
+            priority: number;
+            /** Stackable */
+            stackable: boolean;
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "upcoming" | "active" | "ended" | "cancelled";
+            summary: components["schemas"]["SummaryOut"];
+            /** Targets */
+            targets: (components["schemas"]["ProductTargetOut"] | components["schemas"]["CategoryTargetOut"])[];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** X */
+            x: number | null;
+            /** Y */
+            y: number | null;
+        };
+        /** PromotionPage */
+        PromotionPage: {
+            /** Items */
+            items: components["schemas"]["PromotionOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
+         * PromotionRow
+         * @description A promotion's discounts on the day's sales (sale_discounts), and how many sales had it.
+         *     `sales.discount_minor` already includes these discounts.
+         */
+        PromotionRow: {
+            /** Count Sales */
+            count_sales: number;
+            /** Discount Minor */
+            discount_minor: number;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Promotion Id
+             * Format: uuid
+             */
+            promotion_id: string;
+        };
         /** QuantityBody */
         QuantityBody: {
             /** Quantity */
             quantity: number;
+        };
+        /** ReasonBody */
+        ReasonBody: {
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * ReceiptCardLoad
+         * @description A gift card the sale activated or reloaded: its masked code, the amount put on it and
+         *     the card's balance right after.
+         */
+        ReceiptCardLoad: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Balance After */
+            balance_after: number;
+            /** Code Masked */
+            code_masked: string;
         };
         /** ReceiptDoc */
         ReceiptDoc: {
@@ -1690,6 +3640,8 @@ export interface components {
             bands: components["schemas"]["TaxBand"][];
             /** Barcode */
             barcode: string;
+            /** Card Loads */
+            card_loads?: components["schemas"]["ReceiptCardLoad"][];
             /**
              * Cash Due Minor
              * @default 0
@@ -1726,10 +3678,19 @@ export interface components {
             local_time: string;
             /** Locale */
             locale: string;
+            loyalty?: components["schemas"]["ReceiptLoyalty"] | null;
             /** Payments */
             payments: components["schemas"]["ReceiptPayment"][];
+            /** Promotions */
+            promotions?: components["schemas"]["ReceiptPromotion"][];
             /** Receipt Code */
             receipt_code: string;
+            /**
+             * Savings Minor
+             * @default 0
+             */
+            savings_minor: number;
+            store_credit?: components["schemas"]["ReceiptStoreCredit"] | null;
             /** Tax Minor */
             tax_minor: number;
             /** Till Code */
@@ -1747,6 +3708,8 @@ export interface components {
             name: {
                 [key: string]: unknown;
             };
+            /** Promotions */
+            promotions?: components["schemas"]["LinePromotion"][];
             /** Quantity */
             quantity: number;
             /** Sku */
@@ -1758,10 +3721,25 @@ export interface components {
             /** Unit Type */
             unit_type: string;
         };
+        /**
+         * ReceiptLoyalty
+         * @description The member's points on a sale receipt: earned and spent by the sale, and the balance
+         *     right after it.
+         */
+        ReceiptLoyalty: {
+            /** Balance */
+            balance: number;
+            /** Points Earned */
+            points_earned: number;
+            /** Points Redeemed */
+            points_redeemed: number;
+        };
         /** ReceiptPayment */
         ReceiptPayment: {
             /** Amount Minor */
             amount_minor: number;
+            /** Balance After */
+            balance_after?: number | null;
             /** Label */
             label: string;
             /** Method */
@@ -1775,6 +3753,37 @@ export interface components {
          */
         ReceiptPrintBody: {
             approval?: components["schemas"]["ApprovalIn"] | null;
+        };
+        /**
+         * ReceiptPromotion
+         * @description A promotion's whole saving on the receipt.
+         */
+        ReceiptPromotion: {
+            /** Name */
+            name: string;
+            /** Saving Minor */
+            saving_minor: number;
+        };
+        /**
+         * ReceiptStoreCredit
+         * @description The credit note a refund to store credit issued, printed on the return receipt with
+         *     its code as a Code 128 barcode. `code` is in full only on the receipt a till prints
+         *     (and its approved reprints); anywhere else it is masked.
+         */
+        ReceiptStoreCredit: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Code */
+            code: string;
+            /** Expires At */
+            expires_at: string | null;
+        };
+        /** RedeemedByKind */
+        RedeemedByKind: {
+            /** Gift Card */
+            gift_card: number;
+            /** Store Credit */
+            store_credit: number;
         };
         /** RefundsSection */
         RefundsSection: {
@@ -1792,6 +3801,8 @@ export interface components {
         /** ReturnBody */
         ReturnBody: {
             approval?: components["schemas"]["ApprovalIn"] | null;
+            /** Code */
+            code?: string | null;
             /**
              * Idempotency Key
              * Format: uuid
@@ -1908,6 +3919,8 @@ export interface components {
              * Format: uuid
              */
             store_id: string;
+            /** Stored Value Account Id */
+            stored_value_account_id: string | null;
             /** Tax Minor */
             tax_minor: number;
             /**
@@ -1976,6 +3989,14 @@ export interface components {
             /** Unit Type */
             unit_type: string;
         };
+        /**
+         * SaleLookupBody
+         * @description In the body, not the URL (which is logged): a credit note may be scanned by mistake.
+         */
+        SaleLookupBody: {
+            /** Receipt Code */
+            receipt_code: string;
+        };
         /** SaleOut */
         SaleOut: {
             /** Amount Minor */
@@ -1987,6 +4008,8 @@ export interface components {
              * Format: date
              */
             business_day: string;
+            /** Card Loads Minor */
+            card_loads_minor: number;
             /** Cash Rounding Minor */
             cash_rounding_minor: number;
             /** Cash Tendered Minor */
@@ -2062,18 +4085,33 @@ export interface components {
             /** Reference */
             reference: string | null;
         };
-        /** SalesSection */
+        /**
+         * SalesSection
+         * @description `total_minor` is what the sales took: goods (`goods_total_minor`) and gift card loads
+         *     (`card_loads_minor`). Amount, tax and the tax bands are of the goods only.
+         */
         SalesSection: {
             /** Amount Minor */
             amount_minor: number;
+            /** Card Loads Minor */
+            card_loads_minor: number;
             /** Cash Rounding Minor */
             cash_rounding_minor: number;
             /** Count */
             count: number;
             /** Discount Minor */
             discount_minor: number;
+            /** Goods Total Minor */
+            goods_total_minor: number;
             /** Tax Minor */
             tax_minor: number;
+            /** Total Minor */
+            total_minor: number;
+        };
+        /** SalesSummaryOut */
+        SalesSummaryOut: {
+            /** Count */
+            count: number;
             /** Total Minor */
             total_minor: number;
         };
@@ -2097,6 +4135,13 @@ export interface components {
             effective_from?: string | null;
             /** Rate Percent */
             rate_percent: string;
+        };
+        /** SearchBody */
+        SearchBody: {
+            /** Cursor */
+            cursor?: string | null;
+            /** Q */
+            q?: string | null;
         };
         /** ShiftOut */
         ShiftOut: {
@@ -2189,6 +4234,68 @@ export interface components {
             /** Timezone */
             timezone: string;
         };
+        /** StoredValueAccountOut */
+        StoredValueAccountOut: {
+            /** Activated At */
+            activated_at: string | null;
+            /** Balance Minor */
+            balance_minor: number;
+            /** Code Masked */
+            code_masked: string;
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Status */
+            status: string;
+        };
+        /**
+         * StoredValueSection
+         * @description Money put on and taken off cards by the day's sales and returns, as positive amounts.
+         *     A load is money owed to the customer, not a sale of goods; what cards paid is also in
+         *     `tenders` under their method, like any other tender. A refund to store credit is in
+         *     `refunds` and in `tenders` under its method (`store_credit`); the notes it issued are
+         *     `store_credit_issued_minor`.
+         */
+        StoredValueSection: {
+            /** Gift Cards Activated */
+            gift_cards_activated: number;
+            /** Loads Minor */
+            loads_minor: number;
+            redeemed_by_kind: components["schemas"]["RedeemedByKind"];
+            /** Refunded To Cards Minor */
+            refunded_to_cards_minor: number;
+            /** Store Credit Issued Minor */
+            store_credit_issued_minor: number;
+        };
+        /**
+         * SummaryOut
+         * @description The values the web needs to describe the promotion ("3 for 5.00", "10% off").
+         */
+        SummaryOut: {
+            /** Amount Minor */
+            amount_minor: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "percent_off" | "amount_off" | "fixed_price" | "x_for_price" | "buy_x_get_y" | "basket_threshold";
+            /** Min Spend Minor */
+            min_spend_minor: number | null;
+            /** Percent Bp */
+            percent_bp: number | null;
+            /** Price Minor */
+            price_minor: number | null;
+            /** X */
+            x: number | null;
+            /** Y */
+            y: number | null;
+        };
         /** TaxBand */
         TaxBand: {
             /** Amount Minor */
@@ -2211,6 +4318,8 @@ export interface components {
         TenderBody: {
             /** Amount Minor */
             amount_minor: number;
+            /** Code */
+            code?: string | null;
             /** Method */
             method: string;
             /** Reference */
@@ -2284,16 +4393,59 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** TotalsOut */
+        /**
+         * TotalsOut
+         * @description `total_minor` is what the customer pays: the goods and the gift card loads. Tax and
+         *     the bands are of the goods only (a load is not a sale of goods).
+         */
         TotalsOut: {
             /** Amount Minor */
             amount_minor: number;
             /** Bands */
             bands: components["schemas"]["TaxBandOut"][];
+            /** Goods Total Minor */
+            goods_total_minor: number;
             /** Tax Minor */
             tax_minor: number;
             /** Total Minor */
             total_minor: number;
+        };
+        /** UpcomingPage */
+        UpcomingPage: {
+            /** Items */
+            items: components["schemas"]["UpcomingPrice"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** UpcomingPrice */
+        UpcomingPrice: {
+            /** Created By Username */
+            created_by_username: string | null;
+            /** Current Minor */
+            current_minor: number | null;
+            /**
+             * Effective From
+             * Format: date-time
+             */
+            effective_from: string;
+            /** Effective To */
+            effective_to: string | null;
+            /** Name */
+            name: string;
+            /** New Minor */
+            new_minor: number;
+            /**
+             * Price Id
+             * Format: uuid
+             */
+            price_id: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Sku */
+            sku: string;
         };
         /** UpdateUserBody */
         UpdateUserBody: {
@@ -2350,15 +4502,19 @@ export interface components {
             business_day: string;
             cash: components["schemas"]["CashSection"];
             drawer: components["schemas"]["DrawerSection"];
+            loyalty: components["schemas"]["LoyaltySection"];
             manual: components["schemas"]["ManualSection"];
             /** Open Shifts */
             open_shifts: number;
+            /** Promotions */
+            promotions: components["schemas"]["PromotionRow"][];
             refunds: components["schemas"]["RefundsSection"];
             sales: components["schemas"]["SalesSection"];
             /** Shifts */
             shifts: components["schemas"]["ShiftRow"][];
             /** Shifts Spanning Cutoff */
             shifts_spanning_cutoff: number;
+            stored_value: components["schemas"]["StoredValueSection"];
             /** Tax Bands */
             tax_bands: components["schemas"]["TaxBandOut"][];
             /** Tenders */
@@ -2511,6 +4667,70 @@ export interface operations {
             };
         };
     };
+    add_load_api_baskets_current_card_loads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardLoadBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BasketOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    void_load_api_baskets_current_card_loads__load_id__void_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                load_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BasketOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     complete_api_baskets_current_complete_post: {
         parameters: {
             query?: never;
@@ -2540,6 +4760,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_customer_api_baskets_current_customer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BasketOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    detach_customer_api_baskets_current_customer_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BasketOut"];
                 };
             };
         };
@@ -2929,6 +5202,509 @@ export interface operations {
             };
         };
     };
+    create_api_customers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_api_customers_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SearchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_api_customers__customer_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_api_customers__customer_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomerPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_api_customers__customer_id__delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_api_customers__customer_id__export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_customers__customer_id__history_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    points_api_customers__customer_id__points_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PointsPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adjust_points_api_customers__customer_id__points_adjust_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdjustBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PointsEntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_api_gift_cards_batches_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_upload_api_gift_cards_batches_upload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_register_upload_api_gift_cards_batches_upload_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adjust_api_gift_cards__account_id__adjust_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardAdjustBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    block_api_gift_cards__account_id__block_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    entries_api_gift_cards__account_id__entries_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unblock_api_gift_cards__account_id__unblock_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_api_health_get: {
         parameters: {
             query?: never;
@@ -2945,6 +5721,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    list_markdowns_api_markdowns_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkdownPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_markdown_api_markdowns_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkdownIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkdownOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_markdown_api_markdowns__markdown_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                markdown_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    print_labels_api_markdowns__markdown_id__labels_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                markdown_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrintOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2985,6 +5887,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": string[];
+                };
+            };
+        };
+    };
+    apply_price_list_api_price_lists_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_apply_price_list_api_price_lists_apply_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceListResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_price_list_api_price_lists_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_check_price_list_api_price_lists_check_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceListCheck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_price_list_api_price_lists__batch_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelBatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upcoming_prices_api_prices_upcoming_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpcomingPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3078,6 +6110,39 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_products_api_products_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductSearchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductPageOut"];
                 };
             };
             /** @description Validation Error */
@@ -3294,6 +6359,264 @@ export interface operations {
             };
         };
     };
+    list_promotions_api_promotions_get: {
+        parameters: {
+            query?: {
+                status?: ("upcoming" | "active" | "ended" | "cancelled") | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_promotion_api_promotions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_api_promotions_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_promotion_api_promotions__promotion_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_promotion_api_promotions__promotion_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromotionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_promotion_api_promotions__promotion_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_promotion_api_promotions__promotion_id__end_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                promotion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stored_value_report_api_reports_stored_value_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiabilityReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_z_report_api_reports_z_get: {
         parameters: {
             query: {
@@ -3488,16 +6811,18 @@ export interface operations {
             };
         };
     };
-    by_receipt_api_sales_by_receipt__code__get: {
+    lookup_api_sales_lookup_post: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                code: string;
-            };
+            path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaleLookupBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3724,6 +7049,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CheckoutSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    content_api_shelf_labels_content_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    out_of_date_api_shelf_labels_out_of_date_get: {
+        parameters: {
+            query?: {
+                at?: string | null;
+                category_id?: string | null;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabelPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    printed_api_shelf_labels_printed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrintedBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrintedOut"];
                 };
             };
             /** @description Validation Error */
@@ -4016,6 +7440,39 @@ export interface operations {
             };
         };
     };
+    lookup_api_stored_value_lookup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardLookupBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_tax_classes_api_tax_classes_get: {
         parameters: {
             query?: never;
@@ -4097,6 +7554,72 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enrol_api_till_customers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnrolBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerShortOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lookup_api_till_customers_lookup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookupBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerShortOut"][];
                 };
             };
             /** @description Validation Error */

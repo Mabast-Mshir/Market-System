@@ -7,6 +7,7 @@ import { useAuth } from "../../app/auth";
 import { apiErrorText } from "../../lib/errors";
 import { formatMoney } from "../../lib/format";
 import { useCheckoutSettings } from "../tills/api";
+import { promotionName } from "../promotions/promotionText";
 import { printWithBodyClass } from "../till/printDoc";
 import { businessDayAt } from "./storeTime";
 import "./zreport.css";
@@ -105,6 +106,9 @@ export function ZReportPage() {
               <tr><th scope="row">{t("zreport.discount")}</th><td className="num">{cell(r.sales.discount_minor)}</td></tr>
               <tr><th scope="row">{t("zreport.cashRounding")}</th><td className="num">{cell(r.sales.cash_rounding_minor)}</td></tr>
               <tr><th scope="row">{t("zreport.total")}</th><td className="num">{cell(r.sales.total_minor)}</td></tr>
+              {/* The total takes in gift cards sold, which are money owed and not goods. */}
+              <tr><th scope="row">{t("zreport.goodsSales")}</th><td className="num">{cell(r.sales.goods_total_minor)}</td></tr>
+              <tr><th scope="row">{t("zreport.cardsSold")}</th><td className="num">{cell(r.sales.card_loads_minor)}</td></tr>
             </tbody></table>
           </section>
 
@@ -147,6 +151,24 @@ export function ZReportPage() {
             <p className="form-note">{t("zreport.identity")}</p>
           </section>
 
+          <section className="zreport__section" aria-labelledby="z-promotions">
+            <h2 id="z-promotions">{t("zreport.promotions")}</h2>
+            <table className="table">
+              <thead><tr>
+                <th>{t("zreport.promotion")}</th><th className="num">{t("zreport.sales")}</th><th className="num">{t("zreport.discount")}</th>
+              </tr></thead>
+              <tbody>
+                {r.promotions.map((p) => (
+                  <tr key={p.promotion_id}>
+                    <td dir="auto">{promotionName(p.name, i18n.language, store.default_locale)}</td>
+                    <td className="num">{num(String(p.count_sales))}</td>
+                    <td className="num">{cell(p.discount_minor)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+
           <section className="zreport__section" aria-labelledby="z-refunds">
             <h2 id="z-refunds">{t("zreport.refunds")}</h2>
             <table className="table"><tbody>
@@ -155,6 +177,27 @@ export function ZReportPage() {
               <tr><th scope="row">{t("zreport.withoutReceipt")}</th><td className="num">{cell(r.refunds.without_receipt_minor)}</td></tr>
               <tr><th scope="row">{t("zreport.cashRounding")}</th><td className="num">{cell(r.refunds.cash_rounding_minor)}</td></tr>
               <tr><th scope="row">{t("zreport.total")}</th><td className="num">{cell(r.refunds.total_minor)}</td></tr>
+            </tbody></table>
+          </section>
+
+          <section className="zreport__section" aria-labelledby="z-loyalty">
+            <h2 id="z-loyalty">{t("zreport.loyalty.title")}</h2>
+            <table className="table"><tbody>
+              <tr><th scope="row">{t("zreport.loyalty.earned")}</th><td className="num">{num(String(r.loyalty.points_earned))}</td></tr>
+              <tr><th scope="row">{t("zreport.loyalty.redeemed")}</th><td className="num">{num(String(r.loyalty.points_redeemed))}</td></tr>
+              <tr><th scope="row">{t("zreport.loyalty.reversed")}</th><td className="num">{num(String(r.loyalty.points_reversed))}</td></tr>
+            </tbody></table>
+          </section>
+
+          <section className="zreport__section" aria-labelledby="z-stored">
+            <h2 id="z-stored">{t("zreport.storedValue.title")}</h2>
+            <table className="table"><tbody>
+              <tr><th scope="row">{t("zreport.storedValue.activated")}</th><td className="num">{num(String(r.stored_value.gift_cards_activated))}</td></tr>
+              <tr><th scope="row">{t("zreport.storedValue.loads")}</th><td className="num">{cell(r.stored_value.loads_minor)}</td></tr>
+              <tr><th scope="row">{t("zreport.storedValue.redeemedGiftCard")}</th><td className="num">{cell(r.stored_value.redeemed_by_kind.gift_card)}</td></tr>
+              <tr><th scope="row">{t("zreport.storedValue.redeemedStoreCredit")}</th><td className="num">{cell(r.stored_value.redeemed_by_kind.store_credit)}</td></tr>
+              <tr><th scope="row">{t("zreport.storedValue.refundedToCards")}</th><td className="num">{cell(r.stored_value.refunded_to_cards_minor)}</td></tr>
+              <tr><th scope="row">{t("zreport.storedValue.creditIssued")}</th><td className="num">{cell(r.stored_value.store_credit_issued_minor)}</td></tr>
             </tbody></table>
           </section>
 

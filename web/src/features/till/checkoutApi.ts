@@ -28,7 +28,9 @@ export const printSaleReceipt = (saleId: string) => printReceipt(`/api/sales/${s
 
 export const printReturnReceipt = (returnId: string) => printReceipt(`/api/returns/${returnId}/receipt`);
 
-export const findSaleByReceipt = (code: string) => apiFetch<SaleOut>(`/api/sales/by-receipt/${encodeURIComponent(code)}`);
+/** The code goes in the body, never the URL (which is logged): a credit note may be scanned here. */
+export const findSaleByReceipt = (code: string) =>
+  apiFetch<SaleOut>("/api/sales/lookup", { method: "POST", json: { receipt_code: code } });
 
 export const fetchReturnable = (saleId: string) => apiFetch<ReturnableLine[]>(`/api/sales/${saleId}/returnable`);
 

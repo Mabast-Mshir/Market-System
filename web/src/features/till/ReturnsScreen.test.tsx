@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import { initI18n } from "../../i18n";
-import { FakeCheckout, TENDERS } from "./checkoutTestUtils";
+import { CREDIT_TENDER, FakeCheckout, GIFT_TENDER, POINTS_TENDER, RECEIPT, TENDERS } from "./checkoutTestUtils";
 import { clearReturnKey } from "./returnKey";
 import { FakeBasket } from "./sellTestUtils";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
@@ -266,5 +266,175 @@ describe("NoSaleDialog", () => {
     }
     expect(checkout.noSales).toHaveLength(2);
     expect(checkout.noSales[1].idempotency_key).not.toBe(checkout.noSales[0].idempotency_key);
+  });
+});
+
+describe("ReturnsScreen: refund to points", () => {
+  beforeEach(() => {
+    server.tenders = [...TENDERS, POINTS_TENDER];
+  });
+  const methods = (dlg: HTMLElement) =>
+    within(within(dlg).getByLabelText("Refund method")).getAllByRole("option").map((o) => o.textContent);
+
+  it("is not offered when the sale did not use points", async () => {
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(methods(dlg)).toEqual(["Cash", "Card"]);
+  });
+
+  it("is offered when the sale used points, and sends no reference", async () => {
+    const sold = checkout.soldSale();
+    checkout.soldSale = () => ({
+      ...sold,
+      payments: [...sold.payments, { id: "pay3", method: "points", is_cash: false, amount_minor: 200, reference: "200 pts" }],
+    });
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(methods(dlg)).toEqual(["Cash", "Card", "Points"]);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "points");
+    expect(within(dlg).queryByLabelText("Reference")).toBeNull();
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(1));
+    expect(checkout.returnBodies[0].method).toBe("points");
+    expect(checkout.returnBodies[0]).not.toHaveProperty("reference");
+  });
+});
+
+describe("ReturnsScreen: gift cards and store credit", () => {
+  beforeEach(() => {
+    server.tenders = [...TENDERS, GIFT_TENDER, CREDIT_TENDER];
+  });
+  const methods = (dlg: HTMLElement) => within(within(dlg).getByLabelText("Refund method")).getAllByRole("option").map((o) => o.textContent);
+  const paidBy = (method: string) => {
+    const sold = checkout.soldSale();
+    checkout.soldSale = () => ({ ...sold, payments: [{ id: "pay9", method, is_cash: false, amount_minor: 1000, reference: "•••• 0001" }] });
+  };
+
+  it("offers store credit with a receipt only when always allowed, even if the sale used it", async () => {
+    paidBy("store_credit");
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(methods(dlg)).toEqual(["Cash"]);
+  });
+
+  it("offers store credit when the setting allows it, and not when it is off", async () => {
+    server.storedValue = { ...server.storedValue, store_credit_refunds: "always" };
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(methods(dlg)).toEqual(["Cash", "Card", "Store credit"]);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "store_credit");
+    expect(within(dlg).queryByLabelText("Reference")).toBeNull();
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+    expect(checkout.returnBodies[0]).toMatchObject({ method: "store_credit" });
+    expect(checkout.returnBodies[0]).not.toHaveProperty("reference");
+    expect(checkout.returnBodies[0]).not.toHaveProperty("code");
+  });
+
+  it("without a receipt offers store credit by default settings, and prints the credit note", async () => {
+    checkout.receipt = { ...RECEIPT, store_credit: { code: "SCABCDEFGHJK", amount_minor: 250, expires_at: null } };
+    const found = { id: "p1", sku: "MILK", name: { en: "Milk" }, unit_type: "each" };
+    const attached = server.hook;
+    server.hook = async (c) => (c.path === "/api/products/search" ? { items: [found], next_cursor: null } : attached(c));
+    let printed = "";
+    print.mockImplementation(() => void (printed = document.getElementById("receipt-print-root")?.textContent ?? ""));
+    renderTill();
+    const dlg = await openReturns();
+    await userEvent.click(within(dlg).getByRole("button", { name: "No receipt" }));
+    await userEvent.type(within(dlg).getByLabelText("Product name, SKU or barcode"), "mil");
+    await userEvent.click(await within(dlg).findByRole("button", { name: /Milk/ }));
+    expect(methods(dlg)).toEqual(["Cash", "Store credit"]);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "store_credit");
+    await userEvent.type(within(dlg).getByLabelText("Reason"), "faulty");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await waitFor(() => expect(print).toHaveBeenCalled());
+    expect(printed).toContain("SCABCDEFGHJK");
+    // the code is printed, never kept or shown on the screen
+    expect(screen.getByRole("dialog").textContent).not.toContain("SCABCDEFGHJK");
+    expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain("SCABCDEFGHJK");
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Print receipt again" })).toBeEnabled();
+  });
+
+  it("a code scanned into the receipt box or the product search goes in the body only and is not kept", async () => {
+    checkout.lookupError = new ApiError(404, "not_found", "x");
+    const { queryClient } = renderTill();
+    const dlg = await openReturns();
+    await userEvent.type(within(dlg).getByLabelText("Receipt code"), "SCABCDEFGHJK{Enter}");
+    expect(await within(dlg).findByRole("alert")).toBeInTheDocument();
+    expect(server.calls).toContainEqual({ method: "POST", path: "/api/sales/lookup", json: { receipt_code: "SCABCDEFGHJK" } });
+    const mutations = () => JSON.stringify(queryClient.getMutationCache().getAll().map((m) => m.state));
+    expect(mutations()).not.toContain("SCABCDEFGHJK");
+    await userEvent.click(within(dlg).getByRole("button", { name: "No receipt" }));
+    const box = within(dlg).getByLabelText("Product name, SKU or barcode");
+    await userEvent.type(box, "SCABCDEFGHJK");
+    await waitFor(() => expect(server.calls).toContainEqual({
+      method: "POST", path: "/api/products/search", json: { search: "SCABCDEFGHJK", limit: 20, status: "active" },
+    }));
+    await userEvent.clear(box);
+    await waitFor(() => expect(JSON.stringify(queryClient.getQueryCache().getAll().map((q) => q.queryKey))).not.toContain("SCABCDEFGHJK"));
+    expect(server.calls.filter((c) => c.path.includes("SCABCDEFGHJK"))).toEqual([]);
+  });
+
+  it("a refund to the gift card asks for its code, and clears it after a refusal", async () => {
+    paidBy("gift_card");
+    checkout.returnErrors = [new ApiError(422, "card_not_in_sale", "x")];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "gift_card");
+    expect(within(dlg).queryByLabelText("Reference")).toBeNull();
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    expect(within(dlg).getByRole("button", { name: "Refund" })).toBeDisabled();
+    const code = within(dlg).getByLabelText("Gift card code");
+    await userEvent.type(code, "GIFTCARD0009");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent("That card did not pay for this sale");
+    expect(code).toHaveValue("");
+    await userEvent.type(code, "GIFTCARD0001");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await within(dlg).findByTestId("return-refund");
+    expect(checkout.returnBodies[1]).toMatchObject({ method: "gift_card", code: "GIFTCARD0001" });
+    expect(checkout.returnBodies[1]).not.toHaveProperty("reference");
+  });
+
+  async function refundToCard() {
+    paidBy("gift_card");
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "gift_card");
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    return dlg;
+  }
+  const keys = () => checkout.returnBodies.map((b) => b.idempotency_key);
+
+  it("a refused refund forgets its key slot, so the card's code does not linger in it", async () => {
+    checkout.returnErrors = [new ApiError(422, "card_not_in_sale", "x")];
+    const dlg = await refundToCard();
+    for (let i = 1; i <= 2; i++) {
+      await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0009");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+      await waitFor(() => expect(checkout.returnBodies).toHaveLength(i));
+    }
+    expect(keys()[1]).not.toBe(keys()[0]); // the slot was empty: the same request got a new key
+  });
+
+  it("a refusal after an unanswered refund keeps the key: it may have been paid", async () => {
+    checkout.returnErrors = [new ApiError(0, "network_error", "x"), new ApiError(429, "lookup_throttled", "x")];
+    const dlg = await refundToCard();
+    await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0001");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(2));
+    await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0001");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await within(dlg).findByTestId("return-refund");
+    expect(new Set(keys()).size).toBe(1);
   });
 });

@@ -31,6 +31,24 @@ class CheckoutSettingsOut(BaseModel):
     till_idle_lock_minutes: int
     receipt_header: dict[str, str]
     scale_layouts: list[dict[str, Any]]
+    markdown_prefix: str
+    markdown_max_bp: int
+    markdown_label_size: str
+    shelf_label_sheet: str
+    loyalty_enabled: bool
+    earn_points: int
+    earn_per_minor: int
+    redeem_points: int
+    redeem_value_minor: int
+    min_redeem_points: int
+    points_expiry_months: int
+    gift_card_min_load_minor: int
+    gift_card_max_balance_minor: int
+    gift_card_reload: bool
+    gift_card_expiry_months: int
+    store_credit_refunds: str
+    store_credit_expiry_months: int
+    receipt_email_enabled: bool
 
 
 def settings_out(row: CheckoutSettings) -> CheckoutSettingsOut:

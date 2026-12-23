@@ -58,13 +58,22 @@ def add(client, p, quantity=None):
     return r.json()
 
 
-def complete(client, basket, tenders, key=None):
+def complete(client, basket, tenders, key=None, expected=None):
+    """Complete a basket. `expected` (the total the till shows) defaults to the till's current
+    basket total, read first; without a current basket, the given basket's total."""
+    if expected is None:
+        r = client.get("/api/baskets/current")
+        shown = r.json() if r.status_code == 200 else None
+        if shown is None and isinstance(basket, dict):
+            shown = basket
+        expected = shown["totals"]["total_minor"] if shown else 0
     return client.post(
         "/api/baskets/current/complete",
         json={
             "basket_id": basket["id"] if isinstance(basket, dict) else str(basket),
             "idempotency_key": str(key or uuid4()),
             "tenders": tenders,
+            "expected_total_minor": expected,
         },
     )
 
@@ -148,8 +157,11 @@ def test_cash_sale_writes_everything_once(client, db, clock):
     assert basket.status == "completed" and str(basket.sale_id) == out["id"]
     assert client.get("/api/baskets/current").json() is None
     assert client.get(f"/api/sales/{out['id']}").json()["receipt_code"] == "T1-000001"
-    assert client.get("/api/sales/by-receipt/T1-000001").json()["id"] == out["id"]
-    err(client.get("/api/sales/by-receipt/T1-999999"), 404, "not_found")
+    found = client.post("/api/sales/lookup", json={"receipt_code": "T1-000001"})
+    assert (found.status_code, found.json()["id"]) == (200, out["id"])
+    err(client.post("/api/sales/lookup", json={"receipt_code": "T1-999999"}), 404, "not_found")
+    # the code never goes in the path: a credit note scanned by mistake would be logged
+    assert client.get("/api/sales/by-receipt/T1-000001").status_code == 404
 
 
 def test_receipt_numbers_sequential_per_till_no_gaps(client, db, clock):
@@ -317,7 +329,7 @@ def test_discount_comes_from_original_price(client, db, clock):
     assert out["discount_minor"] == 100
 
 
-@pytest.mark.parametrize("table", ["sales", "sale_lines", "sale_payments"])
+@pytest.mark.parametrize("table", ["sales", "sale_lines", "sale_payments", "sale_discounts"])
 @pytest.mark.parametrize("verb", ["update {t} set id = id", "delete from {t}", "truncate {t}"])
 def test_sales_tables_insert_only_for_sm_app(db, table, verb):
     with pytest.raises(ProgrammingError, match="permission denied"):

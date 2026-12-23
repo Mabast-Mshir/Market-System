@@ -250,7 +250,7 @@ def test_role_change_audited_with_before_after(client_as, db):
         select(AuditLog).where(AuditLog.action == "role.permissions_changed")
     ).scalar_one()
     assert entry.entity_id == "cashier"
-    assert entry.before == {"permissions": ["catalogue.view", "till.sell"]}
+    assert entry.before == {"permissions": ["catalogue.view", "customers.enrol", "till.sell"]}
     assert entry.after == {"permissions": ["catalogue.view", "stock.view"]}
     rows = db.execute(
         select(RolePermission.permission).where(RolePermission.role_code == "cashier")
@@ -262,7 +262,7 @@ def test_list_roles_and_permissions(client_as):
     admin = client_as("admin")
     roles = {r["code"]: r for r in admin.get("/api/roles").json()}
     assert set(roles) == {"cashier", "supervisor", "stock_clerk", "manager", "admin"}
-    assert roles["cashier"]["permissions"] == ["catalogue.view", "till.sell"]
+    assert roles["cashier"]["permissions"] == ["catalogue.view", "customers.enrol", "till.sell"]
     assert sorted(admin.get("/api/permissions").json()) == sorted(str(p) for p in Permission)
 
 

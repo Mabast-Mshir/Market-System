@@ -130,7 +130,11 @@ def _sale_doc(ctx: Ctx, sale_id: UUID, approval: ApprovalIn | None) -> ReceiptDo
 def _return_doc(ctx: Ctx, return_id: UUID, approval: ApprovalIn | None) -> ReceiptDoc:
     ret = get_return(ctx, return_id)  # store-scoped: another store's return is a 404
     is_copy = _receipt_print(ctx, "return", ret.id, ret.receipt_code, approval)
-    return active_module().return_receipt(ctx.session, ret.id, copy=is_copy)
+    # A credit note's full code is printed only by a till: the original, or a reprint, which
+    # _receipt_print approved like a no-sale. The back office sees it masked.
+    return active_module().return_receipt(
+        ctx.session, ret.id, copy=is_copy, reveal_code=ctx.till_id is not None
+    )
 
 
 # `copy` is accepted for old clients and ignored: the server decides (ruling F-2).

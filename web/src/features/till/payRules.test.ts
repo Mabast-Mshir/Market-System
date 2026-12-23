@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cashDue, looksLikeCardNumber, quickAmounts } from "./payRules";
+import { cashDue, looksLikeCardNumber, quickAmounts, maxPointsSpend, pointsFor } from "./payRules";
 
 describe("looksLikeCardNumber", () => {
   it.each([
@@ -30,5 +30,31 @@ describe("cash", () => {
     expect(quickAmounts(250, [10000, 1000, 500, 100], 5)).toEqual([250, 300, 500, 1000, 10000]);
     expect(quickAmounts(1000, [1000, 500], 5)).toEqual([1000, 1500, 2000]);
     expect(quickAmounts(0, [1000], 5)).toEqual([]);
+  });
+});
+
+describe("points (mirrors the server's points_for_amount)", () => {
+  it("costs a whole number of points or nothing", () => {
+    expect(pointsFor(100, 100, 100)).toBe(100);
+    expect(pointsFor(250, 100, 100)).toBe(250);
+    expect(pointsFor(500, 100, 500)).toBe(100);
+    expect(pointsFor(505, 100, 500)).toBe(101);
+    expect(pointsFor(503, 100, 500)).toBeNull(); // 100.6 points
+    expect(pointsFor(0, 100, 100)).toBeNull();
+    expect(pointsFor(-5, 100, 100)).toBeNull();
+  });
+  it("is exact where floating point is not", () => {
+    expect(pointsFor(9007199254740991, 1000000, 999999)).toBeNull();
+    expect(pointsFor(9007199254000000, 3, 1000000)).toBe(27021597762);
+  });
+  it("max spendable is the balance in whole redemption blocks", () => {
+    expect(maxPointsSpend(250, 100, 100, 10_000)).toBe(200);
+    expect(maxPointsSpend(99, 100, 100, 10_000)).toBe(0);
+    expect(maxPointsSpend(-40, 100, 100, 10_000)).toBe(0);
+  });
+  it("never more than the cap, rounded down to a whole-points amount", () => {
+    expect(maxPointsSpend(1000, 100, 500, 503)).toBe(500); // step 5
+    expect(maxPointsSpend(1000, 100, 100, 137)).toBe(137); // step 1
+    expect(maxPointsSpend(1000, 100, 500, 0)).toBe(0);
   });
 });

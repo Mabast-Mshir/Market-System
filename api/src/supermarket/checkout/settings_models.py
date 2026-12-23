@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, func
+from sqlalchemy import CHAR, BigInteger, DateTime, ForeignKey, func
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -35,4 +35,22 @@ class CheckoutSettings(Base):
     till_idle_lock_minutes: Mapped[int] = mapped_column(server_default="5")
     receipt_header: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
     scale_layouts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default="[]")
+    markdown_prefix: Mapped[str] = mapped_column(CHAR(2), server_default="29")
+    markdown_max_bp: Mapped[int] = mapped_column(server_default="9000")
+    markdown_label_size: Mapped[str] = mapped_column(server_default="58x40")
+    shelf_label_sheet: Mapped[str] = mapped_column(server_default="a4_3x8")
+    loyalty_enabled: Mapped[bool] = mapped_column(server_default="false")
+    earn_points: Mapped[int] = mapped_column(server_default="1")
+    earn_per_minor: Mapped[int] = mapped_column(BigInteger, server_default="100")
+    redeem_points: Mapped[int] = mapped_column(server_default="100")
+    redeem_value_minor: Mapped[int] = mapped_column(BigInteger, server_default="100")
+    min_redeem_points: Mapped[int] = mapped_column(server_default="0")
+    points_expiry_months: Mapped[int] = mapped_column(server_default="0")
+    gift_card_min_load_minor: Mapped[int] = mapped_column(BigInteger, server_default="100")
+    gift_card_max_balance_minor: Mapped[int] = mapped_column(BigInteger, server_default="100000")
+    gift_card_reload: Mapped[bool] = mapped_column(server_default="true")
+    gift_card_expiry_months: Mapped[int] = mapped_column(server_default="0")
+    store_credit_refunds: Mapped[str] = mapped_column(server_default="no_receipt")
+    store_credit_expiry_months: Mapped[int] = mapped_column(server_default="0")
+    receipt_email_enabled: Mapped[bool] = mapped_column(server_default="false")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

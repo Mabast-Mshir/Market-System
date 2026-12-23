@@ -65,6 +65,7 @@ def _world(app_engine, clock, code, tills, *, quantity=3):
             basket_id=basket.id,
             idempotency_key=uuid4(),
             tenders=[TenderBody(method="cash", amount_minor=quantity * 100)],
+            expected_total_minor=quantity * 100,
         )
         line_id = setup.scalar(select(SaleLine.id).where(SaleLine.sale_id == sale.id))
         setup.commit()

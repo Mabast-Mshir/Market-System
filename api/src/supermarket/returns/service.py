@@ -7,7 +7,14 @@ there is no FOR UPDATE), then this till's `till_counters` row, then stock inside
 decides which approvals to ask for, and the plan under the lock is what gets written. The
 counter is locked and incremented only after every check has passed, so a refused return never
 consumes a receipt number; the write phase runs in a savepoint, so a failure part-way leaves
-nothing behind.
+nothing behind. The member's `loyalty_accounts` row is locked after the counter (lock order
+step 6): a return of a member's sale reverses its share of the points the sale earned, and a
+refund to `points` gives back its share of the points the sale spent. A refund to
+`gift_card` goes back to a card the sale was paid with; that card's `stored_value_accounts`
+row is locked after the points account (step 7). A refund to `store_credit` (allowed by the
+store's `store_credit_refunds` setting, not capped by the sale's payments, like cash) issues
+a new credit note: a new account, so nothing to wait for, inserted after those locks. Gift
+card loads are never returned: a return's lines are sale lines (goods) only.
 
 Quantities are grams for weight products and pieces for each products, like stock balances.
 Stores whose prices exclude tax refund the line tax on top of the amount, mirroring the sale
@@ -16,6 +23,7 @@ total; otherwise a line's refund is its (discounted) amount.
 
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -35,13 +43,25 @@ from supermarket.checkout.settings_models import CheckoutSettings
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
-from supermarket.core.errors import Conflict, NotFound, PermissionDenied, ValidationFailed
+from supermarket.core.errors import (
+    Conflict,
+    DomainError,
+    NotFound,
+    PermissionDenied,
+    ValidationFailed,
+)
 from supermarket.core.money import MAX_AMOUNT_MINOR
+from supermarket.customers import loyalty
+from supermarket.customers.loyalty_rules import points_share
+from supermarket.customers.models import Customer, LoyaltyAccount
 from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.returns.models import Return, ReturnLine
 from supermarket.shifts.service import add_drawer_entry, require_own_shift
 from supermarket.stock.rules import MovementType
 from supermarket.stock.service import record_movement
+from supermarket.stored_value import service as stored_value
+from supermarket.stored_value.models import StoredValueAccount
+from supermarket.stored_value.service import mask_code
 from supermarket.stores.models import Store
 
 KEY_CONSTRAINT = "returns_idempotency_key_key"
@@ -63,6 +83,7 @@ class ReturnBody(BaseModel):
     lines: list[ReturnLineBody] = Field(min_length=1, max_length=MAX_LINES)
     method: str
     reference: str | None = None
+    code: str | None = None  # a refund to a gift card: the card's code
     reason: str | None = None
     approval: ApprovalIn | None = None
 
@@ -75,8 +96,11 @@ class _Setup:
     cfg: CheckoutSettings
     sale: Sale | None
     is_cash: bool
+    is_points: bool
     reference: str | None
     reason: str | None
+    card_id: UUID | None = None  # a refund to a gift card: the card the sale used
+    is_store_credit: bool = False  # a refund to a new store credit note
 
 
 @dataclass
@@ -150,8 +174,15 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
                 raise ValidationFailed("Every line needs a product", code="product_required")
     conf = {t["code"]: t for t in cfg.tenders}.get(body.method)
     is_cash = conf is not None and conf["kind"] == "cash"
+    is_points = conf is not None and conf["kind"] == "points"
+    is_credit = conf is not None and conf["kind"] == "store_credit"
     allowed = is_cash
-    if conf is not None and not is_cash and sale is not None:
+    if is_credit:
+        # with a receipt only when the store says "always"; without one also "no_receipt"
+        allowed = cfg.store_credit_refunds == "always" or (
+            sale is None and cfg.store_credit_refunds == "no_receipt"
+        )
+    elif conf is not None and not is_cash and sale is not None:
         # A recorded method may only go back to where the money came from.
         used = set(
             session.scalars(
@@ -161,6 +192,8 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
             )
         )
         allowed = body.method in used
+        if is_points:  # points go back only to a member who still exists (R21)
+            allowed = allowed and _live_member(ctx, sale) is not None
     if conf is None or not allowed:
         raise ValidationFailed(
             "That refund method is not allowed here",
@@ -168,8 +201,41 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
             details={"method": body.method},
         )
     refuse_card_text(reason)
-    reference = None if is_cash else clean_tender_reference(conf, body.method, body.reference)
-    return _Setup(store, cfg, sale, is_cash, reference, reason)
+    if is_credit:  # the reference is the new note's masked code, known once it is drawn
+        return _Setup(store, cfg, sale, False, False, None, reason, is_store_credit=True)
+    if conf["kind"] == "gift_card":
+        assert sale is not None  # allowed only when the sale was paid by gift card
+        card = _card_of_sale(ctx, sale, body)
+        return _Setup(store, cfg, sale, False, False, mask_code(card.code), reason, card.id)
+    # a points refund's reference is written with it ("N pts")
+    reference = (
+        None if is_cash or is_points else clean_tender_reference(conf, body.method, body.reference)
+    )
+    return _Setup(store, cfg, sale, is_cash, is_points, reference, reason)
+
+
+def _card_of_sale(ctx: Ctx, sale: Sale, body: ReturnBody) -> StoredValueAccount:
+    """The gift card a refund goes back to: one the sale was paid with, named by its code."""
+    if body.code is None or not body.code.strip():
+        raise ValidationFailed("A refund to a gift card needs its code", code="code_required")
+    card = stored_value.find_or_miss(ctx, body.code)  # the shared limit (R29) first
+    used = set(
+        ctx.session.scalars(
+            select(SalePayment.stored_value_account_id).where(
+                SalePayment.sale_id == sale.id, SalePayment.method == body.method
+            )
+        )
+    )
+    if card is None or card.id not in used:
+        raise ValidationFailed("That card did not pay for this sale", code="card_not_in_sale")
+    return card
+
+
+def _live_member(ctx: Ctx, sale: Sale) -> Customer | None:
+    if sale.customer_id is None:
+        return None
+    customer = ctx.session.get(Customer, sale.customer_id)
+    return customer if customer is not None and customer.deleted_at is None else None
 
 
 def _history(ctx: Ctx, line_ids: list[UUID]) -> dict[UUID, tuple[int, int, int]]:
@@ -327,6 +393,115 @@ def _check_tender_cap(ctx: Ctx, sale: Sale, method: str, refund_minor: int) -> N
         )
 
 
+@dataclass
+class _Points:
+    account: LoyaltyAccount | None = None
+    reversed: int = 0  # earned points taken back
+    refunded: int = 0  # spent points given back
+
+
+def _plan_points(ctx: Ctx, setup: _Setup, method: str, refund_minor: int, now: datetime) -> _Points:
+    """The points this return moves, from the sale's own entries (whatever the rates are
+    now), under the per-sale lock so every earlier return is counted. Reversal: the
+    earned points' share by the money refunded out of the sale's total. Points refund: the
+    spent points' share by the money sent back to `points` out of what points paid."""
+    sale = setup.sale
+    if sale is None or _live_member(ctx, sale) is None:
+        return _Points()
+    assert sale.customer_id is not None
+    done = loyalty.sale_points(ctx.session, sale.id)
+    refunded_before = int(
+        ctx.session.scalar(
+            select(func.coalesce(func.sum(Return.refund_minor), 0)).where(Return.sale_id == sale.id)
+        )
+    )
+    reversed_ = points_share(
+        done.get("earned", 0),
+        sale.total_minor - sale.card_loads_minor,  # points were earned on the goods only
+        refunded_before,
+        refund_minor,
+        done.get("reversed", 0),
+    )
+    refunded = 0
+    if setup.is_points:
+        taken = int(
+            ctx.session.scalar(
+                select(func.coalesce(func.sum(SalePayment.amount_minor), 0)).where(
+                    SalePayment.sale_id == sale.id, SalePayment.method == method
+                )
+            )
+        )
+        to_points_before = int(
+            ctx.session.scalar(
+                select(func.coalesce(func.sum(Return.refund_minor), 0)).where(
+                    Return.sale_id == sale.id, Return.method == method
+                )
+            )
+        )
+        refunded = points_share(
+            done.get("redeemed", 0),
+            taken,
+            to_points_before,
+            refund_minor,
+            done.get("refunded", 0),
+        )
+    if not reversed_ and not refunded and not setup.is_points:
+        return _Points()
+    account = loyalty.lock_account(ctx.session, sale.customer_id, now)
+    # Read the member again under the lock (R26/R27): a deletion committed meanwhile expired
+    # the balance, so nothing is reversed and points cannot be refunded to it.
+    customer = ctx.session.get(Customer, sale.customer_id)
+    assert customer is not None
+    ctx.session.refresh(customer)
+    if customer.deleted_at is not None:
+        if setup.is_points:
+            raise ValidationFailed(
+                "That refund method is not allowed here",
+                code="method_not_allowed",
+                details={"method": method},
+            )
+        return _Points()
+    return _Points(account, reversed_, refunded)
+
+
+def _post_points(ctx: Ctx, points: _Points, return_id: UUID, now: datetime) -> None:
+    if points.account is None:
+        return
+    if points.refunded:
+        loyalty.post(
+            ctx.session, points.account, "refunded", points.refunded, now, return_id=return_id
+        )
+    if points.reversed:
+        # may take the balance below zero: redemption is refused until it is positive again
+        loyalty.post(
+            ctx.session, points.account, "reversed", -points.reversed, now, return_id=return_id
+        )
+
+
+def _lock_card(ctx: Ctx, setup: _Setup, now: datetime) -> StoredValueAccount | None:
+    """Lock the gift card a refund goes back to (after the points account) and refuse a
+    blocked or expired one: the money would be lost on it."""
+    if setup.card_id is None:
+        return None
+    card = stored_value.lock_accounts(ctx.session, {setup.card_id})[setup.card_id]
+    stored_value.refuse_unusable(card, now)
+    return card
+
+
+def _open_note(ctx: Ctx, setup: _Setup, now: datetime) -> StoredValueAccount | None:
+    """A refund to store credit: the new note (balance 0 until the return posts to it),
+    owned by the sale's member if there is one still (R21); a no-receipt return has none."""
+    if not setup.is_store_credit:
+        return None
+    member = _live_member(ctx, setup.sale) if setup.sale is not None else None
+    return stored_value.open_store_credit(
+        ctx,
+        customer_id=member.id if member is not None else None,
+        expiry_months=setup.cfg.store_credit_expiry_months,
+        now=now,
+    )
+
+
 def _preview_refund(ctx: Ctx, body: ReturnBody, setup: _Setup) -> int:
     """The refund total from unlocked reads: only decides which approvals to ask for."""
     return _plan(ctx, body, setup, lock=False).refund_minor
@@ -341,7 +516,13 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
         return _replay_or_conflict(ctx, early)
 
     setup = _setup(ctx, body)
-    preview = _preview_refund(ctx, body, setup)
+    try:
+        preview = _preview_refund(ctx, body, setup)
+    except DomainError:
+        # The first request may have committed since the look above, leaving nothing to return.
+        if (found := _by_key(ctx, body.idempotency_key)) is not None:
+            return _replay_or_conflict(ctx, found)
+        raise
     issue_perm = Permission.REFUNDS_ISSUE if setup.sale else Permission.REFUNDS_NO_RECEIPT
     # Before any lock: the approval check uses its own session.
     approver = authorize(ctx, issue_perm, body.approval)
@@ -361,6 +542,12 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
     try:
         with ctx.session.begin_nested():
             ret = _write(ctx, body, setup, shift, approved_by, large_cleared)
+    except DomainError:
+        # Planned under the sale's lock: a request with this key from another till, whose shift
+        # lock is not ours, may have committed while we waited for it.
+        if (found := _by_key(ctx, body.idempotency_key)) is not None:
+            return _replay_or_conflict(ctx, found)
+        raise
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
             raise
@@ -393,8 +580,11 @@ def _write(
             code="approval_required",
             details={"permission": str(Permission.REFUNDS_LARGE)},
         )
-    if not setup.is_cash and setup.sale is not None:
+    if not setup.is_cash and not setup.is_store_credit and setup.sale is not None:
         _check_tender_cap(ctx, setup.sale, body.method, plan.refund_minor)
+    if (setup.is_store_credit or setup.card_id is not None) and plan.refund_minor <= 0:
+        # a line sold for nothing: no money to put on a note or a card (cash pays 0)
+        raise ValidationFailed("Nothing to put on a card or credit note", code="amount_invalid")
     if setup.is_cash:
         payout = rules.cash_due(plan.refund_minor, setup.cfg.cash_rounding_minor)
         rounding = payout - plan.refund_minor
@@ -417,6 +607,13 @@ def _write(
         session.add(counter)
         session.flush()
     number = counter.next_receipt_number
+    points = _plan_points(ctx, setup, body.method, plan.refund_minor, now)
+    card = _lock_card(ctx, setup, now)
+    note = _open_note(ctx, setup, now)
+    if note is not None:
+        reference = mask_code(note.code)
+    else:
+        reference = f"{points.refunded} pts" if setup.is_points else setup.reference
     assert ctx.actor.user_id is not None
     ret = Return(
         store_id=store.id,
@@ -434,9 +631,10 @@ def _write(
         tax_minor=plan.tax_minor,
         method=body.method,
         is_cash=setup.is_cash,
-        reference=setup.reference,
+        reference=reference,
         cash_rounding_minor=rounding,
         reason=setup.reason,
+        stored_value_account_id=note.id if note is not None else None,
     )
     session.add(ret)
     session.flush()  # a key collision surfaces here, before any stock or counter change
@@ -479,6 +677,11 @@ def _write(
         add_drawer_entry(
             ctx, shift, kind="refund", amount_minor=-payout, reference=("return", ret.id)
         )
+    _post_points(ctx, points, ret.id, now)
+    if card is not None:
+        stored_value.post(session, card, "refunded", plan.refund_minor, now, return_id=ret.id)
+    if note is not None:
+        stored_value.issue_store_credit(ctx, note, plan.refund_minor, return_id=ret.id, now=now)
     counter.next_receipt_number = number + 1
     session.flush()
     audit.record(
@@ -495,6 +698,8 @@ def _write(
             "method": ret.method,
             "cash_rounding_minor": ret.cash_rounding_minor,
             "lines": len(plan.lines),
+            "points": {"reversed": points.reversed, "refunded": points.refunded},
+            "stored_value_account_id": note.id if note is not None else None,
         },
         reason=setup.reason,
         approved_by=approved_by,

@@ -3,7 +3,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from supermarket.auth.deps import require, require_any, require_till
 from supermarket.auth.permissions import Permission
@@ -22,10 +22,19 @@ ReadCtx = Annotated[
 ]
 
 
+class SaleLookupBody(BaseModel):
+    """In the body, not the URL (which is logged): a credit note may be scanned by mistake."""
+
+    receipt_code: str
+
+
 class CompleteBody(BaseModel):
     basket_id: UUID
     idempotency_key: UUID
     tenders: list[TenderBody] = Field(max_length=10)
+    # The total the till showed; a different total now (a promotion started or ended) is a
+    # 409 total_changed and nothing is written.
+    expected_total_minor: StrictInt
 
 
 class SaleLineOut(BaseModel):
@@ -69,7 +78,8 @@ class SaleOut(BaseModel):
     cashier_id: UUID
     amount_minor: int
     tax_minor: int
-    total_minor: int
+    total_minor: int  # goods and gift card loads
+    card_loads_minor: int
     discount_minor: int
     cash_rounding_minor: int
     cash_tendered_minor: int
@@ -102,6 +112,7 @@ def complete(body: CompleteBody, ctx: TillCtx, response: Response) -> SaleOut:
         basket_id=body.basket_id,
         idempotency_key=body.idempotency_key,
         tenders=body.tenders,
+        expected_total_minor=body.expected_total_minor,
     )
     if not created:
         response.status_code = 200
@@ -116,9 +127,9 @@ def create_manual(body: ManualSaleBody, ctx: ManualCtx, response: Response) -> S
     return sale_out(ctx, sale)
 
 
-@router.get("/sales/by-receipt/{code}", response_model=SaleOut)
-def by_receipt(code: str, ctx: ReadCtx) -> SaleOut:
-    return sale_out(ctx, service.find_by_receipt(ctx, code))
+@router.post("/sales/lookup", response_model=SaleOut)
+def lookup(body: SaleLookupBody, ctx: ReadCtx) -> SaleOut:
+    return sale_out(ctx, service.find_by_receipt(ctx, body.receipt_code))
 
 
 @router.get("/sales/{sale_id}", response_model=SaleOut)

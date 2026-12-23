@@ -32,6 +32,10 @@ class Return(Base):
     reference: Mapped[str | None]
     cash_rounding_minor: Mapped[int] = mapped_column(BigInteger, server_default="0")
     reason: Mapped[str | None]
+    # a refund to store credit: the credit note it issued
+    stored_value_account_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("stored_value_accounts.id")
+    )
 
 
 class ReturnLine(Base):

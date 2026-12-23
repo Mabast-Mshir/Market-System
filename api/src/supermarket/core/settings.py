@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +41,14 @@ class Settings(BaseSettings):
     # The disk_space job fails (banner warning) below either threshold.
     disk_low_free_gib: float = 5
     disk_low_free_percent: float = 10
+    # Outgoing mail, used by the worker only. Read from SM_SMTP_* (no SUPERMARKET_ prefix).
+    # The password comes from the environment only, never a flag, and is never logged.
+    smtp_host: str | None = Field(None, validation_alias="SM_SMTP_HOST")
+    smtp_port: int = Field(587, validation_alias="SM_SMTP_PORT")
+    smtp_user: str | None = Field(None, validation_alias="SM_SMTP_USER")
+    smtp_password: SecretStr | None = Field(None, validation_alias="SM_SMTP_PASSWORD")
+    smtp_from: str | None = Field(None, validation_alias="SM_SMTP_FROM")
+    smtp_starttls: bool = Field(True, validation_alias="SM_SMTP_STARTTLS")
 
     @property
     def owner_url(self) -> str:

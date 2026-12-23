@@ -11,7 +11,7 @@ from sqlalchemy import event, func, select
 
 from supermarket.audit.models import AuditLog
 from supermarket.auth.permissions import Permission
-from supermarket.catalogue import importer
+from supermarket.catalogue import import_writer, importer
 from supermarket.catalogue.importer import import_products
 from supermarket.catalogue.models import Barcode, Category, Product
 from supermarket.pricing.models import Price
@@ -676,6 +676,28 @@ def test_bulk_write_matches_the_services(db, clock):
         assert a == e, name
 
 
+def test_products_are_locked_in_id_order_across_chunks(env, db, monkeypatch):
+    """A price list share-locks products in id order: a later chunk must not go back."""
+    client, _ = env
+    head = "sku,name,unit_type,tax_class\n"
+    skus = ["L1", "L2", "L3"]
+    created = head + "".join(f"{s},Old,each,STD\n" for s in skus)
+    assert upload(client, created, dry_run=False).json()["creates"] == 3
+    monkeypatch.setattr(import_writer, "WRITE_CHUNK", 1)
+    seen, real = [], import_writer._lock_and_refresh
+
+    def spy(ctx, chunk, category_of):
+        seen.extend(p.existing.id if p.existing else None for p in chunk)
+        return real(ctx, chunk, category_of)
+
+    monkeypatch.setattr(import_writer, "_lock_and_refresh", spy)
+    changed = head + "".join(f"{s},New,each,STD\n" for s in ["L9", *reversed(skus)])
+    r = upload(client, changed, dry_run=False)
+    assert (r.json()["creates"], r.json()["updates"]) == (1, 3)
+    ids = sorted(db.scalars(select(Product.id).where(Product.sku.in_(skus))))
+    assert seen == [*ids, None]
+
+
 def test_commit_statement_count_does_not_scale_per_row(manager_ctx, db, clock):
     ctx, store = manager_ctx
     for prefix in ("E", "F"):
@@ -805,3 +827,51 @@ def test_import_plu_owned_by_other_product_rejected(env, db, clock):
     assert [(e["line"], e["column"], e["code"]) for e in body["details"]["errors"]] == [
         (2, "plu", "plu_taken")
     ]
+
+
+def test_import_refuses_shop_issued_codes(env, db, clock):
+    """R17: an imported barcode may not take a markdown sticker's or a member card's code."""
+    from test_markdowns import sticker
+
+    from supermarket.customers import service as customers
+
+    client, store = env
+    p = make_product(db, clock, store, sku="YOG")
+    set_price(db, clock, store, p, "2.00")
+    _, (sticker_code,) = sticker(db, clock, store, p, "1.00")
+    for card in ("96385074", "MEMBERX1"):
+        customers.create_customer(
+            system_ctx(db, clock, store.id), customers.CustomerIn(card_code=card)
+        )
+    text = (
+        "sku,name,unit_type,tax_class,barcodes\n"
+        f"N1,One,each,STD,{sticker_code}\n"
+        "N2,Two,each,STD,96385074|036000291452\n"
+        "N3,Three,each,STD,memberx1\n"
+    )
+    for dry_run in (True, False):
+        body = err(upload(client, text, dry_run=dry_run), 422, "import_invalid")
+        assert [(e["line"], e["column"], e["code"]) for e in body["details"]["errors"]] == [
+            (2, "barcodes", "code_in_use"),
+            (3, "barcodes", "code_in_use"),
+            (4, "barcodes", "code_in_use"),
+        ]
+    assert db.scalar(select(Product).where(Product.sku == "N2")) is None
+
+
+def test_shop_code_check_is_batched(manager_ctx, db):
+    """The shop-issued code check costs the same number of statements for 10 rows as for 1000."""
+    from supermarket.catalogue.barcodes import gtin_check_digit
+
+    ctx, _ = manager_ctx
+
+    def csv(n):
+        rows = ["sku,name,unit_type,tax_class,barcodes"]
+        for i in range(n):
+            body = f"5{i:011d}"
+            rows.append(f"B{i},Item,each,STD,{body}{gtin_check_digit(body)}")
+        return ("\n".join(rows) + "\n").encode()
+
+    n_small, _ = count_statements(db, lambda: import_products(ctx, csv(10), dry_run=True))
+    n_large, _ = count_statements(db, lambda: import_products(ctx, csv(1000), dry_run=True))
+    assert n_small == n_large

@@ -25,7 +25,25 @@ const settings = () => ({
   refund_limit_minor: null,
   price_override_max_bp: 1000,
   blind_close: false,
+  receipt_email_enabled: false,
   till_idle_lock_minutes: 5,
+  loyalty_enabled: false,
+  earn_points: 1,
+  earn_per_minor: 100,
+  redeem_points: 100,
+  redeem_value_minor: 100,
+  min_redeem_points: 0,
+  points_expiry_months: 0,
+  gift_card_min_load_minor: 100,
+  gift_card_max_balance_minor: 100000,
+  gift_card_reload: true,
+  gift_card_expiry_months: 0,
+  store_credit_refunds: "no_receipt",
+  store_credit_expiry_months: 0,
+  markdown_prefix: "29",
+  markdown_max_bp: 9000,
+  markdown_label_size: "58x40",
+  shelf_label_sheet: "a4_3x8",
   receipt_header: { legal_name: "Shop" },
   scale_layouts: [{ pattern: "21IIIIIVVVVVC", value_kind: "weight_g", value_scale: 1 }],
 });
@@ -126,6 +144,50 @@ describe("CheckoutSettingsPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Some of the values are not valid");
   });
 
+  it("turns emailed receipts on", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    const box = await screen.findByRole("checkbox", { name: "Email receipts to members who ask for them" });
+    expect(box).not.toBeChecked();
+    await userEvent.click(box);
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({ receipt_email_enabled: true });
+  });
+
+  it("sends the sticker and label sheet settings", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    const prefix = await screen.findByLabelText("Sticker prefix");
+    await userEvent.clear(prefix);
+    await userEvent.type(prefix, "28");
+    const limit = screen.getByLabelText("Largest reduction (basis points)");
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "5000");
+    await userEvent.selectOptions(screen.getByLabelText("Sticker size"), "40x30");
+    await userEvent.selectOptions(screen.getByLabelText("Shelf label sheet"), "a4_2x7");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({
+      markdown_prefix: "28", markdown_max_bp: 5000, markdown_label_size: "40x30", shelf_label_sheet: "a4_2x7",
+    });
+  });
+
+  it("shows a prefix clash on the prefix field until it is edited", async () => {
+    mocked.mockImplementation(async (_p: string, init?: RequestInit) => {
+      if (init?.method === "PUT") throw new ApiError(422, "markdown_prefix_clash", "clash");
+      return settings();
+    });
+    renderAt("/settings/checkout", routes, PERMS);
+    const prefix = await screen.findByLabelText("Sticker prefix");
+    await userEvent.clear(prefix);
+    await userEvent.type(prefix, "21");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(prefix).toHaveAttribute("aria-invalid", "true"));
+    expect(prefix).toHaveAccessibleDescription("A scale label already uses that prefix");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await userEvent.type(prefix, "{Backspace}2");
+    expect(prefix).not.toHaveAttribute("aria-invalid");
+  });
+
   it("edits the tender list", async () => {
     renderAt("/settings/checkout", routes, PERMS);
     await userEvent.click(await screen.findByRole("button", { name: "Add tender" }));
@@ -172,5 +234,78 @@ describe("CheckoutSettingsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(puts()[0][1]!.json).toEqual({ refund_limit_minor: null, receipt_header: { legal_name: "Shop" } });
+  });
+
+  it("saves the loyalty settings, money entered in major units", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await userEvent.click(await screen.findByLabelText("Loyalty points"));
+    for (const [label, value] of [
+      ["Points earned", "2"], ["For every amount spent", "5"], ["Points to redeem", "200"],
+      ["Are worth", "1.50"], ["Fewest points per payment", "50"], ["Points expire after (months)", "12"],
+    ]) {
+      const input = screen.getByLabelText(label);
+      await userEvent.clear(input);
+      await userEvent.type(input, value);
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({
+      loyalty_enabled: true, earn_points: 2, earn_per_minor: 500, redeem_points: 200,
+      redeem_value_minor: 150, min_redeem_points: 50, points_expiry_months: 12,
+    });
+  });
+
+  it("adds a points tender with the code the server requires and no reference", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await userEvent.click(await screen.findByRole("button", { name: "Add tender" }));
+    await userEvent.click(screen.getByLabelText("Needs a reference 3"));
+    await userEvent.selectOptions(screen.getByLabelText("Tender kind 3"), "points");
+    expect(screen.getByLabelText("Tender code 3")).toHaveValue("points");
+    expect(screen.getByLabelText("Needs a reference 3")).not.toBeChecked();
+    expect(screen.getByLabelText("Needs a reference 3")).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Tender label (English) 3"), "Points");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json.tenders[2]).toEqual({ code: "points", kind: "points", label: { en: "Points", ar: "" }, requires_reference: false });
+  });
+});
+
+describe("CheckoutSettingsPage: gift cards and store credit", () => {
+  it("sends only the changed gift card and store credit settings, money in minor units", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    const min = await screen.findByLabelText("Smallest load");
+    expect(min).toHaveValue("1.00");
+    await userEvent.clear(min);
+    await userEvent.type(min, "5");
+    await userEvent.clear(screen.getByLabelText("Largest card balance"));
+    await userEvent.type(screen.getByLabelText("Largest card balance"), "500.00");
+    await userEvent.click(screen.getByLabelText("Cards can be topped up"));
+    await userEvent.clear(screen.getByLabelText("Gift cards expire after (months, 0 = never)"));
+    await userEvent.type(screen.getByLabelText("Gift cards expire after (months, 0 = never)"), "24");
+    await userEvent.selectOptions(screen.getByLabelText("Refunds to store credit"), "always");
+    await userEvent.clear(screen.getByLabelText("Store credit expires after (months, 0 = never)"));
+    await userEvent.type(screen.getByLabelText("Store credit expires after (months, 0 = never)"), "12");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({
+      gift_card_min_load_minor: 500, gift_card_max_balance_minor: 50000, gift_card_reload: false,
+      gift_card_expiry_months: 24, store_credit_refunds: "always", store_credit_expiry_months: 12,
+    });
+  });
+
+  it("a gift card or store credit tender takes the kind as its code and no reference", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    await userEvent.selectOptions(await screen.findByLabelText("Tender kind 2"), "gift_card");
+    expect(screen.getByLabelText("Tender code 2")).toHaveValue("gift_card");
+    expect(screen.getByLabelText("Tender code 2")).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("Needs a reference 2")).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Add tender" }));
+    await userEvent.selectOptions(screen.getByLabelText("Tender kind 3"), "store_credit");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect((puts()[0][1]!.json as { tenders: object[] }).tenders.slice(1)).toMatchObject([
+      { code: "gift_card", kind: "gift_card", requires_reference: false },
+      { code: "store_credit", kind: "store_credit", requires_reference: false },
+    ]);
   });
 });

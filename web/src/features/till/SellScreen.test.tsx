@@ -112,6 +112,33 @@ describe("SellScreen", () => {
     expect(calls("POST", "/api/baskets/current/lines")).toHaveLength(0);
   });
 
+  it("shows each line's promotions and savings under it, and the basket's savings", async () => {
+    basket.promotions = [
+      { promotion_id: "pr1", name: { en: "Milk week" }, kind: "amount_off", saving_minor: 50, line_ids: ["l1"] },
+      { promotion_id: "pr2", name: { ar: "عرض الخبز" }, kind: "percent_off", saving_minor: 15, line_ids: ["l2"] },
+    ];
+    renderTill();
+    await scan("111");
+    await scan("333");
+    await screen.findByText("Bread");
+    const [milk, bread] = within(screen.getByRole("table", { name: "Basket" })).getAllByRole("row").slice(1);
+    expect(within(milk).getByText("Milk week")).toBeInTheDocument();
+    expect(within(milk).getByText("-$0.50")).toHaveAttribute("dir", "ltr");
+    expect(within(milk).queryByText("-$0.15")).toBeNull();
+    expect(within(bread).getByText("عرض الخبز")).toBeInTheDocument(); // no English name: any will do
+    expect(within(bread).getByText("-$0.15")).toBeInTheDocument();
+    const totals = screen.getByRole("group", { name: "Total" });
+    expect(totals).toHaveTextContent("Savings $0.65");
+    expect(totals).toHaveTextContent("$3.35");
+  });
+
+  it("shows no savings line when nothing is saved", async () => {
+    renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    expect(screen.getByRole("group", { name: "Total" })).not.toHaveTextContent("Savings");
+  });
+
   it("totals come from server response", async () => {
     basket.forcedTotal = 9999;
     renderTill();
@@ -292,21 +319,17 @@ describe("SellScreen", () => {
     expect(await screen.findByRole("dialog", { name: "Suspend basket" })).toBeInTheDocument();
   });
 
-  it("function keys call preventDefault; F5 does nothing and F9, F11 and F12 open their screens; keys are inert behind a dialog", async () => {
+  it("function keys call preventDefault; F1, F5, F9, F11 and F12 open their screens; keys are inert behind a dialog", async () => {
     renderTill();
     await scan("111");
     await screen.findByText("Milk");
-    for (const k of ["F2", "F3", "F5", "F9", "F11", "F12"]) {
+    for (const k of ["F1", "F2", "F3", "F5", "F9", "F11", "F12"]) {
       const ev = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true });
       act(() => void document.activeElement!.dispatchEvent(ev));
       expect(ev.defaultPrevented, k).toBe(true);
-      if (["F2", "F3", "F9", "F11", "F12"].includes(k)) {
-        await screen.findByRole("dialog");
-        key("Escape");
-        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      } else {
-        expect(screen.queryByRole("dialog")).toBeNull();
-      }
+      await screen.findByRole("dialog");
+      key("Escape");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     }
     key("F2");
     await screen.findByRole("dialog", { name: "Find a product" });
@@ -481,7 +504,7 @@ describe("SellScreen", () => {
     const before = calls("GET", "/api/baskets/current").length;
     await scan("333");
     const alert = await screen.findByRole("alert", { name: "Scans to check" });
-    expect(alert).toHaveTextContent("Check barcode 333 — scan it again only if it is missing.");
+    expect(alert).toHaveTextContent("Check barcode •••• 333 — scan it again only if it is missing.");
     await waitFor(() => expect(calls("GET", "/api/baskets/current").length).toBeGreaterThan(before));
     expect(basket.scanned).toEqual(["111"]);
   });
@@ -496,16 +519,27 @@ describe("SellScreen", () => {
     basket.failNext = new ApiError(200, "invalid_response", "x");
     await new Promise((r) => setTimeout(r, 60));
     await scan("555");
-    await waitFor(() => expect(screen.getByRole("alert", { name: "Scans to check" })).toHaveTextContent("555"));
+    await waitFor(() => expect(screen.getByRole("alert", { name: "Scans to check" })).toHaveTextContent("•••• 555"));
     await scan("111");
     await waitFor(() => expect(screen.getAllByText("Milk")).toHaveLength(2));
     const alert = screen.getByRole("alert", { name: "Scans to check" });
     expect(within(alert).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "Check barcode 333 — scan it again only if it is missing.",
-      "Check barcode 555 — scan it again only if it is missing.",
+      "Check barcode •••• 333 — scan it again only if it is missing.",
+      "Check barcode •••• 555 — scan it again only if it is missing.",
     ]);
     await userEvent.click(within(alert).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByRole("alert", { name: "Scans to check" })).toBeNull();
+  });
+
+  it("an unsure scan is shown masked: it may have been a card's code", async () => {
+    renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    basket.failNext = new ApiError(0, "network_error", "x");
+    await scan("GIFTCARD0001");
+    const alert = await screen.findByRole("alert", { name: "Scans to check" });
+    expect(alert).toHaveTextContent("Check barcode •••• 0001");
+    expect(document.body.textContent).not.toContain("GIFTCARD0001");
   });
 
   it("the weigh prompt after a scan shows the scanned code", async () => {

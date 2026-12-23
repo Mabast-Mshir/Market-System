@@ -1,15 +1,27 @@
 """Completing a sale: an open basket becomes an immutable sale, atomically and idempotently.
 
-Lock order (ruling L1): the till's shift row, then the basket row (both through
-`basket_service._begin`), then this till's `till_counters` row, then stock inside
-`record_movement`. The counter is locked and incremented only after every check has passed, so
-a refused completion never consumes a receipt number; the whole write phase runs in a savepoint,
-so a failure part-way leaves nothing behind and the basket open.
+Lock order (ruling L1, extended in Phase 3): the till's shift row, then the basket row (both
+through `basket_service._begin`), then this till's `till_counters` row, then the basket's
+markdown stickers in sorted id order, then the member's `loyalty_accounts` row, then every
+gift card or store credit note the sale loads or is paid with (`stored_value_accounts`,
+sorted id order), then stock inside `record_movement`. The counter is locked and incremented
+only after every check has passed, so a refused completion never consumes a receipt number;
+a sticker already sold, a points balance too small, or a card that cannot take a load or
+pay, is refused right after its lock, before anything is written.
+After stock, last of all, queueing an e-mailed receipt share-locks the customer row
+(`mail.outbox.recipient`). This step never waits (SKIP LOCKED; a locked row means no e-mail),
+so taking it out of order cannot deadlock.
+
+Gift card loads are not goods: the sale's `total_minor` includes them (`card_loads_minor`),
+its amount, tax and lines do not, and only cash or recorded tenders may pay for them.
+The whole write phase runs in a savepoint, so a failure part-way leaves nothing behind and
+the basket open.
 
 Stock units: a line's `quantity` is pieces for `each` products and grams for `weight` products,
 which is also the unit Phase 1 stock balances use, so the SOLD movement is `-line.quantity`.
 """
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -22,18 +34,33 @@ from sqlalchemy.orm import Session
 from supermarket.audit import service as audit
 from supermarket.catalogue.models import Product
 from supermarket.checkout import basket_service, rules
-from supermarket.checkout.basket_models import Basket
-from supermarket.checkout.sale_models import Sale, SaleLine, SalePayment
+from supermarket.checkout.basket_models import Basket, BasketLine
+from supermarket.checkout.basket_pricing import PricedBasket, price_lines
+from supermarket.checkout.sale_models import Sale, SaleDiscount, SaleLine, SalePayment
+from supermarket.checkout.settings_models import CheckoutSettings
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.money import MAX_AMOUNT_MINOR
+from supermarket.customers import loyalty
+from supermarket.customers.loyalty_rules import points_earned, points_for_amount
+from supermarket.customers.models import Customer, LoyaltyAccount
+from supermarket.mail import outbox
+from supermarket.pricing.markdown_models import MarkdownLabel
 from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.shifts.models import Shift
 from supermarket.shifts.service import add_drawer_entry
 from supermarket.stock.rules import MovementType
 from supermarket.stock.service import record_movement
+from supermarket.stored_value import service as stored_value
+from supermarket.stored_value.models import (
+    BasketCardLoad,
+    SaleCardLoad,
+    StoredValueAccount,
+    live_loads,
+)
+from supermarket.stored_value.service import mask_code
 from supermarket.stores.models import StoreCounter
 
 KEY_CONSTRAINT = "sales_idempotency_key_key"
@@ -43,6 +70,7 @@ class TenderBody(BaseModel):
     method: str
     amount_minor: int
     reference: str | None = None
+    code: str | None = None  # a gift card or store credit tender's code (never stored in clear)
 
 
 def _by_key(ctx: Ctx, key: UUID) -> Sale | None:
@@ -70,16 +98,75 @@ def clean_tender_reference(conf: dict, method: str, reference: str | None) -> st
         raise ValidationFailed("Invalid reference", code=str(exc)) from exc
 
 
+@dataclass(frozen=True)
+class Tenders:
+    """Validated tenders: the settle inputs, the cleaned references (same order), the cash
+    increment, and the points a points tender spends (with the amount they pay)."""
+
+    inputs: list[rules.TenderIn]
+    refs: list[str | None]
+    increment: int
+    points: int = 0
+    points_minor: int = 0
+    # per input (same order): the stored-value account a gift card or store credit tender
+    # spends, else None
+    accounts: tuple[UUID | None, ...] = ()
+
+    @property
+    def stored_minor(self) -> int:
+        return sum(
+            t.amount_minor for t, a in zip(self.inputs, self.accounts, strict=True) if a is not None
+        )
+
+
+def _points_of(cfg: CheckoutSettings, member: Customer | None, amount_minor: int) -> int:
+    if member is None:
+        raise ValidationFailed("Paying with points needs a member", code="customer_required")
+    if not cfg.loyalty_enabled:
+        raise ValidationFailed("Loyalty points are switched off", code="loyalty_disabled")
+    try:
+        return points_for_amount(amount_minor, cfg.redeem_points, cfg.redeem_value_minor)
+    except ValueError as exc:
+        raise ValidationFailed(
+            "That amount is not a whole number of points", code="points_amount_invalid"
+        ) from exc
+
+
+def _card_of(ctx: Ctx, t: TenderBody, seen: set[UUID], kind: str) -> StoredValueAccount:
+    """The gift card or store credit note (`kind`, the tender's kind) a tender names. Its
+    status and balance are checked under its lock."""
+    if t.code is None or not t.code.strip():
+        raise ValidationFailed("A card tender needs the card's code", code="code_required")
+    account = stored_value.find_or_miss(ctx, t.code)  # the shared limit (R29) first
+    if account is None:
+        raise NotFound("No card has this code", code="stored_value_unknown")
+    if account.kind != kind:
+        if kind == "gift_card":
+            raise Conflict("That code is a store credit note", code="not_a_gift_card")
+        raise Conflict("That code is a gift card, not store credit", code="not_store_credit")
+    if account.id in seen:
+        raise ValidationFailed(
+            "The same card can pay only once in a sale", code="tender_duplicate_card"
+        )
+    seen.add(account.id)
+    return account
+
+
 def _resolve_tenders(
-    ctx: Ctx, tenders: list[TenderBody]
-) -> tuple[list[rules.TenderIn], list[str | None], int]:
-    """Validate every tender against the store's configured methods. Returns the settle
-    inputs, the cleaned references (same order) and the cash increment."""
+    ctx: Ctx, tenders: list[TenderBody], member: Customer | None, *, manual: bool = False
+) -> Tenders:
+    """Validate every tender against the store's configured methods. A points tender needs a
+    live member (`member`) and loyalty switched on; its reference is "N pts". A gift card or
+    store credit tender needs the card's code, of that kind; its reference is the masked
+    code. A manual sale takes neither (R7)."""
     assert ctx.store_id is not None
     cfg = get_checkout_settings(ctx.session, ctx.store_id)
     configured = {t["code"]: t for t in cfg.tenders}
     inputs: list[rules.TenderIn] = []
     refs: list[str | None] = []
+    accounts: list[UUID | None] = []
+    seen: set[UUID] = set()
+    points = points_minor = 0
     for t in tenders:
         conf = configured.get(t.method)
         if conf is None:
@@ -89,17 +176,50 @@ def _resolve_tenders(
         if isinstance(t.amount_minor, bool) or not 0 < t.amount_minor <= MAX_AMOUNT_MINOR:
             raise ValidationFailed("Invalid tender amount", code="amount_invalid")
         is_cash = conf["kind"] == "cash"
-        ref = None if is_cash else clean_tender_reference(conf, t.method, t.reference)
+        account_id: UUID | None = None
+        if conf["kind"] == "points":
+            spent = _points_of(cfg, member, t.amount_minor)
+            points += spent
+            points_minor += t.amount_minor
+            ref: str | None = f"{spent} pts"
+        elif conf["kind"] in ("gift_card", "store_credit"):
+            if manual:
+                raise ValidationFailed(
+                    "A manual sale cannot be paid by gift card or store credit",
+                    code="method_not_allowed",
+                    details={"method": t.method},
+                )
+            card = _card_of(ctx, t, seen, conf["kind"])
+            account_id = card.id
+            ref = mask_code(card.code)
+        else:
+            ref = None if is_cash else clean_tender_reference(conf, t.method, t.reference)
         inputs.append(rules.TenderIn(t.method, is_cash, t.amount_minor))
         refs.append(ref)
+        accounts.append(account_id)
     if sum(t.amount_minor for t in inputs) > MAX_AMOUNT_MINOR:
         raise ValidationFailed("The tenders add up to too much", code="amount_invalid")
-    return inputs, refs, cfg.cash_rounding_minor
+    if points and points < cfg.min_redeem_points:
+        raise ValidationFailed(
+            f"At least {cfg.min_redeem_points} points must be used",
+            code="points_below_minimum",
+            details={"min_redeem_points": cfg.min_redeem_points},
+        )
+    return Tenders(inputs, refs, cfg.cash_rounding_minor, points, points_minor, tuple(accounts))
 
 
 def complete_basket(
-    ctx: Ctx, *, basket_id: UUID, idempotency_key: UUID, tenders: list[TenderBody]
+    ctx: Ctx,
+    *,
+    basket_id: UUID,
+    idempotency_key: UUID,
+    tenders: list[TenderBody],
+    expected_total_minor: int,
 ) -> tuple[Sale, bool]:
+    """`expected_total_minor` is the total the till showed. The basket is priced again here, at
+    this moment, under the locks; if promotions starting or ending since then changed the total,
+    nothing is written and the till is told the new total (409 total_changed). A replay of a
+    stored sale is returned as it was, whatever the expected total."""
     # A late retry must get the stored sale even after the shift closed or changed hands, so
     # look before taking any lock (no shift needed). The locked re-check below stays.
     early = _by_key(ctx, idempotency_key)
@@ -117,19 +237,46 @@ def complete_basket(
         raise Conflict("The till's open basket is not that basket", code="basket_changed")
 
     lines = basket_service.live_lines(basket_service.lines_of(ctx.session, basket.id))
-    if not lines:
+    loads = live_loads(ctx.session, basket.id)
+    if not lines and not loads:
         raise ValidationFailed("The basket is empty", code="basket_empty")
-    totals = basket_service.basket_totals(ctx, lines)
-    inputs, refs, increment = _resolve_tenders(ctx, tenders)
+    # One moment for the whole sale: it is priced at, and stamped with, the same `now`, so
+    # repricing the stored sale at its occurred_at gives the same result. Members-only
+    # promotions apply when the basket has a member.
+    now = ctx.clock.now()
+    member = basket_service.member_of(ctx.session, basket)  # a deleted one counts as absent
+    priced = price_lines(ctx, lines, at=now, is_member=member is not None)
+    totals = priced.totals
+    loads_minor = basket_service.loads_total(loads)
+    total = totals.total_minor + loads_minor  # what the customer pays: goods and card loads
+    if total != expected_total_minor:
+        raise Conflict(
+            "The total changed: a promotion started or ended",
+            code="total_changed",
+            details={"total_minor": total},
+        )
+    paid = _resolve_tenders(ctx, tenders, member)
+    if {ld.account_id for ld in loads} & {a for a in paid.accounts if a is not None}:
+        raise ValidationFailed(
+            "A card loaded in this sale cannot also pay for it", code="tender_duplicate_card"
+        )
+    # Stored value pays for goods only: a card load is paid by cash or a recorded tender.
+    if loads and paid.stored_minor + paid.points_minor > totals.total_minor:
+        raise ValidationFailed(
+            "A gift card, store credit or points cannot pay for a gift card load",
+            code="stored_value_for_card_load",
+            details={"goods_total_minor": totals.total_minor},
+        )
     try:
-        settlement = rules.settle(totals.total_minor, inputs, increment)
+        # No tenders settle a total of 0 (all free); the basket has a live line, checked above.
+        settlement = rules.settle(total, paid.inputs, paid.increment)
     except rules.TenderError as exc:
         raise ValidationFailed("The tenders do not settle the sale", code=exc.code) from exc
 
     try:
         with ctx.session.begin_nested():
             sale = _write(
-                ctx, shift, basket, lines, totals, settlement, inputs, refs, idempotency_key
+                ctx, shift, basket, priced, loads, settlement, paid, idempotency_key, now, member
             )
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
@@ -148,9 +295,10 @@ def _add_payments(
     inputs: list[rules.TenderIn],
     refs: list[str | None],
     settlement: rules.Settlement,
+    accounts: tuple[UUID | None, ...] = (),
 ) -> None:
     """One row per non-cash tender, and one cash row holding the cash applied (not tendered)."""
-    for t, ref in zip(inputs, refs, strict=True):
+    for i, (t, ref) in enumerate(zip(inputs, refs, strict=True)):
         if not t.is_cash:
             session.add(
                 SalePayment(
@@ -159,6 +307,7 @@ def _add_payments(
                     is_cash=False,
                     amount_minor=t.amount_minor,
                     reference=ref,
+                    stored_value_account_id=accounts[i] if accounts else None,
                 )
             )
     if any(t.is_cash for t in inputs):
@@ -187,23 +336,188 @@ def _sell_stock(ctx: Ctx, sale_id: UUID, items: list[tuple[UUID, int, int]]) -> 
         )
 
 
+def _lock_stickers(session: Session, lines: list[BasketLine]) -> list[MarkdownLabel]:
+    """Lock the basket's markdown stickers (sorted id order, after the till counter) and refuse
+    the sale if one was sold or cancelled meanwhile: a photocopied sticker on another till."""
+    ids = sorted({ln.markdown_label_id for ln in lines if ln.markdown_label_id is not None})
+    if not ids:
+        return []
+    labels = list(
+        session.scalars(
+            select(MarkdownLabel)
+            .where(MarkdownLabel.id.in_(ids))
+            .order_by(MarkdownLabel.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    for label in labels:
+        if label.sold_sale_id is not None:
+            raise Conflict(
+                "A markdown sticker in the basket has already been sold",
+                code="markdown_used",
+                details={"markdown_label_id": str(label.id)},
+            )
+        if label.voided_at is not None:
+            raise Conflict(
+                "A markdown sticker in the basket was cancelled",
+                code="markdown_void",
+                details={"markdown_label_id": str(label.id)},
+            )
+    return labels
+
+
+def _lock_points(
+    ctx: Ctx, member: Customer | None, paid: Tenders, now: datetime
+) -> LoyaltyAccount | None:
+    """Lock the member's points account (after the stickers) when the sale earns or spends
+    points, and refuse a points tender the balance cannot cover. Read the member again under
+    the lock: a deletion committed meanwhile expired the balance and stops earning."""
+    if member is None:
+        return None
+    assert ctx.store_id is not None
+    cfg = get_checkout_settings(ctx.session, ctx.store_id)
+    if not cfg.loyalty_enabled and not paid.points:
+        return None
+    account = loyalty.lock_account(ctx.session, member.id, now)
+    ctx.session.refresh(member)
+    live = member.deleted_at is None
+    if paid.points and (not live or account.balance < paid.points):
+        raise Conflict(
+            "The member does not have enough points",
+            code="points_insufficient",
+            details={"balance": account.balance},
+        )
+    return account if live else None
+
+
+def _post_points(
+    ctx: Ctx, account: LoyaltyAccount | None, sale: Sale, paid: Tenders, now: datetime
+) -> int:
+    """Spend the points tender, then earn on the goods total (card loads earn nothing) less
+    what points paid (before cash rounding). Returns the points earned."""
+    if account is None:
+        return 0
+    cfg = get_checkout_settings(ctx.session, sale.store_id)
+    if paid.points:
+        loyalty.post(ctx.session, account, "redeemed", -paid.points, now, sale_id=sale.id)
+    earned = 0
+    if cfg.loyalty_enabled:
+        earned = points_earned(
+            sale.total_minor - sale.card_loads_minor - paid.points_minor,
+            cfg.earn_points,
+            cfg.earn_per_minor,
+        )
+    if earned > 0:
+        loyalty.post(ctx.session, account, "earned", earned, now, sale_id=sale.id)
+    return earned
+
+
+def _lock_stored_value(
+    ctx: Ctx, loads: list[BasketCardLoad], paid: Tenders, now: datetime
+) -> dict[UUID, StoredValueAccount]:
+    """Lock every card the sale loads or is paid with (sorted id order, after the points
+    account) and refuse the sale, before anything is written, if a card cannot take its load
+    or cannot pay its tender."""
+    tendered = {
+        a: t.amount_minor for t, a in zip(paid.inputs, paid.accounts, strict=True) if a is not None
+    }
+    cards = stored_value.lock_accounts(ctx.session, {ld.account_id for ld in loads} | set(tendered))
+    if not loads and not tendered:
+        return cards
+    assert ctx.store_id is not None
+    cfg = get_checkout_settings(ctx.session, ctx.store_id)
+    for ld in loads:
+        card = cards[ld.account_id]
+        if card.status == "blocked":
+            raise Conflict("A card in the basket is blocked", code="stored_value_blocked")
+        if card.status == "active":
+            if not cfg.gift_card_reload:
+                raise Conflict("Gift cards cannot be reloaded here", code="reload_disabled")
+            if card.expires_at is not None and card.expires_at <= now:
+                raise Conflict("A card in the basket has expired", code="stored_value_expired")
+        if (
+            ld.amount_minor < cfg.gift_card_min_load_minor
+            or card.balance_minor + ld.amount_minor > cfg.gift_card_max_balance_minor
+        ):
+            raise ValidationFailed(
+                "A load is below the minimum or takes the card over its maximum",
+                code="load_invalid",
+                details={
+                    "min_load_minor": cfg.gift_card_min_load_minor,
+                    "max_balance_minor": cfg.gift_card_max_balance_minor,
+                },
+            )
+    for account_id, amount in tendered.items():
+        card = cards[account_id]
+        stored_value.refuse_unusable(card, now)
+        if card.balance_minor < amount:
+            raise Conflict(
+                "The card does not hold enough",
+                code="stored_value_insufficient",
+                details={"balance_minor": card.balance_minor},
+            )
+    return cards
+
+
+def _post_stored_value(
+    ctx: Ctx,
+    cards: dict[UUID, StoredValueAccount],
+    loads: list[BasketCardLoad],
+    paid: Tenders,
+    sale: Sale,
+    now: datetime,
+) -> None:
+    """Activate or load each card (an `issued` or `loaded` entry), record the loads, and
+    spend each gift card or store credit tender (a `redeemed` entry)."""
+    session = ctx.session
+    if loads:
+        assert ctx.store_id is not None
+        months = get_checkout_settings(session, ctx.store_id).gift_card_expiry_months
+    for ld in loads:
+        card = cards[ld.account_id]
+        if card.status == "inactive":
+            card.status = "active"
+            card.activated_at = now
+            card.expires_at = stored_value.add_months(now, months) if months else None
+            stored_value.post(session, card, "issued", ld.amount_minor, now, sale_id=sale.id)
+        else:
+            stored_value.post(session, card, "loaded", ld.amount_minor, now, sale_id=sale.id)
+        session.add(
+            SaleCardLoad(
+                sale_id=sale.id, account_id=card.id, amount_minor=ld.amount_minor, created_at=now
+            )
+        )
+    for t, account_id in zip(paid.inputs, paid.accounts, strict=True):
+        if account_id is not None:
+            stored_value.post(
+                session, cards[account_id], "redeemed", -t.amount_minor, now, sale_id=sale.id
+            )
+    session.flush()
+
+
 def _write(
     ctx: Ctx,
     shift: Shift,
     basket: Basket,
-    lines: list,
-    totals: rules.Totals,
+    priced: PricedBasket,
+    loads: list[BasketCardLoad],
     settlement: rules.Settlement,
-    inputs: list[rules.TenderIn],
-    refs: list[str | None],
+    paid: Tenders,
     key: UUID,
+    now: datetime,
+    member: Customer | None,
 ) -> Sale:
+    """`now` is the moment the basket was priced at; the sale is stamped with it.
+    `member` is the basket's member (None if none, or deleted since attaching)."""
     session = ctx.session
+    inputs, refs = paid.inputs, paid.refs
+    totals = priced.totals
+    lines = [p.line for p in priced.lines]
     store = basket_service._store(ctx)
     mode = basket_service.rounding_mode(ctx)
     till = session.get(Till, shift.till_id)
     assert till is not None
-    now = ctx.clock.now()
     # Counter lock: after the shift and basket locks, only once everything is validated.
     counter = session.execute(
         select(TillCounter)
@@ -216,11 +530,19 @@ def _write(
         session.add(counter)
         session.flush()
     number = counter.next_receipt_number
+    stickers = _lock_stickers(session, lines)
+    account = _lock_points(ctx, member, paid, now)
+    cards = _lock_stored_value(ctx, loads, paid, now)
+    if member is not None and member.deleted_at is not None:
+        member = None  # deleted since the basket was priced (R21): the sale has no member
 
+    # A sale line is stored at its net amount (after promotions), its tax computed on that;
+    # its discount is everything off the original price: override, label and promotions.
     sale_lines: list[SaleLine] = []
-    for ln in lines:
+    for p in priced.lines:
+        ln = p.line
         tax = rules.line_tax(
-            amount_minor=ln.amount_minor,
+            amount_minor=p.net_minor,
             rate_bp=ln.tax_rate_bp,
             prices_include_tax=store.prices_include_tax,
             mode=mode,
@@ -236,8 +558,8 @@ def _write(
                 unit_price_minor=ln.unit_price_minor,
                 original_price_minor=ln.original_price_minor,
                 price_source=ln.price_source,
-                amount_minor=ln.amount_minor,
-                discount_minor=max(0, basket_service.original_amount(ln, mode) - ln.amount_minor),
+                amount_minor=p.net_minor,
+                discount_minor=max(0, basket_service.original_amount(ln, mode) - p.net_minor),
                 tax_class_code=ln.tax_class_code,
                 tax_rate_bp=ln.tax_rate_bp,
                 tax_minor=tax,
@@ -259,19 +581,24 @@ def _write(
         cashier_id=basket_service._user(ctx),
         amount_minor=totals.amount_minor,
         tax_minor=totals.tax_minor,
-        total_minor=totals.total_minor,
+        total_minor=totals.total_minor + basket_service.loads_total(loads),
+        card_loads_minor=basket_service.loads_total(loads),
         discount_minor=sum(sl.discount_minor for sl in sale_lines),
         cash_rounding_minor=settlement.rounding_minor,
         cash_tendered_minor=settlement.cash_tendered_minor,
         change_minor=settlement.change_minor,
+        customer_id=member.id if member else None,
     )
     session.add(sale)
     session.flush()  # a key collision surfaces here, before any stock or counter change
     for sl in sale_lines:
         sl.sale_id = sale.id
         session.add(sl)
-    _add_payments(session, sale.id, inputs, refs, settlement)
     session.flush()
+    _add_discounts(session, sale.id, priced, sale_lines)
+    _add_payments(session, sale.id, inputs, refs, settlement, paid.accounts)
+    session.flush()
+    _post_stored_value(ctx, cards, loads, paid, sale, now)
     _sell_stock(ctx, sale.id, [(ln.product_id, ln.position, ln.quantity) for ln in lines])
     if any(t.is_cash for t in inputs) and settlement.cash_applied_minor > 0:
         add_drawer_entry(
@@ -281,6 +608,10 @@ def _write(
             amount_minor=settlement.cash_applied_minor,
             reference=("sale", sale.id),
         )
+    for label in stickers:
+        label.sold_sale_id = sale.id
+        label.sold_at = now
+    earned = _post_points(ctx, account, sale, paid, now)
     basket.status = "completed"
     basket.sale_id = sale.id
     basket.closed_at = now
@@ -293,6 +624,7 @@ def _write(
         entity_id=sale.id,
         after={
             "receipt_code": sale.receipt_code,
+            "occurred_at": sale.occurred_at,  # the moment the sale was priced at
             "total_minor": sale.total_minor,
             "tax_minor": sale.tax_minor,
             "discount_minor": sale.discount_minor,
@@ -300,9 +632,49 @@ def _write(
             "cash_tendered_minor": sale.cash_tendered_minor,
             "change_minor": sale.change_minor,
             "lines": len(sale_lines),
+            "customer_id": sale.customer_id,
+            "points": {"redeemed": paid.points, "earned": earned},
+            "card_loads_minor": sale.card_loads_minor,
+            "card_loads": [
+                {"code": mask_code(cards[ld.account_id].code), "amount_minor": ld.amount_minor}
+                for ld in loads
+            ],
+            "gift_cards": [
+                {"code": mask_code(cards[a].code), "amount_minor": t.amount_minor}
+                for t, a in zip(paid.inputs, paid.accounts, strict=True)
+                if a is not None
+            ],
+            "promotions": [
+                {"promotion_id": str(a.promotion_id), "saving_minor": a.saving_minor}
+                for a in priced.applied
+            ],
         },
     )
+    outbox.enqueue_receipt(ctx, sale)  # in this transaction: a rolled-back sale queues nothing
     return sale
+
+
+def _add_discounts(
+    session: Session, sale_id: UUID, priced: PricedBasket, sale_lines: list[SaleLine]
+) -> None:
+    """One row per line per promotion, in application order (a promotion's rows together, its
+    lines in position order), so receipts and reports can list them as they were applied."""
+    sale_line_of = {p.line.id: sl for p, sl in zip(priced.lines, sale_lines, strict=True)}
+    discount_of = {
+        (p.line.id, a.promotion_id): a.discount_minor for p in priced.lines for a in p.applications
+    }
+    for applied in priced.applied:
+        for line_id in applied.line_ids:
+            session.add(
+                SaleDiscount(
+                    sale_id=sale_id,
+                    sale_line_id=sale_line_of[line_id].id,
+                    promotion_id=applied.promotion_id,
+                    name=dict(applied.name),
+                    kind=applied.kind,
+                    discount_minor=discount_of[(line_id, applied.promotion_id)],
+                )
+            )
 
 
 MANUAL_WINDOW = timedelta(days=14)
@@ -398,9 +770,12 @@ def create_manual_sale(ctx: Ctx, body: ManualSaleBody) -> tuple[Sale, bool]:
         prices_include_tax=store.prices_include_tax,
         mode=mode,
     )
-    inputs, refs, increment = _resolve_tenders(ctx, body.tenders)
+    # R7: no member on a manual sale, so a points tender is refused (customer_required), and
+    # no gift card or store credit (method_not_allowed)
+    paid = _resolve_tenders(ctx, body.tenders, None, manual=True)
+    inputs, refs = paid.inputs, paid.refs
     try:
-        settlement = rules.settle(totals.total_minor, inputs, increment)
+        settlement = rules.settle(totals.total_minor, inputs, paid.increment)
     except rules.TenderError as exc:
         raise ValidationFailed("The tenders do not settle the sale", code=exc.code) from exc
 
@@ -486,6 +861,7 @@ def _write_manual(
         amount_minor=totals.amount_minor,
         tax_minor=totals.tax_minor,
         total_minor=totals.total_minor,
+        card_loads_minor=0,
         discount_minor=0,
         cash_rounding_minor=settlement.rounding_minor,
         cash_tendered_minor=settlement.cash_tendered_minor,

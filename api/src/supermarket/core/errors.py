@@ -47,3 +47,8 @@ class NotAuthenticated(DomainError):
 class PayloadTooLarge(DomainError):
     code = "file_too_large"
     status = 413
+
+
+class TooManyRequests(DomainError):
+    code = "too_many_requests"
+    status = 429

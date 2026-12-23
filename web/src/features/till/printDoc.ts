@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Receipt } from "./Receipt";
 import type { ReceiptDoc } from "./checkoutApi";
@@ -15,21 +15,22 @@ function teardown() {
 }
 
 /**
- * Renders the receipt into a hidden print root and prints it (80 mm roll). The root is removed
- * when printing ends. The document is drawn exactly as the server gave it.
+ * Renders the element into a hidden root (`rootId`) on <body> and prints it with `className` set
+ * on <body>. Both are removed when printing ends, so the print rules under that class never touch
+ * another printout.
  */
-export function printDoc(doc: ReceiptDoc): void {
+export function printElement(element: ReactElement, rootId: string, className: string): void {
   teardown();
   const host = document.createElement("div");
-  host.id = ROOT_ID;
+  host.id = rootId;
   host.setAttribute("aria-hidden", "true");
-  host.innerHTML = renderToStaticMarkup(createElement(Receipt, { doc }));
+  host.innerHTML = renderToStaticMarkup(element);
   document.body.append(host);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const done = () => {
     window.removeEventListener("afterprint", done);
     clearTimeout(timer);
-    document.body.classList.remove(PRINTING_CLASS);
+    document.body.classList.remove(className);
     host.remove();
     if (current === done) current = null;
   };
@@ -37,13 +38,18 @@ export function printDoc(doc: ReceiptDoc): void {
   current = done;
   // If afterprint never fires (some browsers), the class and root still go away.
   timer = setTimeout(done, FALLBACK_MS);
-  document.body.classList.add(PRINTING_CLASS);
+  document.body.classList.add(className);
   try {
     window.print();
   } catch (e) {
     done();
     throw e;
   }
+}
+
+/** Prints a receipt (80 mm roll), drawn exactly as the server gave it. */
+export function printDoc(doc: ReceiptDoc): void {
+  printElement(createElement(Receipt, { doc }), ROOT_ID, PRINTING_CLASS);
 }
 
 /**

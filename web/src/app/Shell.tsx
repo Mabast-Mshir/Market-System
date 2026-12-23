@@ -5,13 +5,22 @@ import { useAuth } from "./auth";
 
 export const NAV_ITEMS = [
   { to: "/products", label: "nav.products", permission: "catalogue.view" },
+  { to: "/promotions", label: "nav.promotions", permission: "promotions.manage" },
+  { to: "/price-lists", label: "nav.priceLists", permission: "prices.edit" },
+  { to: "/prices/upcoming", label: "nav.upcomingPrices", permission: "catalogue.view" },
+  { to: "/labels/shelf", label: "nav.shelfLabels", permission: "catalogue.view" },
+  { to: "/labels/markdowns", label: "nav.markdowns", permission: "markdowns.create" },
   { to: "/import", label: "nav.import", permission: "catalogue.import" },
+  { to: "/customers", label: "nav.customers", permission: "customers.view" },
+  { to: "/gift-cards/batches", label: "nav.giftCards", permission: "gift_cards.manage" },
+  { to: "/gift-cards/lookup", label: "nav.cardLookup", permission: "gift_cards.manage" },
   { to: "/stock", label: "nav.stock", permission: "stock.view" },
   { to: "/users", label: "nav.users", permission: "users.manage" },
   { to: "/roles", label: "nav.roles", permission: "roles.manage" },
   { to: "/tills", label: "nav.tills", permission: "tills.manage" },
   { to: "/shifts", label: "nav.openShifts", permission: "shifts.force_close" },
   { to: "/reports/z", label: "nav.zReport", permission: "reports.view" },
+  { to: "/reports/stored-value", label: "nav.moneyOwed", permission: "reports.view" },
   { to: "/sales/manual", label: "nav.manualSales", permission: "sales.manual_entry" },
   { to: "/settings/checkout", label: "nav.checkoutSettings", permission: "settings.manage" },
 ] as const;

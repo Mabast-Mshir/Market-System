@@ -7,6 +7,10 @@ export const TENDERS = [
   { code: "card", kind: "recorded", label: { en: "Card", ar: "بطاقة" }, requires_reference: true },
   { code: "voucher", kind: "recorded", label: { en: "Voucher", ar: "قسيمة" }, requires_reference: false },
 ];
+export const POINTS_TENDER = { code: "points", kind: "points", label: { en: "Points", ar: "النقاط" }, requires_reference: false };
+
+export const GIFT_TENDER = { code: "gift_card", kind: "gift_card", label: { en: "Gift card", ar: "بطاقة هدية" }, requires_reference: false };
+export const CREDIT_TENDER = { code: "store_credit", kind: "store_credit", label: { en: "Store credit", ar: "رصيد المتجر" }, requires_reference: false };
 
 export const RECEIPT = {
   kind: "sale", header: { legal_name: "Main Store", address: "1 High St", tax_id: "TX-9", footer: "Thank you" },
@@ -18,7 +22,7 @@ export const RECEIPT = {
   amount_minor: 650, tax_minor: 24, total_minor: 650,
   bands: [{ rate_bp: 0, amount_minor: 150, tax_minor: 0 }, { rate_bp: 500, amount_minor: 500, tax_minor: 24 }],
   payments: [{ method: "cash", label: "Cash", amount_minor: 650, reference: null }],
-  cash_tendered_minor: 1000, change_minor: 350, cash_rounding_minor: -2, cash_due_minor: 648,
+  cash_tendered_minor: 1000, change_minor: 350, cash_rounding_minor: -2, cash_due_minor: 648, promotions: [], savings_minor: 0,
   currency_code: "USD", currency_exponent: 2, locale: "en", is_copy: false, is_manual: false, barcode: "R0001",
 };
 
@@ -97,7 +101,7 @@ export class FakeCheckout {
     if (method === "POST" && /^\/api\/sales\/[^/]+\/receipt$/.test(path)) {
       return this.printReceipt(path, body, this.receipt);
     }
-    if (method === "GET" && path.startsWith("/api/sales/by-receipt/")) {
+    if (method === "POST" && path === "/api/sales/lookup") {
       if (this.lookupError) throw this.lookupError;
       return this.soldSale();
     }

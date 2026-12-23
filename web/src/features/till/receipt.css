@@ -30,15 +30,19 @@
 .receipt__sub { padding-inline-start: 3mm; font-size: 8pt; }
 .receipt__totals { border-block-start: 1px dashed #000; padding-block: 1mm; margin-block-end: 2mm; }
 .receipt__row--total { font-weight: 700; font-size: 11pt; }
+.receipt__saved { font-weight: 700; margin-block-end: 2mm; }
 .receipt__bands { inline-size: 100%; border-collapse: collapse; margin-block-end: 2mm; font-size: 8pt; }
 .receipt__bands th, .receipt__bands td { text-align: start; padding: 0; }
 .receipt__bands td:last-child, .receipt__bands th:last-child { text-align: end; }
 .receipt__barcode-box { margin-block: 3mm 1mm; text-align: center; }
 .receipt__barcode { inline-size: 64mm; block-size: 14mm; }
 .receipt__footer { text-align: center; margin-block: 2mm 0; }
+.receipt__credit { border-block: 1px dashed #000; padding-block: 1mm 2mm; margin-block: 2mm; }
+.receipt__credit-code, .receipt__credit-expiry { text-align: center; }
+.receipt__credit-code { font-size: 12pt; font-weight: 700; }
 /* A long receipt runs onto a second 297 mm page: never cut a line, a row or the barcode in two. */
 .receipt__lines li, .receipt__payments li, .receipt__row, .receipt__bands tr, .receipt__barcode-box,
-.receipt__header, .receipt__meta div { break-inside: avoid; }
+.receipt__header, .receipt__meta div, .receipt__credit { break-inside: avoid; }
 
 /* Every print rule is scoped to body.printing-receipt, which printDoc sets only while it prints. */
 @media print {

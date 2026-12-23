@@ -14,6 +14,50 @@ afterEach(() => {
 const doc = (over: Partial<ReceiptDoc> = {}): ReceiptDoc => ({ ...(RECEIPT as ReceiptDoc), ...over });
 
 describe("Receipt", () => {
+  it("prints the credit note's code as text and a barcode, with its expiry", () => {
+    const { container } = render(
+      <Receipt doc={doc({ kind: "return", store_credit: { code: "SCABCDEFGHJK", amount_minor: 750, expires_at: "2027-06-30T12:00:00Z" } })} />,
+    );
+    const note = container.querySelector(".receipt__credit") as HTMLElement;
+    expect(within(note).getByText("Store credit note")).toBeInTheDocument();
+    expect(within(note).getByText("SCABCDEFGHJK")).toHaveAttribute("dir", "ltr");
+    expect(note).toHaveTextContent("$7.50");
+    expect(note).toHaveTextContent("Expires Jun 30, 2027");
+    expect(within(note).getByRole("img", { name: "Store credit barcode" }).querySelectorAll("rect").length).toBeGreaterThan(10);
+  });
+
+  it("says when a credit note has no expiry, and prints none for other receipts", () => {
+    const { container, rerender } = render(<Receipt doc={doc({ kind: "return", store_credit: { code: "SCABCDEFGHJK", amount_minor: 1, expires_at: null } })} />);
+    expect(container.querySelector(".receipt__credit")).toHaveTextContent("No expiry date");
+    rerender(<Receipt doc={doc()} />);
+    expect(container.querySelector(".receipt__credit")).toBeNull();
+  });
+
+  it("prints gift card loads with their new balance, and a paying card's balance", () => {
+    const { container } = render(
+      <Receipt doc={doc({
+        card_loads: [{ code_masked: "•••• 0001", amount_minor: 2000, balance_after: 2500 }],
+        payments: [{ method: "gift_card", label: "Gift card", amount_minor: 300, reference: "•••• 0002", balance_after: 700 }],
+      })} />,
+    );
+    const loads = container.querySelector(".receipt__loads") as HTMLElement;
+    expect(loads).toHaveTextContent("Gift card load •••• 0001");
+    expect(loads).toHaveTextContent("$20.00");
+    expect(loads).toHaveTextContent("Balance $25.00");
+    expect(container.querySelector(".receipt__payments")).toHaveTextContent("Balance $7.00");
+  });
+
+  it("prints the points earned, used and the balance", () => {
+    const { container } = render(<Receipt doc={doc({ loyalty: { points_earned: 6, points_redeemed: 200, balance: 56 } })} />);
+    const rows = [...container.querySelectorAll(".receipt__loyalty .receipt__row")].map((r) => r.textContent);
+    expect(rows).toEqual(["Points earned6", "Points used200", "Points balance56"]);
+  });
+
+  it("prints no points block for a sale without a member", () => {
+    const { container } = render(<Receipt doc={doc({ loyalty: null })} />);
+    expect(container.querySelector(".receipt__loyalty")).toBeNull();
+  });
+
   it("receipt renders tax bands and copy marker", () => {
     render(<Receipt doc={doc({ is_copy: true })} />);
     expect(screen.getByText("COPY")).toBeInTheDocument();
@@ -48,6 +92,50 @@ describe("Receipt", () => {
     const { container } = render(<Receipt doc={doc({ locale: "ar" })} />);
     const labels = [...container.querySelectorAll(".receipt__totals .receipt__row > span:first-child")].map((r) => r.textContent);
     expect(labels).toEqual(["الإجمالي", "تقريب النقد", "المطلوب دفعه"]);
+  });
+
+  it("prints each line's promotions and what was saved, counting a promotion once", () => {
+    const base = RECEIPT as ReceiptDoc;
+    // As the server stores a sale line: amount is net, discount_minor includes the promotions.
+    const lines = [{ ...base.lines[0], amount_minor: 450, discount_minor: 50, promotions: [{ name: "Milk week", discount_minor: 50 }] }, base.lines[1]];
+    const { container } = render(
+      <Receipt doc={doc({ lines, promotions: [{ name: "Milk week", saving_minor: 50 }], savings_minor: 50, amount_minor: 600, total_minor: 600, cash_rounding_minor: 0 })} />,
+    );
+    const rows = [...container.querySelectorAll(".receipt__lines .receipt__sub, .receipt__lines .receipt__row:not(.receipt__sub), .receipt__totals .receipt__row, .receipt__saved")];
+    expect(rows.map((r) => r.textContent)).toMatchInlineSnapshot(`
+      [
+        "Milk$4.50",
+        "2 × $2.50",
+        "Milk week-$0.50",
+        "Bread$1.50",
+        "1 × $1.50 · Discount -$0.20",
+        "Total$6.00",
+        "You saved$0.50",
+      ]
+    `);
+    const [milk] = within(screen.getByRole("list", { name: "Items" })).getAllByRole("listitem");
+    expect(milk).not.toHaveTextContent("Discount");
+    expect(within(milk).getByText("-$0.50")).toHaveAttribute("dir", "ltr");
+  });
+
+  it("prints as Discount only what a line's promotions do not explain (an override plus a promotion)", () => {
+    const base = RECEIPT as ReceiptDoc;
+    const lines = [{
+      ...base.lines[0], amount_minor: 380, discount_minor: 120,
+      promotions: [{ name: "Milk week", discount_minor: 50 }, { name: "Big shop", discount_minor: 30 }],
+    }];
+    render(<Receipt doc={doc({ lines, savings_minor: 80 })} />);
+    const [milk] = within(screen.getByRole("list", { name: "Items" })).getAllByRole("listitem");
+    expect(milk).toHaveTextContent("Discount -$0.40");
+    expect(milk).toHaveTextContent("Milk week-$0.50");
+    expect(milk).toHaveTextContent("Big shop-$0.30");
+  });
+
+  it("prints no savings row when nothing was saved, and labels it in the receipt's locale", () => {
+    const { container, rerender } = render(<Receipt doc={doc()} />);
+    expect(container.querySelector(".receipt__saved")).toBeNull();
+    rerender(<Receipt doc={doc({ locale: "ar", savings_minor: 50 })} />);
+    expect(container.querySelector(".receipt__saved")).toHaveTextContent("وفّرت");
   });
 
   it("has no copy marker on an original and a barcode drawn from the receipt code", () => {

@@ -1,0 +1,6 @@
+sku,name,name:ar,category,brand,unit_type,tax_class,barcodes,price,status
+JUI-1L,Orange juice 1 L,عصير برتقال 1 لتر,Drinks,Rani,each,STD,6263000000010,2.00,active
+COF-500,Ground coffee 500 g,قهوة مطحونة 500 غ,Grocery,Najjar,each,STD,6263000000027,12.00,active
+CHD-200,Cheddar 200 g,جبنة شيدر 200 غ,Dairy,Puck,each,STD,6263000000034,4.00,active
+BRD-W,White bread,خبز أبيض,Bakery,Local,each,STD,6263000000041,1.50,active
+SOAP-H,Hand soap,صابون يدين,Household,Lux,each,STD,6263000000058,3.00,active

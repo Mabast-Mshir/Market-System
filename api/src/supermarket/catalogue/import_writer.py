@@ -125,6 +125,13 @@ def apply_plans(
     categories: dict[CategoryKey, UUID],
 ) -> None:
     category_of = _Categories(ctx, categories)
+    # Existing products first, in id order over every chunk (then the new ones, in file order):
+    # a price list being scheduled share-locks products in id order, so neither waits in a ring.
+    existing = sorted(
+        (p for p in plans if p.existing is not None),
+        key=lambda p: p.existing.id,  # type: ignore[union-attr]
+    )
+    plans = existing + [p for p in plans if p.existing is None]
     for chunk in _slices(plans, WRITE_CHUNK):
         _write_chunk(ctx, chunk, store, tax_codes, category_of)
     ctx.session.expire_all()  # Core writes bypassed the ORM; drop anything cached

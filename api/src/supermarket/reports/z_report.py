@@ -23,17 +23,20 @@ from uuid import UUID
 
 from pydantic import BaseModel
 from sqlalchemy import case, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from supermarket.audit.models import AuditLog
 from supermarket.auth.models import User
 from supermarket.checkout import rules
 from supermarket.checkout.basket_models import Basket, BasketLine
-from supermarket.checkout.sale_models import Sale, SaleLine, SalePayment
+from supermarket.checkout.sale_models import Sale, SaleDiscount, SaleLine, SalePayment
 from supermarket.checkout.tills_models import Till
 from supermarket.core.errors import NotFound
+from supermarket.customers.models import LoyaltyEntry
 from supermarket.returns.models import Return, ReturnLine
 from supermarket.shifts.models import DrawerEntry, Shift
+from supermarket.stored_value.models import StoredValueAccount, StoredValueEntry
 from supermarket.stores.models import Store
 
 
@@ -43,10 +46,15 @@ class ZTillRef(BaseModel):
 
 
 class SalesSection(BaseModel):
+    """`total_minor` is what the sales took: goods (`goods_total_minor`) and gift card loads
+    (`card_loads_minor`). Amount, tax and the tax bands are of the goods only."""
+
     count: int
     amount_minor: int
     tax_minor: int
     total_minor: int
+    goods_total_minor: int
+    card_loads_minor: int
     discount_minor: int
     cash_rounding_minor: int
 
@@ -110,6 +118,44 @@ class ShiftRow(BaseModel):
     spans_cutoff: bool
 
 
+class PromotionRow(BaseModel):
+    """A promotion's discounts on the day's sales (sale_discounts), and how many sales had it.
+    `sales.discount_minor` already includes these discounts."""
+
+    promotion_id: UUID
+    name: dict[str, str]  # as stored with the sales
+    count_sales: int
+    discount_minor: int
+
+
+class LoyaltySection(BaseModel):
+    """Points moved by the day's sales (earned, redeemed) and returns (reversed), as positive
+    numbers. The money a points tender took is in `tenders` like any other method."""
+
+    points_earned: int
+    points_redeemed: int
+    points_reversed: int
+
+
+class RedeemedByKind(BaseModel):
+    gift_card: int
+    store_credit: int
+
+
+class StoredValueSection(BaseModel):
+    """Money put on and taken off cards by the day's sales and returns, as positive amounts.
+    A load is money owed to the customer, not a sale of goods; what cards paid is also in
+    `tenders` under their method, like any other tender. A refund to store credit is in
+    `refunds` and in `tenders` under its method (`store_credit`); the notes it issued are
+    `store_credit_issued_minor`."""
+
+    gift_cards_activated: int
+    loads_minor: int  # activations and reloads
+    redeemed_by_kind: RedeemedByKind
+    refunded_to_cards_minor: int  # refunds back to gift cards the sales were paid with
+    store_credit_issued_minor: int
+
+
 class ManualSection(BaseModel):
     count: int
     total_minor: int
@@ -130,6 +176,9 @@ class ZReport(BaseModel):
     open_shifts: int
     shifts_spanning_cutoff: int
     manual: ManualSection
+    promotions: list[PromotionRow]  # by discount_minor descending, then promotion_id
+    loyalty: LoyaltySection
+    stored_value: StoredValueSection
 
 
 def _sum(column):  # noqa: ANN001, ANN202
@@ -168,6 +217,7 @@ def z_report(
             _sum(Sale.total_minor),
             _sum(Sale.discount_minor),
             _sum(Sale.cash_rounding_minor),
+            _sum(Sale.card_loads_minor),
         ).where(*scoped(Sale))
     ).one()
     sales = SalesSection(
@@ -175,6 +225,8 @@ def z_report(
         amount_minor=int(s[1]),
         tax_minor=int(s[2]),
         total_minor=int(s[3]),
+        goods_total_minor=int(s[3]) - int(s[6]),
+        card_loads_minor=int(s[6]),
         discount_minor=int(s[4]),
         cash_rounding_minor=int(s[5]),
     )
@@ -186,6 +238,110 @@ def z_report(
             )
         ).one()
         manual = ManualSection(count=m[0], total_minor=int(m[1]))
+
+    # ---- promotions -------------------------------------------------------------------
+    promo_rows = session.execute(
+        select(
+            SaleDiscount.promotion_id,
+            func.count(func.distinct(SaleDiscount.sale_id)),
+            _sum(SaleDiscount.discount_minor),
+        )
+        .join(Sale, Sale.id == SaleDiscount.sale_id)
+        .where(*scoped(Sale))
+        .group_by(SaleDiscount.promotion_id)
+    ).all()
+    # the name stored with the promotion's latest sale of the day
+    names = dict(
+        session.execute(
+            select(SaleDiscount.promotion_id, SaleDiscount.name)
+            .ext(distinct_on(SaleDiscount.promotion_id))
+            .join(Sale, Sale.id == SaleDiscount.sale_id)
+            .where(*scoped(Sale))
+            .order_by(SaleDiscount.promotion_id, SaleDiscount.id.desc())
+        ).all()
+    )
+    promotions = sorted(
+        (
+            PromotionRow(
+                promotion_id=pid,
+                name=names[pid],
+                count_sales=count,
+                discount_minor=int(total),
+            )
+            for pid, count, total in promo_rows
+        ),
+        key=lambda row: (-row.discount_minor, row.promotion_id),
+    )
+
+    # ---- loyalty ----------------------------------------------------------------------
+    by_sale = dict(
+        session.execute(
+            select(LoyaltyEntry.kind, _sum(func.abs(LoyaltyEntry.points)))
+            .join(Sale, Sale.id == LoyaltyEntry.sale_id)
+            .where(*scoped(Sale))
+            .group_by(LoyaltyEntry.kind)
+        ).all()
+    )
+    reversed_points = session.scalar(
+        select(_sum(func.abs(LoyaltyEntry.points)))
+        .join(Return, Return.id == LoyaltyEntry.return_id)
+        .where(*scoped(Return), LoyaltyEntry.kind == "reversed")
+    )
+    loyalty = LoyaltySection(
+        points_earned=int(by_sale.get("earned", 0)),
+        points_redeemed=int(by_sale.get("redeemed", 0)),
+        points_reversed=int(reversed_points or 0),
+    )
+
+    # ---- stored value -----------------------------------------------------------------
+    is_gift = StoredValueAccount.kind == "gift_card"
+    redeemed = StoredValueEntry.kind == "redeemed"
+    taken = -StoredValueEntry.amount_minor
+    sv = session.execute(
+        select(
+            _sum(case((is_gift & (StoredValueEntry.kind == "issued"), 1), else_=0)),
+            _sum(
+                case(
+                    (
+                        is_gift & StoredValueEntry.kind.in_(("issued", "loaded")),
+                        StoredValueEntry.amount_minor,
+                    ),
+                    else_=0,
+                )
+            ),
+            _sum(case((is_gift & redeemed, taken), else_=0)),
+            _sum(case((~is_gift & redeemed, taken), else_=0)),
+        )
+        .join(Sale, Sale.id == StoredValueEntry.sale_id)
+        .join(StoredValueAccount, StoredValueAccount.id == StoredValueEntry.account_id)
+        .where(*scoped(Sale))
+    ).one()
+    by_return = session.execute(
+        select(
+            _sum(
+                case((StoredValueEntry.kind == "refunded", StoredValueEntry.amount_minor), else_=0)
+            ),
+            _sum(
+                case(
+                    (
+                        (StoredValueEntry.kind == "issued") & ~is_gift,
+                        StoredValueEntry.amount_minor,
+                    ),
+                    else_=0,
+                )
+            ),
+        )
+        .join(Return, Return.id == StoredValueEntry.return_id)
+        .join(StoredValueAccount, StoredValueAccount.id == StoredValueEntry.account_id)
+        .where(*scoped(Return))
+    ).one()
+    stored_value = StoredValueSection(
+        gift_cards_activated=int(sv[0]),
+        loads_minor=int(sv[1]),
+        redeemed_by_kind=RedeemedByKind(gift_card=int(sv[2]), store_credit=int(sv[3])),
+        refunded_to_cards_minor=int(by_return[0]),
+        store_credit_issued_minor=int(by_return[1]),
+    )
 
     # ---- refunds ----------------------------------------------------------------------
     r = session.execute(
@@ -397,4 +553,7 @@ def z_report(
         open_shifts=open_shifts,
         shifts_spanning_cutoff=spanning,
         manual=manual,
+        promotions=promotions,
+        loyalty=loyalty,
+        stored_value=stored_value,
     )

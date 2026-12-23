@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Phase 1 and phase 2 acceptance runs: real database, real API, built web client, real browser.
+# Phase 1, 2 and 3 acceptance runs: real database, real API, built web client, real browser.
 #
 #   bash scripts/e2e.sh
 #
-# Prints PHASE 1 ACCEPTANCE OK, then PHASE 2 ACCEPTANCE OK, each only if every step of that
-# phase passed. Phase 2 runs on its own fresh database (its store uses currency exponent 0,
-# which is fixed when a store is created). Passwords and PINs are generated here, held in
-# shell variables, and handed over through environment variables only; the output of the
-# browser run is filtered so they cannot appear in it. The backup key and backup directory live
-# in a temporary directory that is removed on every exit path, and only the processes this
-# script started are stopped.
+# Prints PHASE 1 ACCEPTANCE OK, then PHASE 2 ACCEPTANCE OK, then PHASE 3 ACCEPTANCE OK, each
+# only if every step of that phase passed. Phases 2 and 3 each run on their own fresh database
+# (phase 2's store uses currency exponent 0, which is fixed when a store is created). Passwords
+# and PINs are generated here, held in shell variables, and handed over through environment
+# variables only; the output of the browser run is filtered so they cannot appear in it. The
+# backup key and backup directory live in a temporary directory that is removed on every exit
+# path, and only the processes this script started are stopped.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -294,5 +294,83 @@ step "stop the servers (phase 2)"
 stop_pid "$WEB_PID"; WEB_PID=""
 stop_pid "$API_PID"; API_PID=""
 
-STEP="done"
 echo "PHASE 2 ACCEPTANCE OK"
+
+# =======================================================================================
+# Phase 3: one shop day with promotions, a price list, shelf labels, a reduced sticker, a
+# member, a gift card and a store credit note, reconciled in the Z and money-owed reports.
+PHASE=3
+DB3_NAME=sm_e2e_p3
+P3_ADMIN_PW="$(openssl rand -hex 16)"
+P3_MANAGER_PW="$(openssl rand -hex 16)"
+P3_USER_PW="$(openssl rand -hex 16)"  # the cashier and the supervisor (never used: they sign in by PIN)
+PIN_CASHIER="$(pin)"; PIN_SUP3="$(pin)"
+SECRETS+=("$P3_ADMIN_PW" "$P3_MANAGER_PW" "$P3_USER_PW" "$PIN_CASHIER" "$PIN_SUP3")
+
+step "recreate database ${DB3_NAME}"
+docker exec -i sm-devdb psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres >/dev/null <<SQL
+DROP DATABASE IF EXISTS ${DB3_NAME} WITH (FORCE);
+CREATE DATABASE ${DB3_NAME} OWNER sm_owner;
+SQL
+export SUPERMARKET_DATABASE_URL="postgresql+psycopg://sm_app@${DB_HOST}:${DB_PORT}/${DB3_NAME}"
+export SUPERMARKET_OWNER_DATABASE_URL="postgresql+psycopg://sm_owner@${DB_HOST}:${DB_PORT}/${DB3_NAME}"
+
+step "migrate (phase 3)"
+cli migrate
+
+step "init the store (USD, exponent 2, UTC) and administrator"
+SUPERMARKET_INIT_ADMIN_PASSWORD="$P3_ADMIN_PW" cli init \
+  --store-code MAIN --store-name "Main Store" --timezone UTC \
+  --currency USD --exponent 2 --prices-include-tax --locale en \
+  --admin-username admin --admin-display-name "Administrator"
+
+step "create the manager, the cashier and the supervisor"
+SUPERMARKET_NEW_USER_PASSWORD="$P3_MANAGER_PW" cli create-user \
+  --username manager --display-name "Morgan Manager" --role manager
+for spec in "cashier|Casey Cashier|cashier" "sup|Sam Supervisor|supervisor"; do
+  IFS='|' read -r u d r <<<"$spec"
+  SUPERMARKET_NEW_USER_PASSWORD="$P3_USER_PW" cli create-user --username "$u" --display-name "$d" --role "$r"
+done
+
+step "create the STD tax class at 15%"
+cli create-tax-class --code STD --name Standard --rate 15
+
+step "start the API on port ${API_PORT} (phase 3 database)"
+(cd "$ROOT/api" && exec .venv/bin/uvicorn supermarket.asgi:asgi \
+  --host 127.0.0.1 --port "$API_PORT" --log-level warning) >"$WORK/api.log" 2>&1 &
+API_PID=$!
+wait_for_url "$API_URL/api/health" 60 "$API_PID"
+
+step "start the web preview on port ${WEB_PORT}"
+(cd "$ROOT/web" && exec ./node_modules/.bin/vite preview \
+  --host 127.0.0.1 --port "$WEB_PORT" --strictPort) >"$WORK/web.log" 2>&1 &
+WEB_PID=$!
+wait_for_url "$WEB_URL/" 60 "$WEB_PID"
+wait_for_url "$WEB_URL/api/health" 30 "$WEB_PID"
+
+step "run the phase 3 acceptance spec (real API): the pricing day, seeded with web/e2e/fixtures/pricing-products.csv"
+# The spec's first test imports the catalogue through the Import screen and sets up the till and
+# the pricing settings; then the day's eight steps run. The summary must say exactly 9 passed.
+(
+  cd "$ROOT/web"
+  export E2E_P3_ADMIN_PASSWORD="$P3_ADMIN_PW" E2E_P3_MANAGER_PASSWORD="$P3_MANAGER_PW"
+  export E2E_P3_PIN_CASHIER="$PIN_CASHIER" E2E_P3_PIN_SUP="$PIN_SUP3"
+  npx playwright test e2e/phase3.spec.ts --trace off 2>&1 | redact | tee "$WORK/phase3.log"
+  exit "${PIPESTATUS[0]}"
+)
+grep -Eq '^[[:space:]]+9 passed' "$WORK/phase3.log" \
+  || { echo "phase 3 spec: expected 9 passed" >&2; exit 1; }
+if grep -Eq '^[[:space:]]+[0-9]+ (skipped|flaky|failed|did not run|interrupted)' "$WORK/phase3.log"; then
+  echo "phase 3 spec: some tests were skipped, flaky or did not run" >&2
+  exit 1
+fi
+
+step "verify the stock ledger (phase 3)"
+cli verify-ledger
+
+step "stop the servers (phase 3)"
+stop_pid "$WEB_PID"; WEB_PID=""
+stop_pid "$API_PID"; API_PID=""
+
+STEP="done"
+echo "PHASE 3 ACCEPTANCE OK"

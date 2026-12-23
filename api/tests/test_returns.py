@@ -368,6 +368,37 @@ def test_replay_returns_stored_return_once(client, db, clock):
     assert balance(db, p) == -1
 
 
+@pytest.mark.parametrize("missed", [1, 2])
+def test_retry_that_lost_the_race_gets_the_stored_return(client, db, clock, missed):
+    """The first request commits just after the retry looked for its key: before the preview
+    (1), or, sent from another till, while the retry waits for the sale's lock (2). Nothing
+    is left to return by then, but the answer is the stored return, not over_return."""
+    store, till, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "MILK", "2.50")
+    sale = sell(client, p, 1, [cash(250)])
+    key = uuid4()
+    first = refund(client, sale, [(0, 1, "sellable")], key=key)
+    assert first.status_code == 201, first.text
+    real, looks = return_service._by_key, []
+
+    def late(ctx, k):
+        looks.append(k)
+        return None if len(looks) <= missed else real(ctx, k)
+
+    preview = return_service._preview_refund if missed == 1 else lambda *args: 250
+    with (
+        patch.object(return_service, "_by_key", late),
+        patch.object(return_service, "_preview_refund", preview),
+    ):
+        again = refund(client, sale, [(0, 1, "sellable")], key=key)
+    assert (again.status_code, again.json()) == (200, first.json())
+    # another key is still refused
+    err(refund(client, sale, [(0, 1, "sellable")]), 409, "over_return")
+    assert len(db.scalars(select(Return)).all()) == 1
+    assert next_number(db, till) == 3
+
+
 def test_key_from_another_store_is_a_conflict(client, db, clock):
     store, till, _ = setup(db, clock, client)
     staff(db, clock, store)

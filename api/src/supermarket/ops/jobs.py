@@ -14,16 +14,20 @@ import tempfile
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
 import pyrage
 from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session
 
 from supermarket.core.clock import Clock
 from supermarket.core.ids import uuid7
 from supermarket.core.partitions import PARTITIONED_TABLES, ensure_monthly_partitions
 from supermarket.core.settings import Settings
+from supermarket.customers.loyalty import expire_inactive, verify_points_ledger
+from supermarket.mail import outbox, sender
 from supermarket.ops.backup import encrypt_file_atomic, run_backup
 from supermarket.ops.base_backup import newest_base_start_file, run_base_backup
 from supermarket.ops.restore_check import latest_backup, run_restore_check
@@ -35,6 +39,7 @@ from supermarket.ops.retention import (
 )
 from supermarket.ops.targets import WAL_PREFIX, target_from_url
 from supermarket.stock.ledger_check import verify_ledger
+from supermarket.stored_value.service import expire_due, verify_stored_value_ledger
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +53,8 @@ class JobSpec:
     (for jobs that may legitimately have nothing to do for days).
     `idle`: given a successful run's detail, says whether the run did no work; such a run
     is not recorded (unless the job's last recorded run failed, so the warning clears).
+    An idle run whose detail has `retry_waiting` proves nothing (the work that failed has not
+    been tried again), so it does not clear that warning either.
     `heartbeat`: with `idle`, an idle run is still recorded once the job's last recorded run
     is this old, so the run log stays current on a quiet day.
     `offsite_stale_after`: used instead of `stale_after` when the job's latest recorded run
@@ -72,6 +79,10 @@ def _wal_sync_idle(detail: dict[str, Any]) -> bool:
     return not detail.get("uploaded")
 
 
+def _mail_idle(detail: dict[str, Any]) -> bool:
+    return not detail.get("attempted")
+
+
 JOB_SCHEDULE: dict[str, JobSpec] = {
     "partitions": JobSpec(timedelta(hours=48), cron={"hour": 1, "minute": 0}),
     "backup": JobSpec(timedelta(hours=36), cron={"hour": 2, "minute": 30}),
@@ -80,6 +91,16 @@ JOB_SCHEDULE: dict[str, JobSpec] = {
         timedelta(days=8), cron={"day_of_week": "sun", "hour": 4, "minute": 30}
     ),
     "verify_ledger": JobSpec(timedelta(hours=36), cron={"hour": 5, "minute": 0}),
+    "loyalty_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 30}),
+    "stored_value_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 45}),
+    "mail_retention": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 15}),
+    # Every minute; a run that had nothing to send is recorded only every 12 h.
+    "send_receipt_emails": JobSpec(
+        timedelta(hours=24),
+        interval_minutes=1,
+        idle=_mail_idle,
+        heartbeat=timedelta(hours=12),
+    ),
     # Runs every 5 minutes but records a run only when it uploaded something or failed
     # (R37c): a closed shop produces no WAL. An idle run is still recorded every 12 h, so
     # the latest run says whether a target is configured. Without one it is never stale by
@@ -156,10 +177,15 @@ def _last_recorded(engine: Engine, name: str) -> tuple[bool, datetime] | None:
     return (row.ok, row.started_at) if row else None
 
 
-def _skip_idle_run(engine: Engine, name: str, now: datetime, heartbeat: timedelta | None) -> bool:
+def _skip_idle_run(
+    engine: Engine, name: str, now: datetime, heartbeat: timedelta | None, retry_waiting: bool
+) -> bool:
     """An idle success is not recorded, unless the last recorded run failed (the warning
-    must clear) or, with `heartbeat`, the last recorded run is that old or there is none."""
+    must clear, but not while what failed waits for its retry) or, with `heartbeat`, the last
+    recorded run is that old or there is none."""
     last = _last_recorded(engine, name)
+    if last is not None and not last[0] and retry_waiting:
+        return True
     if heartbeat is None:
         return last is None or last[0]
     return last is not None and last[0] and now - last[1] < heartbeat
@@ -205,7 +231,9 @@ def run_job_detail(
             ok
             and idle is not None
             and idle(detail)
-            and _skip_idle_run(engine, name, clock.now(), heartbeat)
+            and _skip_idle_run(
+                engine, name, clock.now(), heartbeat, bool(detail.get("retry_waiting"))
+            )
         ):
             return ok, detail
         with engine.begin() as conn:
@@ -291,11 +319,103 @@ def job_partitions(owner_engine: Engine, clock: Clock) -> dict[str, Any]:
 
 
 def job_verify_ledger(engine: Engine) -> dict[str, Any]:
+    """Stock balances against their movements, points balances against their entries, and
+    card balances against the stored-value ledger."""
     with engine.connect() as conn:
         mismatches = verify_ledger(conn)
+        points = verify_points_ledger(conn)
+        cards = verify_stored_value_ledger(conn)
+    problems = []
     if mismatches:
-        raise RuntimeError(f"{len(mismatches)} stock balance(s) differ from the movement ledger")
-    return {"mismatches": 0}
+        problems.append(f"{len(mismatches)} stock balance(s) differ from the movement ledger")
+    if points:
+        problems.append(f"{len(points)} points balance(s) differ from the points ledger")
+    if cards:
+        problems.append(f"{len(cards)} card balance(s) differ from the stored-value ledger")
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    return {"mismatches": 0, "points_mismatches": 0, "stored_value_mismatches": 0}
+
+
+def job_loyalty_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Expire the points of members inactive for longer than their store's
+    `points_expiry_months`. One transaction; idempotent (see `expire_inactive`)."""
+    with engine.connect() as conn, Session(bind=conn) as session:
+        detail = expire_inactive(session, clock.now())
+        session.commit()
+    return detail
+
+
+def job_stored_value_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Write off the balance of gift cards past their expiry date. One transaction;
+    idempotent (see `expire_due`)."""
+    with engine.connect() as conn, Session(bind=conn) as session:
+        detail = expire_due(session, clock.now())
+        session.commit()
+    return detail
+
+
+# At most this many messages are sent in one run.
+MAIL_BATCH = 50
+
+
+def mail_secrets(settings: Settings) -> tuple[str, ...]:
+    """What must never appear in a stored or logged mail error."""
+    if settings.smtp_password is None:
+        return ()
+    password = settings.smtp_password.get_secret_value()
+    return (password, *sender.auth_forms(settings.smtp_user or "", password))
+
+
+def job_send_receipt_emails(
+    engine: Engine,
+    settings: Settings,
+    clock: Clock,
+    send: Callable[[Settings, EmailMessage], None] = sender.send,
+) -> dict[str, Any]:
+    """Send up to MAIL_BATCH due messages, one transaction each, so that a slow mail server
+    holds one row lock and a crash loses at most one message's bookkeeping. A failure of
+    the server itself (no connection, a refused login) ends the run, as the rest would only
+    meet the same, and fails the job so that the status page shows it. A run with nothing due
+    while failed messages wait for their retry says so in `retry_waiting`."""
+    if not settings.smtp_host:
+        return {"skipped": "smtp_not_configured"}
+    # Configuration errors fail the run before any message's attempt is used up.
+    if not settings.smtp_from:
+        raise RuntimeError("SM_SMTP_FROM is not set")
+    sender.refuse_plaintext_login(settings)
+    secrets = mail_secrets(settings)
+    counts = {"sent": 0, "retrying": 0, "failed": 0}
+    for _ in range(MAIL_BATCH):
+        with engine.connect() as conn, Session(bind=conn) as session:
+            delivery = outbox.deliver_next(
+                session, settings, clock.now(), send, lambda error: scrub(error, secrets)
+            )
+            session.commit()
+        if delivery is None:
+            break
+        if delivery.outcome in counts:
+            counts[delivery.outcome] += 1
+        if delivery.server_error is not None:
+            raise JobFailed(
+                f"the mail server failed: {delivery.server_error}",
+                {"attempted": sum(counts.values()), **counts},
+            )
+    detail = {"attempted": sum(counts.values()), **counts}
+    if not detail["attempted"]:
+        with engine.connect() as conn, Session(bind=conn) as session:
+            waiting = outbox.retries_waiting(session)
+        if waiting:
+            detail["retry_waiting"] = waiting
+    return detail
+
+
+def job_mail_retention(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Remove old mail: see `outbox.apply_retention`. One transaction; idempotent."""
+    with engine.connect() as conn, Session(bind=conn) as session:
+        detail = outbox.apply_retention(session, clock.now())
+        session.commit()
+    return detail
 
 
 def job_base_backup(settings: Settings, clock: Clock) -> dict[str, Any]:

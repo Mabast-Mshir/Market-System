@@ -45,7 +45,18 @@ def create_store(
     )
     ctx.session.add(store)
     ctx.session.flush()
-    ctx.session.add(CheckoutSettings(store_id=store.id))
+    # loyalty: 1 point per unit spent, 100 points worth 1 unit; gift cards: loads of at least
+    # 1 unit, balances of at most 1000 units
+    unit = 10**currency_exponent
+    ctx.session.add(
+        CheckoutSettings(
+            store_id=store.id,
+            earn_per_minor=unit,
+            redeem_value_minor=unit,
+            gift_card_min_load_minor=unit,
+            gift_card_max_balance_minor=1000 * unit,
+        )
+    )
     ctx.session.flush()
     audit.record(
         ctx,

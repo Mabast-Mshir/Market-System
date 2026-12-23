@@ -8,17 +8,9 @@ import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { BarcodeEditor } from "./BarcodeEditor";
 import { PricePanel } from "./PricePanel";
-import { displayName, type Category, type Product, type ProductStatus, type TaxClass, type UnitType } from "./types";
+import { categoryLabel, type Category, type Product, type ProductStatus, type TaxClass, type UnitType } from "./types";
 
 const EXTRA_LOCALES = ["en", "ar"];
-
-function categoryLabel(c: Category, byId: Map<string, Category>, locale: string): string {
-  const path: string[] = [];
-  for (let cur: Category | undefined = c; cur; cur = cur.parent_id ? byId.get(cur.parent_id) : undefined) {
-    path.unshift(displayName(cur.name, locale));
-  }
-  return path.join(" › ");
-}
 
 type Draft = {
   sku: string;

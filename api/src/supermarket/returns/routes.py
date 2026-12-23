@@ -54,6 +54,7 @@ class ReturnOut(BaseModel):
     reference: str | None
     cash_rounding_minor: int
     reason: str | None
+    stored_value_account_id: UUID | None  # a refund to store credit: the note it issued
     lines: list[ReturnLineOut]
 
 

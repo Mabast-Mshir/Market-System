@@ -8,8 +8,10 @@ import {
   markNoSaleUnknown,
   noSaleKey,
 } from "../features/till/drawerKeys";
+import { clearPriceListKey, markPriceListUnknown, priceListKey } from "../features/price-lists/priceListKey";
 import { paymentKey } from "../features/till/paymentKey";
 import { clearReturnKey, markReturnUnknown, returnKey } from "../features/till/returnKey";
+import { adjustKey, clearAdjustKeys, markAdjustUnknown } from "../features/customers/adjustKey";
 import { clearSessionKeys } from "./clearKeys";
 
 afterEach(() => {
@@ -17,6 +19,8 @@ afterEach(() => {
   clearCashMovementKey();
   clearNoSaleKey();
   dropManualSaleKey();
+  clearPriceListKey();
+  clearAdjustKeys();
 });
 
 describe("clearSessionKeys (M13)", () => {
@@ -24,7 +28,9 @@ describe("clearSessionKeys (M13)", () => {
     const before = {
       pay: paymentKey("b1"), ret: returnKey("sig"), cash: cashMovementKey("c"), noSale: noSaleKey("n"), manual: manualSaleKey(),
     };
+    const list = priceListKey("csv");
     clearSessionKeys();
+    expect(priceListKey("csv")).not.toBe(list);
     expect(paymentKey("b1")).not.toBe(before.pay);
     expect(returnKey("sig")).not.toBe(before.ret);
     expect(cashMovementKey("c")).not.toBe(before.cash);
@@ -41,7 +47,10 @@ describe("clearSessionKeys (M13)", () => {
     markNoSaleUnknown();
     const manual = manualSaleKey();
     parkManualSale({ idempotency_key: manual } as never);
+    const list = priceListKey("csv");
+    markPriceListUnknown("csv", list);
     clearSessionKeys();
+    expect(priceListKey("csv")).toBe(list);
     expect(returnKey("sig")).toBe(ret);
     expect(cashMovementKey("c")).toBe(cash);
     expect(noSaleKey("n")).toBe(noSale);
@@ -54,5 +63,14 @@ describe("clearSessionKeys (M13)", () => {
     markCashMovementUnknown();
     clearCashMovementKey(); // success or a definite refusal
     expect(cashMovementKey("c")).not.toBe(cash);
+  });
+
+  it("keeps a points adjustment whose outcome is unknown, and only that one", () => {
+    const unsure = adjustKey("unsure");
+    const settled = adjustKey("settled");
+    markAdjustUnknown("unsure");
+    clearSessionKeys();
+    expect(adjustKey("unsure")).toBe(unsure);
+    expect(adjustKey("settled")).not.toBe(settled);
   });
 });
