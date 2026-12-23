@@ -39,6 +39,10 @@ export function Receipt({ doc }: { doc: ReceiptDoc }) {
   };
   const qty = (line: ReceiptDoc["lines"][number]) =>
     line.unit_type === "weight" ? formatQuantity(line.quantity / 1000, "weight", locale) : formatQuantity(line.quantity, "each", locale);
+  // A sale line's discount includes its promotions, which are printed by name under it: what
+  // is left (an override or a markdown label) is all that "Discount" may claim.
+  const otherDiscount = (line: ReceiptDoc["lines"][number]) =>
+    line.discount_minor - (line.promotions ?? []).reduce((sum, p) => sum + p.discount_minor, 0);
   const header = doc.header as Record<string, unknown>;
   const text = (k: string) => (typeof header[k] === "string" && header[k] !== "" ? (header[k] as string) : null);
   const title = doc.kind === "return" ? t("till.receipt.return") : doc.kind === "no_sale" ? t("till.receipt.noSale") : doc.is_manual ? t("till.receipt.manual") : null;
@@ -73,7 +77,7 @@ export function Receipt({ doc }: { doc: ReceiptDoc }) {
               </div>
               <div className="receipt__sub">
                 {num(`${qty(line)} × ${money(line.unit_price_minor)}`)}
-                {line.discount_minor > 0 && <> · {t("till.receipt.discount")} {num(`-${money(line.discount_minor)}`)}</>}
+                {otherDiscount(line) > 0 && <> · {t("till.receipt.discount")} {num(`-${money(otherDiscount(line))}`)}</>}
               </div>
               {line.promotions?.map((p, j) => (
                 <div key={j} className="receipt__sub receipt__row">

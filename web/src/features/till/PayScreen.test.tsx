@@ -122,7 +122,7 @@ describe("PayScreen", () => {
     basket.forcedTotal = 300; // the promotion has ended
     await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
     expect(await within(dlg).findByRole("alert")).toHaveTextContent(
-      "The total changed to $3.00 (a promotion started or ended). Check with the customer.",
+      "The total changed to $3.00 (a promotion started or ended). Check with the customer. If a card was already charged, adjust or cancel it on the card terminal.",
     );
     expect(within(dlg).getByTestId("pay-total")).toHaveTextContent("$3.00");
     expect(within(dlg).getByTestId("pay-remaining")).toHaveTextContent("$3.00");

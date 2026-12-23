@@ -900,7 +900,7 @@
         "overpaid": "The rest is already covered; no cash is needed."
       },
       "cannotComplete": "The payments do not cover the sale yet. Add the missing payment first.",
-      "totalChanged": "The total changed to {{amount}} (a promotion started or ended). Check with the customer."
+      "totalChanged": "The total changed to {{amount}} (a promotion started or ended). Check with the customer. If a card was already charged, adjust or cancel it on the card terminal."
     },
     "returns": {
       "title": "Returns",

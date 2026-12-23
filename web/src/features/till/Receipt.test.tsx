@@ -50,24 +50,41 @@ describe("Receipt", () => {
     expect(labels).toEqual(["الإجمالي", "تقريب النقد", "المطلوب دفعه"]);
   });
 
-  it("prints each line's promotions and what was saved", () => {
+  it("prints each line's promotions and what was saved, counting a promotion once", () => {
     const base = RECEIPT as ReceiptDoc;
-    const lines = [{ ...base.lines[0], promotions: [{ name: "Milk week", discount_minor: 50 }] }, base.lines[1]];
+    // As the server stores a sale line: amount is net, discount_minor includes the promotions.
+    const lines = [{ ...base.lines[0], amount_minor: 450, discount_minor: 50, promotions: [{ name: "Milk week", discount_minor: 50 }] }, base.lines[1]];
     const { container } = render(
-      <Receipt doc={doc({ lines, promotions: [{ name: "Milk week", saving_minor: 50 }], savings_minor: 50, total_minor: 600, cash_rounding_minor: 0 })} />,
+      <Receipt doc={doc({ lines, promotions: [{ name: "Milk week", saving_minor: 50 }], savings_minor: 50, amount_minor: 600, total_minor: 600, cash_rounding_minor: 0 })} />,
     );
-    const rows = [...container.querySelectorAll(".receipt__lines .receipt__row, .receipt__totals .receipt__row, .receipt__saved")];
+    const rows = [...container.querySelectorAll(".receipt__lines .receipt__sub, .receipt__lines .receipt__row:not(.receipt__sub), .receipt__totals .receipt__row, .receipt__saved")];
     expect(rows.map((r) => r.textContent)).toMatchInlineSnapshot(`
       [
-        "Milk$5.00",
+        "Milk$4.50",
+        "2 × $2.50",
         "Milk week-$0.50",
         "Bread$1.50",
-        "Subtotal$6.50",
+        "1 × $1.50 · Discount -$0.20",
         "Total$6.00",
         "You saved$0.50",
       ]
     `);
-    expect(screen.getByText("-$0.50")).toHaveAttribute("dir", "ltr");
+    const [milk] = within(screen.getByRole("list", { name: "Items" })).getAllByRole("listitem");
+    expect(milk).not.toHaveTextContent("Discount");
+    expect(within(milk).getByText("-$0.50")).toHaveAttribute("dir", "ltr");
+  });
+
+  it("prints as Discount only what a line's promotions do not explain (an override plus a promotion)", () => {
+    const base = RECEIPT as ReceiptDoc;
+    const lines = [{
+      ...base.lines[0], amount_minor: 380, discount_minor: 120,
+      promotions: [{ name: "Milk week", discount_minor: 50 }, { name: "Big shop", discount_minor: 30 }],
+    }];
+    render(<Receipt doc={doc({ lines, savings_minor: 80 })} />);
+    const [milk] = within(screen.getByRole("list", { name: "Items" })).getAllByRole("listitem");
+    expect(milk).toHaveTextContent("Discount -$0.40");
+    expect(milk).toHaveTextContent("Milk week-$0.50");
+    expect(milk).toHaveTextContent("Big shop-$0.30");
   });
 
   it("prints no savings row when nothing was saved, and labels it in the receipt's locale", () => {
