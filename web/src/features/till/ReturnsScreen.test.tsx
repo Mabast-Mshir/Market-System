@@ -382,4 +382,39 @@ describe("ReturnsScreen: gift cards and store credit", () => {
     expect(checkout.returnBodies[1]).toMatchObject({ method: "gift_card", code: "GIFTCARD0001" });
     expect(checkout.returnBodies[1]).not.toHaveProperty("reference");
   });
+
+  async function refundToCard() {
+    paidBy("gift_card");
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "gift_card");
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    return dlg;
+  }
+  const keys = () => checkout.returnBodies.map((b) => b.idempotency_key);
+
+  it("a refused refund forgets its key slot, so the card's code does not linger in it", async () => {
+    checkout.returnErrors = [new ApiError(422, "card_not_in_sale", "x")];
+    const dlg = await refundToCard();
+    for (let i = 1; i <= 2; i++) {
+      await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0009");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+      await waitFor(() => expect(checkout.returnBodies).toHaveLength(i));
+    }
+    expect(keys()[1]).not.toBe(keys()[0]); // the slot was empty: the same request got a new key
+  });
+
+  it("a refusal after an unanswered refund keeps the key: it may have been paid", async () => {
+    checkout.returnErrors = [new ApiError(0, "network_error", "x"), new ApiError(429, "lookup_throttled", "x")];
+    const dlg = await refundToCard();
+    await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0001");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(2));
+    await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0001");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await within(dlg).findByTestId("return-refund");
+    expect(new Set(keys()).size).toBe(1);
+  });
 });

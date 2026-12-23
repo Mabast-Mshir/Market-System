@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, ApprovalCancelled } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { apiErrorText } from "../../lib/errors";
+import { maskCode } from "../../lib/mask";
 import { BasketView } from "./BasketView";
 import { CardLoadDialog } from "./CardLoadDialog";
 import { CustomerDialog } from "./CustomerDialog";
@@ -78,7 +79,7 @@ export function SellScreen() {
     },
     onUnknownOutcome: (code) => {
       void api.refetch();
-      setUnsure((u) => [...u, code]);
+      setUnsure((u) => [...u, maskCode(code)]); // it may be a card's code: never held in full
     },
     onFailure: (code, err) =>
       new Promise<void>((resolve) => {
@@ -193,8 +194,11 @@ export function SellScreen() {
     try {
       await api.addCardLoad.mutateAsync({ code, amountMinor });
     } catch (err) {
-      if (isUnknownOutcome(err)) void api.refetch(); // the load may be in the basket: show what is
-      throw err;
+      if (!isUnknownOutcome(err)) throw err;
+      // The load may be in the basket: show what is, and let the dialog close so that a second
+      // press cannot add it again.
+      void api.refetch();
+      setNotice(t("till.giftCard.checkBasket"));
     } finally {
       api.addCardLoad.reset(); // drop the code from the mutation's state
     }

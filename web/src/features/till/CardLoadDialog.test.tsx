@@ -105,4 +105,19 @@ describe("CardLoadDialog", () => {
     await check(dlg, "NOSUCHCARD");
     expect(await within(dlg).findByRole("alert")).toHaveTextContent("Too many unknown card codes — wait a few minutes");
   });
+
+  it("an unanswered load closes the dialog and asks to check the basket before adding again", async () => {
+    renderTill();
+    const dlg = await openDialog();
+    await check(dlg, "GIFTCARD0001");
+    await userEvent.type(await amountIn(dlg), "15.00");
+    basket.cardError = new ApiError(0, "network_error", "x");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Add to basket" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("status", { name: "Notice" })).toHaveTextContent("Check the basket before adding the card again");
+    expect(server.posts("/api/baskets/current/card-loads")).toHaveLength(1);
+    // opened again, nothing is left of the card: it has to be scanned anew
+    const again = await openDialog();
+    expect(within(again).queryByLabelText("Amount to load")).toBeNull();
+  });
 });

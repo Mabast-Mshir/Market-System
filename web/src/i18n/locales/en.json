@@ -1060,7 +1060,8 @@
       "full": "The card is already at its maximum balance",
       "add": "Add to basket",
       "load": "Gift card load",
-      "removeLoad": "Remove gift card load {{code}}"
+      "removeLoad": "Remove gift card load {{code}}",
+      "checkBasket": "The server did not answer. Check the basket before adding the card again."
     }
   },
   "zreport": {

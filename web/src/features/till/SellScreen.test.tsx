@@ -504,7 +504,7 @@ describe("SellScreen", () => {
     const before = calls("GET", "/api/baskets/current").length;
     await scan("333");
     const alert = await screen.findByRole("alert", { name: "Scans to check" });
-    expect(alert).toHaveTextContent("Check barcode 333 — scan it again only if it is missing.");
+    expect(alert).toHaveTextContent("Check barcode •••• 333 — scan it again only if it is missing.");
     await waitFor(() => expect(calls("GET", "/api/baskets/current").length).toBeGreaterThan(before));
     expect(basket.scanned).toEqual(["111"]);
   });
@@ -519,16 +519,27 @@ describe("SellScreen", () => {
     basket.failNext = new ApiError(200, "invalid_response", "x");
     await new Promise((r) => setTimeout(r, 60));
     await scan("555");
-    await waitFor(() => expect(screen.getByRole("alert", { name: "Scans to check" })).toHaveTextContent("555"));
+    await waitFor(() => expect(screen.getByRole("alert", { name: "Scans to check" })).toHaveTextContent("•••• 555"));
     await scan("111");
     await waitFor(() => expect(screen.getAllByText("Milk")).toHaveLength(2));
     const alert = screen.getByRole("alert", { name: "Scans to check" });
     expect(within(alert).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "Check barcode 333 — scan it again only if it is missing.",
-      "Check barcode 555 — scan it again only if it is missing.",
+      "Check barcode •••• 333 — scan it again only if it is missing.",
+      "Check barcode •••• 555 — scan it again only if it is missing.",
     ]);
     await userEvent.click(within(alert).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByRole("alert", { name: "Scans to check" })).toBeNull();
+  });
+
+  it("an unsure scan is shown masked: it may have been a card's code", async () => {
+    renderTill();
+    await scan("111");
+    await screen.findByText("Milk");
+    basket.failNext = new ApiError(0, "network_error", "x");
+    await scan("GIFTCARD0001");
+    const alert = await screen.findByRole("alert", { name: "Scans to check" });
+    expect(alert).toHaveTextContent("Check barcode •••• 0001");
+    expect(document.body.textContent).not.toContain("GIFTCARD0001");
   });
 
   it("the weigh prompt after a scan shows the scanned code", async () => {

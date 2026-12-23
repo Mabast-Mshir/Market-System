@@ -214,6 +214,9 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
         setError(t("till.returns.unknown"));
         return;
       }
+      // Refused, so nothing was paid: forget the key and the card code in its slot. A key whose
+      // earlier attempt went unanswered is kept, as that one may still have been paid.
+      clearReturnKey({ keepUnknown: true });
       submitReturn.reset();
       setCardCode("");
       setPhase("edit");

@@ -6,6 +6,7 @@ import type { components } from "../../api/schema";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
+import { maskCode } from "../../lib/mask";
 import { EnrolDialog } from "./EnrolDialog";
 import { useTillSession } from "./useTillSession";
 
@@ -90,7 +91,7 @@ export function CustomerDialog({ onAttach, onClose }: {
               <li key={m.id}>
                 <button type="button" className="btn till-btn sell-results__item" disabled={attaching} onClick={() => void attach(m.id)}>
                   <span dir="auto">{m.name}</span>
-                  {m.phone_last4 && <bdi dir="ltr" className="sell-results__meta">•••• {m.phone_last4}</bdi>}
+                  {m.phone_last4 && <bdi dir="ltr" className="sell-results__meta">{maskCode(m.phone_last4)}</bdi>}
                 </button>
               </li>
             ))}
