@@ -254,16 +254,17 @@ def _bundle_discounts(
         if rule.kind == "x_for_price":
             assert rule.price_minor is not None
             saving = sum(prices) - rule.price_minor
-            if saving <= 0:
-                break  # later bundles are no dearer, so none of them saves either
-            shares = allocate(saving, prices, mode)
         else:
-            assert rule.percent_bp is not None and rule.y is not None
-            shares = [0] * rule.x + [
+            assert rule.percent_bp is not None
+            # the cheapest `y` units of the bundle, each rounded on its own
+            saving = sum(
                 divide_round(p * rule.percent_bp, _FULL_BP, mode) for p in prices[rule.x :]
-            ]
-            if sum(shares) <= 0:
-                break
+            )
+        if saving <= 0:
+            break  # later bundles are no dearer, so none of them saves either
+        # Shared by every unit of the bundle: with the whole saving on the free unit, returning
+        # a paid one would refund everything and leave the customer the free one.
+        shares = allocate(saving, prices, mode)
         for (i, _), share in zip(bundle, shares, strict=True):
             discount, used = out.get(i, (0, 0))
             out[i] = (discount + share, used + 1)

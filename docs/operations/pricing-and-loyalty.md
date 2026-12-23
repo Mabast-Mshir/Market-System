@@ -27,6 +27,12 @@ Leave **Starts** empty to start it now. Times are store time.
 
 Amount off, X for a price and Buy X get Y are for items sold by the piece, not by weight.
 
+In Buy X get Y the cheapest items of each group are the free (or reduced) ones, but the receipt
+**shares the saving over all the items of the group**, by price, as it does for X for a price.
+So nothing on the receipt shows as free, and each item returned refunds its share of what was
+paid: with buy 1 get 1 free at 1.99, returning one refunds about half (0.99 or 1.00), returning
+both refunds exactly 1.99.
+
 A promotion can be changed only until it starts. Once it runs, **End now** stops it at once;
 an upcoming one can be **Cancelled**. Neither can be undone. Ending a promotion while a customer
 is at a till is safe: when the cashier presses pay, the till says "The total changed to …"

@@ -153,6 +153,36 @@ def test_single_returns_after_multibuy_and_threshold_sum_to_net_paid(client, db,
     assert sum(refunds[0]) + sum(refunds[1]) == sale["total_minor"]
 
 
+def test_returning_one_of_a_buy_one_get_one_pair_refunds_about_half(client, db, clock):
+    """R43: the saving is shared by the bundle, so no line refunds as if nothing were free."""
+    store, _, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    soda = product(db, clock, store, "SODA", "1.99")
+    promo(db, clock, store, "buy_x_get_y", products=[soda], x=1, y=1, percent_bp=10000)
+
+    def sold(*quantities):
+        for quantity in quantities:
+            b = add(client, soda, quantity)
+        assert b["totals"]["total_minor"] == 199
+        r = complete(client, b, [cash(199)])
+        assert r.status_code == 201, r.text
+        return r.json()
+
+    def refunded(sale, lines):
+        r = refund(client, sale, [(index, quantity, "sellable") for index, quantity in lines])
+        assert r.status_code == 201, r.text
+        return r.json()["refund_minor"]
+
+    # rung up as two lines, or as one line of 2: 0.99 and 1.00, together what was paid
+    two = sold(1, 1)
+    assert [refunded(two, [(0, 1)]), refunded(two, [(1, 1)])] == [99, 100]
+    one = sold(2)
+    assert [refunded(one, [(0, 1)]), refunded(one, [(0, 1)])] == [100, 99]
+    # both at once
+    assert refunded(sold(1, 1), [(0, 1), (1, 1)]) == 199
+    assert refunded(sold(2), [(0, 2)]) == 199
+
+
 def test_receipt_lists_promotions_and_savings(client, db, clock):
     store, _, _ = setup(db, clock, client)
     soda = product(db, clock, store, "SODA", "1.99")

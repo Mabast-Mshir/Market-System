@@ -204,14 +204,15 @@ def test_bundle_not_cheaper_is_skipped():
     assert [a.promotion_id for a in res.applied] == [UUID(int=0x1002)]
 
 
-def test_buy_two_get_one_free_cheapest_free():
+def test_buy_two_get_one_free_saves_the_cheapest_unit_shared_over_the_bundle():
     r = rule("buy_x_get_y", x=2, y=1, percent_bp=10000, product_ids=frozenset({PROD_A, PROD_B}))
     res = price([line(1, PROD_A, qty=2, price=300), line(2, PROD_B, qty=2, price=120)], [r])
     lines = by_id(res)
-    # Sorted: 300, 300, 120 | 120 → one bundle; the 120 unit is free, the last B is not.
-    assert lines[UUID(int=0x5001)].discount_minor == 0
-    assert lines[UUID(int=0x5002)].discount_minor == 120
+    # Sorted: 300, 300, 120 | 120 → one bundle saving the 120 unit; the last B is not in it.
+    # Shared by price over the 720 bundle: 120 × 300/720 = 50, 50 and 120 × 120/720 = 20.
     assert res.discount_minor == 120
+    assert lines[UUID(int=0x5001)].discount_minor == 100
+    assert lines[UUID(int=0x5002)].discount_minor == 20
 
 
 def test_buy_one_get_one_half_price():
@@ -219,6 +220,25 @@ def test_buy_one_get_one_half_price():
     res = price([line(1, qty=5, price=199)], [r])
     # Two bundles of two; each cheaper unit half price: 2 × 99.5 → 2 × 100.
     assert res.lines[0].discount_minor == 200
+
+
+def test_buy_one_get_one_free_on_two_lines_shares_the_saving():
+    r = rule("buy_x_get_y", x=1, y=1, percent_bp=10000, product_ids=frozenset({PROD_A}))
+    res = price([line(1, price=199), line(2, price=199)], [r])
+    # 199 off 398: 99.5 → 100, then the rest. No line is free, so none refunds in full.
+    assert [lp.discount_minor for lp in res.lines] == [100, 99]
+    assert [lp.net_minor for lp in res.lines] == [99, 100]
+    assert res.applied[0].line_ids == (UUID(int=0x5001), UUID(int=0x5002))
+
+
+def test_buy_one_get_two_at_a_percentage_rounds_each_unit_then_shares():
+    r = rule("buy_x_get_y", x=1, y=2, percent_bp=2500, product_ids={PROD_A, PROD_B, PROD_C})
+    rows = [line(1, PROD_A, price=399), line(2, PROD_B, price=250), line(3, PROD_C, price=99)]
+    res = price(rows, [r])
+    # 25% of 250 = 62.5 → 63 and of 99 = 24.75 → 25: 88 saved, over 748 by price:
+    # 88 × 399/748 = 46.9 → 47; 88 × 649/748 = 76.4 → 76, so 29; the rest 12.
+    assert res.discount_minor == 88
+    assert [lp.discount_minor for lp in res.lines] == [47, 29, 12]
 
 
 def test_bundle_kinds_ignore_weight_lines():
