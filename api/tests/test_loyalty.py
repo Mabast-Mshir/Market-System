@@ -473,6 +473,7 @@ def test_verify_ledger_detects_points_mismatch(db, clock):
     assert loyalty.verify_points_ledger(db.connection()) == []
     assert jobs.job_verify_ledger(engine) == {
         "mismatches": 0,
+        "batch_mismatches": 0,
         "points_mismatches": 0,
         "stored_value_mismatches": 0,
     }

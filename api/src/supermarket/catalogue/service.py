@@ -46,6 +46,7 @@ class ProductInput(BaseModel):
     unit_type: UnitType
     tax_class_code: str
     status: Status = "active"
+    track_expiry: bool | None = None  # None: as the category says
 
 
 class ProductPatch(BaseModel):
@@ -60,6 +61,7 @@ class ProductPatch(BaseModel):
     unit_type: UnitType | None = None
     tax_class_code: str | None = None
     status: Status | None = None
+    track_expiry: bool | None = None
 
     @model_validator(mode="after")
     def _no_null_for_required(self) -> ProductPatch:
@@ -149,6 +151,7 @@ def product_snapshot(
     unit_type: str,
     tax_class_code: str,
     status: str,
+    track_expiry: bool | None,
 ) -> dict[str, Any]:
     """The audit payload of a product; shared with the bulk import path."""
     return {
@@ -160,6 +163,7 @@ def product_snapshot(
         "unit_type": unit_type,
         "tax_class_code": tax_class_code,
         "status": status,
+        "track_expiry": track_expiry,
     }
 
 
@@ -173,6 +177,7 @@ def _snapshot(p: Product) -> dict[str, Any]:
         unit_type=p.unit_type,
         tax_class_code=p.tax_class.code,
         status=p.status,
+        track_expiry=p.track_expiry,
     )
 
 
@@ -213,6 +218,7 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
         unit_type=data.unit_type,
         tax_class_id=tax_class.id,
         status=data.status,
+        track_expiry=data.track_expiry,
         search_text=build_search_text(sku, names, brand),
         created_at=now,
         updated_at=now,
@@ -284,6 +290,8 @@ def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
     if "status" in sent:
         assert patch.status is not None
         product.status = patch.status
+    if "track_expiry" in sent:
+        product.track_expiry = patch.track_expiry
     product.search_text = build_search_text(product.sku, product.name, product.brand)
     product.updated_at = ctx.clock.now()
     if "plu" in sent:
@@ -533,6 +541,31 @@ def get_or_create_category_path(ctx: Ctx, path: list[str]) -> Category:
             category = _insert_category(ctx, parent_id, {locale: segment}, locale)
         parent_id = category.id
     assert category is not None
+    return category
+
+
+def update_category(ctx: Ctx, category_id: UUID, *, track_expiry: bool | None) -> Category:
+    """Set whether the category's products track expiry (None: as its parent says). Stock and
+    batches already recorded are left as they are."""
+    category = ctx.session.scalar(
+        select(Category)
+        .where(Category.id == category_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if category is None:
+        raise NotFound("Category not found")
+    before = {"track_expiry": category.track_expiry}
+    category.track_expiry = track_expiry
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        action="category.updated",
+        entity_type="category",
+        entity_id=category.id,
+        before=before,
+        after={"track_expiry": track_expiry},
+    )
     return category
 
 

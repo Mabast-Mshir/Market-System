@@ -78,6 +78,16 @@ def test_removal_undoes_a_receipt():
             assert back >= 0
 
 
+def test_removal_near_zero_never_goes_negative():
+    """3 free units, then 2 at 1 micro: the average rounds to 0, so taking the 2 back out would
+    leave a value of -2. The average is kept instead."""
+    after = average_after_receipt(3, 0, 2, 1)
+    assert after == 0
+    back = average_after_removal(5, after, 2, 1)
+    assert back is not None and back >= 0
+    assert back == 0
+
+
 def test_removal_keeps_the_average_when_it_cannot_be_undone():
     assert average_after_removal(20, cost(150), 10, cost(200)) == cost(100)
     assert average_after_removal(10, cost(150), 10, cost(200)) == cost(150)  # nothing left

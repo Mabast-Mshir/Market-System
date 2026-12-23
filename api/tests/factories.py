@@ -204,6 +204,14 @@ def purge_store(
                 {"b": [b for b in batches if b is not None]},
             )
             conn.execute(text("delete from customers where created_store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from stock_batch_entries where batch_id in "
+                    "(select id from stock_batches where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from stock_batches where store_id = :s"), p)
             conn.execute(text("delete from stock_movements where store_id = :s"), p)
             conn.execute(text("delete from stock_balances where store_id = :s"), p)
             conn.execute(text("delete from prices where store_id = :s"), p)
@@ -298,6 +306,7 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from prices where store_id = :s", p),
             ("select count(*) from stock_movements where store_id = :s", p),
             ("select count(*) from stock_balances where store_id = :s", p),
+            ("select count(*) from stock_batches where store_id = :s", p),
             ("select count(*) from checkout_settings where store_id = :s", p),
             ("select count(*) from tills where store_id = :s", p),
             ("select count(*) from baskets where store_id = :s", p),

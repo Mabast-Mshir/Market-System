@@ -203,8 +203,9 @@ def openapi_command() -> None:
 
 @app.command("verify-ledger")
 def verify_ledger_command() -> None:
-    """Check every stock balance against the sum of its movements, and every points balance
-    against the sum of its entries (exit 1 on mismatch)."""
+    """Check every stock balance against the sum of its movements, every batch against its
+    entries and the stock, and every points balance against the sum of its entries (exit 1 on
+    mismatch)."""
     settings = Settings()  # type: ignore[call-arg]
     engine = make_engine(settings.database_url)
     try:
@@ -217,10 +218,16 @@ def verify_ledger_command() -> None:
         typer.echo("Ledger OK: every balance matches its movements.")
         return
     for m in mismatches:
-        typer.echo(
-            f"MISMATCH store={m.store_id} product={m.product_id} "
-            f"balance={m.balance} ledger_sum={m.ledger_sum}"
-        )
+        where = f"store={m.store_id} product={m.product_id}"
+        if m.kind == "balance":
+            typer.echo(f"MISMATCH {where} balance={m.balance} ledger_sum={m.ledger_sum}")
+        elif m.kind == "batch":
+            typer.echo(
+                f"BATCH MISMATCH {where} batch={m.batch_id} remaining={m.balance} "
+                f"entries_sum={m.ledger_sum}"
+            )
+        else:
+            typer.echo(f"BATCHES OVER STOCK {where} balance={m.balance} in_batches={m.ledger_sum}")
     for p in points:
         typer.echo(
             f"POINTS MISMATCH customer={p.customer_id} balance={p.balance} "

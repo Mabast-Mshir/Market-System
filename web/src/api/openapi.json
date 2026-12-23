@@ -924,6 +924,74 @@
         "title": "CategoryBody",
         "type": "object"
       },
+      "CategoryOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Name",
+            "type": "object"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "track_expiry": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Expiry"
+          }
+        },
+        "required": [
+          "id",
+          "parent_id",
+          "name",
+          "track_expiry"
+        ],
+        "title": "CategoryOut",
+        "type": "object"
+      },
+      "CategoryPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "track_expiry": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Expiry"
+          }
+        },
+        "required": [
+          "track_expiry"
+        ],
+        "title": "CategoryPatch",
+        "type": "object"
+      },
       "CategoryTargetOut": {
         "properties": {
           "category_id": {
@@ -4565,6 +4633,17 @@
             "title": "Tax Class Code",
             "type": "string"
           },
+          "track_expiry": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Expiry"
+          },
           "unit_type": {
             "enum": [
               "each",
@@ -4665,6 +4744,17 @@
             "title": "Tax Class Code",
             "type": "string"
           },
+          "track_expiry": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Expiry"
+          },
           "unit_type": {
             "enum": [
               "each",
@@ -4684,6 +4774,7 @@
           "unit_type",
           "tax_class_code",
           "status",
+          "track_expiry",
           "barcodes",
           "current_price_minor"
         ],
@@ -4795,6 +4886,17 @@
               }
             ],
             "title": "Tax Class Code"
+          },
+          "track_expiry": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Expiry"
           },
           "unit_type": {
             "anyOf": [
@@ -8014,9 +8116,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Lookup Barcode Api Barcodes  Raw  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ProductOut"
                 }
               }
             },
@@ -8698,8 +8798,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/CategoryOut"
                   },
                   "title": "Response List Categories Api Categories Get",
                   "type": "array"
@@ -8731,9 +8830,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Create Category Api Categories Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/CategoryOut"
                 }
               }
             },
@@ -8751,6 +8848,59 @@
           }
         },
         "summary": "Create Category",
+        "tags": [
+          "catalogue"
+        ]
+      }
+    },
+    "/api/categories/{category_id}": {
+      "patch": {
+        "operationId": "update_category_api_categories__category_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "category_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Category Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Category",
         "tags": [
           "catalogue"
         ]
@@ -10062,9 +10212,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Products Api Products Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ProductPageOut"
                 }
               }
             },
@@ -10103,9 +10251,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Create Product Api Products Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ProductOut"
                 }
               }
             },
@@ -10190,9 +10336,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Product Api Products  Product Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ProductOut"
                 }
               }
             },
@@ -10243,9 +10387,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Product Api Products  Product Id  Patch",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ProductOut"
                 }
               }
             },

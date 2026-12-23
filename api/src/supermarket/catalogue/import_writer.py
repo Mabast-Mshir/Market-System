@@ -47,6 +47,7 @@ class Existing:
     tax_class_id: UUID
     status: str
     plu: str | None
+    track_expiry: bool | None  # never changed by the import; for the audit payload
 
 
 @dataclass
@@ -156,6 +157,7 @@ def _lock_and_refresh(
                 t.tax_class_id,
                 t.status,
                 t.plu,
+                t.track_expiry,
             )
             .where(t.id.in_(ids_chunk))
             .order_by(t.id)
@@ -237,6 +239,7 @@ def _write_chunk(
                     unit_type=row.unit_type,
                     tax_class_code=row.tax_class,
                     status=status,
+                    track_expiry=None,
                 ),
             )
         else:
@@ -275,6 +278,7 @@ def _write_chunk(
                         unit_type=ex.unit_type,
                         tax_class_code=tax_codes[ex.tax_class_id],
                         status=ex.status,
+                        track_expiry=ex.track_expiry,
                     ),
                     after=product_snapshot(
                         sku=sku,
@@ -285,6 +289,7 @@ def _write_chunk(
                         unit_type=new["unit_type"],
                         tax_class_code=tax_codes[new["tax_class_id"]],
                         status=new["status"],
+                        track_expiry=ex.track_expiry,
                     ),
                 )
         for code in plan.new_barcodes:

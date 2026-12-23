@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey
@@ -36,3 +36,33 @@ class StockBalance(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Weighted average cost, micro-minor per base unit; NULL = unknown.
     avg_cost_micro: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class StockBatch(Base):
+    """What is left of one delivery with an expiry date. Read for drawing, and changed, only
+    under the lock of the product's balance row (stock/batches.py)."""
+
+    __tablename__ = "stock_batches"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"))
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"))
+    lot_code: Mapped[str | None]
+    expiry_date: Mapped[date]
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    quantity_received: Mapped[int] = mapped_column(BigInteger)
+    quantity_remaining: Mapped[int] = mapped_column(BigInteger)
+
+
+class StockBatchEntry(Base):
+    """Append-only: one change of a batch by a movement. A batch's entries always sum to its
+    `quantity_remaining`."""
+
+    __tablename__ = "stock_batch_entries"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    batch_id: Mapped[UUID] = mapped_column(ForeignKey("stock_batches.id"))
+    # The movement's key; not a foreign key (migration 0028).
+    movement_id: Mapped[UUID]
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    quantity_delta: Mapped[int] = mapped_column(BigInteger)

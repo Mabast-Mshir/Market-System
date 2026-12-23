@@ -11,6 +11,7 @@ import logging
 import re
 import shutil
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -319,22 +320,33 @@ def job_partitions(owner_engine: Engine, clock: Clock) -> dict[str, Any]:
 
 
 def job_verify_ledger(engine: Engine) -> dict[str, Any]:
-    """Stock balances against their movements, points balances against their entries, and
-    card balances against the stored-value ledger."""
+    """Stock balances against their movements, batches against their entries and the stock,
+    points balances against their entries, and card balances against the stored-value ledger."""
     with engine.connect() as conn:
-        mismatches = verify_ledger(conn)
+        found = Counter(m.kind for m in verify_ledger(conn))
         points = verify_points_ledger(conn)
         cards = verify_stored_value_ledger(conn)
     problems = []
-    if mismatches:
-        problems.append(f"{len(mismatches)} stock balance(s) differ from the movement ledger")
+    if found["balance"]:
+        problems.append(f"{found['balance']} stock balance(s) differ from the movement ledger")
+    if found["batch"]:
+        problems.append(f"{found['batch']} batch(es) differ from their entries")
+    if found["batches_over_stock"]:
+        problems.append(
+            f"{found['batches_over_stock']} product(s) have more in batches than in stock"
+        )
     if points:
         problems.append(f"{len(points)} points balance(s) differ from the points ledger")
     if cards:
         problems.append(f"{len(cards)} card balance(s) differ from the stored-value ledger")
     if problems:
         raise RuntimeError("; ".join(problems))
-    return {"mismatches": 0, "points_mismatches": 0, "stored_value_mismatches": 0}
+    return {
+        "mismatches": 0,
+        "batch_mismatches": 0,
+        "points_mismatches": 0,
+        "stored_value_mismatches": 0,
+    }
 
 
 def job_loyalty_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:

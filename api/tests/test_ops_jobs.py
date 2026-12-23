@@ -174,6 +174,7 @@ def test_job_verify_ledger_ok_and_failing(db, clock):
     engine = RolledBackEngine(db.connection())
     assert jobs.job_verify_ledger(engine) == {
         "mismatches": 0,
+        "batch_mismatches": 0,
         "points_mismatches": 0,
         "stored_value_mismatches": 0,
     }
@@ -188,6 +189,24 @@ def test_job_verify_ledger_ok_and_failing(db, clock):
     )
     with pytest.raises(RuntimeError, match="1 stock balance"):
         jobs.job_verify_ledger(engine)
+
+
+def test_job_verify_ledger_names_batch_problems(db, clock):
+    store = make_store(db, clock)
+    product = make_product(db, clock, store)
+    db.execute(
+        text(
+            "insert into stock_batches (id, store_id, product_id, expiry_date, received_at, "
+            "quantity_received, quantity_remaining) "
+            "values (gen_random_uuid(), :s, :p, '2027-01-01', now(), 5, 5)"
+        ),
+        {"s": store.id, "p": product.id},
+    )
+    with pytest.raises(RuntimeError) as failed:
+        jobs.job_verify_ledger(RolledBackEngine(db.connection()))
+    assert str(failed.value) == (
+        "1 batch(es) differ from their entries; 1 product(s) have more in batches than in stock"
+    )
 
 
 def insert_run(db, job: str, at: datetime, *, ok: bool, detail: dict | None = None) -> None:

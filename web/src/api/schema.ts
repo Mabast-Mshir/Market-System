@@ -363,6 +363,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/categories/{category_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Category */
+        patch: operations["update_category_api_categories__category_id__patch"];
+        trace?: never;
+    };
     "/api/customers": {
         parameters: {
             query?: never;
@@ -2037,6 +2054,27 @@ export interface components {
             /** Parent Id */
             parent_id?: string | null;
         };
+        /** CategoryOut */
+        CategoryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Parent Id */
+            parent_id: string | null;
+            /** Track Expiry */
+            track_expiry: boolean | null;
+        };
+        /** CategoryPatch */
+        CategoryPatch: {
+            /** Track Expiry */
+            track_expiry: boolean | null;
+        };
         /** CategoryTargetOut */
         CategoryTargetOut: {
             /**
@@ -3361,6 +3399,8 @@ export interface components {
             status: "active" | "discontinued";
             /** Tax Class Code */
             tax_class_code: string;
+            /** Track Expiry */
+            track_expiry?: boolean | null;
             /**
              * Unit Type
              * @enum {string}
@@ -3397,6 +3437,8 @@ export interface components {
             status: "active" | "discontinued";
             /** Tax Class Code */
             tax_class_code: string;
+            /** Track Expiry */
+            track_expiry: boolean | null;
             /**
              * Unit Type
              * @enum {string}
@@ -3429,6 +3471,8 @@ export interface components {
             status?: ("active" | "discontinued") | null;
             /** Tax Class Code */
             tax_class_code?: string | null;
+            /** Track Expiry */
+            track_expiry?: boolean | null;
             /** Unit Type */
             unit_type?: ("each" | "weight") | null;
         };
@@ -4675,9 +4719,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ProductOut"];
                 };
             };
             /** @description Validation Error */
@@ -5204,9 +5246,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["CategoryOut"][];
                 };
             };
         };
@@ -5230,9 +5270,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CategoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_category_api_categories__category_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryOut"];
                 };
             };
             /** @description Validation Error */
@@ -6116,9 +6189,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ProductPageOut"];
                 };
             };
             /** @description Validation Error */
@@ -6151,9 +6222,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ProductOut"];
                 };
             };
             /** @description Validation Error */
@@ -6217,9 +6286,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ProductOut"];
                 };
             };
             /** @description Validation Error */
@@ -6254,9 +6321,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ProductOut"];
                 };
             };
             /** @description Validation Error */

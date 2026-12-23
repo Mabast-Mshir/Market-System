@@ -16,6 +16,8 @@ class Category(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
     parent_id: Mapped[UUID | None] = mapped_column(ForeignKey("categories.id"))
     name: Mapped[dict[str, str]] = mapped_column(JSONB)
+    # Whether its products track expiry; NULL = as the parent category says.
+    track_expiry: Mapped[bool | None]
     created_at: Mapped[datetime]
 
 
@@ -39,6 +41,7 @@ class Product(Base):
     unit_type: Mapped[str]
     tax_class_id: Mapped[UUID] = mapped_column(ForeignKey("tax_classes.id"))
     status: Mapped[str]
+    track_expiry: Mapped[bool | None]  # NULL = as the category says (stock/batches.py)
     search_text: Mapped[str]
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]

@@ -803,6 +803,18 @@ def test_import_plu_column(env, db, clock):
     assert by_sku == {"A1": "42", "A2": "9", "OWN": ""}
 
 
+def test_import_leaves_track_expiry_alone(env, db, clock):
+    client, store = env
+    make_product(db, clock, store, sku="A1").track_expiry = True
+    db.flush()
+    text = "sku,name,brand,unit_type,tax_class\nA1,Milk,Acme,each,STD\nA2,Rice,,each,STD\n"
+    assert upload(client, text, dry_run=False).status_code == 200
+    settings = db.execute(select(Product.sku, Product.track_expiry, Product.brand)).all()
+    assert sorted(map(tuple, settings)) == [("A1", True, "Acme"), ("A2", None, None)]
+    entry = db.scalars(select(AuditLog).where(AuditLog.action == "product.updated")).one()
+    assert entry.before["track_expiry"] is entry.after["track_expiry"] is True
+
+
 def test_import_duplicate_plu_in_file_reports_both_lines(env):
     client, _ = env
     text = (

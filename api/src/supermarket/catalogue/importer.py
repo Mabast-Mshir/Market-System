@@ -97,6 +97,7 @@ def _validate(
                 Product.tax_class_id,
                 Product.status,
                 Product.plu,
+                Product.track_expiry,
             ).where(func.lower(Product.sku).in_(chunk))
         ):
             existing[p.sku.lower()] = Existing(*p)

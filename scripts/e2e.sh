@@ -207,7 +207,7 @@ stop_pid "$API_PID"; API_PID=""
 echo "PHASE 1 ACCEPTANCE OK"
 
 # =======================================================================================
-# Phase 2: a full trading day on two tills, reconciled; then the scan latency check.
+# Phase 2: a full trading day on two tills, reconciled; then the scan and sale latency check.
 PHASE=2
 DB2_NAME=sm_e2e_p2
 P2_ADMIN_PW="$(openssl rand -hex 16)"
@@ -276,14 +276,14 @@ if grep -Eq '^[[:space:]]+[0-9]+ (skipped|flaky|failed|did not run|interrupted)'
   exit 1
 fi
 
-step "seed 2,000 products and the latency till"
+step "seed 2,000 products, their batches and the latency till"
 export SCAN_API_URL="$API_URL" SCAN_USERNAME=latency
 LAT_TOKEN="$(cd "$ROOT/api" && E2E_P2_ADMIN_PASSWORD="$P2_ADMIN_PW" SCAN_PIN="$PIN_LAT" \
   uv run python "$ROOT/scripts/scan-latency.py" seed 2> >(redact >&2))"
 [[ -n "$LAT_TOKEN" ]] || { echo "no device token from the seed" >&2; exit 1; }
 SECRETS+=("$LAT_TOKEN")
 
-step "time 300 scans (p95 must be at most 150 ms)"
+step "time 300 scans (p95 at most 150 ms) and 100 sales of 15 lines (p95 at most 500 ms)"
 (cd "$ROOT/api" && SCAN_DEVICE_TOKEN="$LAT_TOKEN" SCAN_PIN="$PIN_LAT" \
   uv run python "$ROOT/scripts/scan-latency.py" run 2>&1 | redact; exit "${PIPESTATUS[0]}")
 

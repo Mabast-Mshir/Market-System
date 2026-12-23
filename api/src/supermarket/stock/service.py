@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select, text, tuple_, update
+from sqlalchemy import exists, func, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -22,8 +22,9 @@ from supermarket.catalogue.service import (
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound, PermissionDenied, ValidationFailed
 from supermarket.core.ids import uuid7
+from supermarket.stock.batches import NewBatch, draw_down, open_batch
 from supermarket.stock.costing import average_after_receipt
-from supermarket.stock.models import StockBalance, StockMovement
+from supermarket.stock.models import StockBalance, StockBatch, StockMovement
 from supermarket.stock.rules import ADJUSTMENT_PERMISSIONS, MovementType, validate_delta
 from supermarket.stores.models import Store
 
@@ -119,16 +120,27 @@ def record_movement(
     reason: str | None,
     reference: tuple[str, UUID] | None = None,
     unit_cost_micro: int | None = None,
+    new_batch: NewBatch | None = None,
+    batch_id: UUID | None = None,
 ) -> StockMovement:
     """Append a ledger row and move the balance, in the caller's transaction.
 
     The balance row is locked before anything is computed, so concurrent callers never lose an
     update to the quantity or the average cost. `unit_cost_micro` is what a delivery cost (None:
     unknown); every other movement is stamped with the average.
+
+    `new_batch` is the batch a delivery opens. Stock going out is drawn from the batch
+    `batch_id` names, then from the open batches by earliest expiry; one that is empty, or not
+    of this store and product, is passed over, since a batch never blocks a sale. Stock coming
+    in without a batch has no known batch.
     """
     received = movement_type == MovementType.RECEIVED
     if unit_cost_micro is not None and not received:
         raise ValueError(f"unit_cost_micro is not accepted for {movement_type.value}")
+    if new_batch is not None and not received:
+        raise ValueError(f"new_batch is not accepted for {movement_type.value}")
+    if batch_id is not None and quantity_delta > 0:
+        raise ValueError("batch_id is only accepted for stock going out")
     store_id = _store_id(ctx)
     try:
         validate_delta(movement_type, quantity_delta)
@@ -154,11 +166,24 @@ def record_movement(
     ctx.session.flush()
     if received:
         average = average_after_receipt(quantity, average, quantity_delta, unit_cost_micro)
-    ctx.session.execute(
+    # Whether the product has open batches is asked here, not in the statement that takes the
+    # lock: that one may have waited, and then still sees the batches as they were before.
+    has_open_batches = ctx.session.scalar(
         update(StockBalance)
         .where(StockBalance.store_id == store_id, StockBalance.product_id == product_id)
         .values(quantity=quantity + quantity_delta, avg_cost_micro=average, updated_at=now)
+        .returning(
+            exists().where(
+                StockBatch.store_id == store_id,
+                StockBatch.product_id == product_id,
+                StockBatch.quantity_remaining > 0,
+            )
+        )
     )
+    if new_batch is not None:
+        open_batch(ctx.session, movement, new_batch, quantity)
+    elif quantity_delta < 0 and has_open_batches:
+        draw_down(ctx.session, movement, batch_id)
     return movement
 
 
