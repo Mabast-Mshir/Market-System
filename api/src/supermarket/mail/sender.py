@@ -13,6 +13,12 @@ log = logging.getLogger(__name__)
 TIMEOUT_SECONDS = 30
 
 
+class MessageNotSupported(smtplib.SMTPException):
+    """The server lacks something this one message needs (e.g. SMTPUTF8 for its address).
+    smtplib raises SMTPNotSupportedError for that and also when the server lacks STARTTLS or
+    a usable login, which concerns every message."""
+
+
 def auth_forms(user: str, password: str) -> tuple[str, ...]:
     """The password as SMTP AUTH puts it on the wire (LOGIN and PLAIN, base64), which a
     server may echo in an error: scrubbed along with the password itself."""
@@ -38,4 +44,7 @@ def send(settings: Settings, message: EmailMessage) -> None:
             log.warning("SMTP STARTTLS is off: mail travels unencrypted")
         if settings.smtp_user and settings.smtp_password:
             smtp.login(settings.smtp_user, settings.smtp_password.get_secret_value())
-        smtp.send_message(message)
+        try:
+            smtp.send_message(message)
+        except smtplib.SMTPNotSupportedError as exc:
+            raise MessageNotSupported(str(exc)) from exc

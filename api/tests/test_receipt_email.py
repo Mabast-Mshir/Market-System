@@ -24,7 +24,7 @@ from supermarket.fiscal.document import ReceiptDoc
 from supermarket.mail import outbox, render, sender
 from supermarket.mail.models import EmailOutbox
 from supermarket.ops import jobs
-from supermarket.ops.jobs import JOB_SCHEDULE, run_job_detail
+from supermarket.ops.jobs import JOB_SCHEDULE, JobFailed, run_job_detail
 
 PASSWORD = "s3cret-smtp-pw"
 EMAIL = "amal@example.com"
@@ -326,10 +326,97 @@ def test_job_with_a_login_but_no_starttls_fails_without_using_attempts(
 def test_a_connection_failure_stops_the_batch(db, clock, settings, error):
     store = make_store(db, clock)
     queued = [queue(db, clock, store) for _ in range(3)]
-    detail = run_send(db, settings, clock, FakeSend(error))
-    assert detail == {"attempted": 1, "sent": 0, "retrying": 1, "failed": 0}
+    # the run fails, so the ops banner shows it
+    with pytest.raises(JobFailed, match="mail server") as raised:
+        run_send(db, settings, clock, FakeSend(error))
+    assert raised.value.detail == {"attempted": 1, "sent": 0, "retrying": 1, "failed": 0}
+    assert type(error).__name__ in str(raised.value)
     db.expire_all()
     assert sorted(row.attempts for row in queued) == [0, 0, 1]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        smtplib.SMTPAuthenticationError(535, b"bad credentials"),
+        smtplib.SMTPNotSupportedError("STARTTLS extension not supported by server."),
+    ],
+)
+def test_a_refused_login_stops_the_batch_and_uses_no_attempt(db, clock, settings, error):
+    """The server refuses us, not the message: nothing is given up because of a wrong password."""
+    store = make_store(db, clock)
+    queued = [queue(db, clock, store) for _ in range(3)]
+    for _ in range(outbox.MAX_ATTEMPTS + 1):
+        with pytest.raises(JobFailed, match=type(error).__name__) as raised:
+            run_send(db, settings, clock, FakeSend(error))
+        assert raised.value.detail == {"attempted": 0, "sent": 0, "retrying": 0, "failed": 0}
+        clock.advance(timedelta(minutes=1))
+    db.expire_all()
+    assert {(row.status, row.attempts, row.last_error) for row in queued} == {("pending", 0, None)}
+    assert run_send(db, settings, clock, FakeSend())["sent"] == 3  # sent once it is put right
+
+
+def test_a_message_the_server_cannot_carry_does_not_stop_the_batch(
+    db, clock, settings, monkeypatch
+):
+    """smtplib raises the same SMTPNotSupportedError for one address that needs SMTPUTF8."""
+
+    class NoUtf8(FakeSMTP):
+        def send_message(self, message):
+            if "odd" in message["To"]:
+                raise smtplib.SMTPNotSupportedError("needs internationalized email support")
+            super().send_message(message)
+
+    NoUtf8.calls = []
+    monkeypatch.setattr(sender.smtplib, "SMTP", NoUtf8)
+    store = make_store(db, clock)
+    odd = queue(db, clock, store, to_address="odd@example.com")
+    fine = queue(db, clock, store)
+    detail = run_send(db, settings, clock, sender.send)
+    assert (detail["retrying"], detail["sent"]) == (1, 1)
+    db.expire_all()
+    assert (odd.status, odd.attempts, fine.status) == ("pending", 1, "sent")
+
+
+def test_a_failed_run_stays_the_latest_until_the_retry(
+    app_engine, owner_engine, db, clock, settings
+):
+    """The job runs every minute: with the retry minutes away, a run with nothing due must
+    not clear the warning."""
+    row = queue(db, clock, make_store(db, clock))
+
+    def run(send):
+        spec = JOB_SCHEDULE["send_receipt_emails"]
+        return run_job_detail(
+            app_engine,
+            clock,
+            "test_mail_down",
+            lambda: run_send(db, settings, clock, send),
+            idle=spec.idle,
+            heartbeat=spec.heartbeat,
+        )[0]
+
+    def recorded():
+        with app_engine.connect() as conn:
+            stmt = "select ok from ops_job_runs where job = 'test_mail_down' order by started_at"
+            return list(conn.scalars(text(stmt)))
+
+    down = FakeSend(ConnectionRefusedError("refused"))
+    try:
+        assert run(down) is False
+        clock.advance(timedelta(minutes=1))
+        assert run(down) is False  # the first retry; the next one is 5 minutes later
+        clock.advance(timedelta(minutes=1))
+        run(down)
+        assert recorded() == [False, False]
+        clock.advance(timedelta(minutes=4))
+        assert run(FakeSend()) is True
+        assert recorded() == [False, False, True]
+        db.expire_all()
+        assert row.status == "sent"
+    finally:
+        with owner_engine.begin() as conn:
+            conn.execute(text("delete from ops_job_runs where job = 'test_mail_down'"))
 
 
 def test_a_refused_message_does_not_stop_the_batch(db, clock, settings):
@@ -343,8 +430,14 @@ def test_a_refused_message_does_not_stop_the_batch(db, clock, settings):
 def test_backoff_then_failed(db, clock, settings):
     row = queue(db, clock, make_store(db, clock))
     send = FakeSend(smtplib.SMTPServerDisconnected("gone"))
+
+    def failed_run():
+        with pytest.raises(JobFailed) as raised:
+            run_send(db, settings, clock, send)
+        return raised.value.detail
+
     for attempt, minutes in enumerate((1, 5, 30, 120), start=1):
-        assert run_send(db, settings, clock, send)["retrying"] == 1
+        assert failed_run()["retrying"] == 1
         db.expire_all()
         assert (row.status, row.attempts) == ("pending", attempt)
         assert row.next_attempt_at == clock.now() + timedelta(minutes=minutes)
@@ -352,7 +445,7 @@ def test_backoff_then_failed(db, clock, settings):
         clock.advance(timedelta(minutes=minutes) - timedelta(seconds=1))
         assert run_send(db, settings, clock, send)["attempted"] == 0  # not due yet
         clock.advance(timedelta(seconds=1))
-    assert run_send(db, settings, clock, send)["failed"] == 1
+    assert failed_run()["failed"] == 1
     db.expire_all()
     assert (row.status, row.attempts, row.sent_at) == ("failed", 5, None)
     clock.advance(timedelta(days=1))
@@ -362,15 +455,18 @@ def test_backoff_then_failed(db, clock, settings):
 def test_password_scrubbed_from_errors(db, clock, settings, caplog):
     row = queue(db, clock, make_store(db, clock))
     encoded = sender.auth_forms("shop", PASSWORD)
-    error = smtplib.SMTPAuthenticationError(
-        535, f"bad {PASSWORD} {' '.join(encoded)} for {EMAIL} " + "x" * 2000
-    )
+    said = f"bad {PASSWORD} {' '.join(encoded)} for {EMAIL} " + "x" * 2000
     with caplog.at_level(logging.DEBUG):
-        run_send(db, settings, clock, FakeSend(error))
+        run_send(db, settings, clock, FakeSend(smtplib.SMTPDataError(554, said)))
+        clock.advance(timedelta(minutes=1))
+        with pytest.raises(JobFailed) as raised:
+            run_send(db, settings, clock, FakeSend(smtplib.SMTPAuthenticationError(535, said)))
     db.expire_all()
-    assert len(row.last_error) == 500 and "535" in row.last_error
+    assert len(row.last_error) == 500 and "554" in row.last_error
+    assert "535" in str(raised.value)
     for secret in (PASSWORD, *encoded, EMAIL):
         assert secret not in row.last_error
+        assert secret not in str(raised.value)
         assert secret not in caplog.text
     assert PASSWORD not in repr(mail_settings(settings))
 

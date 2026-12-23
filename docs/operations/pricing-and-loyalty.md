@@ -285,6 +285,9 @@ Set these in `.env` (they reach the worker as environment variables):
   use that only for a relay on the shop's own network that needs no login (leave `SM_SMTP_USER`
   empty). Certificate checks are never switched off.
 - After a change, restart the worker: `docker compose up -d worker`.
+- If the mail server cannot be reached or refuses the login, administrators see a warning at the
+  top of the back office until it works again. After a refused login nothing is lost: correct the
+  settings and the waiting receipts go out.
 - A message that cannot be sent is tried again after 1, 5, 30 and 120 minutes, then given up.
   Emails are in English.
 

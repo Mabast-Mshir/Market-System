@@ -53,6 +53,8 @@ class JobSpec:
     (for jobs that may legitimately have nothing to do for days).
     `idle`: given a successful run's detail, says whether the run did no work; such a run
     is not recorded (unless the job's last recorded run failed, so the warning clears).
+    An idle run whose detail has `retry_waiting` proves nothing (the work that failed has not
+    been tried again), so it does not clear that warning either.
     `heartbeat`: with `idle`, an idle run is still recorded once the job's last recorded run
     is this old, so the run log stays current on a quiet day.
     `offsite_stale_after`: used instead of `stale_after` when the job's latest recorded run
@@ -175,10 +177,15 @@ def _last_recorded(engine: Engine, name: str) -> tuple[bool, datetime] | None:
     return (row.ok, row.started_at) if row else None
 
 
-def _skip_idle_run(engine: Engine, name: str, now: datetime, heartbeat: timedelta | None) -> bool:
+def _skip_idle_run(
+    engine: Engine, name: str, now: datetime, heartbeat: timedelta | None, retry_waiting: bool
+) -> bool:
     """An idle success is not recorded, unless the last recorded run failed (the warning
-    must clear) or, with `heartbeat`, the last recorded run is that old or there is none."""
+    must clear, but not while what failed waits for its retry) or, with `heartbeat`, the last
+    recorded run is that old or there is none."""
     last = _last_recorded(engine, name)
+    if last is not None and not last[0] and retry_waiting:
+        return True
     if heartbeat is None:
         return last is None or last[0]
     return last is not None and last[0] and now - last[1] < heartbeat
@@ -224,7 +231,9 @@ def run_job_detail(
             ok
             and idle is not None
             and idle(detail)
-            and _skip_idle_run(engine, name, clock.now(), heartbeat)
+            and _skip_idle_run(
+                engine, name, clock.now(), heartbeat, bool(detail.get("retry_waiting"))
+            )
         ):
             return ok, detail
         with engine.begin() as conn:
@@ -365,8 +374,10 @@ def job_send_receipt_emails(
     send: Callable[[Settings, EmailMessage], None] = sender.send,
 ) -> dict[str, Any]:
     """Send up to MAIL_BATCH due messages, one transaction each, so that a slow mail server
-    holds one row lock and a crash loses at most one message's bookkeeping. A connection
-    failure ends the run: the rest would only wait out the same timeouts."""
+    holds one row lock and a crash loses at most one message's bookkeeping. A failure of
+    the server itself (no connection, a refused login) ends the run, as the rest would only
+    meet the same, and fails the job so that the status page shows it. A run with nothing due
+    while failed messages wait for their retry says so in `retry_waiting`."""
     if not settings.smtp_host:
         return {"skipped": "smtp_not_configured"}
     # Configuration errors fail the run before any message's attempt is used up.
@@ -383,10 +394,20 @@ def job_send_receipt_emails(
             session.commit()
         if delivery is None:
             break
-        counts[delivery.outcome] += 1
-        if delivery.unreachable:
-            break
-    return {"attempted": sum(counts.values()), **counts}
+        if delivery.outcome in counts:
+            counts[delivery.outcome] += 1
+        if delivery.server_error is not None:
+            raise JobFailed(
+                f"the mail server failed: {delivery.server_error}",
+                {"attempted": sum(counts.values()), **counts},
+            )
+    detail = {"attempted": sum(counts.values()), **counts}
+    if not detail["attempted"]:
+        with engine.connect() as conn, Session(bind=conn) as session:
+            waiting = outbox.retries_waiting(session)
+        if waiting:
+            detail["retry_waiting"] = waiting
+    return detail
 
 
 def job_mail_retention(engine: Engine, clock: Clock) -> dict[str, Any]:

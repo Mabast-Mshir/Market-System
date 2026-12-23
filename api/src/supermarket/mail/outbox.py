@@ -13,10 +13,16 @@ from datetime import datetime, timedelta
 from email.headerregistry import Address
 from email.message import EmailMessage
 from email.utils import format_datetime
-from smtplib import SMTPConnectError, SMTPException, SMTPServerDisconnected
+from smtplib import (
+    SMTPAuthenticationError,
+    SMTPConnectError,
+    SMTPException,
+    SMTPNotSupportedError,
+    SMTPServerDisconnected,
+)
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from supermarket.checkout.sale_models import Sale
@@ -113,8 +119,8 @@ def _message(settings: Settings, row: EmailOutbox, now: datetime) -> EmailMessag
 
 @dataclass(frozen=True)
 class Delivery:
-    outcome: str  # sent, retrying or failed
-    unreachable: bool = False  # the server, not this message, failed
+    outcome: str  # sent, retrying, failed, or refused (left as it was)
+    server_error: str | None = None  # the server, not this message, failed (scrubbed)
 
 
 def _is_connection_failure(exc: Exception) -> bool:
@@ -122,6 +128,18 @@ def _is_connection_failure(exc: Exception) -> bool:
     if isinstance(exc, SMTPConnectError | SMTPServerDisconnected):
         return True
     return isinstance(exc, OSError) and not isinstance(exc, SMTPException)
+
+
+def _is_refused_service(exc: Exception) -> bool:
+    """The server refuses us, whatever the message: a wrong login, no STARTTLS or no usable
+    way to log in. Retrying uses up messages for nothing; the settings must be put right."""
+    return isinstance(exc, SMTPAuthenticationError | SMTPNotSupportedError)
+
+
+def retries_waiting(session: Session) -> int:
+    """Messages that failed before and will be tried again."""
+    stmt = select(func.count()).where(EmailOutbox.status == "pending", EmailOutbox.attempts > 0)
+    return session.scalar(stmt) or 0
 
 
 def deliver_next(
@@ -142,20 +160,24 @@ def deliver_next(
     ).scalar_one_or_none()
     if row is None:
         return None
-    row.attempts += 1
     try:
         send(settings, _message(settings, row, now))
     except Exception as exc:
         # Scrub and drop addresses before cutting: a cut could split a secret in two.
         error = scrub(repr(exc)).replace(row.to_address, "***")
-        row.last_error = _ADDRESS.sub("***", error)[:ERROR_MAX]
-        unreachable = _is_connection_failure(exc)
+        error = _ADDRESS.sub("***", error)[:ERROR_MAX]
+        if _is_refused_service(exc):
+            return Delivery("refused", error)
+        row.attempts += 1
+        row.last_error = error
+        server_error = error if _is_connection_failure(exc) else None
         if row.attempts >= MAX_ATTEMPTS:
             row.status = "failed"
             row.next_attempt_at = now
-            return Delivery("failed", unreachable)
+            return Delivery("failed", server_error)
         row.next_attempt_at = now + timedelta(minutes=BACKOFF_MINUTES[row.attempts - 1])
-        return Delivery("retrying", unreachable)
+        return Delivery("retrying", server_error)
+    row.attempts += 1
     row.status = "sent"
     row.sent_at = now
     row.last_error = None
