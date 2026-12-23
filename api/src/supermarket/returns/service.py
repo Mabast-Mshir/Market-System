@@ -43,7 +43,13 @@ from supermarket.checkout.settings_models import CheckoutSettings
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
-from supermarket.core.errors import Conflict, NotFound, PermissionDenied, ValidationFailed
+from supermarket.core.errors import (
+    Conflict,
+    DomainError,
+    NotFound,
+    PermissionDenied,
+    ValidationFailed,
+)
 from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.customers import loyalty
 from supermarket.customers.loyalty_rules import points_share
@@ -510,7 +516,13 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
         return _replay_or_conflict(ctx, early)
 
     setup = _setup(ctx, body)
-    preview = _preview_refund(ctx, body, setup)
+    try:
+        preview = _preview_refund(ctx, body, setup)
+    except DomainError:
+        # The first request may have committed since the look above, leaving nothing to return.
+        if (found := _by_key(ctx, body.idempotency_key)) is not None:
+            return _replay_or_conflict(ctx, found)
+        raise
     issue_perm = Permission.REFUNDS_ISSUE if setup.sale else Permission.REFUNDS_NO_RECEIPT
     # Before any lock: the approval check uses its own session.
     approver = authorize(ctx, issue_perm, body.approval)
@@ -530,6 +542,12 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
     try:
         with ctx.session.begin_nested():
             ret = _write(ctx, body, setup, shift, approved_by, large_cleared)
+    except DomainError:
+        # Planned under the sale's lock: a request with this key from another till, whose shift
+        # lock is not ours, may have committed while we waited for it.
+        if (found := _by_key(ctx, body.idempotency_key)) is not None:
+            return _replay_or_conflict(ctx, found)
+        raise
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
             raise
