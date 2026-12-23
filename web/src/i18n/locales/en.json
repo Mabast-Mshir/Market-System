@@ -1125,6 +1125,12 @@
     "promotion": "Promotion",
     "goodsSales": "Goods sales",
     "cardsSold": "Gift cards sold",
+    "loyalty": {
+      "title": "Loyalty",
+      "earned": "Points earned",
+      "redeemed": "Points redeemed",
+      "reversed": "Points reversed"
+    },
     "storedValue": {
       "title": "Gift cards and store credit",
       "activated": "Gift cards activated",

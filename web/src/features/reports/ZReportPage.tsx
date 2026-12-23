@@ -180,6 +180,15 @@ export function ZReportPage() {
             </tbody></table>
           </section>
 
+          <section className="zreport__section" aria-labelledby="z-loyalty">
+            <h2 id="z-loyalty">{t("zreport.loyalty.title")}</h2>
+            <table className="table"><tbody>
+              <tr><th scope="row">{t("zreport.loyalty.earned")}</th><td className="num">{num(String(r.loyalty.points_earned))}</td></tr>
+              <tr><th scope="row">{t("zreport.loyalty.redeemed")}</th><td className="num">{num(String(r.loyalty.points_redeemed))}</td></tr>
+              <tr><th scope="row">{t("zreport.loyalty.reversed")}</th><td className="num">{num(String(r.loyalty.points_reversed))}</td></tr>
+            </tbody></table>
+          </section>
+
           <section className="zreport__section" aria-labelledby="z-stored">
             <h2 id="z-stored">{t("zreport.storedValue.title")}</h2>
             <table className="table"><tbody>
