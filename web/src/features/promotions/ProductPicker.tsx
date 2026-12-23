@@ -1,11 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../../api/client";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { useDebounced } from "../../lib/useDebounced";
-import { displayName, type Product, type ProductPage } from "../products/types";
+import { displayName, type Product } from "../products/types";
+import { useProductSearch } from "../products/useProductSearch";
 
 const DEBOUNCE_MS = 250;
 
@@ -14,12 +13,7 @@ export function ProductPicker({ label, onPick }: { label: string; onPick: (produ
   const { t, i18n } = useTranslation();
   const [text, setText] = useState("");
   const term = useDebounced(text.trim(), DEBOUNCE_MS);
-  const results = useQuery({
-    queryKey: ["products", "picker", term],
-    enabled: term !== "",
-    queryFn: () =>
-      apiFetch<ProductPage>(`/api/products?${new URLSearchParams({ search: term, limit: "10", status: "active" })}`),
-  });
+  const results = useProductSearch(term, { limit: 10 });
   const items = text.trim() !== "" ? results.data?.items : undefined;
 
   return (

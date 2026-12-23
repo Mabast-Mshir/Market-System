@@ -814,6 +814,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/products/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Products
+         * @description The first page of `GET /products?search=`, with the text in the body: scanner boxes use
+         *     it, where a gift card or credit note may be scanned by mistake (a URL is logged).
+         */
+        post: operations["search_products_api_products_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/products/{product_id}": {
         parameters: {
             query?: never;
@@ -1080,17 +1101,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sales/by-receipt/{code}": {
+    "/api/sales/lookup": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** By Receipt */
-        get: operations["by_receipt_api_sales_by_receipt__code__get"];
+        get?: never;
         put?: never;
-        post?: never;
+        /** Lookup */
+        post: operations["lookup_api_sales_lookup_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3275,6 +3296,49 @@ export interface components {
              */
             unit_type: "each" | "weight";
         };
+        /** ProductOut */
+        ProductOut: {
+            /** Barcodes */
+            barcodes: string[];
+            /** Brand */
+            brand: string | null;
+            /** Category Id */
+            category_id: string | null;
+            /** Current Price Minor */
+            current_price_minor: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Plu */
+            plu: string | null;
+            /** Sku */
+            sku: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "discontinued";
+            /** Tax Class Code */
+            tax_class_code: string;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** ProductPageOut */
+        ProductPageOut: {
+            /** Items */
+            items: components["schemas"]["ProductOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /**
          * ProductPatch
          * @description Every field optional; the SKU cannot be changed. Only fields that were sent apply.
@@ -3296,6 +3360,18 @@ export interface components {
             tax_class_code?: string | null;
             /** Unit Type */
             unit_type?: ("each" | "weight") | null;
+        };
+        /** ProductSearchBody */
+        ProductSearchBody: {
+            /**
+             * Limit
+             * @default 50
+             */
+            limit: number;
+            /** Search */
+            search: string;
+            /** Status */
+            status?: ("active" | "discontinued") | null;
         };
         /** ProductTargetOut */
         ProductTargetOut: {
@@ -3885,6 +3961,14 @@ export interface components {
             unit_price_minor: number;
             /** Unit Type */
             unit_type: string;
+        };
+        /**
+         * SaleLookupBody
+         * @description In the body, not the URL (which is logged): a credit note may be scanned by mistake.
+         */
+        SaleLookupBody: {
+            /** Receipt Code */
+            receipt_code: string;
         };
         /** SaleOut */
         SaleOut: {
@@ -6012,6 +6096,39 @@ export interface operations {
             };
         };
     };
+    search_products_api_products_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductSearchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_product_api_products__product_id__get: {
         parameters: {
             query?: never;
@@ -6667,16 +6784,18 @@ export interface operations {
             };
         };
     };
-    by_receipt_api_sales_by_receipt__code__get: {
+    lookup_api_sales_lookup_post: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                code: string;
-            };
+            path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaleLookupBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

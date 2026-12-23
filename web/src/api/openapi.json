@@ -4370,6 +4370,141 @@
         "title": "ProductInput",
         "type": "object"
       },
+      "ProductOut": {
+        "properties": {
+          "barcodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Barcodes",
+            "type": "array"
+          },
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Id"
+          },
+          "current_price_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Price Minor"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Name",
+            "type": "object"
+          },
+          "plu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plu"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "discontinued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tax_class_code": {
+            "title": "Tax Class Code",
+            "type": "string"
+          },
+          "unit_type": {
+            "enum": [
+              "each",
+              "weight"
+            ],
+            "title": "Unit Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sku",
+          "name",
+          "brand",
+          "plu",
+          "category_id",
+          "unit_type",
+          "tax_class_code",
+          "status",
+          "barcodes",
+          "current_price_minor"
+        ],
+        "title": "ProductOut",
+        "type": "object"
+      },
+      "ProductPageOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProductOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ProductPageOut",
+        "type": "object"
+      },
       "ProductPatch": {
         "additionalProperties": false,
         "description": "Every field optional; the SKU cannot be changed. Only fields that were sent apply.",
@@ -4465,6 +4600,39 @@
           }
         },
         "title": "ProductPatch",
+        "type": "object"
+      },
+      "ProductSearchBody": {
+        "properties": {
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "search": {
+            "title": "Search",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "discontinued"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "search"
+        ],
+        "title": "ProductSearchBody",
         "type": "object"
       },
       "ProductTargetOut": {
@@ -6004,6 +6172,20 @@
           "tax_minor"
         ],
         "title": "SaleLineOut",
+        "type": "object"
+      },
+      "SaleLookupBody": {
+        "description": "In the body, not the URL (which is logged): a credit note may be scanned by mistake.",
+        "properties": {
+          "receipt_code": {
+            "title": "Receipt Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "receipt_code"
+        ],
+        "title": "SaleLookupBody",
         "type": "object"
       },
       "SaleOut": {
@@ -9733,6 +9915,48 @@
         ]
       }
     },
+    "/api/products/search": {
+      "post": {
+        "description": "The first page of `GET /products?search=`, with the text in the body: scanner boxes use\nit, where a gift card or credit note may be scanned by mistake (a URL is logged).",
+        "operationId": "search_products_api_products_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductSearchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Products",
+        "tags": [
+          "catalogue"
+        ]
+      }
+    },
     "/api/products/{product_id}": {
       "get": {
         "operationId": "get_product_api_products__product_id__get",
@@ -10721,20 +10945,19 @@
         ]
       }
     },
-    "/api/sales/by-receipt/{code}": {
-      "get": {
-        "operationId": "by_receipt_api_sales_by_receipt__code__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "code",
-            "required": true,
-            "schema": {
-              "title": "Code",
-              "type": "string"
+    "/api/sales/lookup": {
+      "post": {
+        "operationId": "lookup_api_sales_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaleLookupBody"
+              }
             }
-          }
-        ],
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -10757,7 +10980,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "By Receipt",
+        "summary": "Lookup",
         "tags": [
           "sales"
         ]

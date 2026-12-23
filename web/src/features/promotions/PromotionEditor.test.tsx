@@ -22,7 +22,7 @@ beforeEach(() => {
   mocked.mockReset();
   mocked.mockImplementation(async (path: string, init?: ApiInit) => {
     if (path === "/api/categories") return [{ id: "c1", parent_id: null, name: { en: "Dairy" } }];
-    if (path.startsWith("/api/products?")) return { items: [product()], next_cursor: null };
+    if (path === "/api/products/search") return { items: [product()], next_cursor: null };
     if (path.endsWith("/end")) return promotion({ status: "ended" });
     if (path.endsWith("/cancel")) return promotion({ status: "cancelled" });
     if (init?.method && failSave) throw failSave;
@@ -40,7 +40,8 @@ const show = (path = "/promotions/new") => renderAt(path, routes, ["catalogue.vi
 const kind = (value: string) => userEvent.selectOptions(screen.getByLabelText("Kind"), value);
 const VALUE_LABELS = ["Percent off", "Amount off", "Price", "Quantity (X)", "Free or discounted (Y)", "Minimum spend"];
 const shown = () => VALUE_LABELS.filter((l) => screen.queryByLabelText(l));
-const saveCalls = () => mocked.mock.calls.filter(([, init]) => (init as ApiInit | undefined)?.method);
+const saveCalls = () => mocked.mock.calls.filter(
+  ([path, init]) => path !== "/api/products/search" && (init as ApiInit | undefined)?.method);
 
 describe("PromotionEditor", () => {
   it("shows only the fields of the chosen kind", async () => {

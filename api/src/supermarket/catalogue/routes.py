@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -21,6 +21,31 @@ EditCtx = Annotated[Ctx, Depends(require(Permission.CATALOGUE_EDIT), scope="func
 
 class BarcodeBody(BaseModel):
     code: str
+
+
+class ProductSearchBody(BaseModel):
+    search: str
+    status: Status | None = None
+    limit: int = 50
+
+
+class ProductOut(BaseModel):
+    id: UUID
+    sku: str
+    name: dict[str, str]
+    brand: str | None
+    plu: str | None
+    category_id: UUID | None
+    unit_type: Literal["each", "weight"]
+    tax_class_code: str
+    status: Status
+    barcodes: list[str]
+    current_price_minor: int | None
+
+
+class ProductPageOut(BaseModel):
+    items: list[ProductOut]
+    next_cursor: str | None
 
 
 class CategoryBody(BaseModel):
@@ -70,6 +95,16 @@ def list_products(
 ) -> dict:
     page = service.search_products(
         ctx.session, search=search, status=status, after=after, limit=limit
+    )
+    return {"items": products_json(ctx, page.items), "next_cursor": page.next_cursor}
+
+
+@router.post("/products/search", response_model=ProductPageOut)
+def search_products(body: ProductSearchBody, ctx: ViewCtx) -> dict:
+    """The first page of `GET /products?search=`, with the text in the body: scanner boxes use
+    it, where a gift card or credit note may be scanned by mistake (a URL is logged)."""
+    page = service.search_products(
+        ctx.session, search=body.search, status=body.status, after=None, limit=body.limit
     )
     return {"items": products_json(ctx, page.items), "next_cursor": page.next_cursor}
 

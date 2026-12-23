@@ -151,8 +151,8 @@ export class FakeBasket {
     const body = (c.json ?? {}) as Record<string, unknown>;
     if (method === "GET" && path === "/api/baskets/current") return this.open ? this.out() : null;
     if (method === "GET" && path === "/api/baskets/suspended") return this.suspended;
-    if (method === "GET" && path.startsWith("/api/products?")) {
-      const q = (new URLSearchParams(path.split("?")[1]).get("search") ?? "").toLowerCase();
+    if (method === "POST" && path === "/api/products/search") {
+      const q = String(body.search ?? "").toLowerCase();
       const items = Object.values(this.products)
         .filter((p) => p.name.toLowerCase().includes(q))
         .map((p) => ({ id: p.id, sku: p.sku, name: { en: p.name }, unit_type: p.unit, current_price_minor: p.price, barcodes: [] }));

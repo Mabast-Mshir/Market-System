@@ -101,7 +101,7 @@ export class FakeCheckout {
     if (method === "POST" && /^\/api\/sales\/[^/]+\/receipt$/.test(path)) {
       return this.printReceipt(path, body, this.receipt);
     }
-    if (method === "GET" && path.startsWith("/api/sales/by-receipt/")) {
+    if (method === "POST" && path === "/api/sales/lookup") {
       if (this.lookupError) throw this.lookupError;
       return this.soldSale();
     }

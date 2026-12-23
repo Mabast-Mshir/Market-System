@@ -25,7 +25,7 @@ beforeAll(() => initI18n("en"));
 beforeEach(() => {
   mocked.mockReset();
   mocked.mockImplementation(async (path: string) =>
-    path.startsWith("/api/products?") ? { items: [product()], next_cursor: null } : result);
+    path === "/api/products/search" ? { items: [product()], next_cursor: null } : result);
 });
 
 const show = () =>
@@ -65,7 +65,7 @@ describe("PromotionPreview", () => {
 
   it("shows the server's refusal", async () => {
     mocked.mockImplementation(async (path: string) => {
-      if (path.startsWith("/api/products?")) return { items: [product()], next_cursor: null };
+      if (path === "/api/products/search") return { items: [product()], next_cursor: null };
       throw new ApiError(409, "no_price", "The product has no price");
     });
     show();

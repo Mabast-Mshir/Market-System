@@ -157,8 +157,11 @@ def test_cash_sale_writes_everything_once(client, db, clock):
     assert basket.status == "completed" and str(basket.sale_id) == out["id"]
     assert client.get("/api/baskets/current").json() is None
     assert client.get(f"/api/sales/{out['id']}").json()["receipt_code"] == "T1-000001"
-    assert client.get("/api/sales/by-receipt/T1-000001").json()["id"] == out["id"]
-    err(client.get("/api/sales/by-receipt/T1-999999"), 404, "not_found")
+    found = client.post("/api/sales/lookup", json={"receipt_code": "T1-000001"})
+    assert (found.status_code, found.json()["id"]) == (200, out["id"])
+    err(client.post("/api/sales/lookup", json={"receipt_code": "T1-999999"}), 404, "not_found")
+    # the code never goes in the path: a credit note scanned by mistake would be logged
+    assert client.get("/api/sales/by-receipt/T1-000001").status_code == 404
 
 
 def test_receipt_numbers_sequential_per_till_no_gaps(client, db, clock):

@@ -22,6 +22,12 @@ ReadCtx = Annotated[
 ]
 
 
+class SaleLookupBody(BaseModel):
+    """In the body, not the URL (which is logged): a credit note may be scanned by mistake."""
+
+    receipt_code: str
+
+
 class CompleteBody(BaseModel):
     basket_id: UUID
     idempotency_key: UUID
@@ -121,9 +127,9 @@ def create_manual(body: ManualSaleBody, ctx: ManualCtx, response: Response) -> S
     return sale_out(ctx, sale)
 
 
-@router.get("/sales/by-receipt/{code}", response_model=SaleOut)
-def by_receipt(code: str, ctx: ReadCtx) -> SaleOut:
-    return sale_out(ctx, service.find_by_receipt(ctx, code))
+@router.post("/sales/lookup", response_model=SaleOut)
+def lookup(body: SaleLookupBody, ctx: ReadCtx) -> SaleOut:
+    return sale_out(ctx, service.find_by_receipt(ctx, body.receipt_code))
 
 
 @router.get("/sales/{sale_id}", response_model=SaleOut)

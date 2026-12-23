@@ -266,6 +266,20 @@ def test_search_by_name_sku_and_barcode(setup, db, clock):
     assert skus() == ["BREAD-1", "MILK-1", "MILKY-WAY"]
     assert milk.sku == "MILK-1"
 
+    # the same search with the text in the body, for boxes a card or note may be scanned into
+    def posted(**body):
+        r = admin.post("/api/products/search", json=body)
+        assert r.status_code == 200, r.text
+        return r.json()["items"]
+
+    for term in ("whole", "MILK", "خبز", "96385074", "nothing-like-this"):
+        listed = admin.get("/api/products", params={"search": term}).json()["items"]
+        assert posted(search=term) == listed
+    assert [p["sku"] for p in posted(search="milk", limit=1)] == ["MILK-1"]
+    assert posted(search="milk", status="discontinued") == []
+    err(admin.post("/api/products/search", json={"search": "a\x00b"}), 422, "invalid_search")
+    err(admin.post("/api/products/search", json={"search": "a", "limit": 0}), 422, "invalid_limit")
+
 
 def test_search_escapes_like_wildcards(setup, db, clock):
     admin, store = setup

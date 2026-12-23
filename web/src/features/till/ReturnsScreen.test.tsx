@@ -341,7 +341,7 @@ describe("ReturnsScreen: gift cards and store credit", () => {
     checkout.receipt = { ...RECEIPT, store_credit: { code: "SCABCDEFGHJK", amount_minor: 250, expires_at: null } };
     const found = { id: "p1", sku: "MILK", name: { en: "Milk" }, unit_type: "each" };
     const attached = server.hook;
-    server.hook = async (c) => (c.path.startsWith("/api/products?") ? { items: [found], next_cursor: null } : attached(c));
+    server.hook = async (c) => (c.path === "/api/products/search" ? { items: [found], next_cursor: null } : attached(c));
     let printed = "";
     print.mockImplementation(() => void (printed = document.getElementById("receipt-print-root")?.textContent ?? ""));
     renderTill();
@@ -359,6 +359,26 @@ describe("ReturnsScreen: gift cards and store credit", () => {
     expect(screen.getByRole("dialog").textContent).not.toContain("SCABCDEFGHJK");
     expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain("SCABCDEFGHJK");
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Print receipt again" })).toBeEnabled();
+  });
+
+  it("a code scanned into the receipt box or the product search goes in the body only and is not kept", async () => {
+    checkout.lookupError = new ApiError(404, "not_found", "x");
+    const { queryClient } = renderTill();
+    const dlg = await openReturns();
+    await userEvent.type(within(dlg).getByLabelText("Receipt code"), "SCABCDEFGHJK{Enter}");
+    expect(await within(dlg).findByRole("alert")).toBeInTheDocument();
+    expect(server.calls).toContainEqual({ method: "POST", path: "/api/sales/lookup", json: { receipt_code: "SCABCDEFGHJK" } });
+    const mutations = () => JSON.stringify(queryClient.getMutationCache().getAll().map((m) => m.state));
+    expect(mutations()).not.toContain("SCABCDEFGHJK");
+    await userEvent.click(within(dlg).getByRole("button", { name: "No receipt" }));
+    const box = within(dlg).getByLabelText("Product name, SKU or barcode");
+    await userEvent.type(box, "SCABCDEFGHJK");
+    await waitFor(() => expect(server.calls).toContainEqual({
+      method: "POST", path: "/api/products/search", json: { search: "SCABCDEFGHJK", limit: 20, status: "active" },
+    }));
+    await userEvent.clear(box);
+    await waitFor(() => expect(JSON.stringify(queryClient.getQueryCache().getAll().map((q) => q.queryKey))).not.toContain("SCABCDEFGHJK"));
+    expect(server.calls.filter((c) => c.path.includes("SCABCDEFGHJK"))).toEqual([]);
   });
 
   it("a refund to the gift card asks for its code, and clears it after a refusal", async () => {

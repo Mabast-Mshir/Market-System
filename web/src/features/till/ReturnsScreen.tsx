@@ -1,13 +1,14 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, ApprovalCancelled, apiFetch, withApproval } from "../../api/client";
+import { ApiError, ApprovalCancelled, withApproval } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { formatQuantity } from "../../lib/format";
 import { useDebounced } from "../../lib/useDebounced";
-import { displayName, type Product, type ProductPage } from "../products/types";
+import { displayName, type Product } from "../products/types";
+import { useProductSearch } from "../products/useProductSearch";
 import { useTillSettings } from "./api";
 import { createReturn, fetchReturnable, findSaleByReceipt, printReturnReceipt, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
 import { looksLikeCardNumber } from "./payRules";
@@ -70,11 +71,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     mutationFn: (v: { key: string; core: Omit<ReturnBody, "idempotency_key" | "approval">; permission: string }) =>
       withApproval((approval) => createReturn({ idempotency_key: v.key, ...v.core, approval }), v.permission),
   });
-  const products = useQuery({
-    queryKey: ["till", "products", term],
-    enabled: noReceipt && term !== "",
-    queryFn: () => apiFetch<ProductPage>(`/api/products?${new URLSearchParams({ search: term, limit: "20", status: "active" })}`),
-  });
+  const products = useProductSearch(term, { enabled: noReceipt });
 
   const locked = phase !== "edit";
   const fmtQty = (n: number, unit: Unit) => (unit === "weight" ? formatQuantity(n / 1000, "weight", i18n.language) : formatQuantity(n, "each", i18n.language));
@@ -165,6 +162,8 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       setSale(null);
       setRows([]);
       setError(apiErrorText(err));
+    } finally {
+      lookup.reset(); // a credit note may be scanned here: drop the code from the mutation's state
     }
   }
 

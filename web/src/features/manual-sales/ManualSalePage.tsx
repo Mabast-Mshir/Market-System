@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
@@ -12,7 +11,8 @@ import { storeLocalInput, storeLocalToIso } from "../reports/storeTime";
 import { useCheckoutSettings } from "../tills/api";
 import { looksLikeCardNumber } from "../till/payRules";
 import { isUnknownOutcome } from "../till/useScanQueue";
-import { displayName, type Product, type ProductPage } from "../products/types";
+import { displayName, type Product } from "../products/types";
+import { useProductSearch } from "../products/useProductSearch";
 import { dropManualSaleKey, manualSaleKey, parkManualSale, pendingManualSale } from "./manualSaleKey";
 
 type SaleOut = components["schemas"]["SaleOut"];
@@ -41,11 +41,7 @@ function ProductPicker({ onPick, onClose }: { onPick: (p: Product) => void; onCl
   const { me } = useAuth();
   const [text, setText] = useState("");
   const term = useDebounced(text.trim(), 250);
-  const results = useQuery({
-    queryKey: ["manual", "products", term],
-    enabled: term !== "",
-    queryFn: () => apiFetch<ProductPage>(`/api/products?${new URLSearchParams({ search: term, limit: "20", status: "active" })}`),
-  });
+  const results = useProductSearch(term);
   return (
     <Dialog title={t("manual.search.title")} onClose={onClose}>
       <div className="field">

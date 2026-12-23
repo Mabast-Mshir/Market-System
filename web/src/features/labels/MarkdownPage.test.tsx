@@ -35,7 +35,7 @@ beforeEach(() => {
   localStorage.clear();
   mocked.mockReset();
   mocked.mockImplementation(async (path: string, init?: { method?: string }) => {
-    if (path.startsWith("/api/products?")) return { items: [found], next_cursor: null };
+    if (path === "/api/products/search") return { items: [found], next_cursor: null };
     if (path === "/api/products/p1") return found;
     if (path === "/api/markdowns" && init?.method === "POST") {
       if (createError) throw createError;
