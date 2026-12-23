@@ -1731,6 +1731,41 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** BalanceOut */
+        BalanceOut: {
+            /** Avg Cost Micro */
+            avg_cost_micro: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "piece" | "g";
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+            /** Value Minor */
+            value_minor: number | null;
+        };
+        /** BalancePage */
+        BalancePage: {
+            /** Items */
+            items: components["schemas"]["BalanceOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** BarcodeBody */
         BarcodeBody: {
             /** Code */
@@ -2906,6 +2941,13 @@ export interface components {
             reference_type: string | null;
             /** Unit Cost Micro */
             unit_cost_micro: number | null;
+        };
+        /** MovementPage */
+        MovementPage: {
+            /** Items */
+            items: components["schemas"]["MovementOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /**
          * MovementType
@@ -7357,9 +7399,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["BalancePage"];
                 };
             };
             /** @description Validation Error */
@@ -7426,9 +7466,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MovementPage"];
                 };
             };
             /** @description Validation Error */

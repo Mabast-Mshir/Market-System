@@ -32,12 +32,17 @@ class BalanceOut(BaseModel):
     product_id: UUID
     sku: str
     name: str
-    unit_type: str
+    unit_type: Literal["each", "weight"]
     unit: Literal["piece", "g"]
     quantity: int
     # Null without costs.view; the average is also null while unknown.
     avg_cost_micro: int | None
     value_minor: int | None
+
+
+class BalancePage(BaseModel):
+    items: list[BalanceOut]
+    next_cursor: str | None
 
 
 class MovementOut(BaseModel):
@@ -52,6 +57,11 @@ class MovementOut(BaseModel):
     created_by_username: str | None = None
     occurred_at: datetime
     unit_cost_micro: int | None  # null without costs.view, or unknown
+
+
+class MovementPage(BaseModel):
+    items: list[MovementOut]
+    next_cursor: str | None
 
 
 def movement_out(m: StockMovement, username: str | None = None, *, show_cost: bool) -> MovementOut:
@@ -87,7 +97,7 @@ def list_stock(
     negative_only: bool = False,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
-) -> dict:
+) -> BalancePage:
     page = service.list_balances(
         ctx.session,
         _store(ctx),
@@ -110,7 +120,7 @@ def list_stock(
         )
         for r in page.items
     ]
-    return {"items": items, "next_cursor": page.next_cursor}
+    return BalancePage(items=items, next_cursor=page.next_cursor)
 
 
 @router.get("/{product_id}/movements")
@@ -119,11 +129,11 @@ def list_movements(
     ctx: ViewCtx,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
-) -> dict:
+) -> MovementPage:
     page = service.list_movements(ctx.session, _store(ctx), product_id, after=cursor, limit=limit)
     show_cost = _shows_costs(ctx)
     items = [movement_out(m, u, show_cost=show_cost) for m, u in page.items]
-    return {"items": items, "next_cursor": page.next_cursor}
+    return MovementPage(items=items, next_cursor=page.next_cursor)
 
 
 @router.post("/adjustments", status_code=201)

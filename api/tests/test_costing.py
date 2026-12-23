@@ -74,6 +74,8 @@ def test_removal_undoes_a_receipt():
         # Rounding a near-zero average can take the result below 0, where the average is kept.
         if balance * average >= balance + received:
             assert abs(back - average) * balance <= balance + received
+        else:
+            assert back >= 0
 
 
 def test_removal_keeps_the_average_when_it_cannot_be_undone():

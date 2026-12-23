@@ -233,6 +233,16 @@ def test_costs_hidden_without_permission(world, client_as):
     assert adjusted(clerk) is None
 
 
+def test_stock_lists_declare_their_response_models(client):
+    paths = client.app.openapi()["paths"]
+    for path, model in (
+        ("/api/stock", "BalancePage"),
+        ("/api/stock/{product_id}/movements", "MovementPage"),
+    ):
+        schema = paths[path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+        assert schema == {"$ref": f"#/components/schemas/{model}"}
+
+
 def test_product_never_stocked_has_no_average(world):
     manager, *_ = world
     row = manager.get("/api/stock").json()["items"][0]

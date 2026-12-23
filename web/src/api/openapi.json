@@ -165,6 +165,105 @@
         "title": "ApprovalIn",
         "type": "object"
       },
+      "BalanceOut": {
+        "properties": {
+          "avg_cost_micro": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Cost Micro"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "piece",
+              "g"
+            ],
+            "title": "Unit",
+            "type": "string"
+          },
+          "unit_type": {
+            "enum": [
+              "each",
+              "weight"
+            ],
+            "title": "Unit Type",
+            "type": "string"
+          },
+          "value_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Minor"
+          }
+        },
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "unit_type",
+          "unit",
+          "quantity",
+          "avg_cost_micro",
+          "value_minor"
+        ],
+        "title": "BalanceOut",
+        "type": "object"
+      },
+      "BalancePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BalanceOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "BalancePage",
+        "type": "object"
+      },
       "BarcodeBody": {
         "properties": {
           "code": {
@@ -3420,6 +3519,34 @@
           "unit_cost_micro"
         ],
         "title": "MovementOut",
+        "type": "object"
+      },
+      "MovementPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MovementOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "MovementPage",
         "type": "object"
       },
       "MovementType": {
@@ -11834,9 +11961,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Stock Api Stock Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/BalancePage"
                 }
               }
             },
@@ -11948,9 +12073,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Movements Api Stock  Product Id  Movements Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MovementPage"
                 }
               }
             },

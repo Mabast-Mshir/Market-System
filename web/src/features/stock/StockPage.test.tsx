@@ -12,11 +12,12 @@ const mocked = vi.mocked(apiFetch);
 
 beforeAll(() => initI18n("en"));
 
-const rice = { product_id: "p1", sku: "RICE", name: "Rice", unit_type: "weight", unit: "g", quantity: 12500 };
-const milk = { product_id: "p2", sku: "MILK1", name: "Milk", unit_type: "each", unit: "piece", quantity: -3 };
+const rice = { product_id: "p1", sku: "RICE", name: "Rice", unit_type: "weight", unit: "g", quantity: 12500, avg_cost_micro: null, value_minor: null };
+const milk = { product_id: "p2", sku: "MILK1", name: "Milk", unit_type: "each", unit: "piece", quantity: -3, avg_cost_micro: null, value_minor: null };
 const movement = {
   id: "m1", product_id: "p1", movement_type: "received", quantity_delta: 5000, reason: "Delivery <b>x</b>",
   reference_type: null, reference_id: null, created_by: "u-123", created_by_username: "mona", occurred_at: "2026-12-20T09:30:00Z",
+  unit_cost_micro: null,
 };
 
 beforeEach(() => {

@@ -49,6 +49,8 @@ NEW_PERMISSIONS = {
 def upgrade() -> None:
     # On the partitioned parent, so every partition gets the column and the check, and the
     # partitions made later copy them. Costs before this migration stay unknown (NULL).
+    # Adding a CHECK scans the whole table, here every partition, under an exclusive lock that
+    # blocks sales: upgrade with the tills closed.
     op.execute(
         "ALTER TABLE stock_movements ADD COLUMN unit_cost_micro bigint "
         "CONSTRAINT stock_movements_unit_cost CHECK (unit_cost_micro >= 0)"
