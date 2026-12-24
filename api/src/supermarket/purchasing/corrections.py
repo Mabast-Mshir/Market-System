@@ -1,9 +1,10 @@
 """Corrections of posted deliveries: a line is set to what really came.
 
 A posted line is never edited. Each correction is a row of its own, and the latest one says what
-is true of the line: stock, average cost, batch and order follow it. What a correction leaves
-out stays as it is. A quantity of 0 means the goods never came. A product that is missing from
-the delivery cannot be added: it is received as another delivery, without an order.
+is true of the line: stock, average cost, batch and order follow it. The average becomes what it
+would be had the line been typed right (cost_history.py). What a correction leaves out stays as
+it is. A quantity of 0 means the goods never came. A product that is missing from the delivery
+cannot be added: it is received as another delivery, without an order.
 
 Lock order: the receipt's row, its order's row, the supply lock (shared) and that of the product
 whose supplier cost changes, then the product and its stock.
@@ -29,6 +30,7 @@ from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.purchasing import orders, receipts
+from supermarket.purchasing.cost_history import replay_from
 from supermarket.purchasing.order_models import PurchaseOrderLine
 from supermarket.purchasing.receipt_models import (
     GoodsReceipt,
@@ -39,7 +41,7 @@ from supermarket.purchasing.receipts import Cost
 from supermarket.stock.batches import Delivered, tracks_expiry
 from supermarket.stock.costing import unit_cost_micro
 from supermarket.stock.rules import MAX_DELTA
-from supermarket.stock.service import correct_receipt, required_reason
+from supermarket.stock.service import correct_receipt, lock_stock, required_reason
 from supermarket.stores.service import get_store
 from supermarket.suppliers import service as suppliers
 
@@ -307,16 +309,35 @@ def correct_line(
     cost_changed = (old.pack_size, old.pack_cost_minor) != (new.pack_size, new.pack_cost_minor)
     if cost_changed and new.pack_cost_minor is not None:
         suppliers.record_delivery_costs(
-            ctx, receipt.supplier_id, {line.product_id: [(new.pack_size, new.pack_cost_minor)]}
+            ctx,
+            receipt.supplier_id,
+            {line.product_id: [(new.pack_size, new.pack_cost_minor)]},
+            replacing=(old.pack_size, old.pack_cost_minor),
         )
     now = ctx.clock.now()
     correction_id = uuid7()
+    delivered = _delivered(new)
+    stock = lock_stock(ctx, [line.product_id])[line.product_id]
+    average, replayed = stock.average, None
+    if cost_changed or new.quantity != old.quantity:
+        history = replay_from(
+            session,
+            receipt,
+            line.id,
+            delivered.quantity,
+            delivered.unit_cost_micro,
+            balance=stock.quantity + new.quantity - old.quantity,
+        )
+        replayed = history is not None
+        if history is not None:
+            average = history.average
     corrected = correct_receipt(
         ctx,
         product_id=line.product_id,
         old=_delivered(old),
-        new=_delivered(new),
+        new=delivered,
         batch_id=old.batch_id,
+        average=average,
         delivered_at=receipt.posted_at,
         correction_id=correction_id,
         reason=reason,
@@ -338,6 +359,7 @@ def correct_line(
         movement_id=corrected.movement_id,
         average_before_micro=corrected.average_before,
         average_after_micro=corrected.average_after,
+        average_replayed=replayed,
         reason=reason,
         corrected_by=ctx.actor.user_id,
         corrected_at=now,
@@ -371,6 +393,7 @@ def correct_line(
             "quantity": new.quantity,
             "expiry_date": new.expiry_date,
             "cost_changed": cost_changed,
+            "average_replayed": replayed,
             "order_status": order.status if order else None,
         },
         reason=reason,

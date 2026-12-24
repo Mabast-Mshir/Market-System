@@ -1,6 +1,7 @@
 """Corrections of posted deliveries: stock, average cost, batches, the order and who sees what."""
 
 import random
+import re
 from datetime import date, timedelta
 from uuid import UUID, uuid4
 
@@ -107,6 +108,11 @@ def moves(db, product):
     )
 
 
+def without_ids(answer):
+    """As text, without the ids: their digits could look like an amount."""
+    return re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "", str(answer))
+
+
 def sound(db, store):
     assert verify_ledger(db.connection(), store.id) == []
 
@@ -153,8 +159,127 @@ def test_the_average_ends_as_if_the_right_quantity_was_typed(world, db):  # noqa
     delivered(manager, acme, milk, 10, pack_size=1, pack_cost_minor=30)
     receipt, row = delivered(manager, acme, milk, 100, pack_size=1, pack_cost_minor=50)
     ok(correct(manager, receipt, row, quantity=10))
-    quantity, average = balance(db, store, milk)
-    assert quantity == 20 and abs(average - 40 * MICRO) <= 1
+    assert balance(db, store, milk) == (20, 40 * MICRO)
+
+
+def at(client, supplier, product, quantity, cost, **extra):
+    """Delivered at `cost` a piece (None: unknown)."""
+    return delivered(
+        client, supplier, product, quantity, pack_size=1, pack_cost_minor=cost, **extra
+    )
+
+
+def test_a_wrong_cost_leaves_no_trace_in_goods_already_sold(world, db, clock):  # noqa: F811
+    manager, store, acme, milk, *_ = world
+    at(manager, acme, milk, 100, 100)
+    receipt, row = at(manager, acme, milk, 10, 10_000)
+    sell(db, clock, store, milk, 10)
+    assert balance(db, store, milk) == (100, 1000 * MICRO)
+    answer = ok(correct(manager, receipt, row, pack_cost_minor=100))
+    assert balance(db, store, milk) == (100, 100 * MICRO)
+    assert answer["receipt"]["lines"][0]["corrections"][0]["average_replayed"] is True
+
+
+def test_correcting_before_later_deliveries_and_going_back(world, db, clock):  # noqa: F811
+    manager, store, acme, milk, *_ = world
+    at(manager, acme, milk, 10, 20)
+    early, early_row = at(manager, acme, milk, 10, 400)  # really 40
+    sell(db, clock, store, milk, 10)
+    late, late_row = at(manager, acme, milk, 300, 60)  # really 30
+    sell(db, clock, store, milk, 5)
+    ok(correct(manager, early, early_row, pack_cost_minor=40))
+    # 10 at 0.30, then 300 at 0.60
+    assert balance(db, store, milk) == (305, 59_032_258)
+    ok(correct(manager, late, late_row, quantity=30))
+    assert balance(db, store, milk) == (35, 52_500_000)  # it starts from the right average
+    ok(correct(manager, early, early_row, pack_cost_minor=60))
+    assert balance(db, store, milk) == (35, 55 * MICRO)  # and keeps its own correction
+    ok(correct(manager, late, late_row, quantity=0))
+    assert balance(db, store, milk) == (5, 40 * MICRO)
+    sound(db, store)
+
+
+def test_the_average_starts_again_below_zero(world, db, clock):  # noqa: F811
+    manager, store, acme, milk, *_ = world
+    receipt, row = at(manager, acme, milk, 10, 50)
+    sell(db, clock, store, milk, 12)
+    at(manager, acme, milk, 6, 80)
+    assert balance(db, store, milk) == (4, 80 * MICRO)
+    ok(correct(manager, receipt, row, quantity=16))  # it was never below zero: 4 left at 0.50
+    assert balance(db, store, milk) == (10, 68 * MICRO)
+    ok(correct(manager, receipt, row, quantity=1))
+    assert balance(db, store, milk) == (-5, 80 * MICRO)
+
+
+def test_two_lines_of_one_product_in_one_delivery(world, db):  # noqa: F811
+    manager, store, acme, milk, *_ = world
+    receipt = started(manager, acme)
+    ok(put(manager, receipt, milk, 10, pack_size=1, pack_cost_minor=900))
+    ok(put(manager, receipt, milk, 0, damaged_quantity=4, pack_size=1, pack_cost_minor=20))
+    ok(put(manager, receipt, milk, 10, pack_size=1, pack_cost_minor=30))
+    first, damaged, last = ok(post(manager, receipt))["receipt"]["lines"]
+    ok(correct(manager, receipt, last, pack_cost_minor=50))
+    ok(correct(manager, receipt, first, pack_cost_minor=90))
+    assert balance(db, store, milk) == (20, 70 * MICRO)
+    ok(correct(manager, receipt, damaged, quantity=20))  # they were good after all
+    assert balance(db, store, milk) == (40, 45 * MICRO)
+
+
+def test_unknown_costs_in_the_history(world, db):  # noqa: F811
+    manager, store, acme, *_, eggs = world
+    first, first_row = at(manager, acme, eggs, 10, None)
+    second, second_row = at(manager, acme, eggs, 10, 60)
+    assert balance(db, store, eggs) == (20, 60 * MICRO)
+    ok(correct(manager, first, first_row, pack_size=1, pack_cost_minor=20))
+    assert balance(db, store, eggs) == (20, 40 * MICRO)
+    ok(correct(manager, second, second_row, pack_cost_minor=None))
+    assert balance(db, store, eggs) == (20, 20 * MICRO)
+    ok(correct(manager, first, first_row, pack_cost_minor=None))
+    assert balance(db, store, eggs) == (20, None)  # as if none had ever been typed
+
+
+def test_the_history_follows_the_stock_not_the_clock(world, db, clock):  # noqa: F811
+    """A till reads the time, then waits for the delivery that holds the product, or the other
+    way round: what counts is who moved the stock first."""
+    manager, store, acme, milk, *_ = world
+    ctx = system_ctx(db, clock, store.id)
+
+    def sold(quantity, minutes):
+        record_movement(
+            ctx,
+            product_id=milk.id,
+            movement_type=MovementType.SOLD,
+            quantity_delta=-quantity,
+            reason=None,
+            occurred_at=clock.now() + timedelta(minutes=minutes),
+        )
+
+    at(manager, acme, milk, 20, 20)
+    sold(10, minutes=1)
+    receipt, row = at(manager, acme, milk, 10, 400)
+    at(manager, acme, milk, 10, 90)
+    sold(5, minutes=-1)
+    answer = ok(correct(manager, receipt, row, pack_cost_minor=40))
+    assert answer["receipt"]["lines"][0]["corrections"][0]["average_replayed"] is True
+    assert balance(db, store, milk) == (25, 50 * MICRO)
+
+
+def test_a_history_that_does_not_add_up_leaves_the_average(world, db, caplog):  # noqa: F811
+    manager, store, acme, milk, *_ = world
+    at(manager, acme, milk, 10, 20)
+    receipt, row = at(manager, acme, milk, 10, 400)
+    db.execute(
+        text("update goods_receipt_lines set balance_before = 9 where id = :i"), {"i": row["id"]}
+    )
+    answer = ok(correct(manager, receipt, row, quantity=20, pack_cost_minor=40))
+    assert balance(db, store, milk) == (30, 210 * MICRO)  # stock is right, the average as it was
+    assert answer["receipt"]["lines"][0]["corrections"][0]["average_replayed"] is False
+    assert audits(db, "goods_in.correct")[0].after["average_replayed"] is False
+    assert "leads to 29 units, not 30" in caplog.text
+    ok(correct(manager, receipt, row, expiry_date=FEB))
+    assert db.scalars(
+        select(GoodsReceiptCorrection.average_replayed).order_by(GoodsReceiptCorrection.sequence)
+    ).all() == [False, None]
 
 
 def test_correct_after_most_was_sold(world, db, clock):  # noqa: F811
@@ -249,6 +374,23 @@ def test_correct_cost_only(world, db):  # noqa: F811
     db.expire_all()
     assert db.get(SupplierProduct, supplier).pack_cost_minor == 840
     sound(db, store)
+
+
+def test_a_newer_price_survives_the_correction_of_an_older_delivery(world, db):  # noqa: F811
+    manager, _, acme, milk, *_ = world
+    old, old_row = delivered(manager, acme, milk, 12, pack_cost_minor=620)
+    new, new_row = delivered(manager, acme, milk, 12, pack_cost_minor=700)
+
+    def now():
+        db.expire_all()
+        return db.get(SupplierProduct, (UUID(acme["id"]), milk.id)).pack_cost_minor
+
+    ok(correct(manager, old, old_row, pack_cost_minor=630))
+    assert now() == 700
+    ok(correct(manager, new, new_row, pack_cost_minor=710))
+    assert now() == 710  # it was this line's price
+    ok(correct(manager, new, new_row, pack_cost_minor=720))
+    assert now() == 720
 
 
 def test_a_quantity_only_correction_leaves_the_suppliers_cost(world, db):  # noqa: F811
@@ -464,7 +606,7 @@ def test_who_may_correct_and_see_costs(world, db, clock, client_as):  # noqa: F8
         error(correct(corrector, receipt, row, **change), 403, "forbidden")
     answer = ok(correct(corrector, receipt, row, quantity=6, pack_size=12))
     for shown in (answer, read(corrector, receipt)):
-        assert "7776" not in str(shown) and "8880" not in str(shown)
+        assert "7776" not in without_ids(shown) and "8880" not in without_ids(shown)
     shown = answer["receipt"]["lines"][0]
     for part in (shown, shown["effective"], *shown["corrections"]):
         assert part["pack_cost_minor"] is None and part["cost_missing"] is None
@@ -594,6 +736,104 @@ def test_books_stay_sound_whatever_happens(world, db, clock):  # noqa: F811
     assert len(seen) == 10 and min(seen.values()) >= 3, seen
 
 
+@pytest.mark.parametrize("seed", range(4))
+def test_corrected_mistakes_end_as_a_history_typed_right(world, db, clock, seed):  # noqa: F811
+    """MILK is typed with mistakes that are corrected in any order, also to another wrong value
+    first; EGGS lives through the same with everything typed right. Same stock, same average."""
+    _, store, acme, milk, *_, eggs = world
+    ctx = full_ctx(db, clock, store.id)
+    supplier = UUID(acme["id"])
+    rng = random.Random(seed)
+    wrong: dict[tuple[UUID, UUID], dict] = {}  # the lines to correct, and what is right
+    open_returns: list[tuple[UUID, UUID]] = []
+    compared = 0
+
+    def values():
+        return {
+            "quantity": rng.choice([0, *[rng.randint(1, 60)] * 5]),
+            "pack_size": rng.choice([1, 6, 12]),
+            "pack_cost_minor": rng.choice([None, *[rng.randint(0, 9000)] * 5]),
+        }
+
+    def deliver():
+        right = [values() for _ in range(rng.choice([1, 1, 2]))]
+        typed = [values() if rng.random() < 0.5 else v for v in right]
+        for product, lines in ((eggs, right), (milk, typed)):
+            receipt_id = uuid4()
+            receipts.start_receipt(ctx, receipt_id, supplier, None)
+            for line_values, true in zip(lines, right, strict=True):
+                line_id = uuid4()
+                data = receipts.GoodsReceiptLineIn(
+                    product_id=product.id,
+                    version=0,
+                    damaged_quantity=0 if line_values["quantity"] else 1,
+                    **line_values,
+                )
+                receipts.put_line(ctx, receipt_id, line_id, data)
+                if line_values != true:
+                    wrong[receipt_id, line_id] = true
+            receipts.post_receipt(ctx, receipt_id)
+
+    def both(movement_type, quantity):
+        for product in (milk, eggs):
+            sell(db, clock, store, product, quantity, movement_type)
+
+    def send_back():
+        quantity, made = rng.randint(1, 20), []
+        for product in (milk, eggs):
+            data = supplier_returns.SupplierReturnIn(
+                supplier_id=supplier,
+                lines=[
+                    supplier_returns.SupplierReturnLineIn(
+                        product_id=product.id, quantity=quantity, reason="r"
+                    )
+                ],
+                allow_negative=True,
+                idempotency_key=uuid4(),
+            )
+            made.append(supplier_returns.create_supplier_return(ctx, data).id)
+        open_returns.append((made[0], made[1]))
+
+    def void():
+        if open_returns:
+            for return_id in open_returns.pop(rng.randrange(len(open_returns))):
+                supplier_returns.void_supplier_return(ctx, return_id, "r")
+
+    def fix(finally_right=False):
+        if not wrong:
+            return
+        ids = rng.choice(sorted(wrong))
+        if finally_right or rng.random() < 0.7:
+            to = wrong.pop(ids)
+        else:
+            to = values()
+        data = corrections.ReceiptCorrectionIn(reason="r", idempotency_key=uuid4(), **to)
+        try:
+            made = corrections.correct_line(ctx, *ids, data)
+            assert made.average_replayed is not False
+        except corrections.Conflict as exc:
+            assert exc.code == "nothing_to_correct"
+
+    actions = [
+        deliver,
+        lambda: both(MovementType.SOLD, rng.randint(1, 40)),
+        lambda: both(MovementType.CUSTOMER_RETURN, -rng.randint(1, 5)),
+        send_back,
+        void,
+        fix,
+    ]
+    for step in range(120):
+        clock.advance(timedelta(seconds=rng.choice([0, 1])))
+        rng.choices(actions, [4, 4, 1, 1, 1, 5])[0]()
+        while step % 10 == 9 and wrong:
+            fix(finally_right=True)
+        if not wrong:
+            assert balance(db, store, milk) == balance(db, store, eggs), step
+            compared += 1
+    assert compared >= 12
+    sound(db, store)
+
+
 # ---- on real connections ----------------------------------------------------------------------
 
 
@@ -656,6 +896,24 @@ def test_two_corrections_of_a_line_at_once_add_up(committed, app_engine, clock):
             s.scalar(select(func.count()).where(StockBatchEntry.correction_id == found[1].id)) == 2
         )
         assert verify_ledger(s.connection(), committed["store"]) == []
+
+
+def test_corrections_of_two_deliveries_of_a_product_at_once(
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+):
+    """The second one waits, and starts from what the first one left."""
+
+    early = posted_line(app_engine, clock, committed, 100, pack_size=1, pack_cost_minor=30)
+    late = posted_line(app_engine, clock, committed, 10, pack_size=1, pack_cost_minor=50)
+    with Session(app_engine) as s:
+        corrector(clock, committed, early, quantity=10)(s)
+        second = corrector(clock, committed, late, quantity=30)
+        assert isinstance(beside(app_engine, s, second)[0], UUID)
+    with Session(app_engine) as s:
+        found = s.get(StockBalance, (committed["store"], committed["product"]))
+        assert (found.quantity, found.avg_cost_micro) == (40, 45 * MICRO)
 
 
 @pytest.mark.parametrize("correct_first", [True, False])

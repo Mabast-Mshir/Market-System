@@ -537,16 +537,24 @@ def put_supplier_product(
 
 
 def record_delivery_costs(
-    ctx: Ctx, supplier_id: UUID, costs: Mapping[UUID, Sequence[tuple[int, int]]]
+    ctx: Ctx,
+    supplier_id: UUID,
+    costs: Mapping[UUID, Sequence[tuple[int, int]]],
+    *,
+    replacing: tuple[int, int | None] | None = None,
 ) -> None:
     """The (pack size, pack cost) pairs typed on a delivery, per product and in line order: the
     last one for the pack size the supplier sells becomes what the product costs now. Any other
-    is left alone, as is a product the supplier does not list: a cost belongs to a pack size."""
+    is left alone, as is a product the supplier does not list: a cost belongs to a pack size.
+    `replacing` is for a correction: the (pack size, pack cost) that was wrong. If the supplier's
+    is another one now, it is newer and stays."""
     session = ctx.session
     for product_id, typed in sorted(costs.items()):
         _lock_supply(session, product_id)
         row = session.get(SupplierProduct, (supplier_id, product_id), populate_existing=True)
         if row is None:
+            continue
+        if replacing is not None and replacing != (row.pack_size, row.pack_cost_minor):
             continue
         cost = next((c for size, c in reversed(typed) if size == row.pack_size), None)
         if cost is None or cost == row.pack_cost_minor:

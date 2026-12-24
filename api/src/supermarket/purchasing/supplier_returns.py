@@ -34,7 +34,12 @@ from supermarket.purchasing.supplier_return_models import SupplierReturn, Suppli
 from supermarket.stock.batches import drawn_by
 from supermarket.stock.models import StockBatch
 from supermarket.stock.rules import MAX_DELTA, MovementType
-from supermarket.stock.service import lock_stock, record_movement, required_reason
+from supermarket.stock.service import (
+    StockNow,
+    lock_stock,
+    record_movement,
+    required_reason,
+)
 from supermarket.stores.service import lock_counter
 from supermarket.suppliers import service as suppliers
 from supermarket.suppliers.models import Supplier
@@ -221,14 +226,14 @@ def _check_batches(ctx: Ctx, lines: Sequence[SupplierReturnLineIn]) -> None:
             )
 
 
-def _check_stock(lines: Sequence[SupplierReturnLineIn], stock: dict[UUID, int]) -> None:
+def _check_stock(lines: Sequence[SupplierReturnLineIn], stock: dict[UUID, StockNow]) -> None:
     wanted: dict[UUID, int] = {}
     for line in lines:
         wanted[line.product_id] = wanted.get(line.product_id, 0) + line.quantity
     over = [
-        {"product_id": str(product_id), "balance": stock[product_id], "quantity": quantity}
+        {"product_id": str(product_id), "balance": stock[product_id].quantity, "quantity": quantity}
         for product_id, quantity in wanted.items()
-        if quantity > stock[product_id]
+        if quantity > stock[product_id].quantity
     ]
     if over:
         raise Conflict(

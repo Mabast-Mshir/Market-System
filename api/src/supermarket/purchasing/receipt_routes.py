@@ -69,6 +69,8 @@ class ReceiptCorrectionOut(ReceiptLineValuesOut):
     corrected_by_id: UUID | None
     corrected_by_name: str | None
     corrected_at: datetime
+    # false: the average cost could not be recalculated and was left alone; null: nothing to do
+    average_replayed: bool | None
 
 
 class GoodsReceiptLineOut(BaseModel):
@@ -201,6 +203,7 @@ def _corrections_out(
             corrected_by_id=row.correction.corrected_by,
             corrected_by_name=row.corrected_by_name,
             corrected_at=row.correction.corrected_at,
+            average_replayed=row.correction.average_replayed,
         )
         for row in rows
     ]

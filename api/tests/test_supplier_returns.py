@@ -17,6 +17,7 @@ from test_delivery_corrections import (
     posted_line,
     sell,
     sound,
+    without_ids,
 )
 from test_goods_in import MICRO, balance, world  # noqa: F401 - world is a fixture
 from test_goods_in_concurrency import seller, shop  # noqa: F401 - shop is a fixture
@@ -92,7 +93,7 @@ def test_supplier_return_draws_the_named_batch(world, db):  # noqa: F811
         assert (m.unit_cost_micro, m.reason) == (50 * MICRO, "Damaged pack")
     (entry,) = audits(db, "supplier_return.post")
     assert entry.after["number"] == "SR-000001" and "Call first" not in str(entry.after)
-    assert "700" not in str(entry.after)
+    assert "700" not in without_ids(entry.after)
     sound(db, store)
 
 
@@ -263,7 +264,7 @@ def test_costs_need_costs_view(world, db, clock, client_as):  # noqa: F811
     seen = [ok(keeper.get(f"{RETURNS}/{made['id']}")), ok(keeper.get(RETURNS))]
     seen.append(ok(void(keeper, made)))
     for shown in seen:
-        assert "648" not in str(shown).replace(made["id"], "")
+        assert "648" not in without_ids(shown)
     assert seen[0]["expected_credit_minor"] is None
     assert seen[0]["lines"][0]["unit_cost_micro"] is None
 

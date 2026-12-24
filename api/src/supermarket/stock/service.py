@@ -4,6 +4,7 @@ import json
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from typing import NamedTuple
 from uuid import UUID
 
 from sqlalchemy import exists, func, select, text, tuple_, update
@@ -32,7 +33,7 @@ from supermarket.stock.batches import (
     open_batch,
     put_back,
 )
-from supermarket.stock.costing import average_after_correction, average_after_receipt
+from supermarket.stock.costing import average_after_receipt
 from supermarket.stock.models import StockBalance, StockBatch, StockMovement
 from supermarket.stock.rules import ADJUSTMENT_PERMISSIONS, MovementType, validate_delta
 from supermarket.stores.models import Store
@@ -127,12 +128,17 @@ def _lock_balance(
     return row.quantity, row.avg_cost_micro
 
 
-def lock_stock(ctx: Ctx, product_ids: Collection[UUID]) -> dict[UUID, int]:
-    """Lock the stock of these products, in product order, and return how much there is: for a
-    document that has to be judged as a whole before anything moves."""
+class StockNow(NamedTuple):
+    quantity: int
+    average: int | None
+
+
+def lock_stock(ctx: Ctx, product_ids: Collection[UUID]) -> dict[UUID, StockNow]:
+    """Lock the stock of these products, in product order, and return how much there is and its
+    average cost: for a document that needs to know before anything moves."""
     store_id, now = _store_id(ctx), ctx.clock.now()
     return {
-        product_id: _lock_balance(ctx.session, store_id, product_id, now)[0]
+        product_id: StockNow(*_lock_balance(ctx.session, store_id, product_id, now))
         for product_id in sorted(set(product_ids))
     }
 
@@ -312,6 +318,7 @@ def correct_receipt(
     old: Delivered,
     new: Delivered,
     batch_id: UUID | None,
+    average: int | None,
     delivered_at: datetime,
     correction_id: UUID,
     reason: str,
@@ -321,7 +328,8 @@ def correct_receipt(
     """Make stock, average cost and batches say `new` instead of `old` for one line of a posted
     delivery: one `receipt_correction` movement for the difference in quantity, if there is one.
     `batch_id` is the batch the line has now, `correction_id` the document of the correction.
-    All of it under the lock of the balance row, like `record_movement`."""
+    `average` is the average cost from now on; the caller works it out from the product's history
+    after `lock_stock`. All of it under the lock of the balance row, like `record_movement`."""
     store_id = _store_id(ctx)
     quantity, before = _lock_balance(ctx.session, store_id, product_id, occurred_at)
     delta = new.quantity - old.quantity
@@ -336,11 +344,6 @@ def correct_receipt(
             reason=reason,
             reference=reference,
             occurred_at=occurred_at,
-        )
-    average = before
-    if delta or new.unit_cost_micro != old.unit_cost_micro:
-        average = average_after_correction(
-            quantity, before, old.quantity, old.unit_cost_micro, new.quantity, new.unit_cost_micro
         )
     balance = quantity + delta
     if (balance, average) != (quantity, before):

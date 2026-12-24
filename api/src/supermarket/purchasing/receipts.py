@@ -39,6 +39,7 @@ from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.rules import business_day
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, PermissionDenied, ValidationFailed
+from supermarket.core.ids import uuid7
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.purchasing import orders
 from supermarket.purchasing.order_models import PurchaseOrder, PurchaseOrderLine
@@ -50,7 +51,7 @@ from supermarket.purchasing.receipt_models import (
 from supermarket.stock.batches import NewBatch, tracks_expiry
 from supermarket.stock.costing import unit_cost_micro
 from supermarket.stock.rules import MAX_DELTA, MovementType
-from supermarket.stock.service import record_movement
+from supermarket.stock.service import StockNow, lock_stock, record_movement
 from supermarket.stores.models import Store
 from supermarket.stores.service import get_store, lock_counter
 from supermarket.suppliers import service as suppliers
@@ -736,8 +737,11 @@ def post_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
 
     # From here on the tills wait for the products of the delivery.
     written: list[tuple[GoodsReceiptLine, UUID, NewBatch | None]] = []
+    found: list[tuple[GoodsReceiptLine, StockNow, UUID]] = []
     for line in sorted(lines, key=lambda ln: (ln.product_id, ln.position)):
+        before = lock_stock(ctx, [line.product_id])[line.product_id]
         if line.quantity == 0:
+            found.append((line, before, uuid7()))  # its place, should a correction fill it
             continue
         cost = line.pack_cost_minor
         batch = NewBatch(line.lot_code, line.expiry_date) if line.expiry_date else None
@@ -753,9 +757,13 @@ def post_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
             occurred_at=now,
         )
         written.append((line, movement.id, batch))
+        found.append((line, before, movement.id))
     for line, movement_id, batch in written:
         line.movement_id = movement_id
         line.batch_id = batch.id if batch else None
+    for line, before, place in found:
+        line.balance_before, line.average_before_micro = before
+        line.ledger_position = place
     if order is not None:
         ordered = {ln.id: ln for ln in order.lines}
         for line in lines:

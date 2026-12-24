@@ -26,6 +26,16 @@ def upgrade() -> None:
         "ALTER TABLE stock_movements ADD CONSTRAINT stock_movements_type "
         f"CHECK (movement_type IN ({OLD_TYPES}, 'receipt_correction'))"
     )
+    # What a posted line found, for recalculating the average cost when a line is corrected, and
+    # its place among the product's movements (its own movement's id, if it has one).
+    op.execute(
+        """
+        ALTER TABLE goods_receipt_lines
+            ADD COLUMN balance_before bigint,
+            ADD COLUMN average_before_micro bigint,
+            ADD COLUMN ledger_position uuid
+        """
+    )
     # Insert-only: a posted line is never edited, its latest correction says what is true.
     # (movement_id, corrected_at) is the movement's key, without a foreign key (migration 0028).
     op.execute(
@@ -49,6 +59,7 @@ def upgrade() -> None:
             movement_id uuid,
             average_before_micro bigint,
             average_after_micro bigint,
+            average_replayed boolean,
             reason text NOT NULL
                 CONSTRAINT goods_receipt_corrections_reason CHECK (char_length(reason) <= 500),
             corrected_by uuid REFERENCES users (id),
@@ -163,6 +174,10 @@ def downgrade() -> None:
     op.execute("ALTER TABLE stock_batch_entries DROP COLUMN correction_id")
     op.execute("ALTER TABLE stock_batch_entries ALTER COLUMN movement_id SET NOT NULL")
     op.execute("DROP TABLE goods_receipt_corrections")
+    op.execute(
+        "ALTER TABLE goods_receipt_lines DROP COLUMN balance_before, "
+        "DROP COLUMN average_before_micro, DROP COLUMN ledger_position"
+    )
     # So do the movements: NOT VALID accepts the corrections already in the ledger.
     op.execute("ALTER TABLE stock_movements DROP CONSTRAINT stock_movements_type")
     op.execute(

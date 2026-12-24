@@ -3,12 +3,14 @@
 A unit cost is in micro-minor per base unit (piece or gram). None means unknown, never 0.
 """
 
+from collections.abc import Iterable
+from typing import NamedTuple
+
 from supermarket.checkout.rules import divide_round
 
 MICRO = 1_000_000
 MAX_PACK_COST_MINOR = 10**12
 MAX_PACK_SIZE = 1_000_000
-MAX_UNIT_COST_MICRO = MAX_PACK_COST_MINOR * MICRO  # the dearest pack, holding one unit
 
 
 def unit_cost_micro(pack_cost_minor: int, pack_size: int) -> int:
@@ -30,32 +32,31 @@ def average_after_receipt(
     return divide_round(balance * average + received * cost, balance + received)
 
 
-def average_after_removal(
-    balance: int, average: int | None, removed: int, cost: int | None
-) -> int | None:
-    """Take `removed` units back out at the `cost` they came in at. The average is kept when
-    that cannot be worked out: nothing would be left, a cost is unknown, or the rest would
-    have a negative value or cost more a unit than anything can."""
-    left = balance - removed
-    if average is None or cost is None or left <= 0:
-        return average
-    value = balance * average - removed * cost
-    return divide_round(value, left) if 0 <= value <= left * MAX_UNIT_COST_MICRO else average
+class Receipt(NamedTuple):
+    """Goods received, and by how much all other movements changed the stock between them and
+    the next goods received."""
+
+    quantity: int  # 0: they never came
+    cost: int | None
+    moved_after: int
 
 
-def average_after_correction(
-    balance: int,
-    average: int | None,
-    old_quantity: int,
-    old_cost: int | None,
-    quantity: int,
-    cost: int | None,
-) -> int | None:
-    """A delivery is taken back out as it was recorded, then received as it really was."""
-    average = average_after_removal(balance, average, old_quantity, old_cost)
-    if quantity == 0:
-        return average
-    return average_after_receipt(balance - old_quantity, average, quantity, cost)
+class Replay(NamedTuple):
+    before: list[tuple[int, int | None]]  # the balance and the average each receipt found
+    balance: int
+    average: int | None
+
+
+def replay(balance: int, average: int | None, receipts: Iterable[Receipt]) -> Replay:
+    """The history of a product's stock from a known point on. Only goods received change the
+    average, so what else moved between two receipts counts as one sum."""
+    before = []
+    for quantity, cost, moved_after in receipts:
+        before.append((balance, average))
+        if quantity:
+            average = average_after_receipt(balance, average, quantity, cost)
+        balance += quantity + moved_after
+    return Replay(before, balance, average)
 
 
 def value_minor(quantity: int, average: int | None) -> int | None:

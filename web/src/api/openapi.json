@@ -7156,6 +7156,17 @@
       "ReceiptCorrectionOut": {
         "description": "What a correction set the line to.",
         "properties": {
+          "average_replayed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Replayed"
+          },
           "batch_id": {
             "anyOf": [
               {
@@ -7271,7 +7282,8 @@
           "reason",
           "corrected_by_id",
           "corrected_by_name",
-          "corrected_at"
+          "corrected_at",
+          "average_replayed"
         ],
         "title": "ReceiptCorrectionOut",
         "type": "object"

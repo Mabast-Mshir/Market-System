@@ -35,6 +35,13 @@ class GoodsReceiptLine(Base):
     # The movement's key, with the receipt's posted_at (every movement of a receipt is recorded
     # at that moment); not a foreign key (migration 0031).
     movement_id: Mapped[UUID | None]
+    # Written at posting, under the lock of the product's balance: the stock and its average cost
+    # that the line found, and its place among the product's movements (ids are given under that
+    # lock, so they are in the order the stock moved). A correction of an earlier line renews the
+    # first two (cost_history.py).
+    balance_before: Mapped[int | None] = mapped_column(BigInteger)
+    average_before_micro: Mapped[int | None] = mapped_column(BigInteger)
+    ledger_position: Mapped[UUID | None]
 
     product: Mapped[Product] = relationship()
 
@@ -96,6 +103,9 @@ class GoodsReceiptCorrection(Base):
     movement_id: Mapped[UUID | None]
     average_before_micro: Mapped[int | None] = mapped_column(BigInteger)
     average_after_micro: Mapped[int | None] = mapped_column(BigInteger)
+    # Whether the average was recalculated. False: the history did not add up to the stock, so
+    # the average was left alone. NULL: neither quantity nor cost changed.
+    average_replayed: Mapped[bool | None]
     reason: Mapped[str]
     corrected_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     corrected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

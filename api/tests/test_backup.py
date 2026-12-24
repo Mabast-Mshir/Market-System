@@ -262,6 +262,29 @@ def test_scratch_restore_database_is_dropped(scratch_database, monkeypatch):
     assert leftover_scratch_databases() == []
 
 
+def test_the_scratch_database_is_dropped_under_an_open_session(scratch_database, monkeypatch):
+    """A session of ours that is still there does not keep the scratch database."""
+    result = create_backup(scratch_database, now=NOW)
+    held = []
+    compare = restore_mod._compare
+
+    def compare_and_stay(settings, scratch, manifest):
+        url = make_url(settings.owner_url).set(database=scratch)
+        held.append(create_engine(url))
+        held.append(held[0].connect())
+        held[1].execute(text("select 1"))
+        return compare(settings, scratch, manifest)
+
+    monkeypatch.setattr(restore_mod, "_compare", compare_and_stay)
+    try:
+        check = run_restore_check(scratch_database, result.path, result.manifest)
+        assert check.ok, check.problems
+        assert leftover_scratch_databases() == []
+    finally:
+        held[1].invalidate()
+        held[0].dispose()
+
+
 def test_rows_committed_after_the_snapshot_are_not_in_the_backup(scratch_database, monkeypatch):
     s = scratch_database
     real_spawn = backup_mod._spawn_pg_dump

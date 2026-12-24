@@ -4784,6 +4784,8 @@ export interface components {
          * @description What a correction set the line to.
          */
         ReceiptCorrectionOut: {
+            /** Average Replayed */
+            average_replayed: boolean | null;
             /** Batch Id */
             batch_id: string | null;
             /**
