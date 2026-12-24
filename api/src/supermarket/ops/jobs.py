@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pyrage
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
 from supermarket.core.clock import Clock
@@ -39,8 +39,11 @@ from supermarket.ops.retention import (
     wal_segment_precedes,
 )
 from supermarket.ops.targets import WAL_PREFIX, target_from_url
+from supermarket.purchasing import suggestions
+from supermarket.stock import daily_sales
 from supermarket.stock.ledger_check import verify_ledger
 from supermarket.stored_value.service import expire_due, verify_stored_value_ledger
+from supermarket.stores.models import Store
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +97,8 @@ JOB_SCHEDULE: dict[str, JobSpec] = {
     "verify_ledger": JobSpec(timedelta(hours=36), cron={"hour": 5, "minute": 0}),
     "loyalty_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 30}),
     "stored_value_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 45}),
+    "daily_sales": JobSpec(timedelta(hours=36), cron={"hour": 4, "minute": 30}),
+    "suggestions": JobSpec(timedelta(hours=36), cron={"hour": 5, "minute": 0}),
     "mail_retention": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 15}),
     # Every minute; a run that had nothing to send is recorded only every 12 h.
     "send_receipt_emails": JobSpec(
@@ -365,6 +370,26 @@ def job_stored_value_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
         detail = expire_due(session, clock.now())
         session.commit()
     return detail
+
+
+def job_daily_sales(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Sum up the sales of every business day that is over and not done yet, up to 90 days back:
+    one transaction a day, oldest first (see `daily_sales`)."""
+    return daily_sales.fill_missing_days(engine, clock.now())
+
+
+def job_suggestions(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Rebuild every store's reorder suggestions, one transaction a store. The day that ended at
+    a 04:00 cut-off is summed up first: at 04:30 it was too fresh (see `daily_sales.GRACE`)."""
+    counts = Counter(days=daily_sales.fill_missing_days(engine, clock.now())["days"])
+    with engine.connect() as conn, Session(bind=conn) as session:
+        store_ids = list(session.scalars(select(Store.id).order_by(Store.id)))
+    for store_id in store_ids:
+        with engine.connect() as conn, Session(bind=conn) as session:
+            refreshed = suggestions.refresh(session, store_id, clock.now())
+            session.commit()
+        counts.update(suggestions=refreshed.products, without_supplier=refreshed.without_supplier)
+    return {"stores": len(store_ids), "suggestions": 0, "without_supplier": 0, **counts}
 
 
 # At most this many messages are sent in one run.

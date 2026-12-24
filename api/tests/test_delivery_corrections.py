@@ -282,6 +282,91 @@ def test_a_history_that_does_not_add_up_leaves_the_average(world, db, caplog):  
     ).all() == [False, None]
 
 
+def replayed(answer):
+    return answer["receipt"]["lines"][0]["corrections"][-1]["average_replayed"]
+
+
+def found(db, row):
+    """The stock and the average a posted line keeps as what it found."""
+    return db.execute(
+        select(GoodsReceiptLine.balance_before, GoodsReceiptLine.average_before_micro).where(
+            GoodsReceiptLine.id == UUID(row["id"])
+        )
+    ).one()
+
+
+def sold_with_a_late_id(db, clock, store, product, quantity, monkeypatch):
+    """A sale whose movement sorts after everything that follows it."""
+    with monkeypatch.context() as patched:
+        late = UUID("ffffffff-ffff-7fff-bfff-ffffffffffff")
+        patched.setattr("supermarket.stock.service.uuid7", lambda: late)
+        sell(db, clock, store, product, quantity)
+
+
+def test_ids_out_of_order_around_a_later_delivery_are_noticed(
+    world,  # noqa: F811
+    db,
+    clock,
+    monkeypatch,
+):
+    """The end adds up all the same: only what the later delivery found tells."""
+    manager, store, acme, milk, *_ = world
+    early, early_row = at(manager, acme, milk, 10, 90)  # really 100
+    sold_with_a_late_id(db, clock, store, milk, 8, monkeypatch)
+    late, late_row = at(manager, acme, milk, 10, 200)
+    before = balance(db, store, milk)
+    assert found(db, late_row) == (2, 90 * MICRO)
+    assert replayed(ok(correct(manager, early, early_row, pack_cost_minor=100))) is False
+    assert balance(db, store, milk) == before  # not 150
+    # what the later one found came from the wrong cost: correcting it cannot start there
+    assert found(db, late_row) == (None, None)
+    assert replayed(ok(correct(manager, late, late_row, pack_cost_minor=220))) is False
+    assert balance(db, store, milk) == before
+    sound(db, store)
+
+
+def test_a_quantity_corrected_before_a_later_delivery_with_ids_out_of_order(
+    world,  # noqa: F811
+    db,
+    clock,
+    monkeypatch,
+):
+    manager, store, acme, milk, *_ = world
+    early, early_row = at(manager, acme, milk, 12, 100)
+    sold_with_a_late_id(db, clock, store, milk, 8, monkeypatch)
+    _, late_row = at(manager, acme, milk, 10, 200)
+    average = balance(db, store, milk)[1]
+    assert replayed(ok(correct(manager, early, early_row, quantity=10))) is False
+    assert balance(db, store, milk) == (12, average)
+    assert found(db, late_row) == (None, None)
+
+
+def test_a_cost_that_could_not_be_replayed_clears_what_later_lines_found(
+    world,  # noqa: F811
+    db,
+):
+    manager, store, acme, milk, *_ = world
+    at(manager, acme, milk, 10, 20)
+    first, first_row = at(manager, acme, milk, 10, 400)
+    second, second_row = at(manager, acme, milk, 10, 60)
+    _, eggs_row = at(manager, acme, world[-1], 10, 60)
+    db.execute(
+        text("update goods_receipt_lines set balance_before = 9 where id = :i"),
+        {"i": first_row["id"]},
+    )
+    assert replayed(ok(correct(manager, first, first_row, pack_cost_minor=40))) is False
+    assert found(db, first_row) == (9, 20 * MICRO)  # its own stay: nothing before it changed
+    assert found(db, second_row) == (None, None)
+    assert found(db, eggs_row) == (0, None)  # another product's
+    average = balance(db, store, milk)[1]
+    # the quantities alone would have added up, from an average holding the wrong 400
+    assert replayed(ok(correct(manager, second, second_row, pack_cost_minor=70))) is False
+    assert balance(db, store, milk) == (30, average)
+    # a delivery after that has a known start again
+    third, third_row = at(manager, acme, milk, 10, 80)
+    assert replayed(ok(correct(manager, third, third_row, pack_cost_minor=90))) is True
+
+
 def test_correct_after_most_was_sold(world, db, clock):  # noqa: F811
     manager, store, acme, _, _, yog, _ = world
     receipt, row = delivered(manager, acme, yog, 100, expiry_date=FEB)

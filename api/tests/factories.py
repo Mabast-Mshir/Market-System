@@ -258,7 +258,13 @@ def purge_store(
                 p,
             )
             conn.execute(text("delete from stock_batches where store_id = :s"), p)
-            conn.execute(text("delete from product_stock_levels where store_id = :s"), p)
+            for table in (
+                "purchase_suggestions",
+                "product_daily_sales",
+                "daily_sales_days",
+                "product_stock_levels",
+            ):
+                conn.execute(text(f"delete from {table} where store_id = :s"), p)
             conn.execute(text("delete from stock_movements where store_id = :s"), p)
             conn.execute(text("delete from stock_balances where store_id = :s"), p)
             conn.execute(text("delete from prices where store_id = :s"), p)
@@ -361,6 +367,8 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from stock_balances where store_id = :s", p),
             ("select count(*) from stock_batches where store_id = :s", p),
             ("select count(*) from product_stock_levels where store_id = :s", p),
+            ("select count(*) from purchase_suggestions where store_id = :s", p),
+            ("select count(*) from daily_sales_days where store_id = :s", p),
             ("select count(*) from checkout_settings where store_id = :s", p),
             ("select count(*) from tills where store_id = :s", p),
             ("select count(*) from baskets where store_id = :s", p),

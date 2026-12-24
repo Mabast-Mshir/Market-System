@@ -1303,6 +1303,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/purchase-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Suggestions */
+        get: operations["list_suggestions_api_purchase_suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/purchase-suggestions/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Suggested Products
+         * @description The products of one supplier; without `supplier_id`, those that have none.
+         */
+        get: operations["list_suggested_products_api_purchase_suggestions_products_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/purchase-suggestions/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh */
+        post: operations["refresh_api_purchase_suggestions_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/purchase-suggestions/{supplier_id}/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Order Suggested */
+        post: operations["order_suggested_api_purchase_suggestions__supplier_id__order_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/stored-value": {
         parameters: {
             query?: never;
@@ -2654,6 +2725,10 @@ export interface components {
             redeem_value_minor: number;
             /** Refund Limit Minor */
             refund_limit_minor: number | null;
+            /** Reorder Cover Days */
+            reorder_cover_days: number;
+            /** Reorder Sales Days */
+            reorder_sales_days: number;
             /** Scale Layouts */
             scale_layouts: {
                 [key: string]: unknown;
@@ -2720,6 +2795,10 @@ export interface components {
             redeem_value_minor?: number | null;
             /** Refund Limit Minor */
             refund_limit_minor?: number | null;
+            /** Reorder Cover Days */
+            reorder_cover_days?: number | null;
+            /** Reorder Sales Days */
+            reorder_sales_days?: number | null;
             /** Scale Layouts */
             scale_layouts?: {
                 [key: string]: unknown;
@@ -5537,6 +5616,107 @@ export interface components {
             refunded_to_cards_minor: number;
             /** Store Credit Issued Minor */
             store_credit_issued_minor: number;
+        };
+        /** SuggestedLineIn */
+        SuggestedLineIn: {
+            /** Packs */
+            packs: number;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+        };
+        /** SuggestedOrderBody */
+        SuggestedOrderBody: {
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
+            /** Lines */
+            lines: components["schemas"]["SuggestedLineIn"][];
+        };
+        /** SuggestedSupplierOut */
+        SuggestedSupplierOut: {
+            /** Code */
+            code: string;
+            /** Lead Time Days */
+            lead_time_days: number;
+            /** Name */
+            name: string;
+            /** Products */
+            products: number;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+        };
+        /**
+         * SuggestionOut
+         * @description Quantities in base units, as they were at `suggested_at`.
+         */
+        SuggestionOut: {
+            /** Balance */
+            balance: number;
+            /** Cover Days */
+            cover_days: number;
+            /** Lead Time Days */
+            lead_time_days: number | null;
+            /** Min Level */
+            min_level: number;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** On Order */
+            on_order: number;
+            /** Pack Size */
+            pack_size: number | null;
+            /** Packs */
+            packs: number | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Reorder Level */
+            reorder_level: number;
+            /** Sales Days */
+            sales_days: number;
+            /** Sku */
+            sku: string;
+            /** Sold */
+            sold: number;
+            /**
+             * Suggested At
+             * Format: date-time
+             */
+            suggested_at: string;
+            /** Supplier Id */
+            supplier_id: string | null;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** SuggestionPage */
+        SuggestionPage: {
+            /** Items */
+            items: components["schemas"]["SuggestionOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** SuggestionsOut */
+        SuggestionsOut: {
+            /** Suggested At */
+            suggested_at: string | null;
+            /** Suppliers */
+            suppliers: components["schemas"]["SuggestedSupplierOut"][];
+            /** Without Supplier */
+            without_supplier: number;
         };
         /**
          * SummaryOut
@@ -8940,6 +9120,114 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrderTextOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_suggestions_api_purchase_suggestions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionsOut"];
+                };
+            };
+        };
+    };
+    list_suggested_products_api_purchase_suggestions_products_get: {
+        parameters: {
+            query?: {
+                supplier_id?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_api_purchase_suggestions_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestionsOut"];
+                };
+            };
+        };
+    };
+    order_suggested_api_purchase_suggestions__supplier_id__order_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supplier_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestedOrderBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderOut"];
                 };
             };
             /** @description Validation Error */

@@ -23,7 +23,7 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StrictInt
-from sqlalchemy import BigInteger, Uuid, any_, bindparam, cast, func, select, tuple_
+from sqlalchemy import BigInteger, Select, Uuid, any_, bindparam, cast, exists, func, select, tuple_
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, lazyload, object_session
@@ -172,23 +172,25 @@ def list_orders(
     return items, encode_time_cursor(last.created_at, last.id) if last else None
 
 
-def on_order(session: Session, store_id: UUID, product_ids: Sequence[UUID]) -> dict[UUID, int]:
-    """Base units still to come on sent and partly received orders, per product; a product
-    with none is left out."""
+def still_to_come(store_id: UUID) -> Select[tuple[UUID, int]]:
+    """Per product, the base units still to come on sent and partly received orders."""
     line = PurchaseOrderLine
     outstanding = func.greatest(
         cast(line.packs, BigInteger) * line.pack_size - line.quantity_received, 0
     )
+    return (
+        select(line.product_id, func.sum(outstanding).label("quantity"))
+        .join(PurchaseOrder, PurchaseOrder.id == line.order_id)
+        .where(PurchaseOrder.store_id == store_id, PurchaseOrder.status.in_(OPEN))
+        .group_by(line.product_id)
+    )
+
+
+def on_order(session: Session, store_id: UUID, product_ids: Sequence[UUID]) -> dict[UUID, int]:
+    """Base units still to come of these products; a product with none is left out."""
     wanted = bindparam("products", list(product_ids), type_=ARRAY(Uuid))
     rows = session.execute(
-        select(line.product_id, func.sum(outstanding))
-        .join(PurchaseOrder, PurchaseOrder.id == line.order_id)
-        .where(
-            PurchaseOrder.store_id == store_id,
-            PurchaseOrder.status.in_(OPEN),
-            line.product_id == any_(wanted),
-        )
-        .group_by(line.product_id)
+        still_to_come(store_id).where(PurchaseOrderLine.product_id == any_(wanted))
     )
     return {product_id: int(total) for product_id, total in rows if total}
 
@@ -389,6 +391,11 @@ def _record(
 
 def hash_request(request: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+
+
+def key_used(session: Session, key: UUID) -> bool:
+    """Whether an order was made with this key: `create_order` will replay it, or refuse."""
+    return session.scalar(select(exists().where(PurchaseOrder.idempotency_key == key))) or False
 
 
 def _replay(ctx: Ctx, key: UUID, request_hash: str) -> PurchaseOrder | None:

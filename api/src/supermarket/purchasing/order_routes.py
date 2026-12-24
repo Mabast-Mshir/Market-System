@@ -153,7 +153,7 @@ def _line_out(line: PurchaseOrderLine, costs: bool) -> OrderLineOut:
     )
 
 
-def _order_out(ctx: Ctx, order: PurchaseOrder) -> OrderOut:
+def order_out(ctx: Ctx, order: PurchaseOrder) -> OrderOut:
     supplier = suppliers.get_supplier(ctx.session, order.supplier_id)
     costs = _sees_costs(ctx)
     return OrderOut(
@@ -221,12 +221,12 @@ def create_order(body: OrderCreateBody, ctx: ManageCtx) -> OrderOut:
         notes=body.notes,
         expected_date=body.expected_date,
     )
-    return _order_out(ctx, order)
+    return order_out(ctx, order)
 
 
 @router.get("/{order_id}")
 def get_order(order_id: UUID, ctx: ReadCtx) -> OrderOut:
-    return _order_out(ctx, orders.get_order(ctx, order_id))
+    return order_out(ctx, orders.get_order(ctx, order_id))
 
 
 @router.put("/{order_id}")
@@ -240,27 +240,27 @@ def update_order(order_id: UUID, body: OrderUpdateBody, ctx: ManageCtx) -> Order
         notes=body.notes,
         expected_date=body.expected_date,
     )
-    return _order_out(ctx, order)
+    return order_out(ctx, order)
 
 
 @router.post("/{order_id}/send")
 def send_order(order_id: UUID, body: OrderSendBody, ctx: ManageCtx) -> OrderOut:
-    return _order_out(ctx, orders.send_order(ctx, order_id, body.expected_updated_at))
+    return order_out(ctx, orders.send_order(ctx, order_id, body.expected_updated_at))
 
 
 @router.post("/{order_id}/cancel")
 def cancel_order(order_id: UUID, ctx: ManageCtx) -> OrderOut:
-    return _order_out(ctx, orders.cancel_order(ctx, order_id))
+    return order_out(ctx, orders.cancel_order(ctx, order_id))
 
 
 @router.post("/{order_id}/close-short")
 def close_short(order_id: UUID, ctx: ManageCtx) -> OrderOut:
-    return _order_out(ctx, orders.close_short(ctx, order_id))
+    return order_out(ctx, orders.close_short(ctx, order_id))
 
 
 @router.post("/{order_id}/copy", status_code=201)
 def copy_order(order_id: UUID, body: OrderCopyBody, ctx: ManageCtx) -> OrderOut:
-    return _order_out(ctx, orders.copy_order(ctx, order_id, body.idempotency_key))
+    return order_out(ctx, orders.copy_order(ctx, order_id, body.idempotency_key))
 
 
 @router.get("/{order_id}/text")

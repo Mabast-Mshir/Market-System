@@ -1160,6 +1160,14 @@
             ],
             "title": "Refund Limit Minor"
           },
+          "reorder_cover_days": {
+            "title": "Reorder Cover Days",
+            "type": "integer"
+          },
+          "reorder_sales_days": {
+            "title": "Reorder Sales Days",
+            "type": "integer"
+          },
           "scale_layouts": {
             "items": {
               "additionalProperties": true,
@@ -1224,7 +1232,9 @@
           "gift_card_expiry_months",
           "store_credit_refunds",
           "store_credit_expiry_months",
-          "receipt_email_enabled"
+          "receipt_email_enabled",
+          "reorder_sales_days",
+          "reorder_cover_days"
         ],
         "title": "CheckoutSettingsOut",
         "type": "object"
@@ -1469,6 +1479,28 @@
               }
             ],
             "title": "Refund Limit Minor"
+          },
+          "reorder_cover_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reorder Cover Days"
+          },
+          "reorder_sales_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reorder Sales Days"
           },
           "scale_layouts": {
             "anyOf": [
@@ -9198,6 +9230,273 @@
         "title": "StoredValueSection",
         "type": "object"
       },
+      "SuggestedLineIn": {
+        "additionalProperties": false,
+        "properties": {
+          "packs": {
+            "title": "Packs",
+            "type": "integer"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "packs"
+        ],
+        "title": "SuggestedLineIn",
+        "type": "object"
+      },
+      "SuggestedOrderBody": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedLineIn"
+            },
+            "maxItems": 5000,
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines",
+          "idempotency_key"
+        ],
+        "title": "SuggestedOrderBody",
+        "type": "object"
+      },
+      "SuggestedSupplierOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "lead_time_days": {
+            "title": "Lead Time Days",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "products": {
+            "title": "Products",
+            "type": "integer"
+          },
+          "supplier_id": {
+            "format": "uuid",
+            "title": "Supplier Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "supplier_id",
+          "code",
+          "name",
+          "lead_time_days",
+          "products"
+        ],
+        "title": "SuggestedSupplierOut",
+        "type": "object"
+      },
+      "SuggestionOut": {
+        "description": "Quantities in base units, as they were at `suggested_at`.",
+        "properties": {
+          "balance": {
+            "title": "Balance",
+            "type": "integer"
+          },
+          "cover_days": {
+            "title": "Cover Days",
+            "type": "integer"
+          },
+          "lead_time_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Time Days"
+          },
+          "min_level": {
+            "title": "Min Level",
+            "type": "integer"
+          },
+          "name": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Name",
+            "type": "object"
+          },
+          "on_order": {
+            "title": "On Order",
+            "type": "integer"
+          },
+          "pack_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack Size"
+          },
+          "packs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packs"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "reorder_level": {
+            "title": "Reorder Level",
+            "type": "integer"
+          },
+          "sales_days": {
+            "title": "Sales Days",
+            "type": "integer"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "sold": {
+            "title": "Sold",
+            "type": "integer"
+          },
+          "suggested_at": {
+            "format": "date-time",
+            "title": "Suggested At",
+            "type": "string"
+          },
+          "supplier_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Id"
+          },
+          "unit_type": {
+            "enum": [
+              "each",
+              "weight"
+            ],
+            "title": "Unit Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "unit_type",
+          "supplier_id",
+          "pack_size",
+          "packs",
+          "lead_time_days",
+          "balance",
+          "on_order",
+          "min_level",
+          "reorder_level",
+          "sold",
+          "sales_days",
+          "cover_days",
+          "suggested_at"
+        ],
+        "title": "SuggestionOut",
+        "type": "object"
+      },
+      "SuggestionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "SuggestionPage",
+        "type": "object"
+      },
+      "SuggestionsOut": {
+        "properties": {
+          "suggested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested At"
+          },
+          "suppliers": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedSupplierOut"
+            },
+            "title": "Suppliers",
+            "type": "array"
+          },
+          "without_supplier": {
+            "title": "Without Supplier",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "suggested_at",
+          "suppliers",
+          "without_supplier"
+        ],
+        "title": "SuggestionsOut",
+        "type": "object"
+      },
       "SummaryOut": {
         "description": "The values the web needs to describe the promotion (\"3 for 5.00\", \"10% off\").",
         "properties": {
@@ -15183,6 +15482,180 @@
         "summary": "Order Text",
         "tags": [
           "purchase orders"
+        ]
+      }
+    },
+    "/api/purchase-suggestions": {
+      "get": {
+        "operationId": "list_suggestions_api_purchase_suggestions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Suggestions",
+        "tags": [
+          "purchase suggestions"
+        ]
+      }
+    },
+    "/api/purchase-suggestions/products": {
+      "get": {
+        "description": "The products of one supplier; without `supplier_id`, those that have none.",
+        "operationId": "list_suggested_products_api_purchase_suggestions_products_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "supplier_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Supplier Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Suggested Products",
+        "tags": [
+          "purchase suggestions"
+        ]
+      }
+    },
+    "/api/purchase-suggestions/refresh": {
+      "post": {
+        "operationId": "refresh_api_purchase_suggestions_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Refresh",
+        "tags": [
+          "purchase suggestions"
+        ]
+      }
+    },
+    "/api/purchase-suggestions/{supplier_id}/order": {
+      "post": {
+        "operationId": "order_suggested_api_purchase_suggestions__supplier_id__order_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "supplier_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Supplier Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestedOrderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Order Suggested",
+        "tags": [
+          "purchase suggestions"
         ]
       }
     },

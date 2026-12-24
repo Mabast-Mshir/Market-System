@@ -68,6 +68,8 @@ class CheckoutSettingsPatch(BaseModel):
     store_credit_refunds: str | None = None
     store_credit_expiry_months: int | None = None
     receipt_email_enabled: bool | None = None
+    reorder_sales_days: int | None = None
+    reorder_cover_days: int | None = None
 
 
 # Loyalty field ranges (the migration's CHECKs say the same).
@@ -81,6 +83,8 @@ LOYALTY_RANGES = {
 POINTS_EXPIRY_MAX = 120
 GIFT_CARD_EXPIRY_MAX = 120
 STORE_CREDIT_EXPIRY_MAX = 120
+# How many days of sales give the rate, and how many days an order should last (as the CHECKs).
+REORDER_RANGES = {"reorder_sales_days": (7, 90), "reorder_cover_days": (1, 60)}
 
 _FIELDS = tuple(CheckoutSettingsPatch.model_fields)
 
@@ -206,6 +210,9 @@ def _validate(values: dict[str, Any]) -> None:
         0 <= values["store_credit_expiry_months"] <= STORE_CREDIT_EXPIRY_MAX
     ):
         raise _bad("store_credit_expiry_invalid", "store_credit_expiry_months must be 0-120")
+    for field, (low, high) in REORDER_RANGES.items():
+        if field in values and not low <= values[field] <= high:
+            raise _bad("reorder_days_invalid", f"{field} must be {low}-{high}")
 
 
 def _check_markdown_prefix(row: CheckoutSettings, values: dict[str, Any]) -> None:

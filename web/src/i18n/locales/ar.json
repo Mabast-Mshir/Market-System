@@ -323,7 +323,10 @@
     "supplier_return_over_stock": "الكمية أكبر من المخزون المسجّل. راجعها، أو أكّد الإرجاع رغم ذلك.",
     "supplier_return_voided": "تم إلغاء هذا المرتجع من قبل",
     "supplier_return_empty": "لا توجد أصناف في هذا المرتجع",
-    "supplier_return_too_many_lines": "المرتجع 1,000 سطر على الأكثر"
+    "supplier_return_too_many_lines": "المرتجع 1,000 سطر على الأكثر",
+    "reorder_days_invalid": "استخدم من 7 إلى 90 يوماً من المبيعات، ومن يوم إلى 60 يوماً للتغطية",
+    "suggestion_gone": "لم يعد أحد المنتجات مقترحاً، وقد يكون في أمر شراء آخر. حدّث القائمة.",
+    "suggestion_outdated": "تغيّر مورد أحد المنتجات أو حجم عبوته. حدّث القائمة."
   },
   "products": {
     "list": {
@@ -634,6 +637,9 @@
       "wal_offsite_sync": "مزامنة السجلات خارج الموقع",
       "disk_space": "فحص مساحة القرص",
       "loyalty_expiry": "انتهاء نقاط الولاء",
+      "stored_value_expiry": "انتهاء صلاحية بطاقات الهدايا",
+      "daily_sales": "ملخص المبيعات اليومية",
+      "suggestions": "اقتراحات إعادة الطلب",
       "mail_retention": "حذف الرسائل القديمة",
       "send_receipt_emails": "إرسال الإيصالات بالبريد"
     },

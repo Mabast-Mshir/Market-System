@@ -326,6 +326,7 @@ def correct_line(
             line.id,
             delivered.quantity,
             delivered.unit_cost_micro,
+            change=new.quantity - old.quantity,
             balance=stock.quantity + new.quantity - old.quantity,
         )
         replayed = history is not None

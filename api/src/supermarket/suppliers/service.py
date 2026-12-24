@@ -25,7 +25,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
-from sqlalchemy import Row, func, select, text, tuple_
+from sqlalchemy import Row, and_, func, select, text, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -586,6 +586,10 @@ def remove_supplier_product(ctx: Ctx, supplier_id: UUID, product_id: UUID) -> UU
 def is_preferred(row: SupplierProduct, supplier: Supplier) -> bool:
     """Whether the supplier is the product's preferred one now: chosen, and active."""
     return row.is_preferred and supplier.active
+
+
+# The same in SQL, for a query that joins the two.
+PREFERRED = and_(SupplierProduct.is_preferred, Supplier.active)
 
 
 def preferred_supplier_id(offers: Sequence[Offer]) -> UUID | None:

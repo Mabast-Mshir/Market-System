@@ -256,4 +256,7 @@ export const API_ERROR_CODES = [
   "supplier_return_voided",
   "supplier_return_empty",
   "supplier_return_too_many_lines",
+  "reorder_days_invalid",
+  "suggestion_gone",
+  "suggestion_outdated",
 ] as const;

@@ -69,3 +69,25 @@ class StockBatchEntry(Base):
     correction_id: Mapped[UUID | None]  # goods_receipt_corrections (migration 0032)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     quantity_delta: Mapped[int] = mapped_column(BigInteger)
+
+
+class DailySalesDay(Base):
+    """A business day whose sales are summed up in ProductDailySales (stock/daily_sales.py)."""
+
+    __tablename__ = "daily_sales_days"
+
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"), primary_key=True)
+    business_day: Mapped[date] = mapped_column(primary_key=True)
+    summarised_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ProductDailySales(Base):
+    """What a product sold on a business day, in base units; no row if it did not move."""
+
+    __tablename__ = "product_daily_sales"
+
+    store_id: Mapped[UUID] = mapped_column(primary_key=True)
+    business_day: Mapped[date] = mapped_column(primary_key=True)
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    quantity_sold: Mapped[int] = mapped_column(BigInteger)
+    quantity_returned: Mapped[int] = mapped_column(BigInteger)  # also what was thrown away

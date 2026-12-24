@@ -8,6 +8,14 @@ is in the lines. So the result is exactly what it would be had each line been ty
 The order is that of the movements' ids, which are given under the lock of the balance row.
 `occurred_at` is read before that lock is waited for, so it can disagree with what really came
 first when a till and a delivery meet.
+
+The ids can still be out of order: two server processes that move a product within the same
+millisecond (the rest of an id is random), or a server clock that is set back. If only sales
+and the like change places among themselves nothing is lost, but across a delivery the average
+would come out wrong although the end adds up. So each later line must also be seen to find the
+stock it did find, but for the difference this correction makes. If not, the average is left
+alone, and the before-values of the later lines, which came from the wrong values, are cleared:
+correcting one of those then leaves the average alone too, instead of starting from them.
 """
 
 import logging
@@ -67,12 +75,14 @@ def replay_from(
     quantity: int,
     cost: int | None,
     *,
+    change: int,
     balance: int,
 ) -> Replay | None:
     """Replay the product of a posted line from that line on, as if it had brought `quantity` at
-    `cost`, and renew what the later lines found. The caller holds the lock of the product's
-    balance, which will be `balance`. None, with nothing changed, if the history does not lead
-    there: what the average would be is then not known."""
+    `cost`, and renew what the later lines found. `change` is how much more that is than what
+    was true of the line so far. The caller holds the lock of the product's balance, which will
+    be `balance`. None if the history does not lead there, or not by way of what the later lines
+    found: what the average would be is then not known, nor is what they found."""
     # read again: another correction may have renewed it while this one waited for the lock
     start = session.execute(
         select(
@@ -90,6 +100,16 @@ def replay_from(
             receipt.store_id,
             why,
         )
+        later = update(GoodsReceiptLine).where(
+            GoodsReceiptLine.product_id == start.product_id,
+            GoodsReceiptLine.receipt_id.in_(
+                select(GoodsReceipt.id).where(GoodsReceipt.store_id == receipt.store_id)
+            ),
+            GoodsReceiptLine.balance_before.is_not(None),
+        )
+        if start.ledger_position is not None:  # without one, it came before all that have one
+            later = later.where(GoodsReceiptLine.ledger_position > start.ledger_position)
+        session.execute(later.values(balance_before=None, average_before_micro=None))
 
     if start.ledger_position is None or start.balance_before is None:
         return unknown("the line does not say what it found")
@@ -118,6 +138,13 @@ def replay_from(
     result = replay(start.balance_before, start.average_before_micro, receipts)
     if result.balance != balance:
         return unknown(f"it leads to {result.balance} units, not {balance}")
+    for line, (replayed, _) in zip(lines[1:], result.before[1:], strict=True):
+        if line.balance_before is None:
+            return unknown("a later line does not say what it found")
+        if replayed != line.balance_before + change:
+            return unknown(
+                f"a later line found {line.balance_before + change} units, not {replayed}"
+            )
     renewed = [
         {"id": line.id, "balance_before": found[0], "average_before_micro": found[1]}
         for line, found in zip(lines, result.before, strict=True)

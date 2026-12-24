@@ -323,7 +323,10 @@
     "supplier_return_over_stock": "This is more than the recorded stock. Check the quantity, or confirm to return it anyway.",
     "supplier_return_voided": "This return was already voided",
     "supplier_return_empty": "The return has no lines",
-    "supplier_return_too_many_lines": "A return can have at most 1,000 lines"
+    "supplier_return_too_many_lines": "A return can have at most 1,000 lines",
+    "reorder_days_invalid": "Use 7 to 90 days of sales, and 1 to 60 days to cover",
+    "suggestion_gone": "A product is no longer suggested. It may already be on an order. Refresh the list.",
+    "suggestion_outdated": "The supplier or pack size of a product changed. Refresh the list."
   },
   "products": {
     "list": {
@@ -615,6 +618,9 @@
       "wal_offsite_sync": "Off-site log sync",
       "disk_space": "Disk space check",
       "loyalty_expiry": "Loyalty points expiry",
+      "stored_value_expiry": "Gift card expiry",
+      "daily_sales": "Daily sales summary",
+      "suggestions": "Reorder suggestions",
       "mail_retention": "Old email clean-up",
       "send_receipt_emails": "Receipt emails"
     },
