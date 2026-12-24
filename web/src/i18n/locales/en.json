@@ -272,6 +272,12 @@
     "invalid_date": "Enter a valid date or date and time, for example 2026-12-31 or 2026-12-31T09:00",
     "duplicate_sku_period": "The same SKU and start time appear on an earlier line",
     "pack_cost_invalid": "The pack cost is not valid. Enter zero or more, within the allowed range.",
+    "supplier_code_invalid": "A supplier code is 1 to 20 letters, digits or dashes",
+    "supplier_code_taken": "That supplier code is already in use",
+    "supplier_field_too_long": "The text is too long",
+    "lead_time_invalid": "The lead time must be 0 to 365 days",
+    "supplier_inactive": "An inactive supplier cannot be preferred",
+    "levels_invalid": "The reorder level cannot be below the minimum, and neither can be negative",
     "pack_size_invalid": "The pack size must be a whole number from 1 to 1,000,000"
   },
   "products": {
@@ -1538,6 +1544,7 @@
       "atCode": "Code number {{n}}: {{problem}}",
       "heldBy": {
         "product": "product barcode",
+        "case": "case barcode",
         "markdown": "markdown sticker",
         "member_card": "member card",
         "stored_value": "gift card or store credit"

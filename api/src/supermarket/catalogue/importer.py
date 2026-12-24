@@ -42,7 +42,11 @@ from supermarket.stores.service import get_store
 
 CHUNK = 5000
 MAX_ERRORS = 1000
-SHOP_CODE_NAMES = {"markdown": "markdown sticker", "member_card": "member card"}
+SHOP_CODE_NAMES = {
+    "markdown": "markdown sticker",
+    "member_card": "member card",
+    "case": "case barcode",
+}
 
 
 @dataclass

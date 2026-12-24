@@ -203,5 +203,11 @@ export const API_ERROR_CODES = [
   "invalid_date",
   "unknown_sku",
   "pack_cost_invalid",
+  "supplier_code_invalid",
+  "supplier_code_taken",
+  "supplier_field_too_long",
+  "lead_time_invalid",
+  "supplier_inactive",
+  "levels_invalid",
   "pack_size_invalid",
 ] as const;

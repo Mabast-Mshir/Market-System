@@ -37,6 +37,7 @@ from supermarket.stock.routes import router as stock_router
 from supermarket.stored_value.routes import UPLOAD_PATH as GIFT_CARD_UPLOAD
 from supermarket.stored_value.routes import router as gift_cards_router
 from supermarket.stored_value.till_routes import router as card_loads_router
+from supermarket.suppliers.routes import router as suppliers_router
 
 
 def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
@@ -70,6 +71,7 @@ def create_app(settings: Settings, *, clock: Clock | None = None) -> FastAPI:
     app.include_router(markdowns_router)
     app.include_router(shelf_labels_router)
     app.include_router(stock_router)
+    app.include_router(suppliers_router)
     app.include_router(checkout_settings_router)
     app.include_router(tills_router)
     app.include_router(till_auth_router)
