@@ -4,7 +4,8 @@ A store's suggestions are rebuilt as a whole by one statement: every active prod
 whose stock, with what is on order, is at or below its reorder level. Each row keeps the figures
 it was worked out from. A product without a preferred supplier (chosen, and active) has its
 figures but no packs. A draft order is not on order yet: until it is sent, a rebuild suggests its
-products again.
+products again. Such a product stays listed and names the drafts that hold it, as they are when
+the list is read.
 
 Everything that writes a store's suggestions first takes the store's suggestion lock (advisory),
 before any lock of an order: two rebuilds, or a rebuild and an order, follow one another.
@@ -21,6 +22,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     and_,
+    case,
     cast,
     delete,
     func,
@@ -30,6 +32,7 @@ from sqlalchemy import (
     text,
     tuple_,
 )
+from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from supermarket.catalogue import service as catalogue
@@ -40,6 +43,7 @@ from supermarket.core.db import Base
 from supermarket.core.errors import Conflict, ValidationFailed
 from supermarket.purchasing import orders
 from supermarket.purchasing.order_models import PurchaseOrder
+from supermarket.purchasing.reorder_rules import PACKS_MAX
 from supermarket.stock.daily_sales import last_closed_day
 from supermarket.stock.models import DailySalesDay, ProductDailySales, StockBalance
 from supermarket.stores.service import get_store
@@ -59,8 +63,9 @@ class PurchaseSuggestion(Base):
     # These four are NULL together: no preferred supplier.
     supplier_id: Mapped[UUID | None] = mapped_column(ForeignKey("suppliers.id"))
     pack_size: Mapped[int | None]
-    packs: Mapped[int | None] = mapped_column(BigInteger)
+    packs: Mapped[int | None]
     lead_time_days: Mapped[int | None]
+    capped: Mapped[bool]  # more packs are needed than an order line holds
     balance: Mapped[int] = mapped_column(BigInteger)
     on_order: Mapped[int] = mapped_column(BigInteger)
     min_level: Mapped[int] = mapped_column(BigInteger)
@@ -69,6 +74,15 @@ class PurchaseSuggestion(Base):
     sales_days: Mapped[int]  # the days that were summed up; 0 in a shop that just opened
     cover_days: Mapped[int]
     suggested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SuggestionRefresh(Base):
+    """When a store's suggestions were last rebuilt, also if nothing was found."""
+
+    __tablename__ = "suggestion_refreshes"
+
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"), primary_key=True)
+    refreshed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class SuggestedLineIn(BaseModel):
@@ -88,7 +102,13 @@ class Refreshed:
 class SupplierGroup:
     supplier: Supplier | None
     products: int
-    suggested_at: datetime
+
+
+@dataclass(frozen=True)
+class SuggestedProduct:
+    suggestion: PurchaseSuggestion
+    product: Product
+    drafts: list[orders.DraftLine]  # that hold it now, the newest first
 
 
 def _lock(session: Session, store_id: UUID) -> None:
@@ -111,6 +131,13 @@ def refresh(session: Session, store_id: UUID, now: datetime) -> Refreshed:
     settings = get_checkout_settings(session, store_id)
     _lock(session, store_id)
     session.execute(delete(PurchaseSuggestion).where(PurchaseSuggestion.store_id == store_id))
+    session.execute(
+        upsert(SuggestionRefresh)
+        .values(store_id=store_id, refreshed_at=now)
+        .on_conflict_do_update(
+            index_elements=[SuggestionRefresh.store_id], set_={"refreshed_at": now}
+        )
+    )
 
     last = last_closed_day(store, now)
     first = last - timedelta(days=settings.reorder_sales_days - 1)
@@ -170,14 +197,16 @@ def refresh(session: Session, store_id: UUID, now: datetime) -> Refreshed:
         .where(level.store_id == store_id, balance + on_order <= level.reorder_level)
         .cte("found")
     )
-    # reorder_rules.suggest, for a product that is at or below its reorder level
+    # reorder_rules.packs_needed and suggest, for a product that is at or below its reorder level
     f = found.c
     expected = _ceil_div(f.sold * (f.lead_time_days + f.cover_days), func.greatest(f.sales_days, 1))
-    needed = func.greatest(f.min_level + expected - f.balance - f.on_order, 1)
+    units = func.greatest(f.min_level + expected - f.balance - f.on_order, 1)
+    needed = _ceil_div(units, f.pack_size)  # NULL without a supplier
     values = {
         "store_id": cast(store_id, PurchaseSuggestion.store_id.type),
         **{column.name: column for column in f},
-        "packs": _ceil_div(needed, f.pack_size),
+        "packs": case((needed > PACKS_MAX, PACKS_MAX), else_=needed),
+        "capped": func.coalesce(needed > PACKS_MAX, False),
         "suggested_at": literal(now, DateTime(timezone=True)),
     }
     written = (
@@ -204,21 +233,23 @@ def _shown(store_id: UUID):
     )
 
 
+def refreshed_at(ctx: Ctx) -> datetime | None:
+    return ctx.session.scalar(
+        select(SuggestionRefresh.refreshed_at).where(SuggestionRefresh.store_id == store_of(ctx))
+    )
+
+
 def groups(ctx: Ctx) -> list[SupplierGroup]:
     """How much is suggested per supplier, by code; the products without one come last."""
     row = PurchaseSuggestion
     counted = (
-        select(
-            row.supplier_id,
-            func.count().label("products"),
-            func.max(row.suggested_at).label("suggested_at"),
-        )
+        select(row.supplier_id, func.count().label("products"))
         .join(Product, _shown(store_of(ctx)))
         .group_by(row.supplier_id)
         .subquery()
     )
     found = ctx.session.execute(
-        select(Supplier, counted.c.products, counted.c.suggested_at)
+        select(Supplier, counted.c.products)
         .select_from(counted)
         .outerjoin(Supplier, Supplier.id == counted.c.supplier_id)
         .order_by(Supplier.code.nulls_last())
@@ -228,7 +259,7 @@ def groups(ctx: Ctx) -> list[SupplierGroup]:
 
 def list_products(
     ctx: Ctx, supplier_id: UUID | None, *, cursor: str | None, limit: int = PAGE_SIZE
-) -> tuple[list[tuple[PurchaseSuggestion, Product]], str | None]:
+) -> tuple[list[SuggestedProduct], str | None]:
     """What to order from one supplier, or (None) what has no supplier to order from; by SKU."""
     row = PurchaseSuggestion
     stmt = (
@@ -245,8 +276,13 @@ def list_products(
         .execution_options(populate_existing=True)  # a rebuild replaces rows under their keys
     )
     rows = [(suggestion, product) for suggestion, product in found]
-    items = rows[:limit]
-    return items, catalogue._encode_cursor(items[-1][1]) if len(rows) > limit else None
+    page = rows[:limit]
+    drafts = orders.on_drafts(ctx.session, store_of(ctx), [product.id for _, product in page])
+    items = [
+        SuggestedProduct(suggestion, product, drafts.get(product.id, []))
+        for suggestion, product in page
+    ]
+    return items, catalogue._encode_cursor(page[-1][1]) if len(rows) > limit else None
 
 
 # ---- ordering ---------------------------------------------------------------------------------
@@ -258,14 +294,15 @@ def store_of(ctx: Ctx) -> UUID:
     return ctx.store_id
 
 
-def _check_current(
-    ctx: Ctx, store_id: UUID, supplier_id: UUID, product_ids: Sequence[UUID]
-) -> None:
-    """Every product is still suggested, from this supplier and in packs of the size shown."""
-    row, offer, session = PurchaseSuggestion, SupplierProduct, ctx.session
+Offered = dict[UUID, tuple[UUID | None, int | None]]  # per product: supplier, pack size
+
+
+def _suggested(ctx: Ctx, store_id: UUID, product_ids: Sequence[UUID]) -> Offered:
+    """What was suggested for these products; every one of them must still be."""
+    row = PurchaseSuggestion
     suggested = {
         product_id: (supplier, pack_size)
-        for product_id, supplier, pack_size in session.execute(
+        for product_id, supplier, pack_size in ctx.session.execute(
             select(row.product_id, row.supplier_id, row.pack_size).where(
                 row.store_id == store_id, row.product_id.in_(product_ids)
             )
@@ -278,9 +315,15 @@ def _check_current(
             code="suggestion_gone",
             details={"product_ids": gone},
         )
-    current = {
+    return suggested
+
+
+def _preferred_now(ctx: Ctx, supplier_id: UUID, product_ids: Sequence[UUID]) -> Offered:
+    """What the supplier sells of these products, where it is the preferred one."""
+    offer = SupplierProduct
+    return {
         product_id: (supplier_id, pack_size)
-        for product_id, pack_size in session.execute(
+        for product_id, pack_size in ctx.session.execute(
             select(offer.product_id, offer.pack_size)
             .join(Supplier, Supplier.id == offer.supplier_id)
             .where(
@@ -290,7 +333,10 @@ def _check_current(
             )
         )
     }
-    changed = [str(p) for p in product_ids if suggested[p] != current.get(p)]
+
+
+def _refuse_changes(suggested: Offered, current: Offered) -> None:
+    changed = [str(p) for p in suggested if suggested[p] != current.get(p)]
     if changed:
         raise Conflict(
             "The supplier or the pack size of a product changed: refresh the suggestions",
@@ -308,17 +354,22 @@ def order_suggested(
     wanted = [orders.OrderLineIn(product_id=ln.product_id, packs=ln.packs) for ln in lines]
     product_ids = [ln.product_id for ln in lines]
     _lock(ctx.session, store_id)  # a twin waits here, and then finds the key used
-    replayed = orders.key_used(ctx.session, idempotency_key)
-    if not replayed:
-        if not lines:
-            raise ValidationFailed("The order has no lines", code="order_empty")
-        _check_current(ctx, store_id, supplier_id, product_ids)
+    if orders.key_used(ctx.session, idempotency_key):
+        return orders.create_order(ctx, supplier_id, wanted, idempotency_key)
+    if not lines:
+        raise ValidationFailed("The order has no lines", code="order_empty")
+    suggested = _suggested(ctx, store_id, product_ids)
+    _refuse_changes(suggested, _preferred_now(ctx, supplier_id, product_ids))
     order = orders.create_order(ctx, supplier_id, wanted, idempotency_key)
-    if not replayed:
-        ctx.session.execute(
-            delete(PurchaseSuggestion).where(
-                PurchaseSuggestion.store_id == store_id,
-                PurchaseSuggestion.product_id.in_(product_ids),
-            )
+    # An edit may have come in between: the order must be of what was suggested. The refusal
+    # undoes it with the caller's transaction.
+    ordered = {ln.product_id: (order.supplier_id, ln.pack_size) for ln in order.lines}
+    _refuse_changes(suggested, ordered)
+    _refuse_changes(suggested, _preferred_now(ctx, supplier_id, product_ids))
+    ctx.session.execute(
+        delete(PurchaseSuggestion).where(
+            PurchaseSuggestion.store_id == store_id,
+            PurchaseSuggestion.product_id.in_(product_ids),
         )
+    )
     return order

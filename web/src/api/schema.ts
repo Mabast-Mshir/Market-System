@@ -3079,6 +3079,16 @@ export interface components {
             /** Items */
             items: components["schemas"]["DifferenceOut"][];
         };
+        /** DraftOut */
+        DraftOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+        };
         /**
          * DrawerSection
          * @description Drawer openings that moved no money: no-sales and till receipt reprints (ruling F-2).
@@ -5655,13 +5665,19 @@ export interface components {
         };
         /**
          * SuggestionOut
-         * @description Quantities in base units, as they were at `suggested_at`.
+         * @description Quantities in base units, as they were at `suggested_at`; the drafts are as of now.
          */
         SuggestionOut: {
             /** Balance */
             balance: number;
+            /** Capped */
+            capped: boolean;
             /** Cover Days */
             cover_days: number;
+            /** Drafts */
+            drafts: components["schemas"]["DraftOut"][];
+            /** In Draft */
+            in_draft: number;
             /** Lead Time Days */
             lead_time_days: number | null;
             /** Min Level */

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pyrage
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from supermarket.core.clock import Clock
@@ -43,7 +43,6 @@ from supermarket.purchasing import suggestions
 from supermarket.stock import daily_sales
 from supermarket.stock.ledger_check import verify_ledger
 from supermarket.stored_value.service import expire_due, verify_stored_value_ledger
-from supermarket.stores.models import Store
 
 log = logging.getLogger(__name__)
 
@@ -372,24 +371,43 @@ def job_stored_value_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
     return detail
 
 
+def _fail_if_any(failures: list[dict[str, str]], detail: dict[str, Any]) -> dict[str, Any]:
+    """The detail of a run over every store; `JobFailed`, with what it did manage, if a store
+    failed."""
+    if not failures:
+        return detail
+    listed = "; ".join(" ".join(failure.values()) for failure in failures)
+    raise JobFailed(f"failed for {listed}", detail | {"failures": failures})
+
+
 def job_daily_sales(engine: Engine, clock: Clock) -> dict[str, Any]:
     """Sum up the sales of every business day that is over and not done yet, up to 90 days back:
-    one transaction a day, oldest first (see `daily_sales`)."""
-    return daily_sales.fill_missing_days(engine, clock.now())
+    one transaction a day, oldest first (see `daily_sales`). A store that fails does not stop
+    the others."""
+    filled = daily_sales.fill_missing_days(engine, clock.now())
+    return _fail_if_any(filled.failures, {"days": filled.days, "product_days": filled.product_days})
 
 
 def job_suggestions(engine: Engine, clock: Clock) -> dict[str, Any]:
     """Rebuild every store's reorder suggestions, one transaction a store. The day that ended at
-    a 04:00 cut-off is summed up first: at 04:30 it was too fresh (see `daily_sales.GRACE`)."""
-    counts = Counter(days=daily_sales.fill_missing_days(engine, clock.now())["days"])
-    with engine.connect() as conn, Session(bind=conn) as session:
-        store_ids = list(session.scalars(select(Store.id).order_by(Store.id)))
-    for store_id in store_ids:
-        with engine.connect() as conn, Session(bind=conn) as session:
-            refreshed = suggestions.refresh(session, store_id, clock.now())
-            session.commit()
-        counts.update(suggestions=refreshed.products, without_supplier=refreshed.without_supplier)
-    return {"stores": len(store_ids), "suggestions": 0, "without_supplier": 0, **counts}
+    a 04:00 cut-off is summed up first: at 04:30 it was too fresh (see `daily_sales.GRACE`).
+    Suggestions are rebuilt also if that failed, from the days there are, and a store that
+    fails does not stop the others."""
+    filled = daily_sales.fill_missing_days(engine, clock.now())
+    failures = list(filled.failures)
+    counts = {"stores": 0, "days": filled.days, "suggestions": 0, "without_supplier": 0}
+    for store_id, code in daily_sales.store_codes(engine):
+        try:
+            with engine.connect() as conn, Session(bind=conn) as session:
+                refreshed = suggestions.refresh(session, store_id, clock.now())
+                session.commit()
+        except Exception as exc:
+            failures.append({"store": code, "error": repr(exc)})
+            continue
+        counts["stores"] += 1
+        counts["suggestions"] += refreshed.products
+        counts["without_supplier"] += refreshed.without_supplier
+    return _fail_if_any(failures, counts)
 
 
 # At most this many messages are sent in one run.

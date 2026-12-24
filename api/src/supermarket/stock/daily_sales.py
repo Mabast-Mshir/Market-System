@@ -9,6 +9,7 @@ It only reads the ledger. Of what tills use, it locks nothing but the products' 
 nobody changes.
 """
 
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from uuid import UUID
 
@@ -60,6 +61,8 @@ def missing_days(session: Session, store: Store, now: datetime) -> list[date]:
         if sold_at is None:
             return []
         first = business_day(sold_at, store.timezone, store.business_day_cutoff)
+        if sold_at < _bounds(store, first)[0]:  # a cut-off in the hour that the clock skips
+            first -= timedelta(days=1)
     start = max(first, earliest)
     present = set(
         session.scalars(select(done).where(DailySalesDay.store_id == store.id, done >= start))
@@ -115,19 +118,35 @@ def summarise_day(session: Session, store: Store, day: date, now: datetime) -> i
     ).rowcount
 
 
-def fill_missing_days(engine: Engine, now: datetime) -> dict[str, int]:
-    """Every store's missing days, each in a transaction of its own: what is done stays done if
-    a later day fails."""
-    with engine.connect() as conn, Session(bind=conn) as session:
-        store_ids: list[UUID] = list(session.scalars(select(Store.id).order_by(Store.id)))
-    counts = {"days": 0, "product_days": 0}
-    for store_id in store_ids:
-        with engine.connect() as conn, Session(bind=conn) as session:
-            days = missing_days(session, get_store(session, store_id), now)
-        for day in days:
+@dataclass
+class Filled:
+    days: int = 0
+    product_days: int = 0
+    failures: list[dict[str, str]] = field(default_factory=list)  # store, day, error
+
+
+def fill_missing_days(engine: Engine, now: datetime) -> Filled:
+    """Every store's missing days, each in a transaction of its own: what is done stays done. A
+    store stops at a day that fails, so that its days stay without gaps; the others go on."""
+    filled = Filled()
+    for store_id, code in store_codes(engine):
+        failure = {"store": code}
+        try:
             with engine.connect() as conn, Session(bind=conn) as session:
-                rows = summarise_day(session, get_store(session, store_id), day, now)
-                session.commit()
-            counts["days"] += 1
-            counts["product_days"] += rows
-    return counts
+                days = missing_days(session, get_store(session, store_id), now)
+            for day in days:
+                failure["day"] = day.isoformat()
+                with engine.connect() as conn, Session(bind=conn) as session:
+                    rows = summarise_day(session, get_store(session, store_id), day, now)
+                    session.commit()
+                filled.days += 1
+                filled.product_days += rows
+        except Exception as exc:
+            filled.failures.append(failure | {"error": repr(exc)})
+    return filled
+
+
+def store_codes(engine: Engine) -> list[tuple[UUID, str]]:
+    with engine.connect() as conn, Session(bind=conn) as session:
+        rows = session.execute(select(Store.id, Store.code).order_by(Store.id))
+        return [(store_id, code) for store_id, code in rows]

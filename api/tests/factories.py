@@ -260,6 +260,7 @@ def purge_store(
             conn.execute(text("delete from stock_batches where store_id = :s"), p)
             for table in (
                 "purchase_suggestions",
+                "suggestion_refreshes",
                 "product_daily_sales",
                 "daily_sales_days",
                 "product_stock_levels",

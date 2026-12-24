@@ -2254,6 +2254,25 @@
         "title": "DifferencesOut",
         "type": "object"
       },
+      "DraftOut": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number"
+        ],
+        "title": "DraftOut",
+        "type": "object"
+      },
       "DrawerSection": {
         "description": "Drawer openings that moved no money: no-sales and till receipt reprints (ruling F-2).",
         "properties": {
@@ -9309,14 +9328,29 @@
         "type": "object"
       },
       "SuggestionOut": {
-        "description": "Quantities in base units, as they were at `suggested_at`.",
+        "description": "Quantities in base units, as they were at `suggested_at`; the drafts are as of now.",
         "properties": {
           "balance": {
             "title": "Balance",
             "type": "integer"
           },
+          "capped": {
+            "title": "Capped",
+            "type": "boolean"
+          },
           "cover_days": {
             "title": "Cover Days",
+            "type": "integer"
+          },
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/DraftOut"
+            },
+            "title": "Drafts",
+            "type": "array"
+          },
+          "in_draft": {
+            "title": "In Draft",
             "type": "integer"
           },
           "lead_time_days": {
@@ -9422,9 +9456,12 @@
           "supplier_id",
           "pack_size",
           "packs",
+          "capped",
           "lead_time_days",
           "balance",
           "on_order",
+          "in_draft",
+          "drafts",
           "min_level",
           "reorder_level",
           "sold",

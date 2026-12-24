@@ -2,7 +2,8 @@
 
 import pytest
 
-from supermarket.purchasing.reorder_rules import suggest
+from supermarket.purchasing import orders
+from supermarket.purchasing.reorder_rules import PACKS_MAX, packs_needed, suggest
 
 
 @pytest.mark.parametrize(
@@ -32,8 +33,16 @@ from supermarket.purchasing.reorder_rules import suggest
         ("more returned than sold", (0, 5, 10, -6, 28, 3, 7, 5), 1),
         # 1 * 10 / 3 = 3.33, so 4; 0 + 4 - 0 = 4
         ("a part of a unit counts whole", (0, 0, 0, 1, 3, 3, 7, 1), 4),
-        ("beyond what a float holds", (0, 0, 0, 10**16 + 1, 1, 0, 1, 1), 10**16 + 1),
+        ("the most an order line holds", (0, 100_000, 100_000, 0, 28, 1, 7, 1), 100_000),
+        ("more than an order line holds", (0, 100_001, 100_001, 0, 28, 1, 7, 1), 100_000),
     ],
 )
 def test_suggest_worked_examples(why, figures, packs):
     assert suggest(*figures) == packs, why
+
+
+def test_packs_needed_has_no_limit():
+    """What was needed says whether the suggestion was capped. Beyond what a float holds."""
+    assert packs_needed(0, 0, 0, 10**16 + 1, 1, 0, 1, 1) == 10**16 + 1
+    assert packs_needed(1, 0, 0, 10**16 + 1, 1, 0, 1, 1) == 0
+    assert PACKS_MAX == orders.PACKS_MAX

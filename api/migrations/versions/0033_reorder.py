@@ -70,7 +70,9 @@ def upgrade() -> None:
             product_id uuid NOT NULL REFERENCES products (id),
             supplier_id uuid REFERENCES suppliers (id),
             pack_size integer,
-            packs bigint CONSTRAINT purchase_suggestions_packs CHECK (packs >= 1),
+            packs integer
+                CONSTRAINT purchase_suggestions_packs CHECK (packs BETWEEN 1 AND 100000),
+            capped boolean NOT NULL,
             lead_time_days integer,
             balance bigint NOT NULL,
             on_order bigint NOT NULL,
@@ -92,9 +94,20 @@ def upgrade() -> None:
         "ON purchase_suggestions (store_id, supplier_id)"
     )
     grant_app("purchase_suggestions", "SELECT, INSERT, DELETE")
+    # When a store's suggestions were last rebuilt, also if that found nothing to order.
+    op.execute(
+        """
+        CREATE TABLE suggestion_refreshes (
+            store_id uuid PRIMARY KEY REFERENCES stores (id),
+            refreshed_at timestamptz NOT NULL
+        )
+        """
+    )
+    grant_app("suggestion_refreshes", "SELECT, INSERT, UPDATE (refreshed_at)")
 
 
 def downgrade() -> None:
+    op.execute("DROP TABLE suggestion_refreshes")
     op.execute("DROP TABLE purchase_suggestions")
     op.execute("DROP TABLE product_daily_sales")
     op.execute("DROP TABLE daily_sales_days")

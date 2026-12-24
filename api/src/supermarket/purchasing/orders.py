@@ -44,6 +44,7 @@ from supermarket.core.errors import (
 from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.purchasing.order_models import PurchaseOrder, PurchaseOrderLine
+from supermarket.purchasing.reorder_rules import PACKS_MAX
 from supermarket.stores.models import Store
 from supermarket.stores.service import get_store, lock_counter
 from supermarket.suppliers import service as suppliers
@@ -51,7 +52,6 @@ from supermarket.suppliers.models import Supplier, SupplierProduct
 
 PAGE_SIZE = 50
 NOTES_MAX = 1000
-PACKS_MAX = 100_000
 LINES_MAX = 5_000
 OPEN = ("sent", "partly_received")
 KEY_CONSTRAINT = "purchase_orders_idempotency_key_key"
@@ -193,6 +193,40 @@ def on_order(session: Session, store_id: UUID, product_ids: Sequence[UUID]) -> d
         still_to_come(store_id).where(PurchaseOrderLine.product_id == any_(wanted))
     )
     return {product_id: int(total) for product_id, total in rows if total}
+
+
+@dataclass(frozen=True)
+class DraftLine:
+    order_id: UUID
+    number: str
+    quantity: int  # base units
+
+
+def on_drafts(
+    session: Session, store_id: UUID, product_ids: Sequence[UUID]
+) -> dict[UUID, list[DraftLine]]:
+    """The store's draft orders that hold each of these products, the newest first; a product
+    on none is left out."""
+    line = PurchaseOrderLine
+    wanted = bindparam("products", list(product_ids), type_=ARRAY(Uuid))
+    found: dict[UUID, list[DraftLine]] = {}
+    for product_id, *draft in session.execute(
+        select(
+            line.product_id,
+            PurchaseOrder.id,
+            PurchaseOrder.number,
+            cast(line.packs, BigInteger) * line.pack_size,
+        )
+        .join(PurchaseOrder, PurchaseOrder.id == line.order_id)
+        .where(
+            PurchaseOrder.store_id == store_id,
+            PurchaseOrder.status == "draft",
+            line.product_id == any_(wanted),
+        )
+        .order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
+    ):
+        found.setdefault(product_id, []).append(DraftLine(*draft))
+    return found
 
 
 # ---- writing lines ----------------------------------------------------------------------------

@@ -2,20 +2,21 @@
 
 import random
 import time as timer
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from conftest import API_DIR, login
-from factories import make_product, make_store, make_user, system_ctx
+from factories import make_product, make_store, make_user, purge_store, system_ctx
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from test_goods_in import world  # noqa: F401 - a fixture
 from test_goods_in_concurrency import together
+from test_import import count_statements
 from test_ops_jobs import RolledBackEngine
 from test_purchase_orders import (  # noqa: F401 - committed is a fixture
     act,
@@ -25,6 +26,7 @@ from test_purchase_orders import (  # noqa: F401 - committed is a fixture
     create,
     line,
     ok,
+    replace,
     send,
 )
 from test_schema_checks import _scratch_db
@@ -37,16 +39,18 @@ from supermarket.checkout.settings_service import (
     CheckoutSettingsPatch,
     update_checkout_settings,
 )
+from supermarket.core.errors import Conflict
 from supermarket.ops import jobs
-from supermarket.purchasing import suggestions
+from supermarket.purchasing import orders, suggestions
 from supermarket.purchasing.order_models import PurchaseOrder, PurchaseOrderLine
-from supermarket.purchasing.reorder_rules import suggest
+from supermarket.purchasing.reorder_rules import packs_needed, suggest
 from supermarket.purchasing.suggestions import PurchaseSuggestion, SuggestedLineIn
 from supermarket.stock import daily_sales
 from supermarket.stock.models import DailySalesDay, ProductDailySales
 from supermarket.stock.rules import MovementType
 from supermarket.stock.service import record_movement
 from supermarket.stores.models import Store
+from supermarket.suppliers import service as suppliers
 from supermarket.suppliers.models import ProductStockLevel, Supplier, SupplierProduct
 
 URL = "/api/purchase-suggestions"
@@ -194,6 +198,17 @@ def test_job_backfills_missing_days_once(world, db, clock):  # noqa: F811
     assert sum_up(db, clock) == {"days": 2, "product_days": 0}
 
 
+def test_the_first_sale_in_the_hour_the_clock_skips(db, clock):
+    """Berlin, 29 March 2026: 02:30, the cut-off, does not exist; the 29th begins at 03:30. At
+    03:10 the wall clock is past the cut-off, but the sale is still the 28th's."""
+    store = make_store(db, clock, timezone="Europe/Berlin", business_day_cutoff=time(2, 30))
+    product = make_product(db, clock, store)
+    moved(db, clock, store, product, -5, datetime(2026, 3, 29, 1, 10, tzinfo=UTC))
+    clock.set(datetime(2026, 3, 31, 10, 0, tzinfo=UTC))
+    assert sum_up(db, clock) == {"days": 3, "product_days": 1}
+    assert daily(db, product) == {date(2026, 3, 28): (5, 0)}
+
+
 def test_a_day_that_was_left_out_is_filled(world, db, clock):  # noqa: F811
     _, store, _, milk, *_ = world
     for n in (1, 2, 3):
@@ -240,7 +255,7 @@ def test_suggestion_keeps_its_figures(world, db, clock):  # noqa: F811
         moved(db, clock, store, milk, -11, CUT - n * DAY)
         moved(db, clock, store, milk, 1, CUT - n * DAY, MovementType.CUSTOMER_RETURN)
     ordered = ok(send(manager, create(manager, acme, line(milk, 2))))
-    create(manager, acme, line(milk, 50))  # a draft is not on order
+    draft = create(manager, acme, line(milk, 50))  # a draft is not on order
     sum_up(db, clock)
     answer = refresh(manager)
     assert answer == {
@@ -267,9 +282,12 @@ def test_suggestion_keeps_its_figures(world, db, clock):  # noqa: F811
             "supplier_id": acme["id"],
             "pack_size": 12,
             "packs": 6,
+            "capped": False,
             "lead_time_days": 3,
             "balance": 30,
             "on_order": 24,
+            "in_draft": 600,
+            "drafts": [{"id": draft["id"], "number": draft["number"]}],
             "min_level": 20,
             "reorder_level": 60,
             "sold": 100,
@@ -467,11 +485,87 @@ def test_the_statement_says_what_the_rule_says(world, db, clock):  # noqa: F811
         levels(db, store, product, minimum, reorder)
         packs = suggest(available, minimum, reorder, sold, days, 11, 7, size)
         if packs:
-            expected[product.id] = packs
+            needed = packs_needed(available, minimum, reorder, sold, days, 11, 7, size)
+            expected[product.id] = (packs, needed > packs)
     suggestions.refresh(db, store.id, clock.now())
     row = PurchaseSuggestion
-    assert dict(db.execute(select(row.product_id, row.packs)).all()) == expected
+    written = db.execute(select(row.product_id, row.packs, row.capped))
+    assert {product_id: (packs, capped) for product_id, packs, capped in written} == expected
+    assert {capped for _, capped in expected.values()} == {True, False}
     assert 100 < len(expected) < 150
+
+
+def test_a_list_with_nothing_to_order_says_when(world, db, clock):  # noqa: F811
+    manager, *_ = world
+    assert ok(manager.get(URL))["suggested_at"] is None  # never calculated
+    empty = {"suggested_at": "2026-12-18T10:00:00Z", "suppliers": [], "without_supplier": 0}
+    assert refresh(manager) == empty
+    clock.advance(timedelta(minutes=5))
+    make_store(db, clock, code="OTHER")
+    assert ok(manager.get(URL)) == empty
+    assert refresh(manager)["suggested_at"] == "2026-12-18T10:05:00Z"
+
+
+def test_a_suggestion_says_which_drafts_hold_its_product(world, db, clock):  # noqa: F811
+    manager, store, acme, milk, rice, *_ = world
+    levels(db, store, milk, 500, 1000)
+    levels(db, store, rice, 5, 10)
+    refresh(manager)
+
+    def held():
+        """Read, never refreshed: the drafts are those of this moment."""
+        found = {p["sku"]: p for p in products(manager, acme)}
+        assert (found["RICE-1"]["in_draft"], found["RICE-1"]["drafts"]) == (0, [])
+        milks = found["MILK-1"]
+        assert (milks["packs"], milks["on_order"]) == (42, 0)  # still suggested as it was
+        return milks["in_draft"], [d["number"] for d in milks["drafts"]]
+
+    assert held() == (0, [])
+    first = create(manager, acme, line(milk, 2))
+    assert held() == (24, ["PO-000001"])
+    clock.advance(timedelta(minutes=1))
+    best = new_supplier(manager, "BEST")  # a draft with anyone counts, in packs of its own size
+    second = create(manager, best, line(milk, 3, pack_size=10))
+    assert held() == (54, ["PO-000002", "PO-000001"])
+    first = ok(replace(manager, first, line(milk, 5)))
+    assert held() == (90, ["PO-000002", "PO-000001"])
+    second = ok(replace(manager, second, line(rice, 1, pack_size=10)))
+    ok(act(manager, second, "cancel"))
+    assert held() == (60, ["PO-000001"])
+    other = make_store(db, clock, code="OTHER")
+    orders.create_order(
+        full_ctx(db, clock, other.id),
+        UUID(acme["id"]),
+        [orders.OrderLineIn(product_id=milk.id, packs=9)],
+        uuid4(),
+    )
+    assert held() == (60, ["PO-000001"])
+    third = create(manager, acme, line(milk, 1))
+    ok(send(manager, first))
+    assert held() == (12, [third["number"]])
+    ok(act(manager, third, "cancel"))
+    assert held() == (0, [])
+
+
+def test_the_drafts_of_a_page_are_read_at_once(world, db, clock):  # noqa: F811
+    manager, store, acme, *some, _ = world
+    ctx = system_ctx(db, clock, store.id)
+
+    def statements():
+        return count_statements(
+            db, lambda: suggestions.list_products(ctx, UUID(acme["id"]), cursor=None)
+        )
+
+    levels(db, store, some[0], 5, 10)
+    refresh(manager)
+    one, (items, _) = statements()
+    assert len(items) == 1
+    for product in some:
+        levels(db, store, product, 5, 10)
+        create(manager, acme, line(product, 1))
+    refresh(manager)
+    three, (items, _) = statements()
+    assert len(items) == 3 and one == three == 3  # one of them for the drafts
 
 
 # ---- ordering ---------------------------------------------------------------------------------
@@ -729,13 +823,125 @@ def test_days_done_stay_done_when_a_later_one_fails(
     try:
         with monkeypatch.context() as patched:
             patched.setattr(daily_sales, "summarise_day", fails_on_the_last)
-            assert run() == (False, {"error": "RuntimeError('the disk is full')"})
+            ok_, detail = run()
+        assert ok_ is False and "2026-12-17" in detail.pop("error")
+        assert detail == {
+            "days": 2,
+            "product_days": 4,
+            "failures": [{"store": "CONPO", "day": "2026-12-17", "error": FULL}],
+        }
         with Session(app_engine) as s:
             assert len(days_done(s, s.get(Store, low["store"]))) == 2
         assert run() == (True, {"days": 1, "product_days": 2})
     finally:
         with owner_engine.begin() as conn:
             conn.execute(text("delete from ops_job_runs where job = 'daily_sales'"))
+
+
+def failing_for(store_id, real):
+    """`real`, but it raises for one store."""
+
+    def call(session, store, *args):
+        if getattr(store, "id", store) == store_id:
+            raise RuntimeError("the disk is full")
+        return real(session, store, *args)
+
+    return call
+
+
+@pytest.fixture
+def two_stores(low, owner_engine, clock):
+    """A second store, whose id sorts after the first one's, selling the same product."""
+    other = None
+    try:
+        with Session(owner_engine) as s:
+            other = make_store(s, clock, code="CONPO9").id
+            ctx = system_ctx(s, clock, other)
+            s.add(
+                ProductStockLevel(
+                    store_id=other, product_id=low["product"], min_level=5, reorder_level=10
+                )
+            )
+            record_movement(
+                ctx,
+                product_id=low["product"],
+                movement_type=MovementType.SOLD,
+                quantity_delta=-1,
+                reason=None,
+                occurred_at=CUT - DAY,
+            )
+            s.commit()
+        assert low["store"] < other
+        yield low | {"other": other}
+    finally:
+        purge_store(owner_engine, other)
+
+
+FULL = "RuntimeError('the disk is full')"
+
+
+def test_one_stores_sales_failing_does_not_stop_the_rest(
+    two_stores, app_engine, clock, monkeypatch
+):
+    fails = failing_for(two_stores["store"], daily_sales.summarise_day)
+    monkeypatch.setattr(daily_sales, "summarise_day", fails)
+    failure = {"store": "CONPO", "day": "2026-12-15", "error": FULL}
+    with pytest.raises(jobs.JobFailed, match="CONPO") as failed:
+        jobs.job_daily_sales(app_engine, clock)
+    assert failed.value.detail == {"days": 1, "product_days": 1, "failures": [failure]}
+    # the suggestions are rebuilt all the same, for both
+    with pytest.raises(jobs.JobFailed) as failed:
+        jobs.job_suggestions(app_engine, clock)
+    assert failed.value.detail == {
+        "stores": 2,
+        "days": 0,
+        "suggestions": 3,
+        "without_supplier": 0,
+        "failures": [failure],
+    }
+    assert suggested_now(app_engine, two_stores) == set(two_stores["products"])
+
+
+def test_one_stores_suggestions_failing_does_not_stop_the_rest(
+    two_stores, app_engine, clock, monkeypatch
+):
+    fails = failing_for(two_stores["store"], suggestions.refresh)
+    monkeypatch.setattr(suggestions, "refresh", fails)
+    with pytest.raises(jobs.JobFailed) as failed:
+        jobs.job_suggestions(app_engine, clock)
+    assert failed.value.detail == {
+        "stores": 1,
+        "days": 4,
+        "suggestions": 1,
+        "without_supplier": 0,
+        "failures": [{"store": "CONPO", "error": FULL}],
+    }
+
+
+@pytest.mark.parametrize("change", ["pack_size", "preferred"])
+def test_a_supplier_changed_while_the_order_is_made(low, app_engine, clock, monkeypatch, change):
+    """After the first look at the supplier's product and before the order reads it."""
+    commit(app_engine, rebuild(clock, low))
+    real = orders.create_order
+
+    def create_after_a_change(*args, **kwargs):
+        if change == "pack_size":
+            data = suppliers.SupplierProductIn(pack_size=24)
+        else:
+            data = suppliers.SupplierProductIn(pack_size=6, is_preferred=False)
+        commit(
+            app_engine,
+            lambda s: suppliers.put_supplier_product(
+                full_ctx(s, clock, low["store"]), low["supplier"], low["product"], data
+            ),
+        )
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(orders, "create_order", create_after_a_change)
+    with Session(app_engine) as s, pytest.raises(Conflict) as refused:
+        buy(clock, low, low["product"])(s)
+    assert refused.value.code == "suggestion_outdated"
+    assert low["product"] in suggested_now(app_engine, low)
 
 
 def test_the_night_before_is_counted_at_five(low, app_engine, clock):
