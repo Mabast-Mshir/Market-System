@@ -52,7 +52,7 @@ def upgrade() -> None:
             pack_cost_minor bigint
                 CONSTRAINT supplier_products_pack_cost
                 CHECK (pack_cost_minor BETWEEN 0 AND 1000000000000),
-            case_barcode text CONSTRAINT supplier_products_case_barcode_key UNIQUE,
+            case_barcode text,
             is_preferred boolean NOT NULL,
             updated_at timestamptz NOT NULL,
             PRIMARY KEY (supplier_id, product_id)
@@ -63,6 +63,11 @@ def upgrade() -> None:
     op.execute(
         "CREATE UNIQUE INDEX supplier_products_preferred_key ON supplier_products (product_id) "
         "WHERE is_preferred"
+    )
+    # not unique: several suppliers of one product may record the maker's case barcode (R16)
+    op.execute(
+        "CREATE INDEX supplier_products_case_barcode_idx ON supplier_products (case_barcode) "
+        "WHERE case_barcode IS NOT NULL"
     )
     grant_app("supplier_products")
     op.execute(

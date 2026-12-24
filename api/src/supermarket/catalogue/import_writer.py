@@ -17,13 +17,15 @@ from supermarket.audit import service as audit
 from supermarket.catalogue.csv_io import ProductRow
 from supermarket.catalogue.models import Barcode, Product
 from supermarket.catalogue.service import (
+    UNIT_TYPE_IN_USE,
     barcode_audit_after,
     build_search_text,
     get_or_create_category_path,
     product_snapshot,
+    supplied_products,
 )
 from supermarket.core.context import Ctx
-from supermarket.core.errors import ValidationFailed
+from supermarket.core.errors import Conflict, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.pricing.models import Price
 from supermarket.pricing.service import price_snapshot
@@ -183,6 +185,8 @@ def _lock_and_refresh(
                     "The unit type cannot change once the product has stock movements",
                     code="unit_type_locked",
                 )
+            if supplied_products(ctx.session, locked):
+                raise Conflict(UNIT_TYPE_IN_USE, code="unit_type_in_use")
 
 
 def _write_chunk(

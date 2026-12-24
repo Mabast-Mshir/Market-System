@@ -62,6 +62,7 @@
     "missing_default_locale_name": "A name in the store's main language is required",
     "unknown_tax_class": "That tax class does not exist",
     "unknown_category": "That category does not exist",
+    "unit_type_in_use": "Remove the product's suppliers and stock levels before changing its unit type",
     "unit_type_locked": "The unit type cannot be changed once the product has stock or sales",
     "invalid_barcode": "That barcode is not valid",
     "barcode_taken": "That barcode already belongs to a product",

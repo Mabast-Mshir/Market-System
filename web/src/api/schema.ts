@@ -4732,7 +4732,7 @@ export interface components {
              */
             product_id: string;
             /** Suppliers */
-            suppliers: components["schemas"]["SupplierProductOut"][];
+            suppliers: components["schemas"]["SupplierProductOut"][] | null;
             /** Track Expiry */
             track_expiry: boolean | null;
             /** Tracks Expiry */

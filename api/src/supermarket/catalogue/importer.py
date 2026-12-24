@@ -29,7 +29,9 @@ from supermarket.catalogue.service import (
     PLU_INDEX,
     SKU_INDEX,
     SKU_PATTERN,
+    UNIT_TYPE_IN_USE,
     constraint_name,
+    supplied_products,
 )
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, ValidationFailed
@@ -193,6 +195,11 @@ def _check_unit_type_locks(ctx: Ctx, plans: list[Plan], fail: Callable[..., None
                 "The unit type cannot change once the product has stock movements",
             )
             plan.patch.pop("unit_type")
+        for pid in supplied_products(ctx.session, chunk):
+            plan = changing[pid]
+            if "unit_type" in plan.patch:
+                fail(plan.row, "unit_type", "unit_type_in_use", UNIT_TYPE_IN_USE)
+                plan.patch.pop("unit_type")
 
 
 def _check_prices(ctx: Ctx, plans: list[Plan], can_price: bool, fail: Callable[..., None]) -> None:

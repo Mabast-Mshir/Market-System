@@ -2,6 +2,7 @@ import base64
 import binascii
 import json
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
@@ -22,6 +23,7 @@ from supermarket.pricing.codes import code_in_use
 from supermarket.pricing.models import TaxClass
 from supermarket.stock.models import StockMovement
 from supermarket.stores.models import Store
+from supermarket.suppliers.models import ProductStockLevel, SupplierProduct
 
 SKU_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,40}")
 LOCALE_PATTERN = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")
@@ -257,6 +259,18 @@ def _ensure_no_movements(session: Session, product_id: UUID) -> None:
         )
 
 
+UNIT_TYPE_IN_USE = "Remove the product's suppliers and stock levels before changing its unit type"
+
+
+def supplied_products(session: Session, product_ids: Collection[UUID]) -> set[UUID]:
+    """Those with supplier rows or stock levels: their pack sizes and levels are in the
+    product's unit, so the unit type is fixed while they exist."""
+    found: set[UUID] = set()
+    for column in (SupplierProduct.product_id, ProductStockLevel.product_id):
+        found.update(session.scalars(select(column).where(column.in_(product_ids)).distinct()))
+    return found
+
+
 def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
     # Lock the row and re-read it, so concurrent patches serialise and search_text and the
     # audit "before" are built from the latest committed state.
@@ -273,6 +287,8 @@ def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
     sent = patch.model_fields_set
     if "unit_type" in sent and patch.unit_type != product.unit_type:
         _ensure_no_movements(ctx.session, product.id)  # before anything is changed
+        if supplied_products(ctx.session, [product.id]):
+            raise Conflict(UNIT_TYPE_IN_USE, code="unit_type_in_use")
     if "name" in sent:
         assert patch.name is not None
         product.name = _clean_names(patch.name, locale)

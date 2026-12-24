@@ -4,9 +4,20 @@ import threading
 from uuid import UUID, uuid4
 
 import pytest
-from factories import assert_purged, make_product, make_store, purge_store, system_ctx
+from factories import (
+    assert_purged,
+    make_pin_user,
+    make_product,
+    make_store,
+    make_till,
+    purge_store,
+    set_price,
+    system_ctx,
+)
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
+from test_markdowns import sticker
+from test_sales import device, sign_in
 
 from supermarket.audit.models import AuditLog
 from supermarket.auth import service as auth
@@ -229,10 +240,9 @@ def test_case_barcode_clashes_both_ways(world, db, clock):
     assert put_product(manager, a, product, case_barcode=CASE).status_code == 200  # unchanged
     assert codes.code_in_use(db, CASE) == "case"
     assert codes.shop_codes_in_use(db, [CASE, "FREE"]) == {CASE: "case"}
-    for supplier, target in ((b, product), (a, other)):
-        found = error(put_product(manager, supplier, target, case_barcode=CASE), 409, "code_in_use")
-        assert found["details"] == {"kind": "case"}
-
+    for supplier in (a, b):
+        found = error(put_product(manager, supplier, other, case_barcode=CASE), 409, "code_in_use")
+        assert found["details"] == {"kind": "case", "reason": "product"}
     # and the other way round: nothing else may take it
     added = manager.post(f"/api/products/{other.id}/barcodes", json={"code": CASE})
     assert error(added, 409, "code_in_use")["details"] == {"kind": "case"}
@@ -328,9 +338,20 @@ def test_costs_hidden_from_a_clerk(world, db, clock, client_as):
     buyer = client_as("stock_clerk")
     for cost in (500, None):
         error(put_product(buyer, supplier, product, pack_cost_minor=cost), 403, "forbidden")
-    kept = put_product(buyer, supplier, product, pack_size=6)
+    # a new pack size would change the unit cost, and removing the row would lose the cost
+    error(put_product(buyer, supplier, product, pack_size=6), 403, "forbidden")
+    removal = f"/api/suppliers/{supplier['id']}/products/{product.id}"
+    error(buyer.delete(removal), 403, "forbidden")
+    kept = put_product(buyer, supplier, product, supplier_sku="M-12")
     assert kept.status_code == 200 and kept.json()["pack_cost_minor"] is None
-    assert db.scalar(select(SupplierProduct.pack_cost_minor)) == 1000
+    row = db.execute(select(SupplierProduct.pack_cost_minor, SupplierProduct.pack_size)).one()
+    assert tuple(row) == (1000, 12)
+    # with no known cost there is nothing to protect
+    other = make_product(db, clock, store, sku="NOCOST")
+    assert put_product(buyer, supplier, other).status_code == 200
+    assert put_product(buyer, supplier, other, pack_size=6).status_code == 200
+    gone = buyer.delete(f"/api/suppliers/{supplier['id']}/products/{other.id}")
+    assert gone.status_code == 200, gone.text
 
 
 def put_supply(client, product, **body):
@@ -390,19 +411,34 @@ def test_inactive_supplier_keeps_history(world, db):
     a, b = new_supplier(manager, "AAA"), new_supplier(manager, "BBB")
     put_product(manager, a, product, pack_cost_minor=1200)
     put_product(manager, b, product)
-    for supplier in (a, b):
-        body = {"code": supplier["code"], "name": supplier["name"], "active": False}
+
+    def activate(supplier, active):
+        body = {"code": supplier["code"], "name": supplier["name"], "active": active}
         assert manager.put(f"/api/suppliers/{supplier['id']}", json=body).status_code == 200
-    rows = supply(manager, product)["suppliers"]
-    assert [(r["supplier_code"], r["supplier_active"], r["is_preferred"]) for r in rows] == [
-        ("AAA", False, True),
-        ("BBB", False, False),
-    ]
+
+    def shown():
+        found = supply(manager, product)
+        rows = [
+            (r["supplier_code"], r["supplier_active"], r["is_preferred"])
+            for r in found["suppliers"]
+        ]
+        return rows, found["preferred_supplier_id"]
+
+    activate(a, False)
+    activate(b, False)
+    assert shown() == ([("AAA", False, False), ("BBB", False, False)], None)
+    assert service.last_cost(db, product.id, None) is None
+    assert service.last_cost(db, product.id, UUID(a["id"])) == 100 * MICRO  # asked by name
+    for supplier in (a, b):
+        refused = put_product(manager, supplier, product, is_preferred=True)
+        error(refused, 409, "supplier_inactive")
+    # an edit that says nothing about it keeps the stored choice, which returns
+    assert put_product(manager, a, product).json()["is_preferred"] is False
+    removed = manager.delete(f"/api/suppliers/{b['id']}/products/{product.id}")
+    assert removed.json()["preferred_supplier_id"] is None
+    activate(a, True)
+    assert shown() == ([("AAA", True, True)], a["id"])
     assert service.last_cost(db, product.id, None) == 100 * MICRO
-    error(put_product(manager, b, product, is_preferred=True), 409, "supplier_inactive")
-    assert supply(manager, product)["preferred_supplier_id"] == a["id"]
-    # the one already preferred may still be edited
-    assert put_product(manager, a, product, is_preferred=True).status_code == 200
 
 
 def test_inactive_supplier_never_becomes_preferred_by_being_first(world):
@@ -475,3 +511,181 @@ def test_two_managers_setting_preferred_at_once(owner_engine, app_engine, clock,
         with owner_engine.begin() as conn:  # suppliers belong to no store
             conn.execute(text("delete from suppliers where code like 'CONSUP-%'"))
         assert_purged(owner_engine, ids.get("store"), skus=["CONSUP-1"], tax_codes=["STD"])
+
+
+def test_case_barcode_shared_by_suppliers_of_one_product(world, db, clock):
+    manager, store, product = world
+    a, b = new_supplier(manager, "AAA"), new_supplier(manager, "BBB")
+    other = make_product(db, clock, store, sku="OTHER")
+    assert put_product(manager, a, product, case_barcode=CASE).status_code == 200
+    shared = put_product(manager, b, product, case_barcode=CASE)
+    assert shared.status_code == 200, shared.text
+    assert scan(manager, CASE).json()["quantity"] == 12
+
+    refused = put_product(manager, b, product, pack_size=24, case_barcode=CASE)
+    details = error(refused, 409, "code_in_use")["details"]
+    assert details == {"kind": "case", "reason": "pack_size"}
+    refused = put_product(manager, b, other, case_barcode=CASE)
+    details = error(refused, 409, "code_in_use")["details"]
+    assert details == {"kind": "case", "reason": "product"}
+    # alone on the code, the pack size may change
+    put_product(manager, b, product, case_barcode=None)
+    assert put_product(manager, a, product, pack_size=24, case_barcode=CASE).status_code == 200
+
+
+def test_case_barcodes_checked_for_many_rows(world, db, clock):
+    """The rule as a bulk import uses it: rows also clash with each other."""
+    manager, store, product = world
+    a, b = (UUID(new_supplier(manager, c)["id"]) for c in ("AAA", "BBB"))
+    other = make_product(db, clock, store, sku="OTHER").id
+    use = service.CaseUse
+    found = service.case_barcode_problems(
+        db,
+        [
+            use(a, product.id, "C-1", 12, None),
+            use(b, product.id, "C-1", 12, None),
+            use(a, other, "C-1", 12, None),
+            use(b, other, "C-2", 6, None),
+            use(a, uuid4(), BARCODE.zfill(14), 6, None),
+        ],
+    )
+    assert found == [
+        None,
+        None,
+        {"kind": "case", "reason": "product"},
+        None,
+        {"kind": "product"},
+    ]
+
+
+def test_13_and_14_digit_forms_of_a_case_barcode(world, db, clock):
+    manager, store, product = world
+    supplier = new_supplier(manager)
+    other = make_product(db, clock, store, sku="OTHER")
+    short = ean("500000000001")
+    long = "0" + short
+    assert put_product(manager, supplier, product, case_barcode=short).status_code == 200
+    for form in (short, long):
+        assert scan(manager, form).json()["source"] == "case"
+        added = manager.post(f"/api/products/{other.id}/barcodes", json={"code": form})
+        assert error(added, 409, "code_in_use")["details"] == {"kind": "case"}
+        assert codes.code_in_use(db, form) == "case"
+    put_product(manager, supplier, product, case_barcode=None)
+    for registered, asked in ((short, long), (long, short)):
+        url = f"/api/products/{other.id}/barcodes"
+        assert manager.post(url, json={"code": registered}).status_code == 201
+        refused = put_product(manager, supplier, product, case_barcode=asked)
+        assert error(refused, 409, "code_in_use")["details"] == {"kind": "product"}
+        assert manager.delete(f"{url}/{registered}").status_code == 204
+
+
+def test_stickers_and_gift_cards_and_case_barcodes(world, db, clock):
+    manager, store, product = world
+    supplier = new_supplier(manager)
+    set_price(db, clock, store, product, "2.00")
+    _, (label,) = sticker(db, clock, store, product, "1.00")
+    batch = manager.post("/api/gift-cards/batches", json={"name": "c", "codes": ["GIFT12345678"]})
+    assert batch.status_code == 201, batch.text
+    error(scan(manager, label), 404, "unknown_barcode")
+    for taken, kind in (
+        (label, "markdown"),
+        ("0" + label, "markdown"),
+        ("gift12345678", "stored_value"),
+    ):
+        refused = put_product(manager, supplier, product, case_barcode=taken)
+        assert error(refused, 409, "code_in_use")["details"] == {"kind": kind}
+
+
+def test_stock_scan_is_not_for_till_sessions(world, db, clock, client):
+    _, store, _ = world
+    _, token = make_till(db, clock, store)
+    make_pin_user(db, clock, store, role_code="manager", username="mona")
+    device(client, token)
+    sign_in(client, "mona")
+    error(scan(client, BARCODE), 403, "forbidden")
+
+
+@pytest.mark.parametrize("held", ["supplier", "levels"])
+def test_unit_type_is_fixed_while_supplied(world, db, held):
+    manager, _, product = world
+    if held == "supplier":
+        put_product(manager, new_supplier(manager), product)
+    else:
+        put_supply(manager, product, levels={"min_level": 1, "reorder_level": 2})
+    url = f"/api/products/{product.id}"
+    error(manager.patch(url, json={"unit_type": "weight"}), 409, "unit_type_in_use")
+    imported = manager.post(
+        "/api/catalogue/import",
+        files={"file": ("p.csv", b"sku,name,unit_type\nMILK-1,Milk,weight\n", "text/csv")},
+    )
+    (problem,) = error(imported, 422, "import_invalid")["details"]["errors"]
+    assert problem["code"] == "unit_type_in_use"
+    assert manager.patch(url, json={"unit_type": "each"}).status_code == 200
+
+
+@pytest.mark.parametrize("size", [12, 24], ids=["same_size", "other_size"])
+def test_two_products_taking_one_case_barcode_at_once(owner_engine, app_engine, clock, size):
+    """Different products hold different supply locks: the lock on the code decides."""
+    ids: dict = {}
+    skus = ["CONSUP-1", "CONSUP-2"]
+    try:
+        with Session(owner_engine) as setup:
+            store = make_store(setup, clock, code="CONSUP")
+            products = [make_product(setup, clock, store, sku=sku).id for sku in skus]
+            ctx = system_ctx(setup, clock, store.id)
+            supplier = service.create_supplier(ctx, service.SupplierIn(code="CONSUP-A", name="A"))
+            ids.update(store=store.id, products=products, supplier=supplier.id)
+            setup.commit()
+
+        outcome: list[object] = []
+
+        def put(session, product_id, pack_size):
+            body = service.SupplierProductIn(pack_size=pack_size, case_barcode="CONSUP-CASE")
+            ctx = system_ctx(session, clock, ids["store"])
+            service.put_supplier_product(ctx, ids["supplier"], product_id, body)
+
+        def second() -> None:
+            try:
+                with Session(app_engine) as s:
+                    put(s, ids["products"][1], size)
+                    s.commit()
+                    outcome.append("saved")
+            except BaseException as exc:  # noqa: BLE001 - surfaced below
+                outcome.append(exc)
+
+        thread = threading.Thread(target=second)
+        with Session(app_engine) as s:
+            put(s, ids["products"][0], 12)
+            thread.start()
+            thread.join(timeout=1)
+            assert thread.is_alive(), outcome or "the second must wait"
+            s.commit()
+        thread.join(timeout=30)
+        (refused,) = outcome
+        assert isinstance(refused, Conflict), refused
+        assert refused.details == {"kind": "case", "reason": "product"}
+    finally:
+        purge_store(owner_engine, ids.get("store"), skus=skus, tax_codes=["STD"])
+        with owner_engine.begin() as conn:
+            conn.execute(text("delete from suppliers where code like 'CONSUP-%'"))
+        assert_purged(owner_engine, ids.get("store"), skus=skus, tax_codes=["STD"])
+
+
+def test_supply_answer_hides_suppliers_without_a_read_permission(world, db, clock, client_as):
+    manager, store, product = world
+    put_product(manager, new_supplier(manager), product)
+    auth.set_role_permissions(system_ctx(db, clock, store.id), "stock_clerk", ["catalogue.edit"])
+    saved = put_supply(client_as("stock_clerk"), product, track_expiry=True)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["suppliers"] is None and saved.json()["preferred_supplier_id"] is None
+
+
+def test_suppliers_manage_alone_can_read(world, db, clock, client_as):
+    manager, store, product = world
+    supplier = new_supplier(manager)
+    put_product(manager, supplier, product)
+    auth.set_role_permissions(system_ctx(db, clock, store.id), "stock_clerk", ["suppliers.manage"])
+    buyer = client_as("stock_clerk")
+    base = f"/api/suppliers/{supplier['id']}"
+    for path in ("/api/suppliers", base, f"{base}/products", f"/api/products/{product.id}/supply"):
+        assert buyer.get(path).status_code == 200, path

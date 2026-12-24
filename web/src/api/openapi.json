@@ -8021,11 +8021,18 @@
             "type": "string"
           },
           "suppliers": {
-            "items": {
-              "$ref": "#/components/schemas/SupplierProductOut"
-            },
-            "title": "Suppliers",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SupplierProductOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suppliers"
           },
           "track_expiry": {
             "anyOf": [

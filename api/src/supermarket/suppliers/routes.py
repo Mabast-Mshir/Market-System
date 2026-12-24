@@ -26,7 +26,12 @@ from supermarket.suppliers.service import (
 
 router = APIRouter(prefix="/api", tags=["suppliers"])
 
-_read = require_any(Permission.PURCHASE_ORDERS_MANAGE, Permission.GOODS_IN_RECEIVE)
+READ_PERMISSIONS = (
+    Permission.SUPPLIERS_MANAGE,
+    Permission.PURCHASE_ORDERS_MANAGE,
+    Permission.GOODS_IN_RECEIVE,
+)
+_read = require_any(*READ_PERMISSIONS)
 ReadCtx = Annotated[Ctx, Depends(_read, scope="function")]
 ManageCtx = Annotated[Ctx, Depends(require(Permission.SUPPLIERS_MANAGE), scope="function")]
 SupplyCtx = Annotated[
@@ -105,8 +110,8 @@ class SupplyOut(BaseModel):
     track_expiry: bool | None  # the product's own setting; null: as the category says
     tracks_expiry: bool  # what applies
     levels: LevelsOut | None  # this store's
-    preferred_supplier_id: UUID | None
-    suppliers: list[SupplierProductOut]
+    preferred_supplier_id: UUID | None  # null too without a supplier read permission
+    suppliers: list[SupplierProductOut] | None  # null without a supplier read permission
 
 
 class StockScanBody(BaseModel):
@@ -136,7 +141,7 @@ def _offer_out(ctx: Ctx, offer: Offer) -> SupplierProductOut:
         pack_cost_minor=row.pack_cost_minor if costs else None,
         unit_cost_micro=service.offer_cost_micro(row) if costs else None,
         case_barcode=service.shown_case_barcode(row),
-        is_preferred=row.is_preferred,
+        is_preferred=service.is_preferred(row, supplier),
         updated_at=row.updated_at,
     )
 
@@ -146,15 +151,16 @@ def _supply_out(ctx: Ctx, product_id: UUID) -> SupplyOut:
         raise ValidationFailed("A store is required", code="store_required")
     session = ctx.session
     product = catalogue.get_product(session, product_id)
-    offers = service.offers_of_product(session, product_id)
+    readable = any(p in ctx.permissions for p in READ_PERMISSIONS)
+    offers = service.offers_of_product(session, product_id) if readable else []
     levels = service.stock_levels(session, ctx.store_id, product_id)
     return SupplyOut(
         product_id=product_id,
         track_expiry=product.track_expiry,
         tracks_expiry=tracks_expiry(session, [product_id])[product_id],
         levels=LevelsOut.model_validate(levels, from_attributes=True) if levels else None,
-        preferred_supplier_id=next((o.supplier.id for o in offers if o.row.is_preferred), None),
-        suppliers=[_offer_out(ctx, o) for o in offers],
+        preferred_supplier_id=service.preferred_supplier_id(offers),
+        suppliers=[_offer_out(ctx, o) for o in offers] if readable else None,
     )
 
 

@@ -110,6 +110,7 @@ export const API_ERROR_CODES = [
   "till_not_found",
   "till_required",
   "underpaid",
+  "unit_type_in_use",
   "unit_type_locked",
   "unknown_barcode",
   "unknown_category",
