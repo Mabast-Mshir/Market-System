@@ -34,11 +34,6 @@ export function useCurrentShift(enabled: boolean) {
   });
 }
 
-/** The open shift's id, for the signature of the till's requests. Asks the server nothing. */
-export function useShiftId(): string | undefined {
-  return useCurrentShift(false).data?.id;
-}
-
 export function useTillSettings(enabled: boolean) {
   return useQuery({
     queryKey: settingsKey,

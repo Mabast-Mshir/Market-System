@@ -16,7 +16,7 @@ export type RecordedSale = components["schemas"]["ManualSaleOut"];
  */
 export interface ManualSaleState {
   /** The sale that may have been recorded: only it may be sent. */
-  parked: { sale: ManualSale; key: string } | null;
+  parked: { sale: ManualSale; key: string; unanswered: boolean } | null;
   /** The last answer, until the page has moved on. */
   recorded: RecordedSale | null;
   failure: unknown;
@@ -67,7 +67,8 @@ export async function sendManualSale(storeId: string, sale: ManualSale): Promise
   const before = manualSaleState(storeId).parked;
   const held = before && sigOf(storeId, before.sale) === sig ? before.key : undefined;
   const key = keys.send(sig, held);
-  set(storeId, { parked: { sale, key }, recorded: null, failure: null });
+  const unanswered = held !== undefined && before!.unanswered;
+  set(storeId, { parked: { sale, key, unanswered }, recorded: null, failure: null });
   /** False once another attempt with this key was recorded: what came of this one is known then. */
   const waiting = () => manualSaleState(storeId).parked?.key === key;
   try {
@@ -83,8 +84,10 @@ export async function sendManualSale(storeId: string, sale: ManualSale): Promise
       return;
     }
     let parked = manualSaleState(storeId).parked;
-    if (isUnknownOutcome(failure)) keys.unanswered(sig, key);
-    else {
+    if (isUnknownOutcome(failure)) {
+      keys.unanswered(sig, key);
+      parked = { sale, key, unanswered: true };
+    } else {
       const kept = keys.refused(sig, key);
       // The form opens again, unless another attempt may have been recorded and this answer says
       // nothing about it: that one is still on its way, or this one was turned away at the door.

@@ -335,15 +335,29 @@ describe("CashMovementDialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("a new shift never reuses the key of an old one", async () => {
+  it("in a later shift an unanswered entry meets its old key and is told; entered again it is a new one", async () => {
     answers(new ApiError(0, "network_error", "x"));
     await record(await openDialog());
     await screen.findByRole("button", { name: "Retry" });
     cleanup();
     server.shift = { ...SHIFT, id: "sh2" };
-    await record(await openDialog());
-    await waitFor(() => expect(sentKeys()).toHaveLength(2));
-    expect(sentKeys()[1]).not.toBe(sentKeys()[0]);
+    const first = sentKeys()[0];
+    server.hook = (c) => // the server recorded the first one
+      c.path === "/api/shifts/current/cash-movements"
+        ? { id: "m1", replayed_at: (c.json as { idempotency_key: string }).idempotency_key === first ? "2026-12-21T09:30:00Z" : null }
+        : undefined;
+    const again = await openDialog();
+    await record(again);
+    expect(await within(again).findByRole("status")).toHaveTextContent(
+      /Already recorded at .*9:30.AM; nothing new was recorded\. If this is a different one, enter it again\./,
+    );
+    expect(sentKeys()).toEqual([first, first]);
+    await userEvent.click(within(again).getByRole("button", { name: "Done" }));
+    await userEvent.click(screen.getByRole("button", { name: "Cash movement" }));
+    await record(screen.getByRole("dialog", { name: "Cash movement" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull()); // recorded: it closes
+    expect(sentKeys()).toHaveLength(3);
+    expect(sentKeys()[2]).not.toBe(first);
   });
 
   it("a retry has the same key though the first request is answered meanwhile", async () => {

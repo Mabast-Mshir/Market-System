@@ -10,7 +10,7 @@ import { formatQuantity } from "../../lib/format";
 import { useDebounced } from "../../lib/useDebounced";
 import { displayName, type Product } from "../products/types";
 import { useProductSearch } from "../products/useProductSearch";
-import { useShiftId, useTillSettings } from "./api";
+import { useTillSettings } from "./api";
 import { createReturn, fetchReturnable, findSaleByReceipt, printReturnReceipt, type RefundLimits, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
 import { looksLikeCardNumber } from "./payRules";
 import { printDoc } from "./printDoc";
@@ -41,6 +41,8 @@ export function parseReturnQty(text: string, unit: Unit): number | null {
   return parseKgUnbounded(s);
 }
 
+type Attempt = { core: Omit<ReturnBody, "idempotency_key" | "approval">; permission: string };
+
 /**
  * Takes goods back: by receipt or without one. A sale paid by gift card, store credit or points
  * goes back that way first; the server's limits say how much, and more than the rest in cash or to a
@@ -66,9 +68,9 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const [reason, setReason] = useState("");
   const [phase, setPhase] = useState<Phase>("edit");
   const keys = useFormKeys(returnKeys);
-  const shiftId = useShiftId();
   const { user } = useTillSession();
-  const sent = useRef(""); // the signature of the request a Retry repeats
+  /** The refund being sent or left unanswered: Retry repeats exactly this. It may hold a card's code. */
+  const sent = useRef<Attempt | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ReturnOut | null>(null);
   const [printNote, setPrintNote] = useState<string | null>(null);
@@ -84,7 +86,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   });
   const submitReturn = useMutation({
     gcTime: 0,
-    mutationFn: (v: { key: string; core: Omit<ReturnBody, "idempotency_key" | "approval">; permission: string }) =>
+    mutationFn: (v: Attempt & { key: string }) =>
       withApproval((approval) => createReturn({ idempotency_key: v.key, ...v.core, approval }), v.permission),
   });
   const products = useProductSearch(term, { enabled: noReceipt });
@@ -223,9 +225,8 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   }
   const patch = (id: string, change: Partial<Row>) => setRows((list) => list.map((r) => (r.id === id ? { ...r, ...change } : r)));
 
-  async function submit() {
-    if (!canSubmit && phase !== "unknown") return;
-    const core: Omit<ReturnBody, "idempotency_key" | "approval"> = {
+  function fromScreen(): Attempt {
+    const core: Attempt["core"] = {
       ...(noReceipt || !sale ? {} : { sale_id: sale.id }),
       lines: chosen.map((c) => ({
         ...(c.row.saleLineId ? { sale_line_id: c.row.saleLineId } : { product_id: c.row.productId }),
@@ -237,14 +238,23 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       ...(needsCard ? { code: cardCode.trim() } : {}),
       ...(reasonText !== "" ? { reason: reasonText } : {}),
     };
-    if (phase !== "unknown") sent.current = JSON.stringify([shiftId, core]);
-    const sig = sent.current;
-    const key = keys.send(sig); // same request in this shift, same key, even after a close and reopen
+    return { core, permission: noReceipt ? "refunds.no_receipt" : "refunds.issue" };
+  }
+
+  async function submit() {
+    const retry = phase === "unknown" ? sent.current : null;
+    if (!canSubmit && !retry) return;
+    const attempt = retry ?? fromScreen();
+    sent.current = attempt;
+    const { core } = attempt;
+    const sig = JSON.stringify(core);
+    const key = keys.send(sig); // same request, same key, even after a close and reopen
     setError(null);
     setPhase("sending");
     try {
-      const ret = await submitReturn.mutateAsync({ key, core, permission: noReceipt ? "refunds.no_receipt" : "refunds.issue" });
+      const ret = await submitReturn.mutateAsync({ key, ...attempt });
       keys.recorded(sig);
+      sent.current = null;
       submitReturn.reset(); // drop the card code from the mutation's state
       setCardCode("");
       setResult(ret);
@@ -260,6 +270,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       // Refused, so nothing was paid: forget the key and the card code in its slot. A key whose
       // earlier attempt went unanswered is kept, as that one may still have been paid.
       keys.refused(sig);
+      sent.current = null;
       if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) {
         setPhase("edit");
         if (err instanceof ApprovalCancelled && core.sale_id) void refresh(core.sale_id);

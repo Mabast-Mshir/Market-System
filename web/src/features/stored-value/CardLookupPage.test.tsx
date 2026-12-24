@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
@@ -91,6 +91,37 @@ describe("CardLookupPage", () => {
     expect(b.idempotency_key).toBe(a.idempotency_key);
     expect(screen.getAllByText("$15.00").length).toBeGreaterThan(0);
     expect(within(form).getByLabelText("Amount (use - to take off)")).toHaveValue("");
+  });
+
+  it("a retry has the same key though the first request is answered meanwhile", async () => {
+    const usual = mocked.getMockImplementation()!;
+    let answer = (_: unknown) => {};
+    let sent = 0;
+    mocked.mockImplementation((path, init) => {
+      if (!path.endsWith("/adjust") || ++sent > 2) return usual(path, init);
+      return sent === 1 ? new Promise((r) => (answer = r)) : Promise.reject(new ApiError(0, "network_error", "x"));
+    });
+    const submit = async () => {
+      open();
+      await lookUp();
+      const form = screen.getByRole("form", { name: "Adjust balance" });
+      await userEvent.type(within(form).getByLabelText("Amount (use - to take off)"), "-5.00");
+      await userEvent.type(within(form).getByLabelText("Reason"), "till error");
+      await userEvent.click(within(form).getByRole("button", { name: "Adjust balance" }));
+      return form;
+    };
+    await submit();
+    await waitFor(() => expect(sent).toBe(1));
+    cleanup(); // signed out and in again
+    clearSessionKeys();
+    const form = await submit();
+    await within(form).findByRole("alert");
+    await act(async () => answer({ id: "e2", balance_after: 1500, replayed_at: null }));
+    await userEvent.click(within(form).getByRole("button", { name: "Adjust balance" }));
+    await within(form).findByRole("status");
+    const keys = posts("/api/gift-cards/g1/adjust").map((p) => p.idempotency_key);
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
   });
 
   it("says that a repeated adjustment was already recorded", async () => {

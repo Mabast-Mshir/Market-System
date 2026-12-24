@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 /**
  * Idempotency keys of requests that must never be recorded twice, kept outside the page: the same
  * request (`sig`) sent again reuses its key until the server has answered it. One key per
- * request, so an unsure one is not forgotten when another is sent. `sig` names the store, or the
- * till's shift, so that an old key never meets an entry of another one.
+ * request, so an unsure one is not forgotten when another is sent. In the back office `sig` names
+ * the store too. A later identical entry meets an unsure key once: the server answers what it
+ * recorded then, and the form says so (alreadyRecorded.ts).
  *
  * Two forms may send one request at once (the page was opened again while it was being sent), so
  * settling names the `key` it was sent with; left out, it is the slot's.

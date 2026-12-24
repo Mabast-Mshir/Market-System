@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { ApiError, ApprovalCancelled, apiFetch, withApproval } from "../../api/client";
@@ -7,7 +7,6 @@ import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
-import { useShiftId } from "./api";
 import { noSaleKeys } from "./drawerKeys";
 import { printDoc } from "./printDoc";
 import { useTillSession } from "./useTillSession";
@@ -24,9 +23,7 @@ const REASON_MAX = 200;
 export function NoSaleDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const keys = useFormKeys(noSaleKeys);
-  const shiftId = useShiftId();
   const { user } = useTillSession();
-  const sent = useRef(""); // the signature of the request a Retry repeats
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -45,14 +42,12 @@ export function NoSaleDialog({ onClose }: { onClose: () => void }) {
 
   async function send() {
     if (text === "") return;
-    if (phase !== "unknown") sent.current = JSON.stringify([shiftId, text]);
-    const sig = sent.current;
-    const key = keys.send(sig);
+    const key = keys.send(text);
     setError(null);
     setPhase("sending");
     try {
       const slip = await mutation.mutateAsync({ reason: text, idempotency_key: key });
-      keys.recorded(sig);
+      keys.recorded(text);
       if (slip.replayed_at) {
         setNote(alreadyRecorded(slip.replayed_at, user?.store.timezone ?? "UTC"));
         setPhase("replayed"); // not closed as if it had just been recorded
@@ -60,12 +55,12 @@ export function NoSaleDialog({ onClose }: { onClose: () => void }) {
       printDoc(slip); // the slip is what opens the drawer
     } catch (err) {
       if (isUnknownOutcome(err)) {
-        keys.unanswered(sig); // kept even across a sign-out
+        keys.unanswered(text); // kept even across a sign-out
         setPhase("unknown");
         setError(t("till.noSale.unknown"));
         return;
       }
-      keys.refused(sig); // keeps the key if an earlier attempt went unanswered
+      keys.refused(text); // keeps the key if an earlier attempt went unanswered
       setPhase("edit");
       if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) return;
       setError(apiErrorText(err));

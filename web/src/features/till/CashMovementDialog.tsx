@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { ApiError, ApprovalCancelled, apiFetch, withApproval, type ApprovalIn } from "../../api/client";
@@ -8,7 +8,7 @@ import { Field } from "../../components/Field";
 import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
 import { amountExample, parseMoney } from "../../lib/format";
-import { shiftKey, useShiftId } from "./api";
+import { shiftKey } from "./api";
 import { cashMovementKeys } from "./drawerKeys";
 import { isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
@@ -27,8 +27,6 @@ type Movement = { kind: Kind; amount_minor: number; reason: string };
 export function CashMovementDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const keys = useFormKeys(cashMovementKeys);
-  const shiftId = useShiftId();
-  const sent = useRef(""); // the signature of the request a Retry repeats
   const { device, can, user } = useTillSession();
   const exponent = device.store.currency_exponent;
   const queryClient = useQueryClient();
@@ -55,9 +53,8 @@ export function CashMovementDialog({ onClose }: { onClose: () => void }) {
   async function send() {
     if (!valid || minor === null) return;
     const movement: Movement = { kind, amount_minor: minor, reason: reason.trim() };
-    if (phase !== "unknown") sent.current = JSON.stringify([shiftId, movement]);
-    const sig = sent.current;
-    const key = keys.send(sig); // same movement in this shift, same key
+    const sig = JSON.stringify(movement);
+    const key = keys.send(sig); // same movement, same key
     setError(null);
     setPhase("sending");
     try {

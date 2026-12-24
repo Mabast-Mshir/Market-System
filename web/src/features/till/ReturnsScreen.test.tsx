@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
@@ -43,6 +43,22 @@ async function openReturns() {
 async function lookup(dlg: HTMLElement, code = "R0001") {
   await userEvent.type(within(dlg).getByLabelText("Receipt code"), `${code}{Enter}`);
   await within(dlg).findByRole("table", { name: "Sold items" });
+}
+/** Keeps the first request to `path` waiting until `answer` is called; later ones go on as usual. */
+function holdFirst(path: string, seen: (body: Record<string, unknown>) => void) {
+  let answer = (_: unknown) => {};
+  let arrived = () => {};
+  const first = new Promise<void>((r) => (arrived = r));
+  let held = false;
+  const handle = checkout.handle.bind(checkout);
+  checkout.handle = (c) => {
+    if (held || c.path !== path) return handle(c);
+    held = true;
+    seen((c.json ?? {}) as Record<string, unknown>);
+    arrived();
+    return new Promise((r) => (answer = r));
+  };
+  return { first, answer: (v: unknown) => answer(v) };
 }
 const qty = (dlg: HTMLElement, name: string) => within(dlg).getByLabelText(`Quantity to return: ${name}`);
 
@@ -176,7 +192,7 @@ describe("ReturnsScreen", () => {
     expect(checkout.returnBodies[1]).toEqual(checkout.returnBodies[0]);
   });
 
-  it("says that a repeated refund was already recorded; another shift gets another key", async () => {
+  it("in a later shift an unanswered refund meets its old key and is told; entered again it is a new one", async () => {
     checkout.returnErrors = [new ApiError(500, "internal_error", "x")]; // no answer either
     const refund = async () => {
       const dlg = await openReturns();
@@ -196,8 +212,38 @@ describe("ReturnsScreen", () => {
     };
     renderTill();
     const dlg = await refund();
-    expect(await within(dlg).findByText(/Already recorded at .*; nothing new was recorded/)).toBeInTheDocument();
-    expect(checkout.returnBodies[1].idempotency_key).not.toBe(checkout.returnBodies[0].idempotency_key);
+    expect(await within(dlg).findByText(/Already recorded at .*; nothing new was recorded\. If this is a different one, enter it again\./)).toBeInTheDocument();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Done" }));
+    await refund();
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(3));
+    const [a, b, c] = checkout.returnBodies.map((body) => body.idempotency_key);
+    expect(b).toBe(a);
+    expect(c).not.toBe(a);
+  });
+
+  it("a retry has the same key and body though the first request is answered meanwhile", async () => {
+    const { first, answer } = holdFirst("/api/returns", (body) => checkout.returnBodies.push(body));
+    checkout.returnErrors = [new ApiError(0, "network_error", "x")];
+    const refund = async () => {
+      const dlg = await openReturns();
+      await lookup(dlg);
+      await userEvent.type(qty(dlg, "Milk"), "1");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+      return dlg;
+    };
+    const view = renderTill();
+    await refund();
+    await first;
+    view.unmount(); // signed out and in again
+    renderTill();
+    const dlg = await refund();
+    const retry = await within(dlg).findByRole("button", { name: "Retry" });
+    await act(async () => answer({ id: "ret1", receipt_code: "R0002", refund_minor: 500, method: "cash", replayed_at: null }));
+    await userEvent.click(retry);
+    await within(dlg).findByTestId("return-refund");
+    expect(checkout.returnBodies).toHaveLength(3);
+    expect(checkout.returnBodies[1]).toEqual(checkout.returnBodies[0]);
+    expect(checkout.returnBodies[2]).toEqual(checkout.returnBodies[0]);
   });
 
   it("shows the translated error when the receipt is unknown", async () => {
@@ -298,6 +344,38 @@ describe("NoSaleDialog", () => {
     await userEvent.click(await within(dlg).findByRole("button", { name: "Retry" }));
     await userEvent.click(await within(dlg).findByRole("button", { name: "Open drawer" }));
     await waitFor(() => expect(checkout.noSales).toHaveLength(3));
+    expect(new Set(checkout.noSales.map((n) => n.idempotency_key)).size).toBe(1);
+  });
+
+  it("a retry has the same key though the first request is answered meanwhile", async () => {
+    const { first, answer } = holdFirst("/api/till/no-sale", (body) => checkout.noSales.push(body));
+    const later = checkout.handle;
+    let calls = 0;
+    checkout.handle = async (c) => {
+      if (c.path === "/api/till/no-sale" && ++calls === 2) {
+        checkout.noSales.push((c.json ?? {}) as Record<string, unknown>);
+        throw new ApiError(0, "network_error", "x");
+      }
+      return later(c);
+    };
+    const ask = async () => {
+      await screen.findByRole("textbox", { name: "Scan a barcode" });
+      key("F11");
+      const dlg = await screen.findByRole("dialog", { name: "No sale" });
+      await userEvent.type(within(dlg).getByLabelText("Reason"), "change");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Open drawer" }));
+      return dlg;
+    };
+    const view = renderTill();
+    await ask();
+    await first;
+    view.unmount(); // signed out and in again
+    renderTill();
+    const retry = await within(await ask()).findByRole("button", { name: "Retry" });
+    await act(async () => answer({ ...RECEIPT, kind: "no_sale", replayed_at: null }));
+    await userEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(checkout.noSales).toHaveLength(3);
     expect(new Set(checkout.noSales.map((n) => n.idempotency_key)).size).toBe(1);
   });
 

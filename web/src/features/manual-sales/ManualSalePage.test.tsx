@@ -208,8 +208,22 @@ describe("ManualSalePage", () => {
     return { requests, retry: await screen.findByRole("button", { name: "Retry" }) };
   }
 
+  it("speaks of no answer only once a request went unanswered", async () => {
+    const requests = held();
+    await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    expect(await screen.findByRole("button", { name: "Saving…" })).toBeDisabled();
+    expect(screen.queryByText(/No answer from the server/)).toBeNull();
+    await act(async () => requests[0].fail(new RealApiError(0, "x", "x")));
+    expect(screen.getByText(/No answer from the server/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByText(/No answer from the server/)).toBeInTheDocument();
+  });
+
   it("a page opened again while the sale is being sent shows it recorded when the answer comes", async () => {
     const { requests } = await reopenWhileSending();
+    expect(screen.queryByText(/No answer from the server/)).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Saving…");
     await act(async () => requests[0].answer({ receipt_code: "M-000020", replayed_at: null }));
     expect(await screen.findByTestId("manual-code")).toHaveTextContent("M-000020");
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();

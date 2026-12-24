@@ -165,7 +165,7 @@ export function ManualSalePage() {
     return (
       <form onSubmit={submit}>
         <h1>{t("manual.title")}</h1>
-        <p role="status" className="form-note">{t("manual.unknownOutcome")}</p>
+        <p role="status" className="form-note">{t(parked?.unanswered ? "manual.unknownOutcome" : "manual.saving")}</p>
         <fieldset disabled>
           <div className="field">
             <label htmlFor="manual-note-locked">{t("manual.note")}</label>
@@ -313,7 +313,7 @@ export function ManualSalePage() {
       </fieldset>
 
       {error && <p role="alert" className="form-error">{error}</p>}
-      {pending && <p role="status" className="form-note">{t("manual.unknownOutcome")}</p>}
+      {parked?.unanswered && <p role="status" className="form-note">{t("manual.unknownOutcome")}</p>}
       <button type="submit" className="btn btn--primary" disabled={busy}>
         {busy ? t("manual.saving") : pending ? t("manual.retry") : t("manual.save")}
       </button>
