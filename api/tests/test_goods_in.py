@@ -68,9 +68,17 @@ def started(client, supplier, order=None, **extra):
     return ok(start(client, supplier, order, **extra))
 
 
-def put(client, receipt, product, quantity, line_id=None, **extra):
-    sent = {"product_id": str(product.id), "quantity": quantity} | extra
-    return client.put(f"{GOODS_IN}/{receipt['id']}/lines/{line_id or uuid4()}", json=sent)
+def put(client, receipt, product, quantity, on=None, **extra):
+    """`on` is the line being edited, as the client last saw it, or the id of a new one."""
+    line_id, version = (on["id"], on["version"]) if isinstance(on, dict) else (on or uuid4(), 0)
+    sent = {"product_id": str(product.id), "quantity": quantity, "version": version} | extra
+    return client.put(f"{GOODS_IN}/{receipt['id']}/lines/{line_id}", json=sent)
+
+
+def remove(client, receipt, on):
+    line_id, version = (on["id"], on["version"]) if isinstance(on, dict) else (on, 0)
+    path = f"{GOODS_IN}/{receipt['id']}/lines/{line_id}"
+    return client.delete(path, params={"version": version})
 
 
 def post(client, receipt):
@@ -137,7 +145,12 @@ def test_partial_then_rest(world, db):
     assert fetch(manager, order)["status"] == "received"
     assert balance(db, store, milk)[0] == 36
     assert ok(post(manager, first)) == one  # what it said then, not what is true now
-    error(start(manager, acme, order), 409, "order_closed")
+    # a late truck for an order that is already received: all of it is over
+    late = started(manager, acme, order)
+    ok(put(manager, late, milk, 6))
+    assert difference(ok(post(manager, late)), milk) == (36, 36, 6, 0, 0, 6)
+    after = fetch(manager, order)
+    assert (after["status"], after["lines"][0]["quantity_received"]) == ("received", 42)
 
 
 def test_short_over_and_damaged_differences(world, db):
@@ -170,14 +183,14 @@ def test_expiry_required_only_for_tracked_products(world, db, clock):
     assert refused["details"] == {"line_ids": [missing["id"]]}
 
     yesterday = (TODAY - timedelta(days=1)).isoformat()
-    ok(put(manager, receipt, yog, 5, missing["id"], expiry_date=yesterday))
+    missing = ok(put(manager, receipt, yog, 5, missing, expiry_date=yesterday))
     refused = error(post(manager, receipt), 422, "already_expired")
     assert refused["details"] == {"line_ids": [missing["id"]]}
     assert balance(db, store, milk) == (0, None)  # all or nothing
 
-    ok(put(manager, receipt, yog, 5, missing["id"], expiry_date=TODAY.isoformat()))
+    ok(put(manager, receipt, yog, 5, missing, expiry_date=TODAY.isoformat()))
     # a date on a product that does not need one also makes a batch
-    ok(put(manager, receipt, milk, 5, plain["id"], expiry_date="2027-01-10", lot_code=" L1 "))
+    ok(put(manager, receipt, milk, 5, plain, expiry_date="2027-01-10", lot_code=" L1 "))
     # expired goods recorded as damaged are fine
     ok(put(manager, receipt, yog, 0, damaged_quantity=1, expiry_date=yesterday))
     posted = ok(post(manager, receipt))["receipt"]
@@ -199,7 +212,7 @@ def test_expiry_is_compared_with_the_business_day(world, clock, client_as):
     receipt = started(manager, acme)
     row = ok(put(manager, receipt, yog, 5, expiry_date="2026-12-17"))
     error(post(manager, receipt), 422, "already_expired")
-    ok(put(manager, receipt, yog, 5, row["id"], expiry_date="2026-12-18"))
+    ok(put(manager, receipt, yog, 5, row, expiry_date="2026-12-18"))
     ok(post(manager, receipt))
 
 
@@ -248,22 +261,70 @@ def test_resending_a_line_does_not_double_it(world, db, clock):
     put_product(manager, acme, milk, pack_size=12, pack_cost_minor=720)
     assert ok(put(manager, receipt, milk, 5, line_id)) == first
     assert read(manager, receipt) == saved  # nothing changed, not even the time
-    changed = ok(put(manager, receipt, milk, 7, line_id, damaged_quantity=1))
+    changed = ok(put(manager, receipt, milk, 7, first, damaged_quantity=1))
+    assert (first["version"], changed["version"]) == (1, 2)
     assert (changed["quantity"], changed["damaged_quantity"]) == (7, 1)
     assert changed["pack_cost_minor"] == 720  # taken again when the line is saved
     assert read(manager, receipt)["updated_at"] != saved["updated_at"]
-    swapped = ok(put(manager, receipt, eggs, 7, line_id))
+    swapped = ok(put(manager, receipt, eggs, 7, changed))
     assert (swapped["sku"], swapped["pack_cost_minor"]) == ("EGGS-1", None)
     assert len(read(manager, receipt)["lines"]) == 1
 
     other = started(manager, acme)
     error(put(manager, other, eggs, 7, line_id), 409, "idempotency_conflict")
-    # deleting twice is one deletion; another delivery's line is left alone
-    path = f"{GOODS_IN}/{receipt['id']}/lines/{line_id}"
-    assert manager.delete(f"{GOODS_IN}/{other['id']}/lines/{line_id}").status_code == 204
-    assert len(read(manager, receipt)["lines"]) == 1
-    assert manager.delete(path).status_code == 204
-    assert manager.delete(path).status_code == 204
+    error(remove(manager, other, swapped), 409, "idempotency_conflict")
+    # deleting twice is one deletion
+    assert remove(manager, receipt, swapped).status_code == 204
+    assert remove(manager, receipt, swapped).status_code == 204
+    assert read(manager, receipt)["lines"] == []
+    # nor may another delivery use the id of a line that is gone
+    error(put(manager, other, eggs, 7, line_id), 409, "idempotency_conflict")
+    error(remove(manager, other, swapped), 409, "idempotency_conflict")
+
+
+def test_a_late_resend_does_not_restore_a_deleted_line(world, client_as):
+    manager, _, acme, milk, _, _, eggs = world
+    clerk = client_as("stock_clerk")
+    receipt = started(manager, acme)
+    line_id = str(uuid4())
+    row = ok(put(clerk, receipt, milk, 5, line_id))
+    edited = ok(put(clerk, receipt, milk, 6, row))
+    assert remove(manager, receipt, edited).status_code == 204
+    error(put(clerk, receipt, milk, 5, line_id), 409, "line_deleted")  # the first request
+    error(put(clerk, receipt, milk, 6, row), 409, "line_deleted")  # the edit
+    never_seen = {"id": str(uuid4()), "version": 3}
+    error(put(clerk, receipt, eggs, 1, never_seen), 409, "line_deleted")
+    assert read(manager, receipt)["lines"] == []
+
+
+def test_a_late_resend_does_not_restore_an_old_quantity(world, client_as):
+    manager, _, acme, milk, *_ = world
+    clerk = client_as("stock_clerk")
+    receipt = started(manager, acme)
+    line_id = str(uuid4())
+    row = ok(put(clerk, receipt, milk, 10, line_id))
+    twelve = ok(put(manager, receipt, milk, 12, row, pack_cost_minor=7654))
+    for late in (
+        put(clerk, receipt, milk, 10, line_id),
+        put(clerk, receipt, milk, 11, row),
+        remove(clerk, receipt, row),
+    ):
+        refused = error(late, 409, "line_changed")
+        assert "7654" not in late.text
+        now = refused["details"]["line"]
+        assert (now["quantity"], now["version"]) == (12, 2)
+        assert [now[k] for k in ("pack_cost_minor", "cost_source", "cost_missing")] == [None] * 3
+    seen = error(put(manager, receipt, milk, 11, row), 409, "line_changed")["details"]["line"]
+    assert seen == twelve == read(manager, receipt)["lines"][0]
+    assert ok(put(clerk, receipt, milk, 11, twelve))["version"] == 3
+
+
+def test_a_delete_may_arrive_before_its_put(world):
+    manager, _, acme, milk, *_ = world
+    receipt = started(manager, acme)
+    line_id = str(uuid4())
+    assert remove(manager, receipt, line_id).status_code == 204
+    error(put(manager, receipt, milk, 5, line_id), 409, "line_deleted")
     assert read(manager, receipt)["lines"] == []
 
 
@@ -273,8 +334,8 @@ def test_restarting_a_receipt_makes_one(world, db, clock):
     first = started(manager, acme, order, supplier_document="A")
     assert started(manager, acme, order, receipt_id=first["id"], supplier_document="A") == first
     assert started(manager, acme, order, receipt_id=first["id"]) == first  # not sent: kept
-    named = started(manager, acme, order, receipt_id=first["id"], supplier_document="B")
-    assert named["supplier_document"] == "B"
+    # a late start never changes the document: that is a request of its own
+    assert started(manager, acme, order, receipt_id=first["id"], supplier_document="B") == first
     error(start(manager, acme, receipt_id=first["id"]), 409, "idempotency_conflict")
     assert db.scalar(select(func.count()).select_from(GoodsReceipt)) == 1
     assert len(audits(db, "goods_in.start")) == 1
@@ -295,6 +356,26 @@ def test_restarting_a_receipt_makes_one(world, db, clock):
     error(put(manager, {"id": elsewhere.id}, milk, 1), 404, "not_found")
 
 
+def test_the_document_is_edited_on_its_own(world):
+    manager, _, acme, milk, *_ = world
+    receipt = started(manager, acme, supplier_document="A")
+
+    def rename(document, version):
+        body = {"supplier_document": document, "version": version}
+        return manager.put(f"{GOODS_IN}/{receipt['id']}/document", json=body)
+
+    ok(put(manager, receipt, milk, 1))  # counting goes on meanwhile
+    named = ok(rename(" B ", receipt["version"]))
+    assert (named["supplier_document"], named["version"]) == ("B", 2)
+    assert ok(rename("B", receipt["version"])) == named  # sent again
+    error(rename("C", receipt["version"]), 409, "receipt_changed")
+    error(rename("x" * 61, 2), 422, "receipt_text_too_long")
+    assert ok(rename(None, 2))["supplier_document"] is None
+    ok(post(manager, receipt))
+    assert ok(rename(None, 2))["status"] == "posted"
+    error(rename("LATE", 3), 409, "receipt_posted")
+
+
 def test_posting_twice_adds_stock_once(world, db):
     manager, store, acme, milk, *_ = world
     order = sent_order(manager, acme, line(milk, 3))
@@ -305,42 +386,60 @@ def test_posting_twice_adds_stock_once(world, db):
     assert balance(db, store, milk)[0] == 12
     assert fetch(manager, order)["lines"][0]["quantity_received"] == 12
     assert len(audits(db, "goods_in.post")) == 1
-    # a posted delivery refuses every edit
-    error(put(manager, receipt, milk, 12, counted["id"]), 409, "receipt_posted")
-    path = f"{GOODS_IN}/{receipt['id']}"
-    error(manager.delete(f"{path}/lines/{counted['id']}"), 409, "receipt_posted")
-    error(manager.post(f"{path}/cancel"), 409, "receipt_posted")
-    renamed = start(manager, acme, order, receipt["id"], supplier_document="LATE")
-    error(renamed, 409, "receipt_posted")
+    # the line sent again finds what it asked for; every edit is refused
+    assert ok(put(manager, receipt, milk, 12, counted["id"])) == first["receipt"]["lines"][0]
+    error(put(manager, receipt, milk, 13, counted), 409, "receipt_posted")
+    error(put(manager, receipt, milk, 1), 409, "receipt_posted")
+    error(remove(manager, receipt, counted), 409, "receipt_posted")
+    error(remove(manager, receipt, str(uuid4())), 409, "receipt_posted")
+    error(manager.post(f"{GOODS_IN}/{receipt['id']}/cancel"), 409, "receipt_posted")
     assert started(manager, acme, order, receipt_id=receipt["id"])["status"] == "posted"
 
 
 def test_cancelled_receipt_refuses_everything(world, db):
     manager, store, acme, milk, *_ = world
     receipt = started(manager, acme)
-    ok(put(manager, receipt, milk, 12))
+    row = ok(put(manager, receipt, milk, 12))
     cancelled = ok(manager.post(f"{GOODS_IN}/{receipt['id']}/cancel"))
     assert cancelled["status"] == "cancelled" and cancelled["number"] is None
     assert ok(manager.post(f"{GOODS_IN}/{receipt['id']}/cancel")) == cancelled
-    error(put(manager, receipt, milk, 12), 409, "receipt_cancelled")
+    error(put(manager, receipt, milk, 12, row["id"]), 409, "receipt_cancelled")
+    error(remove(manager, receipt, row), 409, "receipt_cancelled")
     error(post(manager, receipt), 409, "receipt_cancelled")
     assert balance(db, store, milk) == (0, None)
     assert len(audits(db, "goods_in.cancel")) == 1
 
 
-def test_posting_needs_lines_and_an_open_order(world, db):
+def test_posting_needs_lines_and_a_sent_order(world, db):
     manager, _, acme, milk, *_ = world
     error(post(manager, started(manager, acme)), 422, "receipt_empty")
     draft = create(manager, acme, line(milk))
-    error(start(manager, acme, draft), 409, "order_closed")
+    error(start(manager, acme, draft), 409, "order_not_open")
     order = ok(send(manager, draft))
     other = new_supplier(manager, code="BEST")
     error(start(manager, other, order), 409, "order_supplier_mismatch")
     receipt = started(manager, acme, order)
     ok(put(manager, receipt, milk, 5))
     ok(act(manager, order, "cancel"))
-    error(post(manager, receipt), 409, "order_closed")
+    error(post(manager, receipt), 409, "order_not_open")
     assert read(manager, receipt)["status"] == "draft"
+
+
+def test_a_late_truck_for_an_order_closed_short(world, db):
+    manager, store, acme, milk, *_ = world
+    order = sent_order(manager, acme, line(milk, 3))
+    first = started(manager, acme, order)
+    ok(put(manager, first, milk, 12))
+    ok(post(manager, first))
+    closed = ok(act(manager, order, "close-short"))
+    late = started(manager, acme, order)
+    ok(put(manager, late, milk, 24))
+    assert difference(ok(post(manager, late)), milk) == (36, 12, 24, 0, 0, 24)  # nobody waited
+    after = fetch(manager, order)
+    assert (after["status"], after["closed_short"]) == ("received", True)
+    assert after["closed_at"] == closed["closed_at"]
+    assert after["lines"][0]["quantity_received"] == 36
+    assert balance(db, store, milk)[0] == 36
 
 
 @pytest.mark.parametrize(
@@ -354,6 +453,7 @@ def test_posting_needs_lines_and_an_open_order(world, db):
         ({"lot_code": "L1"}, 422, "lot_needs_expiry"),
         ({"lot_code": "x" * 61, "expiry_date": "2027-01-01"}, 422, "receipt_text_too_long"),
         ({"lot_code": "4111111111111111", "expiry_date": "2027-01-01"}, 422, "card_number"),
+        ({"version": -1}, 422, "validation_failed"),
         ({"pack_size": 0}, 422, "pack_size_invalid"),
         ({"pack_cost_minor": -1}, 422, "pack_cost_invalid"),
         ({"product_id": str(uuid4())}, 404, "not_found"),
@@ -362,7 +462,7 @@ def test_posting_needs_lines_and_an_open_order(world, db):
 def test_line_input_is_checked(world, change, status, code):
     manager, _, acme, milk, *_ = world
     receipt = started(manager, acme)
-    sent = {"product_id": str(milk.id), "quantity": 1} | change
+    sent = {"product_id": str(milk.id), "quantity": 1, "version": 0} | change
     response = manager.put(f"{GOODS_IN}/{receipt['id']}/lines/{uuid4()}", json=sent)
     assert response.status_code == status, response.text
     if code != "validation_failed":
@@ -382,7 +482,7 @@ def test_a_receipt_has_a_line_limit(world, monkeypatch):
     receipt = started(manager, acme)
     first = ok(put(manager, receipt, milk, 1))
     error(put(manager, receipt, milk, 1), 422, "receipt_too_many_lines")
-    ok(put(manager, receipt, milk, 2, first["id"]))
+    ok(put(manager, receipt, milk, 2, first))
 
 
 def test_clerk_never_sees_or_sets_costs(world, db, clock, client_as):
@@ -403,11 +503,15 @@ def test_clerk_never_sees_or_sets_costs(world, db, clock, client_as):
     assert (seen["pack_cost_minor"], seen["cost_source"]) == (600, "order")
 
     # a manager corrects the cost, and the pack it is for; the clerk's phone sends its line again
-    ok(put(manager, receipt, milk, 30, mine["id"], pack_size=24, pack_cost_minor=1440))
+    priced = ok(put(manager, receipt, milk, 30, mine, pack_size=24, pack_cost_minor=1440))
     assert len(audits(db, "goods_in.cost_typed")) == 1
     assert "1440" not in str(audits(db, "goods_in.cost_typed")[0].after)
-    for extra in ({}, {"pack_size": 12}, {"damaged_quantity": 2}):
-        again = ok(put(clerk, receipt, milk, 30, mine["id"], **extra))
+    for on, extra in (
+        (mine["id"], {}),
+        (mine, {"pack_size": 12}),
+        (priced, {"damaged_quantity": 2}),
+    ):
+        again = ok(put(clerk, receipt, milk, 30, on, **extra))
         assert [again[k] for k in hidden] == [None] * 3
         kept = read(manager, receipt)["lines"][0]
         assert (kept["pack_size"], kept["pack_cost_minor"]) == (24, 1440), extra
@@ -426,7 +530,7 @@ def test_a_manager_clearing_a_cost_makes_it_unknown(world, db, client_as):
     receipt = started(manager, acme)
     row = ok(put(manager, receipt, milk, 5, pack_cost_minor=None))
     assert (row["cost_source"], row["cost_missing"]) == ("typed", True)
-    ok(put(client_as("stock_clerk"), receipt, milk, 6, row["id"]))
+    ok(put(client_as("stock_clerk"), receipt, milk, 6, row))
     assert read(manager, receipt)["lines"][0]["pack_cost_minor"] is None
     resized = ok(put(manager, receipt, milk, 5, pack_size=6))  # the cost was for 12
     assert (resized["pack_size"], resized["pack_cost_minor"]) == (6, None)
@@ -454,6 +558,45 @@ def test_cost_comes_from_the_order_else_the_supplier(world):
     assert cost(milk, pack_cost_minor=601) == (12, 601, "typed")
     assert cost(eggs, pack_size=30, pack_cost_minor=0) == (30, 0, "typed")
     error(put(manager, receipt, eggs, 1, pack_cost_minor=450), 422, "pack_size_required")
+
+
+def test_a_cost_without_a_pack_size_is_for_the_lines_pack(world, client_as):
+    manager, _, acme, milk, _, _, eggs = world
+    receipt = started(manager, acme)
+    row = ok(put(client_as("stock_clerk"), receipt, eggs, 30, pack_size=30))
+    row = ok(put(manager, receipt, eggs, 30, row, pack_cost_minor=450))
+    assert (row["pack_size"], row["pack_cost_minor"], row["cost_source"]) == (30, 450, "typed")
+    # the supplier has changed its pack since the line was saved
+    row = ok(put(manager, receipt, milk, 12))
+    put_product(manager, acme, milk, pack_size=24, pack_cost_minor=1200)
+    row = ok(put(manager, receipt, milk, 12, row, pack_cost_minor=630))
+    assert (row["pack_size"], row["pack_cost_minor"]) == (12, 630)
+
+
+def test_typing_the_inherited_cost_back_undoes_a_typed_one(world, db, client_as):
+    manager, _, acme, milk, _, _, eggs = world
+    receipt = started(manager, acme)
+    row = ok(put(manager, receipt, milk, 12, pack_cost_minor=700))
+    row = ok(put(manager, receipt, milk, 12, row, pack_cost_minor=600))
+    assert row["cost_source"] == "supplier"
+    put_product(manager, acme, milk, pack_size=12, pack_cost_minor=650)
+    ok(put(client_as("stock_clerk"), receipt, milk, 13, row))
+    assert read(manager, receipt)["lines"][0]["pack_cost_minor"] == 650
+    # nothing is known about eggs: clearing the typed cost leaves nothing typed
+    row = ok(put(manager, receipt, eggs, 6, pack_size=6, pack_cost_minor=90))
+    row = ok(put(manager, receipt, eggs, 6, row, pack_cost_minor=None))
+    assert (row["cost_source"], row["cost_missing"]) == (None, True)
+
+
+def test_the_last_cost_for_the_suppliers_pack_wins(world, db):
+    manager, _, acme, milk, *_ = world
+    receipt = started(manager, acme)
+    ok(put(manager, receipt, milk, 12, pack_cost_minor=610))
+    ok(put(manager, receipt, milk, 12, pack_cost_minor=620))
+    ok(put(manager, receipt, milk, 24, pack_size=24, pack_cost_minor=1300))
+    ok(post(manager, receipt))
+    db.expire_all()
+    assert db.get(SupplierProduct, (UUID(acme["id"]), milk.id)).pack_cost_minor == 620
 
 
 def test_only_a_typed_cost_becomes_the_suppliers(world, db, client_as):
@@ -575,8 +718,8 @@ def test_receiving_works_on_the_apps_own_sessions(
         ids = committed["products"]
     supplier = {"id": str(committed["supplier"])}
 
-    def put_id(client, receipt, product_id, quantity, line_id=None, **extra):
-        sent = {"product_id": str(product_id), "quantity": quantity} | extra
+    def put_id(client, receipt, product_id, quantity, line_id=None, version=0, **extra):
+        sent = {"product_id": str(product_id), "quantity": quantity, "version": version} | extra
         path = f"{GOODS_IN}/{receipt['id']}/lines/{line_id or uuid4()}"
         return client.put(path, json=sent)
 
@@ -591,11 +734,15 @@ def test_receiving_works_on_the_apps_own_sessions(
         first = ok(put_id(phone, receipt, ids[0], 6, expiry_date="2027-01-01", lot_code="A"))
         body = {"expiry_date": "2027-01-01", "lot_code": "A"}
         assert ok(put_id(phone, receipt, ids[0], 6, first["id"], **body)) == first
-        ok(put_id(boss, receipt, ids[0], 6, first["id"], pack_cost_minor=300, **body))
+        ok(put_id(boss, receipt, ids[0], 6, first["id"], 1, pack_cost_minor=300, **body))
+        late = put_id(phone, receipt, ids[0], 7, first["id"], 1, **body)
+        shown = error(late, 409, "line_changed")["details"]["line"]
+        assert (shown["version"], shown["pack_cost_minor"]) == (2, None)
         extra = ok(put_id(phone, receipt, ids[1], 1))
         assert extra["not_ordered"] is True
-        gone = phone.delete(f"{GOODS_IN}/{receipt['id']}/lines/{extra['id']}")
+        gone = remove(phone, receipt, extra)
         assert gone.status_code == 204 and gone.content == b""
+        error(put_id(phone, receipt, ids[1], 1, extra["id"]), 409, "line_deleted")
         compared = ok(phone.get(f"{GOODS_IN}/{receipt['id']}/differences"))["items"]
         assert [(d["received_now"], d["short"]) for d in compared] == [(6, 6)]
         assert ok(phone.get(GOODS_IN))["items"][0]["line_count"] == 1

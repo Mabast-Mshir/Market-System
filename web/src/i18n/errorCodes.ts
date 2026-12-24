@@ -242,7 +242,9 @@ export const API_ERROR_CODES = [
   "lot_needs_expiry",
   "expiry_required",
   "already_expired",
-  "order_closed",
+  "line_changed",
+  "line_deleted",
+  "receipt_changed",
   "order_supplier_mismatch",
   "unit_type_changed",
 ] as const;

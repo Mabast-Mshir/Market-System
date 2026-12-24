@@ -2568,9 +2568,35 @@
         "title": "ForceCloseBody",
         "type": "object"
       },
+      "GoodsReceiptDocumentBody": {
+        "additionalProperties": false,
+        "properties": {
+          "supplier_document": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supplier Document"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "supplier_document",
+          "version"
+        ],
+        "title": "GoodsReceiptDocumentBody",
+        "type": "object"
+      },
       "GoodsReceiptLineIn": {
         "additionalProperties": false,
-        "description": "A whole line, except its cost: what is left out of `pack_size` and `pack_cost_minor` is\nlooked up, or stays as it was typed. `pack_cost_minor: null` means unknown.",
+        "description": "A whole line, except its cost: what is left out of `pack_size` and `pack_cost_minor` is\nlooked up, or stays as it was typed. `pack_cost_minor: null` means unknown. `version` is\nthe one the edit was based on, 0 for a new line.",
         "properties": {
           "damaged_quantity": {
             "default": 0,
@@ -2630,9 +2656,15 @@
           "quantity": {
             "title": "Quantity",
             "type": "integer"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
+          "version",
           "product_id",
           "quantity"
         ],
@@ -2762,10 +2794,15 @@
             ],
             "title": "Unit Type",
             "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
           "id",
+          "version",
           "product_id",
           "sku",
           "name",
@@ -2949,6 +2986,10 @@
               }
             ],
             "title": "Updated By Name"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
@@ -2960,6 +3001,7 @@
           "order_id",
           "order_number",
           "supplier_document",
+          "version",
           "status",
           "created_by_id",
           "created_by_name",
@@ -3025,7 +3067,7 @@
       },
       "GoodsReceiptStartBody": {
         "additionalProperties": false,
-        "description": "`supplier_document` left out stays as it is.",
+        "description": "Sent again, it changes nothing, the supplier's document included.",
         "properties": {
           "order_id": {
             "anyOf": [
@@ -3219,6 +3261,10 @@
               }
             ],
             "title": "Updated By Name"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
@@ -3230,6 +3276,7 @@
           "order_id",
           "order_number",
           "supplier_document",
+          "version",
           "status",
           "created_by_id",
           "created_by_name",
@@ -12169,8 +12216,62 @@
         ]
       }
     },
+    "/api/goods-in/{receipt_id}/document": {
+      "put": {
+        "operationId": "set_document_api_goods_in__receipt_id__document_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Receipt Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoodsReceiptDocumentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoodsReceiptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Document",
+        "tags": [
+          "goods in"
+        ]
+      }
+    },
     "/api/goods-in/{receipt_id}/lines/{line_id}": {
       "delete": {
+        "description": "`version` is the line's, as the caller last saw it.",
         "operationId": "delete_line_api_goods_in__receipt_id__lines__line_id__delete",
         "parameters": [
           {
@@ -12191,6 +12292,15 @@
               "format": "uuid",
               "title": "Line Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
             }
           }
         ],
@@ -12215,7 +12325,7 @@
         ]
       },
       "put": {
-        "description": "Add or replace the line with this id, which the client chose.",
+        "description": "Add or replace the line with this id, which the client chose. 409 line_changed holds the\nline as it is now in `details.line`.",
         "operationId": "put_line_api_goods_in__receipt_id__lines__line_id__put",
         "parameters": [
           {

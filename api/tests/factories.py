@@ -155,6 +155,13 @@ def purge_store(
                 ),
                 p,
             )
+            conn.execute(
+                text(
+                    "delete from goods_receipt_deleted_lines where receipt_id in "
+                    "(select id from goods_receipts where store_id = :s)"
+                ),
+                p,
+            )
             conn.execute(text("delete from goods_receipts where store_id = :s"), p)
             conn.execute(
                 text(

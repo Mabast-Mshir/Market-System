@@ -150,6 +150,7 @@ def record_movement(
     new_batch: NewBatch | None = None,
     batch_id: UUID | None = None,
     wasted_return: StockMovement | None = None,
+    occurred_at: datetime | None = None,
 ) -> StockMovement:
     """Append a ledger row and move the balance, in the caller's transaction.
 
@@ -164,6 +165,8 @@ def record_movement(
 
     `wasted_return` is the customer return whose goods this `damaged` movement throws away at
     once: they are the returned units themselves, so nothing is drawn from the batches.
+
+    `occurred_at` is the moment of the document the movement belongs to; left out, it is now.
     """
     received = movement_type == MovementType.RECEIVED
     if unit_cost_micro is not None and not received:
@@ -182,7 +185,7 @@ def record_movement(
     except ValueError as exc:
         raise ValidationFailed(str(exc), code="invalid_delta") from exc
     reason = _clean_reason(reason)
-    now = ctx.clock.now()
+    now = occurred_at or ctx.clock.now()
     quantity, average = _lock_balance(ctx.session, store_id, product_id, now)
     movement = StockMovement(
         id=uuid7(),

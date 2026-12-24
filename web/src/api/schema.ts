@@ -700,6 +700,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/goods-in/{receipt_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Document */
+        put: operations["set_document_api_goods_in__receipt_id__document_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/goods-in/{receipt_id}/lines/{line_id}": {
         parameters: {
             query?: never;
@@ -710,11 +727,15 @@ export interface paths {
         get?: never;
         /**
          * Put Line
-         * @description Add or replace the line with this id, which the client chose.
+         * @description Add or replace the line with this id, which the client chose. 409 line_changed holds the
+         *     line as it is now in `details.line`.
          */
         put: operations["put_line_api_goods_in__receipt_id__lines__line_id__put"];
         post?: never;
-        /** Delete Line */
+        /**
+         * Delete Line
+         * @description `version` is the line's, as the caller last saw it.
+         */
         delete: operations["delete_line_api_goods_in__receipt_id__lines__line_id__delete"];
         options?: never;
         head?: never;
@@ -3031,10 +3052,18 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** GoodsReceiptDocumentBody */
+        GoodsReceiptDocumentBody: {
+            /** Supplier Document */
+            supplier_document: string | null;
+            /** Version */
+            version: number;
+        };
         /**
          * GoodsReceiptLineIn
          * @description A whole line, except its cost: what is left out of `pack_size` and `pack_cost_minor` is
-         *     looked up, or stays as it was typed. `pack_cost_minor: null` means unknown.
+         *     looked up, or stays as it was typed. `pack_cost_minor: null` means unknown. `version` is
+         *     the one the edit was based on, 0 for a new line.
          */
         GoodsReceiptLineIn: {
             /**
@@ -3057,6 +3086,8 @@ export interface components {
             product_id: string;
             /** Quantity */
             quantity: number;
+            /** Version */
+            version: number;
         };
         /** GoodsReceiptLineOut */
         GoodsReceiptLineOut: {
@@ -3103,6 +3134,8 @@ export interface components {
              * @enum {string}
              */
             unit_type: "each" | "weight";
+            /** Version */
+            version: number;
         };
         /** GoodsReceiptOut */
         GoodsReceiptOut: {
@@ -3159,6 +3192,8 @@ export interface components {
             updated_by_id: string | null;
             /** Updated By Name */
             updated_by_name: string | null;
+            /** Version */
+            version: number;
         };
         /** GoodsReceiptPage */
         GoodsReceiptPage: {
@@ -3175,7 +3210,7 @@ export interface components {
         };
         /**
          * GoodsReceiptStartBody
-         * @description `supplier_document` left out stays as it is.
+         * @description Sent again, it changes nothing, the supplier's document included.
          */
         GoodsReceiptStartBody: {
             /** Order Id */
@@ -3241,6 +3276,8 @@ export interface components {
             updated_by_id: string | null;
             /** Updated By Name */
             updated_by_name: string | null;
+            /** Version */
+            version: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -7167,6 +7204,41 @@ export interface operations {
             };
         };
     };
+    set_document_api_goods_in__receipt_id__document_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoodsReceiptDocumentBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodsReceiptOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     put_line_api_goods_in__receipt_id__lines__line_id__put: {
         parameters: {
             query?: never;
@@ -7205,7 +7277,9 @@ export interface operations {
     };
     delete_line_api_goods_in__receipt_id__lines__line_id__delete: {
         parameters: {
-            query?: never;
+            query: {
+                version: number;
+            };
             header?: never;
             path: {
                 receipt_id: string;

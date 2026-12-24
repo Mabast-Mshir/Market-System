@@ -3,7 +3,7 @@ products, and an import beside it."""
 
 import threading
 import time
-from datetime import date
+from datetime import date, timedelta
 from uuid import uuid4
 
 import pytest
@@ -14,6 +14,7 @@ from test_purchase_orders import beside, committed  # noqa: F401 - committed is 
 from test_sale_concurrency import _world
 from test_supply_import import full_ctx
 
+from supermarket.catalogue import service as catalogue
 from supermarket.checkout import sale_service
 from supermarket.checkout.sale_service import TenderBody
 from supermarket.core.errors import Conflict, DomainError
@@ -36,7 +37,9 @@ def draft(app_engine, clock, world, *lines, order_id=None):
         ctx = full_ctx(s, clock, world["store"])
         receipts.start_receipt(ctx, receipt_id, world["supplier"], order_id)
         for product_id, quantity, extra in lines:
-            data = receipts.GoodsReceiptLineIn(product_id=product_id, quantity=quantity, **extra)
+            data = receipts.GoodsReceiptLineIn(
+                product_id=product_id, quantity=quantity, version=0, **extra
+            )
             receipts.put_line(ctx, receipt_id, uuid4(), data)
         s.commit()
     return receipt_id
@@ -114,7 +117,7 @@ def test_two_receipts_for_one_order_post_concurrently(
         assert stock_of(s, committed, product) == 36
 
 
-def test_the_second_delivery_of_a_completed_order_is_refused(
+def test_the_second_delivery_of_a_completed_order_is_over(
     committed,  # noqa: F811
     app_engine,
     clock,
@@ -126,10 +129,175 @@ def test_the_second_delivery_of_a_completed_order_is_refused(
     ]
     with Session(app_engine) as s:
         poster(clock, committed, both[0])(s)
-        assert beside(app_engine, s, poster(clock, committed, both[1])) == ["order_closed"]
+        ((number, (difference,)),) = beside(app_engine, s, poster(clock, committed, both[1]))
+    assert (number, difference["received_before"], difference["over"]) == ("GR-000002", 6, 6)
+    with Session(app_engine) as s:
+        assert stock_of(s, committed, committed["product"]) == 12
+        assert s.get(StoreCounter, committed["store"]).next_gr_number == 3
+
+
+class TickingClock:
+    """Like the real one: no two readings are the same."""
+
+    def __init__(self, at):
+        self.at = at
+
+    def now(self):
+        self.at += timedelta(milliseconds=1)
+        return self.at
+
+
+def test_a_line_finds_its_movement_on_a_running_clock(
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+):
+    ticking = TickingClock(clock.now())
+    lines = [(p, 6, {"expiry_date": EXPIRY}) for p in committed["products"]]
+    receipt_id = draft(app_engine, ticking, committed, *lines)
+    with Session(app_engine) as s:
+        poster(ticking, committed, receipt_id)(s)
+        s.commit()
+    with Session(app_engine) as s:
+        posted_at = s.get(GoodsReceipt, receipt_id).posted_at
+        written = s.scalars(
+            select(GoodsReceiptLine).where(GoodsReceiptLine.receipt_id == receipt_id)
+        ).all()
+        assert len(written) == 2
+        for line in written:
+            movement = s.get(StockMovement, (line.movement_id, posted_at))
+            assert movement is not None and movement.product_id == line.product_id
+            assert s.get(StockBatch, line.batch_id).received_at == posted_at
+
+
+# ---- another request on the same delivery or order -----------------------------------------------
+
+
+def acting(clock, world, act):
+    return lambda session: act(full_ctx(session, clock, world["store"]))
+
+
+def test_cancelling_and_posting_a_delivery(committed, app_engine, clock):  # noqa: F811
+    lines = [(committed["product"], 6, {})]
+    for cancel_first in (True, False):
+        receipt_id = draft(app_engine, clock, committed, *lines)
+        cancel = acting(
+            clock, committed, lambda c, r=receipt_id: receipts.cancel_receipt(c, r).status
+        )
+        post = poster(clock, committed, receipt_id)
+        first, second = (cancel, post) if cancel_first else (post, cancel)
+        with Session(app_engine) as s:
+            first(s)
+            refused = beside(app_engine, s, second)
+        assert refused == ["receipt_cancelled" if cancel_first else "receipt_posted"]
     with Session(app_engine) as s:
         assert stock_of(s, committed, committed["product"]) == 6
-        assert s.get(StoreCounter, committed["store"]).next_gr_number == 2  # no gap
+
+
+def test_cancelling_an_order_and_posting_its_delivery(
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+):
+    for cancel_first in (True, False):
+        order_id = sent_order(app_engine, clock, committed, 2)
+        line = (committed["product"], 6, {})
+        receipt_id = draft(app_engine, clock, committed, line, order_id=order_id)
+        cancel = acting(clock, committed, lambda c, o=order_id: orders.cancel_order(c, o).status)
+        post = poster(clock, committed, receipt_id)
+        first, second = (cancel, post) if cancel_first else (post, cancel)
+        with Session(app_engine) as s:
+            first(s)
+            refused = beside(app_engine, s, second)
+        assert refused == ["order_not_open" if cancel_first else "order_has_receipts"]
+    with Session(app_engine) as s:
+        assert stock_of(s, committed, committed["product"]) == 6
+
+
+@pytest.mark.parametrize("close_first", [True, False])
+def test_closing_an_order_short_and_posting_its_delivery(
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+    close_first,
+):
+    """Either way the rest is received and counted; only what it is called differs."""
+    order_id = sent_order(app_engine, clock, committed, 2)
+    product = committed["product"]
+    begun, rest = (
+        draft(app_engine, clock, committed, (product, 6, {}), order_id=order_id) for _ in range(2)
+    )
+    assert together(app_engine, poster(clock, committed, begun))[0][0] == "GR-000001"
+    close = acting(clock, committed, lambda c: orders.close_short(c, order_id).status)
+    post = poster(clock, committed, rest)
+    with Session(app_engine) as s:
+        if close_first:
+            close(s)
+            ((number, (difference,)),) = beside(app_engine, s, post)
+        else:
+            number, (difference,) = post(s)
+            assert beside(app_engine, s, close) == ["order_not_partly_received"]
+    assert number == "GR-000002"
+    assert (difference["short"], difference["over"]) == ((0, 6) if close_first else (0, 0))
+    with Session(app_engine) as s:
+        order = s.get(PurchaseOrder, order_id)
+        assert (order.status, order.closed_short) == ("received", close_first)
+        assert order.lines[0].quantity_received == stock_of(s, committed, product) == 12
+
+
+@pytest.mark.parametrize("how", ["edit", "delete"])
+@pytest.mark.parametrize("post_first", [True, False])
+def test_changing_a_line_while_the_delivery_is_posted(
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+    how,
+    post_first,
+):
+    product, other = committed["products"]
+    receipt_id = draft(app_engine, clock, committed, (product, 6, {}), (other, 1, {}))
+    with Session(app_engine) as s:
+        line_id = s.scalar(select(GoodsReceiptLine.id).where(GoodsReceiptLine.quantity == 6))
+    data = receipts.GoodsReceiptLineIn(product_id=product, quantity=9, version=1)
+
+    def change(ctx):
+        if how == "edit":
+            return receipts.put_line(ctx, receipt_id, line_id, data)[1].quantity
+        return receipts.delete_line(ctx, receipt_id, line_id, 1)
+
+    changing, post = acting(clock, committed, change), poster(clock, committed, receipt_id)
+    with Session(app_engine) as s:
+        if post_first:
+            post(s)
+            assert beside(app_engine, s, changing) == ["receipt_posted"]
+        else:
+            changing(s)
+            ((number, _),) = beside(app_engine, s, post)
+            assert number == "GR-000001"
+    expected = 6 if post_first else 9 if how == "edit" else None
+    with Session(app_engine) as s:
+        assert stock_of(s, committed, product) == expected
+
+
+def test_a_line_whose_product_changes_unit_is_refused(
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+):
+    product = committed["products"][1]
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, committed["store"])
+        suppliers.remove_supplier_product(ctx, committed["supplier"], product)
+        s.commit()
+    receipt_id = draft(app_engine, clock, committed)
+    data = receipts.GoodsReceiptLineIn(product_id=product, quantity=5, version=0)
+    put = acting(
+        clock, committed, lambda c: receipts.put_line(c, receipt_id, uuid4(), data)[1].quantity
+    )
+    with Session(app_engine) as s:
+        patch = catalogue.ProductPatch(unit_type="weight")
+        catalogue.update_product(full_ctx(s, clock, committed["store"]), product, patch)
+        assert beside(app_engine, s, put) == ["unit_type_changed"]
 
 
 def test_posting_twice_at_once_adds_stock_once(committed, app_engine, clock):  # noqa: F811
@@ -156,7 +324,7 @@ def test_the_same_request_twice_at_once(committed, app_engine, clock):  # noqa: 
         assert beside(app_engine, s, start) == ["draft"]
     assert together(app_engine, *[start] * 4) == ["draft"] * 4
 
-    data = receipts.GoodsReceiptLineIn(product_id=committed["product"], quantity=5)
+    data = receipts.GoodsReceiptLineIn(product_id=committed["product"], quantity=5, version=0)
 
     def put_into(target):
         def put(session):
@@ -190,7 +358,7 @@ def test_a_line_sent_while_the_delivery_is_posted_is_refused(
 
     def put(session):
         ctx = full_ctx(session, clock, committed["store"])
-        data = receipts.GoodsReceiptLineIn(product_id=product, quantity=1)
+        data = receipts.GoodsReceiptLineIn(product_id=product, quantity=1, version=0)
         return receipts.put_line(ctx, receipt_id, uuid4(), data)
 
     with Session(app_engine) as s:

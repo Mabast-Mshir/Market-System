@@ -1,7 +1,9 @@
 """Goods-in: a delivery is counted line by line into a draft, then posted into stock.
 
 The phone chooses the ids of the receipt and its lines, so a request sent again changes nothing.
-Any receiver may continue any draft. Nothing moves before posting, which happens once.
+An edit of a line also names the version it was based on, and a removed line leaves its id behind:
+a request that arrives late can neither undo a colleague's edit nor bring a line back. Any
+receiver may continue any draft. Nothing moves before posting, which happens once.
 
 Lock order: the receipt's row, its order's row, the supply lock (shared) and those of the
 products whose supplier cost changes, `store_counters`, then stock in product order. Everything
@@ -9,7 +11,8 @@ that can be refused or prepared comes before stock, because the tills wait for i
 
 Costs. A line takes its pack cost when it is saved: from the order's line, else from what the
 supplier's product costs now. Someone with costs.view may type another one; from then on the
-line keeps it (`cost_source` "typed") whoever saves the line again. Only a typed cost becomes
+line keeps it (`cost_source` "typed") whoever saves the line again, until the order's or the
+supplier's own cost is typed back. Only a typed cost becomes
 the supplier's: an order's cost may be older than the supplier's present one. Someone without
 costs.view is never told a cost, nor whether one is known.
 
@@ -18,11 +21,11 @@ Damaged goods never enter stock.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
-from typing import Any, NamedTuple
+from datetime import date, datetime
+from typing import Annotated, Any, NamedTuple
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased, selectinload
@@ -31,6 +34,7 @@ from supermarket.audit import service as audit
 from supermarket.auth.models import User
 from supermarket.auth.permissions import Permission
 from supermarket.catalogue import service as catalogue
+from supermarket.catalogue.models import Product
 from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.rules import business_day
 from supermarket.core.context import Ctx
@@ -38,7 +42,11 @@ from supermarket.core.errors import Conflict, NotFound, PermissionDenied, Valida
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.purchasing import orders
 from supermarket.purchasing.order_models import PurchaseOrder, PurchaseOrderLine
-from supermarket.purchasing.receipt_models import GoodsReceipt, GoodsReceiptLine
+from supermarket.purchasing.receipt_models import (
+    GoodsReceipt,
+    GoodsReceiptDeletedLine,
+    GoodsReceiptLine,
+)
 from supermarket.stock.batches import NewBatch, tracks_expiry
 from supermarket.stock.costing import unit_cost_micro
 from supermarket.stock.rules import MAX_DELTA, MovementType
@@ -55,9 +63,12 @@ LINES_MAX = 1_000  # posting holds the products' locks for all of them
 
 class GoodsReceiptLineIn(BaseModel):
     """A whole line, except its cost: what is left out of `pack_size` and `pack_cost_minor` is
-    looked up, or stays as it was typed. `pack_cost_minor: null` means unknown."""
+    looked up, or stays as it was typed. `pack_cost_minor: null` means unknown. `version` is
+    the one the edit was based on, 0 for a new line."""
 
     model_config = ConfigDict(extra="forbid")
+
+    version: Annotated[StrictInt, Field(ge=0)]
 
     product_id: UUID
     quantity: StrictInt  # base units that go into stock
@@ -76,6 +87,16 @@ class ReceiptSummary:
     created_by_name: str | None
     updated_by_name: str | None
     line_count: int
+
+
+class LineChanged(Conflict):
+    """The edit was based on an older version of the line. The routes add the line as it is now
+    to the details, as the caller may see it."""
+
+    def __init__(self, receipt: GoodsReceipt, line: GoodsReceiptLine) -> None:
+        super().__init__("The line was changed by someone else", code="line_changed")
+        self.receipt = receipt
+        self.line = line
 
 
 class Cost(NamedTuple):
@@ -210,16 +231,20 @@ def list_receipts(
 # ---- the draft --------------------------------------------------------------------------------
 
 
-def _require_draft(receipt: GoodsReceipt) -> None:
-    if receipt.status == "posted":
-        raise Conflict("The delivery is already posted", code="receipt_posted")
+def _refuse_cancelled(receipt: GoodsReceipt) -> None:
     if receipt.status == "cancelled":
         raise Conflict("The delivery was cancelled", code="receipt_cancelled")
 
 
-def _require_open(order: PurchaseOrder) -> None:
-    if order.status not in orders.OPEN:
-        raise Conflict("The order is not waiting for goods", code="order_closed")
+def _refuse_posted(receipt: GoodsReceipt) -> None:
+    if receipt.status == "posted":
+        raise Conflict("The delivery is already posted", code="receipt_posted")
+
+
+def _require_sent(order: PurchaseOrder) -> None:
+    """An order that is received, or closed short, still takes a late truck (as over)."""
+    if order.status in ("draft", "cancelled"):
+        raise Conflict("The order is a draft or cancelled", code="order_not_open")
 
 
 def _touch(ctx: Ctx, receipt: GoodsReceipt) -> None:
@@ -233,7 +258,6 @@ def _started_already(
     found = ctx.session.scalar(
         select(GoodsReceipt)
         .where(GoodsReceipt.id == receipt_id)
-        .with_for_update()
         .execution_options(populate_existing=True)
     )
     if found is None:
@@ -250,10 +274,8 @@ def start_receipt(
     order_id: UUID | None,
     *,
     supplier_document: str | None = None,
-    set_document: bool = True,
 ) -> GoodsReceipt:
-    """A new draft under the id the client chose; sent again, the one it made. The supplier's
-    document is all that can change afterwards (`set_document` False leaves it alone)."""
+    """A new draft under the id the client chose; sent again, the one it made, as it is now."""
     store = _store(ctx)
     document = _clean_text(supplier_document)
     receipt = _started_already(ctx, receipt_id, supplier_id, order_id)
@@ -263,7 +285,7 @@ def start_receipt(
             order = orders.get_order(ctx, order_id)
             if order.supplier_id != supplier_id:
                 raise Conflict("The order is with another supplier", code="order_supplier_mismatch")
-            _require_open(order)
+            _require_sent(order)
         else:
             if Permission.GOODS_IN_NO_ORDER not in ctx.permissions:
                 raise PermissionDenied(
@@ -299,12 +321,25 @@ def start_receipt(
             _record(
                 ctx, "goods_in.start", receipt, {"supplier_id": supplier_id, "order_id": order_id}
             )
-            return receipt
-    if set_document and receipt.supplier_document != document:
-        _require_draft(receipt)
-        receipt.supplier_document = document
-        _touch(ctx, receipt)
-        ctx.session.flush()
+    return receipt
+
+
+def set_document(
+    ctx: Ctx, receipt_id: UUID, supplier_document: str | None, version: int
+) -> GoodsReceipt:
+    """`version` is the receipt's; saving lines does not change it."""
+    document = _clean_text(supplier_document)
+    receipt = lock_receipt(ctx, receipt_id)
+    _refuse_cancelled(receipt)
+    if receipt.supplier_document == document:
+        return receipt
+    _refuse_posted(receipt)
+    if receipt.version != version:
+        raise Conflict("The delivery was changed by someone else", code="receipt_changed")
+    receipt.supplier_document = document
+    receipt.version += 1
+    _touch(ctx, receipt)
+    ctx.session.flush()
     return receipt
 
 
@@ -317,7 +352,7 @@ def cancel_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
     receipt = lock_receipt(ctx, receipt_id)
     if receipt.status == "cancelled":
         return receipt
-    _require_draft(receipt)
+    _refuse_posted(receipt)
     receipt.status = "cancelled"
     receipt.cancelled_at = ctx.clock.now()
     _touch(ctx, receipt)
@@ -386,16 +421,19 @@ def _cost_for(
 
     cost = data.pack_cost_minor
     if size is None:
-        if cost is not None and not typed and found is None and not (current and current.source):
+        # the pack the line shows; a new line takes the one that is listed
+        shown = current or found
+        if cost is not None and shown is None:
             raise ValidationFailed(
                 "A pack size is needed for a product the supplier does not list",
                 code="pack_size_required",
                 details={"product_id": str(data.product_id)},
             )
-        size = base.pack_size if base else 1
-    shown = current or found or Cost(size, None, None)
-    if (size, cost) == (shown.pack_size, shown.pack_cost_minor):
-        return shown  # sent back as it was shown: not typed
+        size = shown.pack_size if shown else 1
+    # What the order or the supplier says is not typed, nor is what the line already shows.
+    for known in (found or Cost(size, None, None), current):
+        if known and (known.pack_size, known.pack_cost_minor) == (size, cost):
+            return known
     return Cost(size, cost, "typed")
 
 
@@ -416,10 +454,39 @@ def _is_resend(ctx: Ctx, data: GoodsReceiptLineIn, line: GoodsReceiptLine, lot: 
     return line.cost_source == "typed" and not _sees_costs(ctx)
 
 
+def _find_line(
+    session: Session, receipt: GoodsReceipt, line_id: UUID
+) -> tuple[GoodsReceiptLine | None, bool]:
+    """The receipt's line with this id, and whether it was removed. The receipt is locked."""
+    line = session.get(GoodsReceiptLine, line_id, populate_existing=True)
+    gone = session.get(GoodsReceiptDeletedLine, line_id) if line is None else None
+    owner = line or gone
+    if owner is not None and owner.receipt_id != receipt.id:
+        raise _line_elsewhere()
+    return line, gone is not None
+
+
+def _lock_product(session: Session, product_id: UUID) -> None:
+    """Refused if its unit type changed since it was read: the quantity was in the old one."""
+    product = catalogue.get_product(session, product_id)
+    unit_type = session.scalar(
+        select(Product.unit_type)
+        .where(Product.id == product_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    if unit_type != product.unit_type:
+        raise Conflict(
+            "The product's unit type was just changed",
+            code="unit_type_changed",
+            details={"product_id": str(product_id)},
+        )
+
+
 def put_line(
     ctx: Ctx, receipt_id: UUID, line_id: UUID, data: GoodsReceiptLineIn
 ) -> tuple[GoodsReceipt, GoodsReceiptLine]:
-    """Add the line, or replace the one with this id. Sent again, it changes nothing."""
+    """Add the line, or replace the one with this id if it is still the version the edit was
+    based on. Sent again, it changes nothing and answers the line as it is now."""
     if "pack_cost_minor" in data.model_fields_set and not _sees_costs(ctx):
         raise _need_costs("Setting a cost needs costs.view")
     good, damaged = data.quantity, data.damaged_quantity
@@ -435,13 +502,18 @@ def put_line(
 
     session = ctx.session
     receipt = lock_receipt(ctx, receipt_id)
-    _require_draft(receipt)
-    line = session.get(GoodsReceiptLine, line_id, populate_existing=True)
-    if line is not None and line.receipt_id != receipt.id:
-        raise _line_elsewhere()
+    _refuse_cancelled(receipt)
+    line, deleted = _find_line(session, receipt, line_id)
+    if deleted:
+        raise _line_deleted()
     if line is not None and _is_resend(ctx, data, line, lot):
         return receipt, line
-    catalogue.get_product(session, data.product_id)
+    _refuse_posted(receipt)
+    if line is None and data.version > 0:
+        raise _line_deleted()
+    if line is not None and line.version != data.version:
+        raise LineChanged(receipt, line)
+    _lock_product(session, data.product_id)
     order_line = None
     if receipt.order_id is not None:
         order_line = session.scalar(
@@ -466,9 +538,12 @@ def put_line(
     }
     if line is None:
         line = _insert_line(session, receipt, line_id, values)
+    elif all(getattr(line, field) == value for field, value in values.items()):
+        return receipt, line
     else:
         for field, value in values.items():
             setattr(line, field, value)
+        line.version += 1
     _touch(ctx, receipt)
     session.flush()
     if cost.source == "typed" and cost != before:
@@ -483,6 +558,10 @@ def put_line(
 
 def _line_elsewhere() -> Conflict:
     return Conflict("This id was used for a line of another delivery", code="idempotency_conflict")
+
+
+def _line_deleted() -> Conflict:
+    return Conflict("The line was deleted", code="line_deleted")
 
 
 def _insert_line(
@@ -510,49 +589,74 @@ def _insert_line(
     return line
 
 
-def delete_line(ctx: Ctx, receipt_id: UUID, line_id: UUID) -> None:
-    """A line that is not on the receipt is already gone."""
+def delete_line(ctx: Ctx, receipt_id: UUID, line_id: UUID, version: int) -> None:
+    """Remove the line if it is still this version. An id that is not known is remembered as
+    deleted too: the request that adds the line may arrive after this one."""
+    session = ctx.session
     receipt = lock_receipt(ctx, receipt_id)
-    _require_draft(receipt)
-    line = ctx.session.get(GoodsReceiptLine, line_id, populate_existing=True)
-    if line is None or line.receipt_id != receipt.id:
+    _refuse_cancelled(receipt)
+    line, deleted = _find_line(session, receipt, line_id)
+    if deleted:
         return
-    ctx.session.delete(line)
-    _touch(ctx, receipt)
-    ctx.session.flush()
+    _refuse_posted(receipt)
+    if line is not None:
+        if line.version != version:
+            raise LineChanged(receipt, line)
+        session.delete(line)
+        _touch(ctx, receipt)
+    try:
+        with session.begin_nested():
+            session.add(
+                GoodsReceiptDeletedLine(
+                    line_id=line_id,
+                    receipt_id=receipt.id,
+                    deleted_by=ctx.actor.user_id,
+                    deleted_at=ctx.clock.now(),
+                )
+            )
+    except IntegrityError as exc:
+        # the receipt is locked, so the twin of the id belongs to another one
+        if catalogue.constraint_name(exc) != "goods_receipt_deleted_lines_pkey":
+            raise
+        raise _line_elsewhere() from exc
 
 
 # ---- differences ------------------------------------------------------------------------------
 
 
 def _compare(
-    ordered: Sequence[PurchaseOrderLine], lines: Sequence[GoodsReceiptLine]
+    order: PurchaseOrder | None, lines: Sequence[GoodsReceiptLine]
 ) -> list[dict[str, Any]]:
     """Per product: the order's, in its order, then the ones that are not on it. `short` is
     what the order still misses in good goods, damaged ones included; `over` is what came
-    beyond it."""
+    beyond it. An order closed short waits for nothing more, so all that comes is over."""
     good: dict[UUID, int] = {}
     damaged: dict[UUID, int] = {}
     for line in lines:
         good[line.product_id] = good.get(line.product_id, 0) + line.quantity
         damaged[line.product_id] = damaged.get(line.product_id, 0) + line.damaged_quantity
-    before = {ln.product_id: (ln.quantity_ordered, ln.quantity_received) for ln in ordered}
+    before = (
+        {ln.product_id: (ln.quantity_ordered, ln.quantity_received) for ln in order.lines}
+        if order
+        else {}
+    )
+    waiting = order is not None and order.status in orders.OPEN
     result = []
     for product_id in dict.fromkeys([*before, *good]):
         wanted, received = before.get(product_id, (0, 0))
         now = good.get(product_id, 0)
-        missing = max(wanted - received, 0)
+        missing = max(wanted - received, 0) if waiting else 0
         result.append(
             {
                 "product_id": str(product_id),
-                "not_ordered": bool(before) and product_id not in before,
+                "not_ordered": order is not None and product_id not in before,
                 "ordered": wanted,
                 "received_before": received,
                 "received_now": now,
                 "damaged": damaged.get(product_id, 0),
                 "short": max(missing - now, 0),
                 # without an order there is nothing to be over
-                "over": max(now - missing, 0) if before else 0,
+                "over": max(now - missing, 0) if order is not None else 0,
             }
         )
     return result
@@ -564,13 +668,15 @@ def difference(ctx: Ctx, receipt_id: UUID) -> list[dict[str, Any]]:
     if receipt.differences is not None:
         return receipt.differences
     order = orders.get_order(ctx, receipt.order_id) if receipt.order_id else None
-    return _compare(order.lines if order else [], lines_of(ctx.session, receipt.id))
+    return _compare(order, lines_of(ctx.session, receipt.id))
 
 
 # ---- posting ----------------------------------------------------------------------------------
 
 
-def _refuse_expiry_dates(ctx: Ctx, store: Store, lines: Sequence[GoodsReceiptLine]) -> None:
+def _refuse_expiry_dates(
+    ctx: Ctx, store: Store, lines: Sequence[GoodsReceiptLine], now: datetime
+) -> None:
     """Only what goes into stock needs a date, and one that has not passed."""
     entering = [ln for ln in lines if ln.quantity > 0]
     tracked = tracks_expiry(ctx.session, {ln.product_id for ln in entering})
@@ -581,7 +687,7 @@ def _refuse_expiry_dates(ctx: Ctx, store: Store, lines: Sequence[GoodsReceiptLin
             code="expiry_required",
             details={"line_ids": [str(ln.id) for ln in missing]},
         )
-    today = business_day(ctx.clock.now(), store.timezone, store.business_day_cutoff)
+    today = business_day(now, store.timezone, store.business_day_cutoff)
     expired = [ln for ln in entering if ln.expiry_date is not None and ln.expiry_date < today]
     if expired:
         raise ValidationFailed(
@@ -597,7 +703,7 @@ def post_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
     receipt = lock_receipt(ctx, receipt_id)
     if receipt.status == "posted":
         return receipt
-    _require_draft(receipt)
+    _refuse_cancelled(receipt)
     order = orders.lock_order(ctx, receipt.order_id) if receipt.order_id else None
     suppliers.lock_supply_shared(session)
     store = _store(ctx)
@@ -605,20 +711,17 @@ def post_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
     if not lines:
         raise ValidationFailed("The delivery has no lines", code="receipt_empty")
     if order is not None:
-        _require_open(order)
-    _refuse_expiry_dates(ctx, store, lines)
-    differences = _compare(order.lines if order else [], lines)
-    suppliers.record_delivery_costs(
-        ctx,
-        receipt.supplier_id,
-        {
-            ln.product_id: (ln.pack_size, ln.pack_cost_minor)
-            for ln in lines
-            if ln.cost_source == "typed" and ln.pack_cost_minor is not None
-        },
-    )
-    now = ctx.clock.now()
+        _require_sent(order)
+    differences = _compare(order, lines)
+    typed: dict[UUID, list[tuple[int, int]]] = {}
+    for line in lines:
+        if line.cost_source == "typed" and line.pack_cost_minor is not None:
+            typed.setdefault(line.product_id, []).append((line.pack_size, line.pack_cost_minor))
+    suppliers.record_delivery_costs(ctx, receipt.supplier_id, typed)
     counter = lock_counter(session, store.id)
+    # The delivery is judged and recorded at one moment, read once nothing is waited for but stock.
+    now = ctx.clock.now()
+    _refuse_expiry_dates(ctx, store, lines, now)
     number = f"GR-{counter.next_gr_number:06d}"
     counter.next_gr_number += 1
 
@@ -638,6 +741,7 @@ def post_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
             reference=("goods_receipt", receipt.id),
             unit_cost_micro=None if cost is None else unit_cost_micro(cost, line.pack_size),
             new_batch=batch,
+            occurred_at=now,
         )
         written.append((line, movement.id, batch))
     for line, movement_id, batch in written:
@@ -654,7 +758,8 @@ def post_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
     receipt.posted_by = ctx.actor.user_id
     receipt.posted_at = now
     receipt.differences = differences
-    _touch(ctx, receipt)
+    receipt.updated_by = ctx.actor.user_id
+    receipt.updated_at = now
     session.flush()
     _record(
         ctx,

@@ -1,11 +1,13 @@
 """Goods-in. Costs, and whether one is known, are null without costs.view."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictInt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -27,7 +29,7 @@ Status = Literal["draft", "posted", "cancelled"]
 
 
 class GoodsReceiptStartBody(BaseModel):
-    """`supplier_document` left out stays as it is."""
+    """Sent again, it changes nothing, the supplier's document included."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -36,8 +38,16 @@ class GoodsReceiptStartBody(BaseModel):
     supplier_document: str | None = None
 
 
+class GoodsReceiptDocumentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    supplier_document: str | None
+    version: StrictInt  # the receipt's
+
+
 class GoodsReceiptLineOut(BaseModel):
     id: UUID
+    version: int  # to be sent with the next edit
     product_id: UUID
     sku: str
     name: dict[str, str]
@@ -64,6 +74,7 @@ class GoodsReceiptSummaryOut(BaseModel):
     order_id: UUID | None
     order_number: str | None
     supplier_document: str | None
+    version: int  # changes with the supplier's document, not with the lines
     status: Status
     created_by_id: UUID | None
     created_by_name: str | None
@@ -121,6 +132,7 @@ def _summary_values(s: ReceiptSummary) -> dict[str, Any]:
         "order_id": r.order_id,
         "order_number": s.order_number,
         "supplier_document": r.supplier_document,
+        "version": r.version,
         "status": r.status,
         "created_by_id": r.created_by,
         "created_by_name": s.created_by_name,
@@ -142,6 +154,7 @@ def _lines_out(
     return [
         GoodsReceiptLineOut(
             id=ln.id,
+            version=ln.version,
             product_id=ln.product_id,
             sku=ln.product.sku,
             name=ln.product.name,
@@ -160,6 +173,16 @@ def _lines_out(
         )
         for ln in lines
     ]
+
+
+@contextmanager
+def _showing_the_line(ctx: Ctx) -> Iterator[None]:
+    try:
+        yield
+    except receipts.LineChanged as exc:
+        (line,) = _lines_out(ctx, exc.receipt, [exc.line])
+        exc.details = {"line": line.model_dump(mode="json")}
+        raise
 
 
 def _receipt_out(ctx: Ctx, receipt: GoodsReceipt) -> GoodsReceiptOut:
@@ -216,8 +239,15 @@ def start_receipt(
         body.supplier_id,
         body.order_id,
         supplier_document=body.supplier_document,
-        set_document="supplier_document" in body.model_fields_set,
     )
+    return _receipt_out(ctx, receipt)
+
+
+@router.put("/{receipt_id}/document")
+def set_document(
+    receipt_id: UUID, body: GoodsReceiptDocumentBody, ctx: ReceiveCtx
+) -> GoodsReceiptOut:
+    receipt = receipts.set_document(ctx, receipt_id, body.supplier_document, body.version)
     return _receipt_out(ctx, receipt)
 
 
@@ -230,14 +260,18 @@ def get_receipt(receipt_id: UUID, ctx: ReceiveCtx) -> GoodsReceiptOut:
 def put_line(
     receipt_id: UUID, line_id: UUID, body: GoodsReceiptLineIn, ctx: ReceiveCtx
 ) -> GoodsReceiptLineOut:
-    """Add or replace the line with this id, which the client chose."""
-    receipt, line = receipts.put_line(ctx, receipt_id, line_id, body)
+    """Add or replace the line with this id, which the client chose. 409 line_changed holds the
+    line as it is now in `details.line`."""
+    with _showing_the_line(ctx):
+        receipt, line = receipts.put_line(ctx, receipt_id, line_id, body)
     return _lines_out(ctx, receipt, [line])[0]
 
 
 @router.delete("/{receipt_id}/lines/{line_id}", status_code=204)
-def delete_line(receipt_id: UUID, line_id: UUID, ctx: ReceiveCtx) -> None:
-    receipts.delete_line(ctx, receipt_id, line_id)
+def delete_line(receipt_id: UUID, line_id: UUID, version: int, ctx: ReceiveCtx) -> None:
+    """`version` is the line's, as the caller last saw it."""
+    with _showing_the_line(ctx):
+        receipts.delete_line(ctx, receipt_id, line_id, version)
 
 
 @router.get("/{receipt_id}/differences")

@@ -25,6 +25,7 @@ def upgrade() -> None:
             number text,
             supplier_id uuid NOT NULL REFERENCES suppliers (id),
             order_id uuid REFERENCES purchase_orders (id),
+            version integer NOT NULL DEFAULT 1,
             supplier_document text CONSTRAINT goods_receipts_supplier_document
                 CHECK (char_length(supplier_document) <= 60),
             status text NOT NULL CONSTRAINT goods_receipts_status
@@ -59,6 +60,7 @@ def upgrade() -> None:
         CREATE TABLE goods_receipt_lines (
             id uuid PRIMARY KEY,
             receipt_id uuid NOT NULL REFERENCES goods_receipts (id),
+            version integer NOT NULL DEFAULT 1,
             position integer NOT NULL,
             product_id uuid NOT NULL REFERENCES products (id),
             order_line_id uuid REFERENCES purchase_order_lines (id),
@@ -89,8 +91,25 @@ def upgrade() -> None:
     op.execute("CREATE INDEX goods_receipt_lines_product_idx ON goods_receipt_lines (product_id)")
     op.execute("CREATE INDEX goods_receipt_lines_order_idx ON goods_receipt_lines (order_line_id)")
     grant_app("goods_receipt_lines")  # a draft's lines can be removed
+    # The ids of removed lines, so that a late request cannot bring one back.
+    op.execute(
+        """
+        CREATE TABLE goods_receipt_deleted_lines (
+            line_id uuid PRIMARY KEY,
+            receipt_id uuid NOT NULL REFERENCES goods_receipts (id),
+            deleted_by uuid REFERENCES users (id),
+            deleted_at timestamptz NOT NULL
+        )
+        """
+    )
+    op.execute(
+        "CREATE INDEX goods_receipt_deleted_lines_receipt_idx "
+        "ON goods_receipt_deleted_lines (receipt_id)"
+    )
+    grant_app("goods_receipt_deleted_lines", "SELECT, INSERT")
 
 
 def downgrade() -> None:
+    op.execute("DROP TABLE goods_receipt_deleted_lines")
     op.execute("DROP TABLE goods_receipt_lines")
     op.execute("DROP TABLE goods_receipts")
