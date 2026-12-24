@@ -277,7 +277,7 @@
     "supplier_code_taken": "That supplier code is already in use",
     "supplier_field_too_long": "The text is too long",
     "lead_time_invalid": "The lead time must be 0 to 365 days",
-    "supplier_inactive": "An inactive supplier cannot be preferred",
+    "supplier_inactive": "This supplier is inactive",
     "levels_invalid": "The reorder level cannot be below the minimum, and neither can be negative",
     "pack_size_invalid": "The pack size must be a whole number from 1 to 1,000,000",
     "supply_import_changed": "The file changed since it was checked; check it again",
@@ -288,7 +288,18 @@
     "two_preferred": "Only one supplier of a product can be preferred",
     "case_pack_size": "Another supplier of this product has this case barcode with a different pack size",
     "forbidden_column": "You do not have permission to import this column",
-    "forbidden_pack_size": "Changing this pack size needs permission to see costs"
+    "forbidden_pack_size": "Changing this pack size needs permission to see costs",
+    "order_changed": "Someone else changed this order. Load it again.",
+    "order_not_draft": "Only a draft order can be changed or sent",
+    "order_empty": "Add at least one product before sending",
+    "order_has_receipts": "Goods were already received on this order",
+    "order_not_open": "This order is already cancelled",
+    "order_not_partly_received": "Only a partly received order can be closed",
+    "order_notes_too_long": "Notes can be at most 1,000 characters",
+    "product_discontinued": "A discontinued product cannot be ordered",
+    "packs_invalid": "Packs must be a whole number from 1 to 100,000",
+    "pack_size_required": "Give the pack size: this supplier does not list the product",
+    "duplicate_order_line": "A product is on the order twice"
   },
   "products": {
     "list": {
