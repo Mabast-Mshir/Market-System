@@ -150,6 +150,29 @@ def purge_store(
             conn.execute(text("delete from store_counters where store_id = :s"), p)
             conn.execute(
                 text(
+                    "delete from supplier_return_lines where return_id in "
+                    "(select id from supplier_returns where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from supplier_returns where store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from stock_batch_entries where correction_id in "
+                    "(select c.id from goods_receipt_corrections c "
+                    "join goods_receipts r on r.id = c.receipt_id where r.store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
+                    "delete from goods_receipt_corrections where receipt_id in "
+                    "(select id from goods_receipts where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
                     "delete from goods_receipt_lines where receipt_id in "
                     "(select id from goods_receipts where store_id = :s)"
                 ),
@@ -346,6 +369,7 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from store_counters where store_id = :s", p),
             ("select count(*) from purchase_orders where store_id = :s", p),
             ("select count(*) from goods_receipts where store_id = :s", p),
+            ("select count(*) from supplier_returns where store_id = :s", p),
             ("select count(*) from markdowns where store_id = :s", p),
             ("select count(*) from stored_value_accounts where issued_store_id = :s", p),
         ]

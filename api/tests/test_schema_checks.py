@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from conftest import API_DIR
+from conftest import ADMIN_URL, API_DIR
 from factories import make_pin_user, make_store
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
@@ -124,7 +124,8 @@ def _scratch_db(owner_engine):
     """An empty scratch database owned by sm_owner, dropped by the caller."""
     url = make_url(owner_engine.url.render_as_string(False))
     name = f"sm_cycle_{secrets.token_hex(4)}"
-    admin = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    # sm_owner may not end an autovacuum worker, which would stop the drop WITH (FORCE)
+    admin = create_engine(ADMIN_URL, isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{name}" OWNER sm_owner'))
     return admin, name, url.set(database=name).render_as_string(False)

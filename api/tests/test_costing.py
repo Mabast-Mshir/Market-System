@@ -3,7 +3,9 @@ import random
 import pytest
 
 from supermarket.stock.costing import (
+    MAX_PACK_COST_MINOR,
     MICRO,
+    average_after_correction,
     average_after_receipt,
     average_after_removal,
     unit_cost_micro,
@@ -96,6 +98,33 @@ def test_removal_keeps_the_average_when_it_cannot_be_undone():
     assert average_after_removal(20, cost(100), 10, cost(200)) == 0  # exactly zero is a cost
     assert average_after_removal(20, cost(150), 10, None) == cost(150)
     assert average_after_removal(20, None, 10, cost(200)) is None
+
+
+def test_removal_never_leaves_an_impossible_cost():
+    """No unit costs more than the dearest pack holding one."""
+    dearest = unit_cost_micro(MAX_PACK_COST_MINOR, 1)
+    assert average_after_removal(3, dearest, 2, dearest) == dearest  # just possible
+    assert average_after_removal(1001, dearest, 1000, 0) == dearest  # 1,001 times that is not
+    assert average_after_removal(3, dearest - 1, 2, dearest - 2) == dearest - 1
+    with_room = average_after_removal(10, cost(100), 5, 0)
+    assert with_room == cost(200)
+    assert dearest < 2**63  # the column
+
+
+def test_average_after_correction():
+    def corrected(balance, average, old, new):
+        return average_after_correction(balance, average, *old, *new)
+
+    wrong = average_after_receipt(10, cost(30), 100, cost(50))
+    assert corrected(110, wrong, (100, cost(50)), (10, cost(50))) == cost(40) - 1  # rounded thrice
+    assert corrected(10, cost(50), (10, cost(50)), (10, cost(40))) == cost(40)
+    assert corrected(20, cost(40), (10, cost(50)), (0, cost(50))) == cost(30)  # never came
+    assert corrected(5, cost(50), (10, cost(50)), (0, cost(50))) == cost(50)
+    assert corrected(-3, cost(50), (10, cost(50)), (12, cost(40))) == cost(40)
+    assert corrected(20, cost(30), (10, None), (10, cost(50))) == cost(40)  # was unknown
+    assert corrected(20, cost(40), (10, cost(50)), (10, None)) == cost(30)  # is unknown
+    assert corrected(5, None, (5, None), (5, cost(7))) == cost(7)
+    assert corrected(0, cost(9), (0, cost(9)), (4, cost(7))) == cost(7)
 
 
 def test_value_minor():

@@ -70,5 +70,34 @@ class GoodsReceipt(Base):
     posted_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # What posting answered, so that a replay says the same whatever came later.
+    # What posting answered, so that a replay says the same whatever came later. Corrections of
+    # this delivery are worked in when it is read (corrections.differences_now).
     differences: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class GoodsReceiptCorrection(Base):
+    """Insert-only: what a line of a posted delivery really was. The latest one counts; the line
+    itself keeps what was posted."""
+
+    __tablename__ = "goods_receipt_corrections"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    receipt_id: Mapped[UUID] = mapped_column(ForeignKey("goods_receipts.id"))
+    line_id: Mapped[UUID] = mapped_column(ForeignKey("goods_receipt_lines.id"))
+    sequence: Mapped[int]  # 1, 2, ... per line
+    quantity: Mapped[int] = mapped_column(BigInteger)
+    pack_size: Mapped[int]
+    pack_cost_minor: Mapped[int | None] = mapped_column(BigInteger)  # NULL = unknown
+    lot_code: Mapped[str | None]
+    expiry_date: Mapped[date | None]
+    previous_batch_id: Mapped[UUID | None] = mapped_column(ForeignKey("stock_batches.id"))
+    batch_id: Mapped[UUID | None] = mapped_column(ForeignKey("stock_batches.id"))
+    # The movement's key, with corrected_at; NULL when the quantity stayed the same.
+    movement_id: Mapped[UUID | None]
+    average_before_micro: Mapped[int | None] = mapped_column(BigInteger)
+    average_after_micro: Mapped[int | None] = mapped_column(BigInteger)
+    reason: Mapped[str]
+    corrected_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    corrected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    idempotency_key: Mapped[UUID]
+    request_hash: Mapped[str]

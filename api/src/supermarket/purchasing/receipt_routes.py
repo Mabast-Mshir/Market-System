@@ -16,14 +16,20 @@ from supermarket.auth.permissions import Permission
 from supermarket.catalogue import service as catalogue
 from supermarket.catalogue.models import Product
 from supermarket.core.context import Ctx
-from supermarket.purchasing import receipts
-from supermarket.purchasing.receipt_models import GoodsReceipt, GoodsReceiptLine
+from supermarket.purchasing import corrections, receipts
+from supermarket.purchasing.corrections import ReceiptCorrectionIn
+from supermarket.purchasing.receipt_models import (
+    GoodsReceipt,
+    GoodsReceiptCorrection,
+    GoodsReceiptLine,
+)
 from supermarket.purchasing.receipts import GoodsReceiptLineIn, ReceiptSummary
 from supermarket.stock.batches import tracks_expiry
 
 router = APIRouter(prefix="/api/goods-in", tags=["goods in"])
 
 ReceiveCtx = Annotated[Ctx, Depends(require(Permission.GOODS_IN_RECEIVE), scope="function")]
+CorrectCtx = Annotated[Ctx, Depends(require(Permission.GOODS_IN_CORRECT), scope="function")]
 Limit = Annotated[int, Query(ge=1, le=catalogue.MAX_PAGE)]
 Status = Literal["draft", "posted", "cancelled"]
 
@@ -45,7 +51,29 @@ class GoodsReceiptDocumentBody(BaseModel):
     version: StrictInt  # the receipt's
 
 
+class ReceiptLineValuesOut(BaseModel):
+    quantity: int
+    pack_size: int
+    pack_cost_minor: int | None  # null without costs.view, or unknown
+    cost_missing: bool | None  # null without costs.view
+    lot_code: str | None
+    expiry_date: date | None
+    batch_id: UUID | None
+
+
+class ReceiptCorrectionOut(ReceiptLineValuesOut):
+    """What a correction set the line to."""
+
+    id: UUID
+    reason: str
+    corrected_by_id: UUID | None
+    corrected_by_name: str | None
+    corrected_at: datetime
+
+
 class GoodsReceiptLineOut(BaseModel):
+    """The line as it was posted; `effective` is what is true now, after its corrections."""
+
     id: UUID
     version: int  # to be sent with the next edit
     product_id: UUID
@@ -63,6 +91,8 @@ class GoodsReceiptLineOut(BaseModel):
     lot_code: str | None
     expiry_date: date | None
     batch_id: UUID | None
+    effective: ReceiptLineValuesOut
+    corrections: list[ReceiptCorrectionOut]  # oldest first
 
 
 class GoodsReceiptSummaryOut(BaseModel):
@@ -146,11 +176,42 @@ def _summary_values(s: ReceiptSummary) -> dict[str, Any]:
     }
 
 
+def _values_out(
+    row: corrections.LineValues | GoodsReceiptCorrection, costs: bool
+) -> dict[str, Any]:
+    return {
+        "quantity": row.quantity,
+        "pack_size": row.pack_size,
+        "pack_cost_minor": row.pack_cost_minor if costs else None,
+        "cost_missing": row.pack_cost_minor is None if costs else None,
+        "lot_code": row.lot_code,
+        "expiry_date": row.expiry_date,
+        "batch_id": row.batch_id,
+    }
+
+
+def _corrections_out(
+    rows: list[corrections.CorrectionRow], costs: bool
+) -> list[ReceiptCorrectionOut]:
+    return [
+        ReceiptCorrectionOut(
+            **_values_out(row.correction, costs),
+            id=row.correction.id,
+            reason=row.correction.reason,
+            corrected_by_id=row.correction.corrected_by,
+            corrected_by_name=row.corrected_by_name,
+            corrected_at=row.correction.corrected_at,
+        )
+        for row in rows
+    ]
+
+
 def _lines_out(
     ctx: Ctx, receipt: GoodsReceipt, lines: list[GoodsReceiptLine]
 ) -> list[GoodsReceiptLineOut]:
     costs = Permission.COSTS_VIEW in ctx.permissions
     tracked = tracks_expiry(ctx.session, {ln.product_id for ln in lines})
+    corrected = corrections.corrections_of(ctx.session, receipt)
     return [
         GoodsReceiptLineOut(
             id=ln.id,
@@ -170,6 +231,10 @@ def _lines_out(
             lot_code=ln.lot_code,
             expiry_date=ln.expiry_date,
             batch_id=ln.batch_id,
+            effective=ReceiptLineValuesOut(
+                **_values_out(corrections.values_now(ln, corrected.get(ln.id, [])), costs)
+            ),
+            corrections=_corrections_out(corrected.get(ln.id, []), costs),
         )
         for ln in lines
     ]
@@ -189,6 +254,13 @@ def _receipt_out(ctx: Ctx, receipt: GoodsReceipt) -> GoodsReceiptOut:
     summary = receipts.summary_of(ctx, receipt)
     lines = receipts.lines_of(ctx.session, receipt.id)
     return GoodsReceiptOut(**_summary_values(summary), lines=_lines_out(ctx, receipt, lines))
+
+
+def _posted_out(ctx: Ctx, receipt: GoodsReceipt) -> GoodsReceiptPostedOut:
+    found = corrections.differences_now(ctx, receipt.id)
+    return GoodsReceiptPostedOut(
+        receipt=_receipt_out(ctx, receipt), differences=_differences_out(ctx.session, found)
+    )
 
 
 def _differences_out(session: Session, found: list[dict[str, Any]]) -> list[DifferenceOut]:
@@ -276,17 +348,23 @@ def delete_line(receipt_id: UUID, line_id: UUID, version: int, ctx: ReceiveCtx) 
 
 @router.get("/{receipt_id}/differences")
 def get_differences(receipt_id: UUID, ctx: ReceiveCtx) -> DifferencesOut:
-    found = receipts.difference(ctx, receipt_id)
+    found = corrections.differences_now(ctx, receipt_id)
     return DifferencesOut(items=_differences_out(ctx.session, found))
 
 
 @router.post("/{receipt_id}/post")
 def post_receipt(receipt_id: UUID, ctx: ReceiveCtx) -> GoodsReceiptPostedOut:
-    receipt = receipts.post_receipt(ctx, receipt_id)
-    return GoodsReceiptPostedOut(
-        receipt=_receipt_out(ctx, receipt),
-        differences=_differences_out(ctx.session, receipt.differences or []),
-    )
+    return _posted_out(ctx, receipts.post_receipt(ctx, receipt_id))
+
+
+@router.post("/{receipt_id}/lines/{line_id}/correct")
+def correct_line(
+    receipt_id: UUID, line_id: UUID, body: ReceiptCorrectionIn, ctx: CorrectCtx
+) -> GoodsReceiptPostedOut:
+    """Set a line of a posted delivery to what really came; 0 if it never did. It cannot add a
+    product: receive that as another delivery, without an order."""
+    corrections.correct_line(ctx, receipt_id, line_id, body)
+    return _posted_out(ctx, receipts.get_receipt(ctx, receipt_id))
 
 
 @router.post("/{receipt_id}/cancel")

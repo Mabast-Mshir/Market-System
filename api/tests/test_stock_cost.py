@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from conftest import API_DIR
+from conftest import ADMIN_URL, API_DIR
 from factories import assert_purged, make_product, make_store, purge_store, system_ctx
 from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.engine import make_url
@@ -120,7 +120,10 @@ def test_unknown_average_stays_null(world, db):
     assert balance(db, store.id, product.id) == (3, None)
 
 
-@pytest.mark.parametrize("movement_type", [t for t in MovementType if t != MovementType.RECEIVED])
+@pytest.mark.parametrize(
+    "movement_type",
+    [t for t in MovementType if t not in (MovementType.RECEIVED, MovementType.RECEIPT_CORRECTION)],
+)
 def test_only_a_receipt_may_name_its_cost(world, db, movement_type):
     _, _, product, ctx = world
     with pytest.raises(ValueError, match="unit_cost_micro"):
@@ -305,7 +308,8 @@ def test_existing_phase3_rows_have_null_cost(owner_engine):
     """0026 -> 0027 backfills nothing and grants the roles that exist; 0026 again is clean."""
     url = make_url(owner_engine.url.render_as_string(False))
     name = f"sm_cost_{secrets.token_hex(4)}"
-    admin = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    # sm_owner may not end an autovacuum worker, which would stop the drop WITH (FORCE)
+    admin = create_engine(ADMIN_URL, isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
         conn.execute(text(f'CREATE DATABASE "{name}" OWNER sm_owner'))
     scratch = url.set(database=name).render_as_string(False)

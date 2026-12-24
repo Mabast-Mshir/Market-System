@@ -298,7 +298,7 @@
     "order_notes_too_long": "الملاحظات 1,000 حرف على الأكثر",
     "product_discontinued": "لا يمكن طلب منتج متوقف",
     "packs_invalid": "عدد العبوات يجب أن يكون عدداً صحيحاً من 1 إلى 100,000",
-    "pack_size_required": "أدخل حجم العبوة: هذا المنتج ليس ضمن منتجات المورد",
+    "pack_size_required": "أدخل حجم العبوة: كم تحتوي العبوة الواحدة",
     "duplicate_order_line": "المنتج مكرر في الطلب",
     "order_total_too_large": "إجمالي الطلب كبير جداً",
     "order_too_many_lines": "الطلب 5,000 سطر على الأكثر",
@@ -314,7 +314,16 @@
     "line_deleted": "تم حذف هذا السطر",
     "receipt_changed": "غيّر شخص آخر هذا الاستلام. أعد تحميله.",
     "order_supplier_mismatch": "هذا الطلب لمورد آخر",
-    "unit_type_changed": "تم تغيير نوع وحدة المنتج للتو. راجع الكميات واحفظ مرة أخرى."
+    "unit_type_changed": "تم تغيير نوع وحدة المنتج للتو. راجع الكميات واحفظ مرة أخرى.",
+    "receipt_not_posted": "هذا الاستلام ما زال مسودة: عدّل السطر نفسه",
+    "receipt_line_not_found": "هذا السطر ليس في الاستلام. لإضافة منتج ناقص، سجّل استلاماً آخر بدون طلب.",
+    "nothing_to_correct": "السطر يحمل هذه القيم من قبل",
+    "stock_batch_invalid": "هذه الدفعة ليست لهذا المنتج",
+    "batch_short": "الكمية في هذه الدفعة لا تكفي",
+    "supplier_return_over_stock": "الكمية أكبر من المخزون المسجّل. راجعها، أو أكّد الإرجاع رغم ذلك.",
+    "supplier_return_voided": "تم إلغاء هذا المرتجع من قبل",
+    "supplier_return_empty": "لا توجد أصناف في هذا المرتجع",
+    "supplier_return_too_many_lines": "المرتجع 1,000 سطر على الأكثر"
   },
   "products": {
     "list": {
@@ -480,7 +489,8 @@
       "count_correction": "تصحيح الجرد",
       "transfer_in": "تحويل وارد",
       "transfer_out": "تحويل صادر",
-      "opening_balance": "رصيد افتتاحي"
+      "opening_balance": "رصيد افتتاحي",
+      "receipt_correction": "تصحيح توريد"
     }
   },
   "users": {

@@ -298,7 +298,7 @@
     "order_notes_too_long": "Notes can be at most 1,000 characters",
     "product_discontinued": "A discontinued product cannot be ordered",
     "packs_invalid": "Packs must be a whole number from 1 to 100,000",
-    "pack_size_required": "Give the pack size: this supplier does not list the product",
+    "pack_size_required": "Give the pack size: how much one pack holds",
     "duplicate_order_line": "A product is on the order twice",
     "order_total_too_large": "The order's total is too large",
     "order_too_many_lines": "An order can have at most 5,000 lines",
@@ -314,7 +314,16 @@
     "line_deleted": "This line was deleted",
     "receipt_changed": "Someone else changed this delivery. Load it again.",
     "order_supplier_mismatch": "This order is with another supplier",
-    "unit_type_changed": "The product's unit type was just changed. Check the quantities and save again."
+    "unit_type_changed": "The product's unit type was just changed. Check the quantities and save again.",
+    "receipt_not_posted": "This delivery is still a draft: change the line itself",
+    "receipt_line_not_found": "This line is not on the delivery. To add a missing product, receive another delivery without an order.",
+    "nothing_to_correct": "The line already says this",
+    "stock_batch_invalid": "This batch is not one of this product",
+    "batch_short": "This batch does not hold that much",
+    "supplier_return_over_stock": "This is more than the recorded stock. Check the quantity, or confirm to return it anyway.",
+    "supplier_return_voided": "This return was already voided",
+    "supplier_return_empty": "The return has no lines",
+    "supplier_return_too_many_lines": "A return can have at most 1,000 lines"
   },
   "products": {
     "list": {
@@ -476,7 +485,8 @@
       "count_correction": "Count correction",
       "transfer_in": "Transfer in",
       "transfer_out": "Transfer out",
-      "opening_balance": "Opening balance"
+      "opening_balance": "Opening balance",
+      "receipt_correction": "Supply correction"
     }
   },
   "users": {

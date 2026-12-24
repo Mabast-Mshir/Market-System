@@ -573,6 +573,21 @@ def test_a_cost_without_a_pack_size_is_for_the_lines_pack(world, client_as):
     assert (row["pack_size"], row["pack_cost_minor"]) == (12, 630)
 
 
+def test_a_typed_cost_needs_a_pack_size_somebody_named(world, client_as):
+    """A line of an unlisted product starts with a pack of 1 that nobody chose."""
+    manager, _, acme, milk, _, _, eggs = world
+    receipt = started(manager, acme)
+    row = ok(put(client_as("stock_clerk"), receipt, eggs, 30))
+    assert (row["pack_size"], row["cost_source"]) == (1, None)
+    error(put(manager, receipt, eggs, 30, row, pack_cost_minor=450), 422, "pack_size_required")
+    put_product(manager, acme, eggs, pack_size=30)  # listed since, but the line shows 1
+    error(put(manager, receipt, eggs, 30, row, pack_cost_minor=450), 422, "pack_size_required")
+    row = ok(put(manager, receipt, eggs, 30, row, pack_size=1, pack_cost_minor=15))
+    assert (row["pack_size"], row["pack_cost_minor"]) == (1, 15)
+    row = ok(put(manager, receipt, eggs, 30, row, pack_cost_minor=16))
+    assert (row["pack_size"], row["pack_cost_minor"]) == (1, 16)
+
+
 def test_typing_the_inherited_cost_back_undoes_a_typed_one(world, db, client_as):
     manager, _, acme, milk, _, _, eggs = world
     receipt = started(manager, acme)

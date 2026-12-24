@@ -4,11 +4,13 @@
  */
 export type MovementType =
   | "received" | "sold" | "customer_return" | "supplier_return" | "damaged" | "expired"
-  | "unknown_loss" | "count_correction" | "transfer_in" | "transfer_out" | "opening_balance";
+  | "unknown_loss" | "count_correction" | "transfer_in" | "transfer_out" | "opening_balance"
+  | "receipt_correction";
 
 export const MOVEMENT_TYPES: readonly MovementType[] = [
   "received", "sold", "customer_return", "supplier_return", "damaged", "expired",
   "unknown_loss", "count_correction", "transfer_in", "transfer_out", "opening_balance",
+  "receipt_correction",
 ];
 
 /** Largest allowed size of one quantity change, in base units (pieces or grams). */
@@ -36,6 +38,7 @@ export const SIGNS: Record<MovementType, 1 | -1 | 0> = {
   transfer_in: 1,
   transfer_out: -1,
   opening_balance: 1,
+  receipt_correction: 0,
 };
 
 export type AdjustableType = keyof typeof ADJUSTMENT_PERMISSIONS;

@@ -247,4 +247,13 @@ export const API_ERROR_CODES = [
   "receipt_changed",
   "order_supplier_mismatch",
   "unit_type_changed",
+  "receipt_not_posted",
+  "receipt_line_not_found",
+  "nothing_to_correct",
+  "stock_batch_invalid",
+  "batch_short",
+  "supplier_return_over_stock",
+  "supplier_return_voided",
+  "supplier_return_empty",
+  "supplier_return_too_many_lines",
 ] as const;

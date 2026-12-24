@@ -1,6 +1,7 @@
 import base64
 import binascii
 import json
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -22,8 +23,16 @@ from supermarket.catalogue.service import (
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound, PermissionDenied, ValidationFailed
 from supermarket.core.ids import uuid7
-from supermarket.stock.batches import NewBatch, draw_down, open_batch
-from supermarket.stock.costing import average_after_receipt
+from supermarket.stock.batches import (
+    Cause,
+    Delivered,
+    NewBatch,
+    correct_batch,
+    draw_down,
+    open_batch,
+    put_back,
+)
+from supermarket.stock.costing import average_after_correction, average_after_receipt
 from supermarket.stock.models import StockBalance, StockBatch, StockMovement
 from supermarket.stock.rules import ADJUSTMENT_PERMISSIONS, MovementType, validate_delta
 from supermarket.stores.models import Store
@@ -55,6 +64,13 @@ def _clean_reason(reason: str | None) -> str | None:
             f"Reason must be at most {MAX_REASON} characters, without NUL", code="invalid_reason"
         )
     return reason
+
+
+def required_reason(reason: str | None) -> str:
+    cleaned = (_clean_reason(reason) or "").strip()
+    if not cleaned:
+        raise ValidationFailed("A reason is required", code="reason_required")
+    return cleaned
 
 
 def _check_limit(limit: int) -> None:
@@ -111,6 +127,68 @@ def _lock_balance(
     return row.quantity, row.avg_cost_micro
 
 
+def lock_stock(ctx: Ctx, product_ids: Collection[UUID]) -> dict[UUID, int]:
+    """Lock the stock of these products, in product order, and return how much there is: for a
+    document that has to be judged as a whole before anything moves."""
+    store_id, now = _store_id(ctx), ctx.clock.now()
+    return {
+        product_id: _lock_balance(ctx.session, store_id, product_id, now)[0]
+        for product_id in sorted(set(product_ids))
+    }
+
+
+def _append(
+    ctx: Ctx,
+    *,
+    product_id: UUID,
+    movement_type: MovementType,
+    quantity_delta: int,
+    unit_cost_micro: int | None,
+    reason: str | None,
+    reference: tuple[str, UUID] | None,
+    occurred_at: datetime,
+) -> StockMovement:
+    movement = StockMovement(
+        id=uuid7(),
+        occurred_at=occurred_at,
+        store_id=_store_id(ctx),
+        product_id=product_id,
+        movement_type=movement_type.value,
+        quantity_delta=quantity_delta,
+        reason=reason,
+        reference_type=reference[0] if reference else None,
+        reference_id=reference[1] if reference else None,
+        created_by=ctx.actor.user_id,
+        unit_cost_micro=unit_cost_micro,
+    )
+    ctx.session.add(movement)
+    ctx.session.flush()
+    return movement
+
+
+def _set_balance(
+    ctx: Ctx, product_id: UUID, quantity: int, average: int | None, now: datetime
+) -> bool:
+    """Returns whether the product has open batches. That is asked here, not in the statement
+    that takes the lock: that one may have waited, and then still sees the batches as they were
+    before."""
+    store_id = _store_id(ctx)
+    return bool(
+        ctx.session.scalar(
+            update(StockBalance)
+            .where(StockBalance.store_id == store_id, StockBalance.product_id == product_id)
+            .values(quantity=quantity, avg_cost_micro=average, updated_at=now)
+            .returning(
+                exists().where(
+                    StockBatch.store_id == store_id,
+                    StockBatch.product_id == product_id,
+                    StockBatch.quantity_remaining > 0,
+                )
+            )
+        )
+    )
+
+
 # In Session.info: the last movement this session recorded, and its transaction.
 _LAST_MOVEMENT = "stock.last_movement"
 
@@ -150,13 +228,15 @@ def record_movement(
     new_batch: NewBatch | None = None,
     batch_id: UUID | None = None,
     wasted_return: StockMovement | None = None,
+    batches_back: Mapping[UUID, int] | None = None,
     occurred_at: datetime | None = None,
 ) -> StockMovement:
     """Append a ledger row and move the balance, in the caller's transaction.
 
     The balance row is locked before anything is computed, so concurrent callers never lose an
-    update to the quantity or the average cost. `unit_cost_micro` is what a delivery cost (None:
-    unknown); every other movement is stamped with the average.
+    update to the quantity or the average cost. `unit_cost_micro` is what a delivery cost, or what
+    the goods of an undone movement were recorded at (None: unknown); every other movement is
+    stamped with the average. Only a delivery changes the average (and `correct_receipt`).
 
     `new_batch` is the batch a delivery opens. Stock going out is drawn from the batch
     `batch_id` names, then from the open batches by earliest expiry; one that is empty, or not
@@ -166,13 +246,19 @@ def record_movement(
     `wasted_return` is the customer return whose goods this `damaged` movement throws away at
     once: they are the returned units themselves, so nothing is drawn from the batches.
 
+    `batches_back` is what an undone movement drew from each batch; only for the
+    `receipt_correction` that brings those goods back.
+
     `occurred_at` is the moment of the document the movement belongs to; left out, it is now.
     """
     received = movement_type == MovementType.RECEIVED
-    if unit_cost_micro is not None and not received:
+    corrects = movement_type == MovementType.RECEIPT_CORRECTION
+    if unit_cost_micro is not None and not (received or corrects):
         raise ValueError(f"unit_cost_micro is not accepted for {movement_type.value}")
     if new_batch is not None and not received:
         raise ValueError(f"new_batch is not accepted for {movement_type.value}")
+    if batches_back and not (corrects and sum(batches_back.values()) <= quantity_delta):
+        raise ValueError("batches_back is only accepted for goods brought back by a correction")
     if batch_id is not None and quantity_delta > 0:
         raise ValueError("batch_id is only accepted for stock going out")
     if wasted_return is not None:
@@ -187,43 +273,93 @@ def record_movement(
     reason = _clean_reason(reason)
     now = occurred_at or ctx.clock.now()
     quantity, average = _lock_balance(ctx.session, store_id, product_id, now)
-    movement = StockMovement(
-        id=uuid7(),
-        occurred_at=now,
-        store_id=store_id,
+    movement = _append(
+        ctx,
         product_id=product_id,
-        movement_type=movement_type.value,
+        movement_type=movement_type,
         quantity_delta=quantity_delta,
+        unit_cost_micro=unit_cost_micro if received or corrects else average,
         reason=reason,
-        reference_type=reference[0] if reference else None,
-        reference_id=reference[1] if reference else None,
-        created_by=ctx.actor.user_id,
-        unit_cost_micro=unit_cost_micro if received else average,
+        reference=reference,
+        occurred_at=now,
     )
-    ctx.session.add(movement)
-    ctx.session.flush()
     if received:
         average = average_after_receipt(quantity, average, quantity_delta, unit_cost_micro)
-    # Whether the product has open batches is asked here, not in the statement that takes the
-    # lock: that one may have waited, and then still sees the batches as they were before.
-    has_open_batches = ctx.session.scalar(
-        update(StockBalance)
-        .where(StockBalance.store_id == store_id, StockBalance.product_id == product_id)
-        .values(quantity=quantity + quantity_delta, avg_cost_micro=average, updated_at=now)
-        .returning(
-            exists().where(
-                StockBatch.store_id == store_id,
-                StockBatch.product_id == product_id,
-                StockBatch.quantity_remaining > 0,
-            )
-        )
-    )
+    balance = quantity + quantity_delta
+    has_open_batches = _set_balance(ctx, product_id, balance, average, now)
     if new_batch is not None:
         open_batch(ctx.session, movement, new_batch, quantity)
     elif quantity_delta < 0 and has_open_batches and wasted_return is None:
         draw_down(ctx.session, movement, batch_id)
+    elif batches_back:
+        put_back(ctx.session, movement, batches_back, balance)
     ctx.session.info[_LAST_MOVEMENT] = (movement, ctx.session.get_transaction())
     return movement
+
+
+@dataclass(frozen=True)
+class CorrectedReceipt:
+    movement_id: UUID | None  # none when the quantity stays: no stock moved
+    batch_id: UUID | None  # the delivery's batch from now on
+    average_before: int | None
+    average_after: int | None
+
+
+def correct_receipt(
+    ctx: Ctx,
+    *,
+    product_id: UUID,
+    old: Delivered,
+    new: Delivered,
+    batch_id: UUID | None,
+    delivered_at: datetime,
+    correction_id: UUID,
+    reason: str,
+    reference: tuple[str, UUID],
+    occurred_at: datetime,
+) -> CorrectedReceipt:
+    """Make stock, average cost and batches say `new` instead of `old` for one line of a posted
+    delivery: one `receipt_correction` movement for the difference in quantity, if there is one.
+    `batch_id` is the batch the line has now, `correction_id` the document of the correction.
+    All of it under the lock of the balance row, like `record_movement`."""
+    store_id = _store_id(ctx)
+    quantity, before = _lock_balance(ctx.session, store_id, product_id, occurred_at)
+    delta = new.quantity - old.quantity
+    movement = None
+    if delta:
+        movement = _append(
+            ctx,
+            product_id=product_id,
+            movement_type=MovementType.RECEIPT_CORRECTION,
+            quantity_delta=delta,
+            unit_cost_micro=new.unit_cost_micro,
+            reason=reason,
+            reference=reference,
+            occurred_at=occurred_at,
+        )
+    average = before
+    if delta or new.unit_cost_micro != old.unit_cost_micro:
+        average = average_after_correction(
+            quantity, before, old.quantity, old.unit_cost_micro, new.quantity, new.unit_cost_micro
+        )
+    balance = quantity + delta
+    if (balance, average) != (quantity, before):
+        _set_balance(ctx, product_id, balance, average, occurred_at)
+    corrected = correct_batch(
+        ctx.session,
+        store_id,
+        product_id,
+        old,
+        new,
+        batch_id,
+        delivered_at=delivered_at,
+        balance=balance,
+        cause=Cause(occurred_at, movement.id)
+        if movement
+        else Cause(occurred_at, None, correction_id),
+    )
+    ctx.session.info.pop(_LAST_MOVEMENT, None)  # a wasted return no longer directly follows
+    return CorrectedReceipt(movement.id if movement else None, corrected, before, average)
 
 
 def adjust_stock(
@@ -241,15 +377,13 @@ def adjust_stock(
         )
     if required not in ctx.permissions:
         raise PermissionDenied("Permission denied", details={"missing": [str(required)]})
-    cleaned = _clean_reason(reason)
-    if cleaned is None or not cleaned.strip():
-        raise ValidationFailed("A reason is required", code="reason_required")
+    cleaned = required_reason(reason)
     movement = record_movement(
         ctx,
         product_id=product_id,
         movement_type=movement_type,
         quantity_delta=quantity_delta,
-        reason=cleaned.strip(),
+        reason=cleaned,
     )
     audit.record(
         ctx,

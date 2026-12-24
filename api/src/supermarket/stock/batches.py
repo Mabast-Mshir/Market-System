@@ -1,16 +1,17 @@
 """Batches: what is left of each delivery that has an expiry date.
 
-`open_batch` and `draw_down` are called by `stock.service.record_movement` only, which holds the
-lock on the balance row. That lock is what serialises every read and change of a product's
+Batches are changed by `stock.service` only (`record_movement`, `correct_receipt`), which holds
+the lock on the balance row. That lock is what serialises every read and change of a product's
 batches in a store, so the batch rows themselves are not locked.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
+from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Uuid, column, insert, select, update, values
+from sqlalchemy import BigInteger, Uuid, column, func, insert, select, update, values
 from sqlalchemy.orm import Session
 
 from supermarket.catalogue.models import Category, Product
@@ -26,6 +27,24 @@ class NewBatch:
     lot_code: str | None
     expiry_date: date
     id: UUID = field(default_factory=uuid7)
+
+
+class Cause(NamedTuple):
+    """What changes a batch: a movement, or a correction that moves no stock."""
+
+    occurred_at: datetime
+    movement_id: UUID | None = None
+    correction_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class Delivered:
+    """What one line of a delivery brought into stock, as recorded or as it really was."""
+
+    quantity: int
+    unit_cost_micro: int | None
+    lot_code: str | None
+    expiry_date: date | None
 
 
 def tracks_expiry(session: Session, product_ids: Collection[UUID]) -> dict[UUID, bool]:
@@ -53,23 +72,57 @@ def tracks_expiry(session: Session, product_ids: Collection[UUID]) -> dict[UUID,
     return tracked
 
 
-def _add_entries(
-    session: Session, movement: StockMovement, changes: list[tuple[UUID, int]]
-) -> None:
+def _add_entries(session: Session, cause: Cause, changes: Sequence[tuple[UUID, int]]) -> None:
     session.execute(
         insert(StockBatchEntry.__table__).values(
             [
                 {
                     "id": uuid7(),
                     "batch_id": batch_id,
-                    "movement_id": movement.id,
-                    "occurred_at": movement.occurred_at,
+                    "movement_id": cause.movement_id,
+                    "correction_id": cause.correction_id,
+                    "occurred_at": cause.occurred_at,
                     "quantity_delta": delta,
                 }
                 for batch_id, delta in changes
             ]
         )
     )
+
+
+def _change(session: Session, cause: Cause, changes: Sequence[tuple[UUID, int]]) -> None:
+    """Add each quantity (negative: take it out) to its batch, with its entry."""
+    changes = [(batch_id, delta) for batch_id, delta in changes if delta]
+    if not changes:
+        return
+    t = StockBatch.__table__.c
+    moved = values(column("batch_id", Uuid), column("quantity", BigInteger), name="moved").data(
+        changes
+    )
+    session.execute(
+        update(StockBatch.__table__)
+        .where(t.id == moved.c.batch_id)
+        .values(quantity_remaining=t.quantity_remaining + moved.c.quantity)
+    )
+    _add_entries(session, cause, changes)
+
+
+def _open_batches(session: Session, store_id: UUID, product_id: UUID) -> list[OpenBatch]:
+    return [
+        OpenBatch(*row)
+        for row in session.execute(
+            select(
+                StockBatch.id,
+                StockBatch.expiry_date,
+                StockBatch.received_at,
+                StockBatch.quantity_remaining,
+            ).where(
+                StockBatch.store_id == store_id,
+                StockBatch.product_id == product_id,
+                StockBatch.quantity_remaining > 0,
+            )
+        )
+    ]
 
 
 def open_batch(session: Session, movement: StockMovement, new: NewBatch, balance: int) -> None:
@@ -93,36 +146,107 @@ def open_batch(session: Session, movement: StockMovement, new: NewBatch, balance
     changes = [(new.id, received)]
     if shortfall:
         changes.append((new.id, -shortfall))
-    _add_entries(session, movement, changes)
+    _add_entries(session, Cause(movement.occurred_at, movement.id), changes)
 
 
 def draw_down(session: Session, movement: StockMovement, first: UUID | None) -> None:
     """Take a movement's outgoing quantity from the product's open batches."""
-    open_batches = [
-        OpenBatch(*row)
-        for row in session.execute(
-            select(
-                StockBatch.id,
-                StockBatch.expiry_date,
-                StockBatch.received_at,
-                StockBatch.quantity_remaining,
-            ).where(
-                StockBatch.store_id == movement.store_id,
-                StockBatch.product_id == movement.product_id,
-                StockBatch.quantity_remaining > 0,
-            )
+    drawn = draw(
+        _open_batches(session, movement.store_id, movement.product_id),
+        -movement.quantity_delta,
+        first=first,
+    )
+    cause = Cause(movement.occurred_at, movement.id)
+    _change(session, cause, [(batch_id, -quantity) for batch_id, quantity in drawn])
+
+
+def drawn_by(session: Session, movement_ids: Collection[UUID]) -> dict[UUID, dict[UUID, int]]:
+    """Per movement, what it took from each batch. One that drew from none is left out."""
+    drawn: dict[UUID, dict[UUID, int]] = {}
+    for movement_id, batch_id, quantity in session.execute(
+        select(
+            StockBatchEntry.movement_id,
+            StockBatchEntry.batch_id,
+            -func.sum(StockBatchEntry.quantity_delta),
         )
-    ]
-    drawn = draw(open_batches, -movement.quantity_delta, first=first)
-    if not drawn:
-        return
-    t = StockBatch.__table__.c
-    taken = values(column("batch_id", Uuid), column("quantity", BigInteger), name="taken").data(
-        drawn
-    )
+        .where(StockBatchEntry.movement_id.in_(movement_ids))
+        .group_by(StockBatchEntry.movement_id, StockBatchEntry.batch_id)
+    ):
+        drawn.setdefault(movement_id, {})[batch_id] = int(quantity)
+    return drawn
+
+
+def put_back(
+    session: Session, movement: StockMovement, back: Mapping[UUID, int], balance: int
+) -> None:
+    """Return to each batch what an undone movement drew from it. `balance` is the stock now.
+    Units sold short in the meantime do not come back: they are taken to be the earliest to
+    expire, as a sale would have."""
+    held = sum(b.remaining for b in _open_batches(session, movement.store_id, movement.product_id))
+    excess = sum(back.values()) - (max(balance, 0) - held)
+    if excess > 0:
+        returned = [
+            OpenBatch(b.id, b.expiry_date, b.received_at, back[b.id])
+            for b in session.scalars(select(StockBatch).where(StockBatch.id.in_(back)))
+        ]
+        sold = dict(draw(returned, excess, first=None))
+        back = {batch_id: quantity - sold.get(batch_id, 0) for batch_id, quantity in back.items()}
+    _change(session, Cause(movement.occurred_at, movement.id), list(back.items()))
+
+
+def correct_batch(
+    session: Session,
+    store_id: UUID,
+    product_id: UUID,
+    old: Delivered,
+    new: Delivered,
+    batch_id: UUID | None,
+    *,
+    delivered_at: datetime,
+    balance: int,
+    cause: Cause,
+) -> UUID | None:
+    """Make the batches say what a delivery really brought, and return its batch from now on.
+    `batch_id` is the one it has, `balance` the stock after the correction.
+
+    Units that never came leave the delivery's own batch; other batches give, by earliest
+    expiry, only what the stock no longer covers. Units that did come are added to it, less
+    those already sold short. Another date or lot code closes the batch and opens one with what
+    is left. A delivery without a batch that is given a date gets one, holding as much of it as
+    the stock with no known batch allows."""
+    others = {b.id: b for b in _open_batches(session, store_id, product_id)}
+    own = others.pop(batch_id).remaining if batch_id in others else 0
+    room = max(balance, 0) - sum(b.remaining for b in others.values())
+    left = 0
+    if batch_id is not None:
+        left = max(min(own + new.quantity - old.quantity, room), 0)
+    drawn = draw(list(others.values()), max(-room, 0), first=None)
+    changes = [(other, -quantity) for other, quantity in drawn]
+
+    keeps = (old.lot_code, old.expiry_date) == (new.lot_code, new.expiry_date)
+    if batch_id is not None and keeps:
+        _change(session, cause, [*changes, (batch_id, left - own)])
+        return batch_id
+    if batch_id is None:
+        left = max(min(new.quantity, room), 0)
+    else:
+        changes.append((batch_id, -own))
+    _change(session, cause, changes)
+    if new.expiry_date is None or new.quantity == 0:
+        return None
+    opened = uuid7()
     session.execute(
-        update(StockBatch.__table__)
-        .where(t.id == taken.c.batch_id)
-        .values(quantity_remaining=t.quantity_remaining - taken.c.quantity)
+        insert(StockBatch.__table__).values(
+            id=opened,
+            store_id=store_id,
+            product_id=product_id,
+            lot_code=new.lot_code,
+            expiry_date=new.expiry_date,
+            received_at=delivered_at,
+            quantity_received=max(new.quantity, left),
+            quantity_remaining=left,
+        )
     )
-    _add_entries(session, movement, [(batch_id, -quantity) for batch_id, quantity in drawn])
+    if left:
+        _add_entries(session, cause, [(opened, left)])
+    return opened

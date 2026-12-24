@@ -111,7 +111,7 @@ def _store(ctx: Ctx) -> Store:
     return get_store(ctx.session, ctx.store_id)
 
 
-def _clean_text(value: str | None) -> str | None:
+def clean_text(value: str | None) -> str | None:
     cleaned = (value or "").strip() or None
     if cleaned is not None:
         if len(cleaned) > TEXT_MAX:
@@ -277,7 +277,7 @@ def start_receipt(
 ) -> GoodsReceipt:
     """A new draft under the id the client chose; sent again, the one it made, as it is now."""
     store = _store(ctx)
-    document = _clean_text(supplier_document)
+    document = clean_text(supplier_document)
     receipt = _started_already(ctx, receipt_id, supplier_id, order_id)
     if receipt is None:
         supplier = suppliers.get_supplier(ctx.session, supplier_id)
@@ -328,7 +328,7 @@ def set_document(
     ctx: Ctx, receipt_id: UUID, supplier_document: str | None, version: int
 ) -> GoodsReceipt:
     """`version` is the receipt's; saving lines does not change it."""
-    document = _clean_text(supplier_document)
+    document = clean_text(supplier_document)
     receipt = lock_receipt(ctx, receipt_id)
     _refuse_cancelled(receipt)
     if receipt.supplier_document == document:
@@ -364,15 +364,15 @@ def cancel_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
 # ---- lines ------------------------------------------------------------------------------------
 
 
-def _sees_costs(ctx: Ctx) -> bool:
+def sees_costs(ctx: Ctx) -> bool:
     return Permission.COSTS_VIEW in ctx.permissions
 
 
-def _need_costs(message: str) -> PermissionDenied:
+def need_costs(message: str) -> PermissionDenied:
     return PermissionDenied(message, details={"missing": [str(Permission.COSTS_VIEW)]})
 
 
-def _found_cost(
+def found_cost(
     ctx: Ctx, receipt: GoodsReceipt, product_id: UUID, order_line: PurchaseOrderLine | None
 ) -> Cost | None:
     """What the order, else the supplier, says now; the pack size alone if neither knows a
@@ -389,6 +389,19 @@ def _found_cost(
     return known or (found[0]._replace(source=None) if found else None)
 
 
+def require_known_pack(shown: Cost | None, found: Cost | None, product_id: UUID) -> None:
+    """A cost without a pack size is for the pack the line shows. The 1 a line starts with when
+    nobody said what a pack holds does not count: a case would be costed as a single piece."""
+    if shown is None or (
+        shown.source is None and shown.pack_size == 1 and not (found and found.pack_size == 1)
+    ):
+        raise ValidationFailed(
+            "A pack size is needed for this cost",
+            code="pack_size_required",
+            details={"product_id": str(product_id)},
+        )
+
+
 def _cost_for(
     ctx: Ctx, data: GoodsReceiptLineIn, line: GoodsReceiptLine | None, found: Cost | None
 ) -> Cost:
@@ -399,7 +412,7 @@ def _cost_for(
     base = typed or found or current
     size, sent_cost = data.pack_size, "pack_cost_minor" in data.model_fields_set
 
-    if not _sees_costs(ctx):
+    if not sees_costs(ctx):
         if typed or size is None:
             return base or Cost(1, None, None)
         for known in (current, found):
@@ -407,7 +420,7 @@ def _cost_for(
                 return known
         if found or (current and current.source):
             # refused whether or not a cost is known, so the answer does not tell
-            raise _need_costs("Changing the pack size of a cost needs costs.view")
+            raise need_costs("Changing the pack size of a cost needs costs.view")
         return Cost(size, None, None)
 
     if not sent_cost:
@@ -423,12 +436,8 @@ def _cost_for(
     if size is None:
         # the pack the line shows; a new line takes the one that is listed
         shown = current or found
-        if cost is not None and shown is None:
-            raise ValidationFailed(
-                "A pack size is needed for a product the supplier does not list",
-                code="pack_size_required",
-                details={"product_id": str(data.product_id)},
-            )
+        if cost is not None:
+            require_known_pack(shown, found, data.product_id)
         size = shown.pack_size if shown else 1
     # What the order or the supplier says is not typed, nor is what the line already shows.
     for known in (found or Cost(size, None, None), current):
@@ -451,7 +460,7 @@ def _is_resend(ctx: Ctx, data: GoodsReceiptLineIn, line: GoodsReceiptLine, lot: 
         return False
     if data.pack_size is None or data.pack_size == line.pack_size:
         return True
-    return line.cost_source == "typed" and not _sees_costs(ctx)
+    return line.cost_source == "typed" and not sees_costs(ctx)
 
 
 def _find_line(
@@ -487,8 +496,8 @@ def put_line(
 ) -> tuple[GoodsReceipt, GoodsReceiptLine]:
     """Add the line, or replace the one with this id if it is still the version the edit was
     based on. Sent again, it changes nothing and answers the line as it is now."""
-    if "pack_cost_minor" in data.model_fields_set and not _sees_costs(ctx):
-        raise _need_costs("Setting a cost needs costs.view")
+    if "pack_cost_minor" in data.model_fields_set and not sees_costs(ctx):
+        raise need_costs("Setting a cost needs costs.view")
     good, damaged = data.quantity, data.damaged_quantity
     if not (0 <= good <= MAX_DELTA and 0 <= damaged <= MAX_DELTA and good + damaged > 0):
         raise ValidationFailed("Invalid quantity", code="quantity_invalid")
@@ -496,7 +505,7 @@ def put_line(
         suppliers.check_pack_size(data.pack_size)
     if data.pack_cost_minor is not None:
         suppliers.check_pack_cost(data.pack_cost_minor)
-    lot = _clean_text(data.lot_code)
+    lot = clean_text(data.lot_code)
     if lot is not None and data.expiry_date is None:
         raise ValidationFailed("A lot code needs an expiry date", code="lot_needs_expiry")
 
@@ -524,7 +533,7 @@ def put_line(
         )
     same = line if line is not None and line.product_id == data.product_id else None
     before = Cost(same.pack_size, same.pack_cost_minor, same.cost_source) if same else None
-    cost = _cost_for(ctx, data, same, _found_cost(ctx, receipt, data.product_id, order_line))
+    cost = _cost_for(ctx, data, same, found_cost(ctx, receipt, data.product_id, order_line))
     values: dict[str, Any] = {
         "product_id": data.product_id,
         "order_line_id": order_line.id if order_line else None,

@@ -387,7 +387,7 @@ def _record(
 # ---- creating ---------------------------------------------------------------------------------
 
 
-def _hash(request: dict[str, Any]) -> str:
+def hash_request(request: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
 
 
@@ -470,7 +470,7 @@ def create_order(
 ) -> PurchaseOrder:
     """A new draft. A retry with the same key returns the order made the first time."""
     _store(ctx)
-    request_hash = _hash(
+    request_hash = hash_request(
         {
             "supplier_id": str(supplier_id),
             "lines": [ln.model_dump(mode="json", exclude_unset=True) for ln in lines],
@@ -499,7 +499,7 @@ def copy_order(ctx: Ctx, order_id: UUID, idempotency_key: UUID) -> PurchaseOrder
     """A new draft with the same products, packs, pack sizes and notes, priced as the supplier
     sells them now. Discontinued products are left out, and listed in `left_out`."""
     source = get_order(ctx, order_id)
-    request_hash = _hash({"copy": str(order_id)})
+    request_hash = hash_request({"copy": str(order_id)})
     early = _replay(ctx, idempotency_key, request_hash)
     if early is not None:
         return early

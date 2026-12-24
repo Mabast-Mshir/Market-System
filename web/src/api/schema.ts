@@ -742,6 +742,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/goods-in/{receipt_id}/lines/{line_id}/correct": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct Line
+         * @description Set a line of a posted delivery to what really came; 0 if it never did. It cannot add a
+         *     product: receive that as another delivery, without an order.
+         */
+        post: operations["correct_line_api_goods_in__receipt_id__lines__line_id__correct_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/goods-in/{receipt_id}/post": {
         parameters: {
             query?: never;
@@ -1711,6 +1732,65 @@ export interface paths {
         put?: never;
         /** Lookup */
         post: operations["lookup_api_stored_value_lookup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/supplier-returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Supplier Returns
+         * @description Newest first.
+         */
+        get: operations["list_supplier_returns_api_supplier_returns_get"];
+        put?: never;
+        /**
+         * Create Supplier Return
+         * @description Posts at once. 409 supplier_return_over_stock lists the products whose recorded stock is
+         *     smaller, in `details.products`: send it again with `allow_negative` to confirm.
+         */
+        post: operations["create_supplier_return_api_supplier_returns_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/supplier-returns/{return_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Supplier Return */
+        get: operations["get_supplier_return_api_supplier_returns__return_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/supplier-returns/{return_id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Void Supplier Return */
+        post: operations["void_supplier_return_api_supplier_returns__return_id__void_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3089,16 +3169,22 @@ export interface components {
             /** Version */
             version: number;
         };
-        /** GoodsReceiptLineOut */
+        /**
+         * GoodsReceiptLineOut
+         * @description The line as it was posted; `effective` is what is true now, after its corrections.
+         */
         GoodsReceiptLineOut: {
             /** Batch Id */
             batch_id: string | null;
+            /** Corrections */
+            corrections: components["schemas"]["ReceiptCorrectionOut"][];
             /** Cost Missing */
             cost_missing: boolean | null;
             /** Cost Source */
             cost_source: ("order" | "supplier" | "typed") | null;
             /** Damaged Quantity */
             damaged_quantity: number;
+            effective: components["schemas"]["ReceiptLineValuesOut"];
             /** Expiry Date */
             expiry_date: string | null;
             /**
@@ -3722,7 +3808,7 @@ export interface components {
          * MovementType
          * @enum {string}
          */
-        MovementType: "received" | "sold" | "customer_return" | "supplier_return" | "damaged" | "expired" | "unknown_loss" | "count_correction" | "transfer_in" | "transfer_out" | "opening_balance";
+        MovementType: "received" | "sold" | "customer_return" | "supplier_return" | "damaged" | "expired" | "unknown_loss" | "count_correction" | "transfer_in" | "transfer_out" | "opening_balance" | "receipt_correction";
         /** NoSaleBody */
         NoSaleBody: {
             approval?: components["schemas"]["ApprovalIn"] | null;
@@ -4669,6 +4755,66 @@ export interface components {
             /** Code Masked */
             code_masked: string;
         };
+        /**
+         * ReceiptCorrectionIn
+         * @description What is left out stays as it is; `null` clears it (an unknown cost, no lot code, no
+         *     date).
+         */
+        ReceiptCorrectionIn: {
+            /** Expiry Date */
+            expiry_date?: string | null;
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
+            /** Lot Code */
+            lot_code?: string | null;
+            /** Pack Cost Minor */
+            pack_cost_minor?: number | null;
+            /** Pack Size */
+            pack_size?: number | null;
+            /** Quantity */
+            quantity?: number | null;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * ReceiptCorrectionOut
+         * @description What a correction set the line to.
+         */
+        ReceiptCorrectionOut: {
+            /** Batch Id */
+            batch_id: string | null;
+            /**
+             * Corrected At
+             * Format: date-time
+             */
+            corrected_at: string;
+            /** Corrected By Id */
+            corrected_by_id: string | null;
+            /** Corrected By Name */
+            corrected_by_name: string | null;
+            /** Cost Missing */
+            cost_missing: boolean | null;
+            /** Expiry Date */
+            expiry_date: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Lot Code */
+            lot_code: string | null;
+            /** Pack Cost Minor */
+            pack_cost_minor: number | null;
+            /** Pack Size */
+            pack_size: number;
+            /** Quantity */
+            quantity: number;
+            /** Reason */
+            reason: string;
+        };
         /** ReceiptDoc */
         ReceiptDoc: {
             /** Amount Minor */
@@ -4757,6 +4903,23 @@ export interface components {
             unit_price_minor: number;
             /** Unit Type */
             unit_type: string;
+        };
+        /** ReceiptLineValuesOut */
+        ReceiptLineValuesOut: {
+            /** Batch Id */
+            batch_id: string | null;
+            /** Cost Missing */
+            cost_missing: boolean | null;
+            /** Expiry Date */
+            expiry_date: string | null;
+            /** Lot Code */
+            lot_code: string | null;
+            /** Pack Cost Minor */
+            pack_cost_minor: number | null;
+            /** Pack Size */
+            pack_size: number;
+            /** Quantity */
+            quantity: number;
         };
         /**
          * ReceiptLoyalty
@@ -5539,6 +5702,186 @@ export interface components {
             items: components["schemas"]["SupplierProductOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** SupplierReturnIn */
+        SupplierReturnIn: {
+            /**
+             * Allow Negative
+             * @default false
+             */
+            allow_negative: boolean;
+            /** Credit Note Number */
+            credit_note_number?: string | null;
+            /** Expected Credit Minor */
+            expected_credit_minor?: number | null;
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
+            /** Lines */
+            lines: components["schemas"]["SupplierReturnLineIn"][];
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+        };
+        /** SupplierReturnLineIn */
+        SupplierReturnLineIn: {
+            /** Batch Id */
+            batch_id?: string | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Reason */
+            reason: string;
+        };
+        /** SupplierReturnLineOut */
+        SupplierReturnLineOut: {
+            /** Batch Id */
+            batch_id: string | null;
+            /** Expiry Date */
+            expiry_date: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Lot Code */
+            lot_code: string | null;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Reason */
+            reason: string;
+            /** Sku */
+            sku: string;
+            /** Unit Cost Micro */
+            unit_cost_micro: number | null;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** SupplierReturnOut */
+        SupplierReturnOut: {
+            /** Credit Note Number */
+            credit_note_number: string | null;
+            /** Expected Credit Minor */
+            expected_credit_minor: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Line Count */
+            line_count: number;
+            /** Lines */
+            lines: components["schemas"]["SupplierReturnLineOut"][];
+            /** Notes */
+            notes: string | null;
+            /** Number */
+            number: string;
+            /**
+             * Posted At
+             * Format: date-time
+             */
+            posted_at: string;
+            /** Posted By Id */
+            posted_by_id: string | null;
+            /** Posted By Name */
+            posted_by_name: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "posted" | "voided";
+            /** Supplier Code */
+            supplier_code: string;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /** Void Reason */
+            void_reason: string | null;
+            /** Voided At */
+            voided_at: string | null;
+            /** Voided By Id */
+            voided_by_id: string | null;
+            /** Voided By Name */
+            voided_by_name: string | null;
+        };
+        /** SupplierReturnPage */
+        SupplierReturnPage: {
+            /** Items */
+            items: components["schemas"]["SupplierReturnSummaryOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** SupplierReturnSummaryOut */
+        SupplierReturnSummaryOut: {
+            /** Credit Note Number */
+            credit_note_number: string | null;
+            /** Expected Credit Minor */
+            expected_credit_minor: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Line Count */
+            line_count: number;
+            /** Number */
+            number: string;
+            /**
+             * Posted At
+             * Format: date-time
+             */
+            posted_at: string;
+            /** Posted By Id */
+            posted_by_id: string | null;
+            /** Posted By Name */
+            posted_by_name: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "posted" | "voided";
+            /** Supplier Code */
+            supplier_code: string;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /** Voided At */
+            voided_at: string | null;
+        };
+        /** SupplierReturnVoidBody */
+        SupplierReturnVoidBody: {
+            /** Reason */
+            reason: string;
         };
         /**
          * SupplyCheck
@@ -7295,6 +7638,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    correct_line_api_goods_in__receipt_id__lines__line_id__correct_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReceiptCorrectionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodsReceiptPostedOut"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -9476,6 +9855,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CardOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_supplier_returns_api_supplier_returns_get: {
+        parameters: {
+            query?: {
+                supplier_id?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierReturnPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_supplier_return_api_supplier_returns_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplierReturnIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierReturnOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_supplier_return_api_supplier_returns__return_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                return_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierReturnOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    void_supplier_return_api_supplier_returns__return_id__void_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                return_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplierReturnVoidBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierReturnOut"];
                 };
             };
             /** @description Validation Error */

@@ -50,12 +50,14 @@ class StockBatch(Base):
     lot_code: Mapped[str | None]
     expiry_date: Mapped[date]
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # As it was opened: a later correction of the quantity changes only what remains.
     quantity_received: Mapped[int] = mapped_column(BigInteger)
     quantity_remaining: Mapped[int] = mapped_column(BigInteger)
 
 
 class StockBatchEntry(Base):
-    """Append-only: one change of a batch by a movement. A batch's entries always sum to its
+    """Append-only: one change of a batch, by a movement or by the correction of a delivery's
+    expiry date, which moves no stock. A batch's entries always sum to its
     `quantity_remaining`."""
 
     __tablename__ = "stock_batch_entries"
@@ -63,6 +65,7 @@ class StockBatchEntry(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
     batch_id: Mapped[UUID] = mapped_column(ForeignKey("stock_batches.id"))
     # The movement's key; not a foreign key (migration 0028).
-    movement_id: Mapped[UUID]
+    movement_id: Mapped[UUID | None]
+    correction_id: Mapped[UUID | None]  # goods_receipt_corrections (migration 0032)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     quantity_delta: Mapped[int] = mapped_column(BigInteger)
