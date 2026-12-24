@@ -26,6 +26,8 @@ class AdjustmentBody(BaseModel):
     movement_type: MovementType
     quantity_delta: int
     reason: str
+    batch_id: UUID | None = None  # draw from this batch only; else earliest expiry first
+    idempotency_key: UUID
 
 
 class BalanceOut(BaseModel):
@@ -80,11 +82,11 @@ def movement_out(m: StockMovement, username: str | None = None, *, show_cost: bo
     )
 
 
-def _shows_costs(ctx: Ctx) -> bool:
+def shows_costs(ctx: Ctx) -> bool:
     return Permission.COSTS_VIEW in ctx.permissions
 
 
-def _store(ctx: Ctx) -> UUID:
+def store_id_of(ctx: Ctx) -> UUID:
     if ctx.store_id is None:
         raise ValidationFailed("A store is required", code="store_required")
     return ctx.store_id
@@ -100,13 +102,13 @@ def list_stock(
 ) -> BalancePage:
     page = service.list_balances(
         ctx.session,
-        _store(ctx),
+        store_id_of(ctx),
         search=search,
         negative_only=negative_only,
         after=cursor,
         limit=limit,
     )
-    show_cost = _shows_costs(ctx)
+    show_cost = shows_costs(ctx)
     items = [
         BalanceOut(
             product_id=r.product_id,
@@ -130,14 +132,17 @@ def list_movements(
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
 ) -> MovementPage:
-    page = service.list_movements(ctx.session, _store(ctx), product_id, after=cursor, limit=limit)
-    show_cost = _shows_costs(ctx)
+    page = service.list_movements(
+        ctx.session, store_id_of(ctx), product_id, after=cursor, limit=limit
+    )
+    show_cost = shows_costs(ctx)
     items = [movement_out(m, u, show_cost=show_cost) for m, u in page.items]
     return MovementPage(items=items, next_cursor=page.next_cursor)
 
 
 @router.post("/adjustments", status_code=201)
 def adjust(body: AdjustmentBody, ctx: CtxDep) -> MovementOut:
+    """A request sent again with the same key answers the movement made the first time."""
     refuse_card_text(body.reason)  # no card number in any free text (§2)
     movement = service.adjust_stock(
         ctx,
@@ -145,5 +150,7 @@ def adjust(body: AdjustmentBody, ctx: CtxDep) -> MovementOut:
         movement_type=body.movement_type,
         quantity_delta=body.quantity_delta,
         reason=body.reason,
+        batch_id=body.batch_id,
+        idempotency_key=body.idempotency_key,
     )
-    return movement_out(movement, show_cost=_shows_costs(ctx))
+    return movement_out(movement, show_cost=shows_costs(ctx))

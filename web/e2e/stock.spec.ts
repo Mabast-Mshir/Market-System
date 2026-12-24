@@ -29,5 +29,8 @@ test("stock screen works in RTL and a clerk records waste in kilograms", async (
   await dialog.getByLabel("السبب").fill("سقط");
   await dialog.getByRole("button", { name: "تسجيل التعديل" }).click();
   await expect(dialog.getByRole("status")).toBeVisible();
-  expect(posted).toEqual([{ product_id: "p1", movement_type: "damaged", quantity_delta: -1250, reason: "سقط" }]);
+  expect(posted).toEqual([{
+    product_id: "p1", movement_type: "damaged", quantity_delta: -1250, reason: "سقط",
+    idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  }]);
 });

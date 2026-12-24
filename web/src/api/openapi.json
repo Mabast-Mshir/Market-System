@@ -53,6 +53,23 @@
       },
       "AdjustmentBody": {
         "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
           "movement_type": {
             "$ref": "#/components/schemas/MovementType"
           },
@@ -74,7 +91,8 @@
           "product_id",
           "movement_type",
           "quantity_delta",
-          "reason"
+          "reason",
+          "idempotency_key"
         ],
         "title": "AdjustmentBody",
         "type": "object"
@@ -1086,6 +1104,10 @@
             "title": "Earn Points",
             "type": "integer"
           },
+          "expiry_alert_days": {
+            "title": "Expiry Alert Days",
+            "type": "integer"
+          },
           "gift_card_expiry_months": {
             "title": "Gift Card Expiry Months",
             "type": "integer"
@@ -1234,7 +1256,8 @@
           "store_credit_expiry_months",
           "receipt_email_enabled",
           "reorder_sales_days",
-          "reorder_cover_days"
+          "reorder_cover_days",
+          "expiry_alert_days"
         ],
         "title": "CheckoutSettingsOut",
         "type": "object"
@@ -1300,6 +1323,17 @@
               }
             ],
             "title": "Earn Points"
+          },
+          "expiry_alert_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Alert Days"
           },
           "gift_card_expiry_months": {
             "anyOf": [
@@ -2428,6 +2462,139 @@
           "next_cursor"
         ],
         "title": "EntryPageOut",
+        "type": "object"
+      },
+      "ExpiringCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "days"
+        ],
+        "title": "ExpiringCount",
+        "type": "object"
+      },
+      "ExpiringOut": {
+        "properties": {
+          "batch_id": {
+            "format": "uuid",
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "days_left": {
+            "title": "Days Left",
+            "type": "integer"
+          },
+          "expiry_date": {
+            "format": "date",
+            "title": "Expiry Date",
+            "type": "string"
+          },
+          "lot_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Code"
+          },
+          "name": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Name",
+            "type": "object"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity_remaining": {
+            "title": "Quantity Remaining",
+            "type": "integer"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "unit_type": {
+            "enum": [
+              "each",
+              "weight"
+            ],
+            "title": "Unit Type",
+            "type": "string"
+          },
+          "value_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Minor"
+          }
+        },
+        "required": [
+          "batch_id",
+          "product_id",
+          "sku",
+          "name",
+          "unit_type",
+          "lot_code",
+          "expiry_date",
+          "days_left",
+          "quantity_remaining",
+          "value_minor"
+        ],
+        "title": "ExpiringOut",
+        "type": "object"
+      },
+      "ExpiringPage": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExpiringOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "days",
+          "next_cursor"
+        ],
+        "title": "ExpiringPage",
         "type": "object"
       },
       "ExportEmailOut": {
@@ -4202,6 +4369,18 @@
       "MarkdownIn": {
         "additionalProperties": false,
         "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
           "label_count": {
             "title": "Label Count",
             "type": "integer"
@@ -4255,6 +4434,18 @@
       "MarkdownOut": {
         "description": "A markdown with its sticker counts. Sticker codes are never listed.",
         "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
           "cancelled_at": {
             "anyOf": [
               {
@@ -4368,6 +4559,7 @@
           "original_minor",
           "price_minor",
           "use_by",
+          "batch_id",
           "reason",
           "label_count",
           "created_by",
@@ -16885,6 +17077,7 @@
     },
     "/api/stock/adjustments": {
       "post": {
+        "description": "A request sent again with the same key answers the movement made the first time.",
         "operationId": "adjust_api_stock_adjustments_post",
         "requestBody": {
           "content": {
@@ -16919,6 +17112,125 @@
           }
         },
         "summary": "Adjust",
+        "tags": [
+          "stock"
+        ]
+      }
+    },
+    "/api/stock/expiring": {
+      "get": {
+        "description": "Up to `days` after the business day, the store's setting if left out. Those already\nexpired come first.",
+        "operationId": "list_expiring_api_stock_expiring_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 60,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiringPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Expiring",
+        "tags": [
+          "stock"
+        ]
+      }
+    },
+    "/api/stock/expiring/count": {
+      "get": {
+        "description": "How many batches the list shows with the store's own setting: for the menu.",
+        "operationId": "count_expiring_api_stock_expiring_count_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiringCount"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Count Expiring",
         "tags": [
           "stock"
         ]

@@ -55,4 +55,5 @@ class CheckoutSettings(Base):
     receipt_email_enabled: Mapped[bool] = mapped_column(server_default="false")
     reorder_sales_days: Mapped[int] = mapped_column(server_default="28")
     reorder_cover_days: Mapped[int] = mapped_column(server_default="7")
+    expiry_alert_days: Mapped[int] = mapped_column(server_default="3")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

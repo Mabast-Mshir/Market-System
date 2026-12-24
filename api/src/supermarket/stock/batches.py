@@ -15,6 +15,7 @@ from sqlalchemy import BigInteger, Uuid, column, func, insert, select, update, v
 from sqlalchemy.orm import Session
 
 from supermarket.catalogue.models import Category, Product
+from supermarket.core.errors import Conflict, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.stock.batch_rules import OpenBatch, draw
 from supermarket.stock.models import StockBatch, StockBatchEntry, StockMovement
@@ -70,6 +71,31 @@ def tracks_expiry(session: Session, product_ids: Collection[UUID]) -> dict[UUID,
             setting, category_id = tree[category_id]
         tracked[product_id] = bool(setting)
     return tracked
+
+
+def batch_invalid(batch_id: UUID) -> ValidationFailed:
+    return ValidationFailed(
+        "The batch is not one of this product in this store",
+        code="stock_batch_invalid",
+        details={"batch_id": str(batch_id)},
+    )
+
+
+def batch_short(batch: StockBatch, **details: int) -> Conflict:
+    return Conflict(
+        "The batch does not hold that much",
+        code="batch_short",
+        details={"batch_id": str(batch.id), "remaining": batch.quantity_remaining} | details,
+    )
+
+
+def chosen_batch(session: Session, store_id: UUID, product_id: UUID, batch_id: UUID) -> StockBatch:
+    """The batch a person chose, refused unless it is one of this product and store. What it
+    holds is certain only while the caller has the product's stock locked."""
+    batch = session.get(StockBatch, batch_id, populate_existing=True)
+    if batch is None or (batch.store_id, batch.product_id) != (store_id, product_id):
+        raise batch_invalid(batch_id)
+    return batch
 
 
 def _add_entries(session: Session, cause: Cause, changes: Sequence[tuple[UUID, int]]) -> None:

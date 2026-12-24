@@ -23,6 +23,8 @@ which is also the unit Phase 1 stock balances use, so the SOLD movement is `-lin
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import groupby
+from typing import NamedTuple
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field
@@ -46,12 +48,13 @@ from supermarket.customers import loyalty
 from supermarket.customers.loyalty_rules import points_earned, points_for_amount
 from supermarket.customers.models import Customer, LoyaltyAccount
 from supermarket.mail import outbox
-from supermarket.pricing.markdown_models import MarkdownLabel
+from supermarket.pricing.markdown_models import Markdown, MarkdownLabel
 from supermarket.pricing.tax_service import current_rate_bp
+from supermarket.purchasing.corrections import batches_now
 from supermarket.shifts.models import Shift
 from supermarket.shifts.service import add_drawer_entry
 from supermarket.stock.rules import MovementType
-from supermarket.stock.service import record_movement
+from supermarket.stock.service import lock_stock, record_movement
 from supermarket.stored_value import service as stored_value
 from supermarket.stored_value.models import (
     BasketCardLoad,
@@ -320,19 +323,54 @@ def _add_payments(
         )
 
 
-def _sell_stock(ctx: Ctx, sale_id: UUID, items: list[tuple[UUID, int, int]]) -> None:
-    """items: (product_id, position, quantity). Sorted product order (then position): two
-    writers selling the same products in opposite orders must take the product and balance
-    locks in the same order, or they deadlock. One SOLD movement per line."""
-    for product_id, _position, quantity in sorted(items, key=lambda x: (x[0], x[1])):
-        record_movement(
-            ctx,
-            product_id=product_id,
-            movement_type=MovementType.SOLD,
-            quantity_delta=-quantity,
-            reason=None,
-            reference=("sale", sale_id),
+class Sold(NamedTuple):
+    product_id: UUID
+    position: int
+    quantity: int
+    batch_id: UUID | None = None  # the batch its markdown sticker was made from
+
+
+def _sell_stock(ctx: Ctx, sale_id: UUID, items: list[Sold]) -> None:
+    """One SOLD movement per line, in sorted product order: two writers selling the same
+    products in opposite orders must take the product and balance locks in the same order, or
+    they deadlock. Within a product, the stickers made from a batch go first, so that a line
+    without one does not empty that batch before them; then by position."""
+    ordered = sorted(items, key=lambda ln: (ln.product_id, ln.batch_id is None, ln.position))
+    for product_id, group in groupby(ordered, key=lambda ln: ln.product_id):
+        lines = list(group)
+        named = {ln.batch_id for ln in lines if ln.batch_id is not None}
+        kept_in: dict[UUID, UUID | None] = {}
+        if named:
+            # Read under the lock: a correction may just have moved a batch to its right date.
+            lock_stock(ctx, [product_id])
+            kept_in = batches_now(ctx.session, named)
+        for ln in lines:
+            record_movement(
+                ctx,
+                product_id=product_id,
+                movement_type=MovementType.SOLD,
+                quantity_delta=-ln.quantity,
+                reason=None,
+                reference=("sale", sale_id),
+                batch_id=kept_in[ln.batch_id] if ln.batch_id is not None else None,
+            )
+
+
+def _sticker_batches(session: Session, stickers: list[MarkdownLabel]) -> dict[UUID, UUID]:
+    """Per sticker, the batch it was made from. One without a batch is left out."""
+    if not stickers:
+        return {}
+    return {
+        label_id: batch_id
+        for label_id, batch_id in session.execute(
+            select(MarkdownLabel.id, Markdown.batch_id)
+            .join(Markdown, Markdown.id == MarkdownLabel.markdown_id)
+            .where(
+                MarkdownLabel.id.in_([label.id for label in stickers]),
+                Markdown.batch_id.is_not(None),
+            )
         )
+    }
 
 
 def _lock_stickers(session: Session, lines: list[BasketLine]) -> list[MarkdownLabel]:
@@ -598,7 +636,15 @@ def _write(
     _add_payments(session, sale.id, inputs, refs, settlement, paid.accounts)
     session.flush()
     _post_stored_value(ctx, cards, loads, paid, sale, now)
-    _sell_stock(ctx, sale.id, [(ln.product_id, ln.position, ln.quantity) for ln in lines])
+    batches = _sticker_batches(session, stickers)
+    _sell_stock(
+        ctx,
+        sale.id,
+        [
+            Sold(ln.product_id, ln.position, ln.quantity, batches.get(ln.markdown_label_id))
+            for ln in lines
+        ],
+    )
     if any(t.is_cash for t in inputs) and settlement.cash_applied_minor > 0:
         add_drawer_entry(
             ctx,
@@ -865,7 +911,7 @@ def _write_manual(
         session.add(sl)
     _add_payments(session, sale.id, inputs, refs, settlement)
     session.flush()
-    _sell_stock(ctx, sale.id, [(sl.product_id, sl.position, sl.quantity) for sl in sale_lines])
+    _sell_stock(ctx, sale.id, [Sold(sl.product_id, sl.position, sl.quantity) for sl in sale_lines])
     counter.next_manual_number = number + 1
     session.flush()
     audit.record(

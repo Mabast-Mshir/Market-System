@@ -23,7 +23,8 @@ class Markdown(Base):
     shelf_price_minor: Mapped[int] = mapped_column(BigInteger)
     original_minor: Mapped[int] = mapped_column(BigInteger)
     price_minor: Mapped[int] = mapped_column(BigInteger)
-    use_by: Mapped[date | None]
+    use_by: Mapped[date | None]  # the batch's expiry date, if it was made from one
+    batch_id: Mapped[UUID | None] = mapped_column(ForeignKey("stock_batches.id"))
     reason: Mapped[str]
     label_count: Mapped[int]
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))

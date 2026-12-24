@@ -51,6 +51,7 @@ class CheckoutSettingsOut(BaseModel):
     receipt_email_enabled: bool
     reorder_sales_days: int
     reorder_cover_days: int
+    expiry_alert_days: int
 
 
 def settings_out(row: CheckoutSettings) -> CheckoutSettingsOut:

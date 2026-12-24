@@ -4,6 +4,9 @@ EAN-13 stickers that each sell once.
 A sticker code is the store's `markdown_prefix` (20-29), a 10-digit serial from the
 `markdown_label_serial` sequence and the GTIN check digit. Codes never appear in lists or
 audit rows: only the print data carries them.
+
+A markdown may be made from a batch: its stickers carry the batch's expiry date, and selling
+one draws that batch first. No more stickers than the batch still holds.
 """
 
 from dataclasses import dataclass
@@ -29,6 +32,9 @@ from supermarket.pricing.codes import code_forms, code_in_use
 from supermarket.pricing.markdown_models import Markdown, MarkdownLabel
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.pricing.service import current_prices
+from supermarket.purchasing.corrections import batches_now
+from supermarket.stock.batches import batch_short, chosen_batch
+from supermarket.stock.service import lock_stock
 from supermarket.stores.service import get_store
 
 LABELS_MAX = 200
@@ -43,7 +49,8 @@ class MarkdownIn(BaseModel):
     product_id: UUID
     price: str  # typed with the store's decimals
     quantity_grams: StrictInt | None = None  # required for a weight product
-    use_by: date | None = None
+    use_by: date | None = None  # of the batch, if one is named
+    batch_id: UUID | None = None
     reason: str
     label_count: StrictInt
 
@@ -123,8 +130,47 @@ def snapshot(md: Markdown) -> dict[str, Any]:
         "original_minor": md.original_minor,
         "price_minor": md.price_minor,
         "use_by": md.use_by.isoformat() if md.use_by else None,
+        "batch_id": md.batch_id,
         "label_count": md.label_count,
     }
+
+
+def _use_by(ctx: Ctx, body: MarkdownIn) -> date | None:
+    if body.batch_id is None:
+        return body.use_by
+    batch = chosen_batch(ctx.session, _store_id(ctx), body.product_id, body.batch_id)
+    if body.use_by not in (None, batch.expiry_date):
+        raise ValidationFailed(
+            "Stickers made from a batch carry its expiry date",
+            code="use_by_of_batch",
+            details={"expiry_date": batch.expiry_date.isoformat()},
+        )
+    return batch.expiry_date
+
+
+def _check_batch_holds(ctx: Ctx, product_id: UUID, batch_id: UUID, wanted: int) -> None:
+    """Lock the product's stock, then refuse unless the batch holds `wanted` base units besides
+    those already on stickers that can still sell. The lock lasts until the commit: a second
+    clerk waits and then counts these stickers too."""
+    session, store_id = ctx.session, _store_id(ctx)
+    lock_stock(ctx, [product_id])
+    batch = chosen_batch(session, store_id, product_id, batch_id)
+    stickers = session.execute(
+        select(Markdown.batch_id, func.sum(func.coalesce(Markdown.quantity_grams, 1)))
+        .join(MarkdownLabel, MarkdownLabel.markdown_id == Markdown.id)
+        .where(
+            Markdown.store_id == store_id,
+            Markdown.product_id == product_id,
+            Markdown.batch_id.is_not(None),
+            MarkdownLabel.sold_sale_id.is_(None),
+            MarkdownLabel.voided_at.is_(None),
+        )
+        .group_by(Markdown.batch_id)
+    ).all()
+    kept_in = batches_now(session, {made_from for made_from, _ in stickers})
+    on_stickers = sum(int(units) for made_from, units in stickers if kept_in[made_from] == batch_id)
+    if on_stickers + wanted > batch.quantity_remaining:
+        raise batch_short(batch, on_stickers=on_stickers)
 
 
 def create_markdown(ctx: Ctx, body: MarkdownIn) -> Markdown:
@@ -148,6 +194,7 @@ def create_markdown(ctx: Ctx, body: MarkdownIn) -> Markdown:
             code="invalid_amount",
         ) from exc
     grams = _quantity(product, body.quantity_grams)
+    use_by = _use_by(ctx, body)
     now = ctx.clock.now()
     shelf = current_prices(session, store.id, [product.id], now).get(product.id)
     if shelf is None:
@@ -180,6 +227,9 @@ def create_markdown(ctx: Ctx, body: MarkdownIn) -> Markdown:
             code="markdown_prefix_clash",
             details={"prefix": settings.markdown_prefix},
         )
+    codes = _new_codes(session, settings.markdown_prefix, body.label_count)
+    if body.batch_id is not None:  # last: from here on the tills wait for the product
+        _check_batch_holds(ctx, product.id, body.batch_id, body.label_count * (grams or 1))
     md = Markdown(
         store_id=store.id,
         product_id=product.id,
@@ -188,7 +238,8 @@ def create_markdown(ctx: Ctx, body: MarkdownIn) -> Markdown:
         shelf_price_minor=shelf.amount_minor,
         original_minor=original,
         price_minor=price,
-        use_by=body.use_by,
+        use_by=use_by,
+        batch_id=body.batch_id,
         reason=reason,
         label_count=body.label_count,
         created_by=_user(ctx),
@@ -196,7 +247,7 @@ def create_markdown(ctx: Ctx, body: MarkdownIn) -> Markdown:
     )
     session.add(md)
     session.flush()
-    for code in _new_codes(session, settings.markdown_prefix, body.label_count):
+    for code in codes:
         session.add(MarkdownLabel(markdown_id=md.id, code=code))
     session.flush()
     audit.record(

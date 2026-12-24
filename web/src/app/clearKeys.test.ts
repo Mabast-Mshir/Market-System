@@ -12,6 +12,7 @@ import { clearPriceListKey, markPriceListUnknown, priceListKey } from "../featur
 import { paymentKey } from "../features/till/paymentKey";
 import { clearReturnKey, markReturnUnknown, returnKey } from "../features/till/returnKey";
 import { adjustKey, clearAdjustKeys, markAdjustUnknown } from "../features/customers/adjustKey";
+import { clearStockAdjustKeys, markStockAdjustUnknown, stockAdjustKey } from "../features/stock/stockAdjustKey";
 import { clearSessionKeys } from "./clearKeys";
 
 afterEach(() => {
@@ -21,6 +22,7 @@ afterEach(() => {
   dropManualSaleKey();
   clearPriceListKey();
   clearAdjustKeys();
+  clearStockAdjustKeys();
 });
 
 describe("clearSessionKeys (M13)", () => {
@@ -72,5 +74,14 @@ describe("clearSessionKeys (M13)", () => {
     clearSessionKeys();
     expect(adjustKey("unsure")).toBe(unsure);
     expect(adjustKey("settled")).not.toBe(settled);
+  });
+
+  it("keeps a stock adjustment whose outcome is unknown, and only that one", () => {
+    const unsure = stockAdjustKey("unsure");
+    const settled = stockAdjustKey("settled");
+    markStockAdjustUnknown("unsure");
+    clearSessionKeys();
+    expect(stockAdjustKey("unsure")).toBe(unsure);
+    expect(stockAdjustKey("settled")).not.toBe(settled);
   });
 });

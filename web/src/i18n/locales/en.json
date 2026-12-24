@@ -326,7 +326,10 @@
     "supplier_return_too_many_lines": "A return can have at most 1,000 lines",
     "reorder_days_invalid": "Use 7 to 90 days of sales, and 1 to 60 days to cover",
     "suggestion_gone": "A product is no longer suggested. It may already be on an order. Refresh the list.",
-    "suggestion_outdated": "The supplier or pack size of a product changed. Refresh the list."
+    "suggestion_outdated": "The supplier or pack size of a product changed. Refresh the list.",
+    "batch_not_accepted": "Stock that is added cannot go into a batch",
+    "use_by_of_batch": "Stickers made from a batch carry its expiry date",
+    "expiry_alert_invalid": "Use 0 to 60 days for the expiry warning"
   },
   "products": {
     "list": {
@@ -469,6 +472,7 @@
       "submit": "Record adjustment",
       "submitting": "Saving…",
       "saved": "Adjustment recorded",
+      "unknown": "The server did not answer. The adjustment may have been recorded. Send the same entry again: it will not be recorded twice.",
       "qtyError": {
         "invalid": "Enter a number",
         "decimals": "Use at most 3 decimal places",

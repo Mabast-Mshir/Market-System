@@ -1,44 +1,50 @@
 import base64
 import binascii
+import hashlib
 import json
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import exists, func, select, text, tuple_, update
+from sqlalchemy import ColumnElement, exists, func, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
 from supermarket.auth.models import User
-from supermarket.catalogue.models import Product
+from supermarket.catalogue.models import Category, Product
 from supermarket.catalogue.service import (
     MAX_PAGE,
     Page,
     _decode_cursor,
     _escape_like,
+    constraint_name,
     get_product,
 )
 from supermarket.core.context import Ctx
-from supermarket.core.errors import NotFound, PermissionDenied, ValidationFailed
+from supermarket.core.errors import Conflict, NotFound, PermissionDenied, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.stock.batches import (
     Cause,
     Delivered,
     NewBatch,
+    batch_short,
+    chosen_batch,
     correct_batch,
     draw_down,
     open_batch,
     put_back,
 )
 from supermarket.stock.costing import average_after_receipt
-from supermarket.stock.models import StockBalance, StockBatch, StockMovement
+from supermarket.stock.models import StockAdjustmentKey, StockBalance, StockBatch, StockMovement
 from supermarket.stock.rules import ADJUSTMENT_PERMISSIONS, MovementType, validate_delta
 from supermarket.stores.models import Store
 
 MAX_REASON = 500
+ADJUSTMENT_KEY = "stock_adjustment_keys_pkey"
 
 
 @dataclass(frozen=True)
@@ -48,6 +54,19 @@ class BalanceRow:
     name: str
     unit_type: str
     quantity: int
+    avg_cost_micro: int | None
+
+
+@dataclass(frozen=True)
+class ExpiringRow:
+    batch_id: UUID
+    product_id: UUID
+    sku: str
+    name: dict[str, str]
+    unit_type: str
+    lot_code: str | None
+    expiry_date: date
+    quantity_remaining: int
     avg_cost_micro: int | None
 
 
@@ -72,6 +91,13 @@ def required_reason(reason: str | None) -> str:
     if not cleaned:
         raise ValidationFailed("A reason is required", code="reason_required")
     return cleaned
+
+
+def _check_delta(movement_type: MovementType, quantity_delta: int) -> None:
+    try:
+        validate_delta(movement_type, quantity_delta)
+    except ValueError as exc:
+        raise ValidationFailed(str(exc), code="invalid_delta") from exc
 
 
 def _check_limit(limit: int) -> None:
@@ -272,10 +298,7 @@ def record_movement(
             raise ValueError("wasted_return draws from no batch: batch_id is not accepted")
         _check_wasted_return(ctx, wasted_return, product_id, movement_type, quantity_delta)
     store_id = _store_id(ctx)
-    try:
-        validate_delta(movement_type, quantity_delta)
-    except ValueError as exc:
-        raise ValidationFailed(str(exc), code="invalid_delta") from exc
+    _check_delta(movement_type, quantity_delta)
     reason = _clean_reason(reason)
     now = occurred_at or ctx.clock.now()
     quantity, average = _lock_balance(ctx.session, store_id, product_id, now)
@@ -365,6 +388,22 @@ def correct_receipt(
     return CorrectedReceipt(movement.id if movement else None, corrected, before, average)
 
 
+def _adjusted(ctx: Ctx, key: UUID, body_hash: str) -> StockMovement | None:
+    """The movement an adjustment with this key already made, if there is one."""
+    stored = ctx.session.scalar(
+        select(StockAdjustmentKey)
+        .where(StockAdjustmentKey.key == key)
+        .execution_options(populate_existing=True)
+    )
+    if stored is None:
+        return None
+    if stored.body_hash != body_hash:
+        raise Conflict("This key was used for another adjustment", code="idempotency_conflict")
+    return ctx.session.scalars(
+        select(StockMovement).where(StockMovement.id == stored.movement_id)
+    ).one()
+
+
 def adjust_stock(
     ctx: Ctx,
     *,
@@ -372,7 +411,12 @@ def adjust_stock(
     movement_type: MovementType,
     quantity_delta: int,
     reason: str,
+    idempotency_key: UUID,
+    batch_id: UUID | None = None,
 ) -> StockMovement:
+    """Record waste or a correction by hand. All of what `batch_id` names comes out of that
+    batch, or the adjustment is refused. A retry with the same key returns the movement made
+    the first time."""
     required = ADJUSTMENT_PERMISSIONS.get(movement_type)
     if required is None:
         raise ValidationFailed(
@@ -381,23 +425,63 @@ def adjust_stock(
     if required not in ctx.permissions:
         raise PermissionDenied("Permission denied", details={"missing": [str(required)]})
     cleaned = required_reason(reason)
-    movement = record_movement(
-        ctx,
-        product_id=product_id,
-        movement_type=movement_type,
-        quantity_delta=quantity_delta,
-        reason=cleaned,
-    )
+    _check_delta(movement_type, quantity_delta)
+    if batch_id is not None and quantity_delta > 0:
+        raise ValidationFailed("Stock coming in has no known batch", code="batch_not_accepted")
+    store_id = _store_id(ctx)
+    body = [store_id, product_id, movement_type, quantity_delta, cleaned, batch_id]
+    body_hash = hashlib.sha256(json.dumps(body, default=str).encode()).hexdigest()
+    early = _adjusted(ctx, idempotency_key, body_hash)
+    if early is not None:
+        return early
+    lock_stock(ctx, [product_id])
+    raced = _adjusted(ctx, idempotency_key, body_hash)  # committed while we waited
+    if raced is not None:
+        return raced
+    batch = None
+    if batch_id is not None:
+        batch = chosen_batch(ctx.session, store_id, product_id, batch_id)
+        if batch.quantity_remaining < -quantity_delta:
+            raise batch_short(batch)
+    try:
+        with ctx.session.begin_nested():
+            movement = record_movement(
+                ctx,
+                product_id=product_id,
+                movement_type=movement_type,
+                quantity_delta=quantity_delta,
+                reason=cleaned,
+                batch_id=batch_id,
+            )
+            ctx.session.add(
+                StockAdjustmentKey(
+                    key=idempotency_key, movement_id=movement.id, body_hash=body_hash
+                )
+            )
+    except IntegrityError as exc:
+        # The product's stock is locked, so the twin of the key adjusted another one.
+        if constraint_name(exc) != ADJUSTMENT_KEY:
+            raise
+        raise Conflict(
+            "This key was used for another adjustment", code="idempotency_conflict"
+        ) from exc
+    after = {
+        "product_id": product_id,
+        "movement_type": movement_type.value,
+        "quantity_delta": quantity_delta,
+    }
+    if batch is not None:
+        after |= {
+            "batch_id": batch.id,
+            "lot_code": batch.lot_code,
+            "expiry_date": batch.expiry_date,
+        }
     audit.record(
         ctx,
         action="stock.adjusted",
         entity_type="stock_movement",
         entity_id=movement.id,
-        after={
-            "product_id": product_id,
-            "movement_type": movement_type.value,
-            "quantity_delta": quantity_delta,
-        },
+        after=after,
         reason=movement.reason,
     )
     return movement
@@ -523,3 +607,84 @@ def list_movements(
     more = len(rows) > limit
     items = rows[:limit]
     return Page(items, _encode_movement_cursor(items[-1][0]) if more else None)
+
+
+def _encode_expiry_cursor(row: ExpiringRow) -> str:
+    raw = json.dumps([row.expiry_date.isoformat(), str(row.product_id), str(row.batch_id)])
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def _decode_expiry_cursor(cursor: str) -> tuple[date, UUID, UUID]:
+    invalid = ValidationFailed("Invalid cursor", code="invalid_cursor")
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        data = json.loads(base64.b64decode(padded, altchars=b"-_", validate=True))
+        if not (isinstance(data, list) and all(isinstance(value, str) for value in data)):
+            raise invalid
+        expiry_date, product_id, batch_id = data
+        return date.fromisoformat(expiry_date), UUID(product_id), UUID(batch_id)
+    except (binascii.Error, ValueError) as exc:  # includes JSON and Unicode decode errors
+        raise invalid from exc
+
+
+def _expiring(store_id: UUID, until: date) -> tuple[ColumnElement[bool], ...]:
+    """The conditions of the partial index stock_batches_expiry_idx."""
+    return (
+        StockBatch.store_id == store_id,
+        StockBatch.quantity_remaining > 0,
+        StockBatch.expiry_date <= until,
+    )
+
+
+def list_expiring(
+    session: Session,
+    store_id: UUID,
+    until: date,
+    *,
+    category_id: UUID | None,
+    after: str | None,
+    limit: int = 50,
+) -> Page[ExpiringRow]:
+    """Open batches that expire on `until` or before, the earliest first. `category_id`
+    includes its subcategories."""
+    _check_limit(limit)
+    order = (StockBatch.expiry_date, StockBatch.product_id, StockBatch.id)
+    stmt = (
+        select(
+            StockBatch.id,
+            StockBatch.product_id,
+            Product.sku,
+            Product.name,
+            Product.unit_type,
+            StockBatch.lot_code,
+            StockBatch.expiry_date,
+            StockBatch.quantity_remaining,
+            StockBalance.avg_cost_micro,
+        )
+        .join(Product, Product.id == StockBatch.product_id)
+        .outerjoin(
+            StockBalance,
+            (StockBalance.store_id == StockBatch.store_id)
+            & (StockBalance.product_id == StockBatch.product_id),
+        )
+        .where(*_expiring(store_id, until))
+    )
+    if category_id is not None:
+        tree = select(Category.id).where(Category.id == category_id).cte("tree", recursive=True)
+        # UNION, not UNION ALL: a corrupt cycle ends
+        tree = tree.union(select(Category.id).join(tree, Category.parent_id == tree.c.id))
+        stmt = stmt.where(Product.category_id.in_(select(tree.c.id)))
+    if after:
+        stmt = stmt.where(tuple_(*order) > tuple_(*_decode_expiry_cursor(after)))
+    rows = [ExpiringRow(*row) for row in session.execute(stmt.order_by(*order).limit(limit + 1))]
+    items = rows[:limit]
+    return Page(items, _encode_expiry_cursor(items[-1]) if len(rows) > limit else None)
+
+
+def count_expiring(session: Session, store_id: UUID, until: date) -> int:
+    return (
+        session.scalar(
+            select(func.count()).select_from(StockBatch).where(*_expiring(store_id, until))
+        )
+        or 0
+    )

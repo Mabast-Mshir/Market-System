@@ -259,4 +259,7 @@ export const API_ERROR_CODES = [
   "reorder_days_invalid",
   "suggestion_gone",
   "suggestion_outdated",
+  "batch_not_accepted",
+  "use_by_of_batch",
+  "expiry_alert_invalid",
 ] as const;

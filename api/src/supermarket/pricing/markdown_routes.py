@@ -29,6 +29,7 @@ class MarkdownOut(BaseModel):
     original_minor: int
     price_minor: int
     use_by: date | None
+    batch_id: UUID | None
     reason: str
     label_count: int
     created_by: UUID

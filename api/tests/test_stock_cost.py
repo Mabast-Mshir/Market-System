@@ -227,6 +227,7 @@ def test_costs_hidden_without_permission(world, client_as):
                 "movement_type": "damaged",
                 "quantity_delta": -1,
                 "reason": "broken",
+                "idempotency_key": str(uuid4()),
             },
         )
         assert r.status_code == 201, r.text

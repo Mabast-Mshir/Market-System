@@ -266,6 +266,13 @@ def purge_store(
                 "product_stock_levels",
             ):
                 conn.execute(text(f"delete from {table} where store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from stock_adjustment_keys where movement_id in "
+                    "(select id from stock_movements where store_id = :s)"
+                ),
+                p,
+            )
             conn.execute(text("delete from stock_movements where store_id = :s"), p)
             conn.execute(text("delete from stock_balances where store_id = :s"), p)
             conn.execute(text("delete from prices where store_id = :s"), p)

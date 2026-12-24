@@ -40,6 +40,7 @@ def test_checkout_settings_update_roundtrip(client_as):
         "tax_rounding": "half_even",
         "reorder_sales_days": 90,
         "reorder_cover_days": 60,
+        "expiry_alert_days": 0,
     }
     r = admin.put(URL, json=patch)
     assert r.status_code == 200, r.text
@@ -73,6 +74,8 @@ def test_checkout_settings_update_roundtrip(client_as):
         ({"reorder_sales_days": 91}, "reorder_days_invalid"),
         ({"reorder_cover_days": 0}, "reorder_days_invalid"),
         ({"reorder_cover_days": 61}, "reorder_days_invalid"),
+        ({"expiry_alert_days": -1}, "expiry_alert_invalid"),
+        ({"expiry_alert_days": 61}, "expiry_alert_invalid"),
         ({"tax_rounding": "banker"}, "tax_rounding_invalid"),
         ({"denominations": [5, 5]}, "denominations_invalid"),
         ({"denominations": [0]}, "denominations_invalid"),

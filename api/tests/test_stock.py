@@ -41,6 +41,7 @@ def adjust(client, product, movement_type="count_correction", delta=5, reason="s
             "movement_type": movement_type,
             "quantity_delta": delta,
             "reason": reason,
+            "idempotency_key": str(uuid4()),
         },
     )
 
@@ -129,6 +130,7 @@ def test_unknown_type_and_garbled_ids_are_422(setup):
             "movement_type": "damaged",
             "quantity_delta": -1,
             "reason": "x",
+            "idempotency_key": str(uuid4()),
         },
     )
     err(r, 422, "invalid_request")
@@ -282,7 +284,7 @@ def test_adjust_stock_service_checks_permission(db, clock, setup):
     with pytest.raises(PermissionDenied):
         service.adjust_stock(
             ctx, product_id=product.id, movement_type=MovementType.DAMAGED, quantity_delta=-1,
-            reason="x",
+            reason="x", idempotency_key=uuid4(),
         )  # fmt: skip
 
 

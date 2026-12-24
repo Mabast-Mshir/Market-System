@@ -2,8 +2,11 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
+import { ApiError } from "../../api/client";
+import { clearSessionKeys } from "../../app/clearKeys";
 import { initI18n } from "../../i18n";
 import { renderAt } from "../products/testUtils";
+import { clearStockAdjustKeys } from "./stockAdjustKey";
 import { StockPage } from "./StockPage";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
@@ -21,6 +24,7 @@ const movement = {
 };
 
 beforeEach(() => {
+  clearStockAdjustKeys();
   mocked.mockReset();
   mocked.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path.startsWith("/api/stock/adjustments")) return { ...movement, id: "m2" };
@@ -95,6 +99,67 @@ describe("StockPage", () => {
     expect((call[1] as { method: string }).method).toBe("POST");
     expect((call[1] as { json: unknown }).json).toEqual({
       product_id: "p1", movement_type: "damaged", quantity_delta: -1250, reason: "Dropped",
+      idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+  });
+
+  describe("the key of an adjustment", () => {
+    /** Answers to the adjustments, in order; then the usual one. */
+    function answering(...answers: (() => Promise<unknown>)[]) {
+      const usual = mocked.getMockImplementation()!;
+      mocked.mockImplementation((path: string, init?: object) => {
+        const next = path === "/api/stock/adjustments" ? answers.shift() : undefined;
+        return next ? next() : usual(path, init);
+      });
+    }
+    const sent = () =>
+      mocked.mock.calls
+        .filter((c) => c[0] === "/api/stock/adjustments")
+        .map((c) => (c[1] as { json: { idempotency_key: string } }).json.idempotency_key);
+    const save = () => userEvent.click(screen.getByRole("button", { name: "Record adjustment" }));
+    async function fill() {
+      await userEvent.click(await screen.findByRole("button", { name: "MILK1" }));
+      await userEvent.type(await screen.findByLabelText("Quantity"), "2");
+      await userEvent.type(screen.getByLabelText("Reason"), "Dropped");
+    }
+
+    it("stays the same after no answer, also when the form was closed and the user changed", async () => {
+      const offline = () => Promise.reject(new ApiError(0, "network", "offline"));
+      answering(offline, offline);
+      const view = renderAt("/stock", routes, CLERK);
+      await fill();
+      await save();
+      expect(await screen.findByRole("alert")).toHaveTextContent("it will not be recorded twice");
+      expect(screen.getByLabelText("Reason")).toHaveValue("Dropped");
+      await save();
+      await waitFor(() => expect(sent()).toHaveLength(2));
+      await screen.findByRole("alert");
+      view.unmount();
+      clearSessionKeys();
+      renderAt("/stock", routes, CLERK);
+      await fill();
+      await save();
+      await screen.findByText("Adjustment recorded");
+      expect(sent()).toHaveLength(3);
+      expect(new Set(sent()).size).toBe(1);
+      // answered: the same entry is now another adjustment
+      await userEvent.type(screen.getByLabelText("Quantity"), "2");
+      await userEvent.type(screen.getByLabelText("Reason"), "Dropped");
+      await save();
+      await waitFor(() => expect(sent()).toHaveLength(4));
+      expect(sent()[3]).not.toBe(sent()[0]);
+    });
+
+    it("is dropped when the server refuses", async () => {
+      answering(() => Promise.reject(new ApiError(422, "invalid_delta", "no")));
+      renderAt("/stock", routes, CLERK);
+      await fill();
+      await save();
+      await screen.findByRole("alert");
+      await save();
+      await screen.findByText("Adjustment recorded");
+      expect(sent()).toHaveLength(2);
+      expect(sent()[1]).not.toBe(sent()[0]);
     });
   });
 

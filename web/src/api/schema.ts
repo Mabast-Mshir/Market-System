@@ -1750,8 +1750,52 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Adjust */
+        /**
+         * Adjust
+         * @description A request sent again with the same key answers the movement made the first time.
+         */
         post: operations["adjust_api_stock_adjustments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock/expiring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Expiring
+         * @description Up to `days` after the business day, the store's setting if left out. Those already
+         *     expired come first.
+         */
+        get: operations["list_expiring_api_stock_expiring_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock/expiring/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Expiring
+         * @description How many batches the list shows with the store's own setting: for the menu.
+         */
+        get: operations["count_expiring_api_stock_expiring_count_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2259,6 +2303,13 @@ export interface components {
         };
         /** AdjustmentBody */
         AdjustmentBody: {
+            /** Batch Id */
+            batch_id?: string | null;
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
             movement_type: components["schemas"]["MovementType"];
             /**
              * Product Id
@@ -2691,6 +2742,8 @@ export interface components {
             earn_per_minor: number;
             /** Earn Points */
             earn_points: number;
+            /** Expiry Alert Days */
+            expiry_alert_days: number;
             /** Gift Card Expiry Months */
             gift_card_expiry_months: number;
             /** Gift Card Max Balance Minor */
@@ -2761,6 +2814,8 @@ export interface components {
             earn_per_minor?: number | null;
             /** Earn Points */
             earn_points?: number | null;
+            /** Expiry Alert Days */
+            expiry_alert_days?: number | null;
             /** Gift Card Expiry Months */
             gift_card_expiry_months?: number | null;
             /** Gift Card Max Balance Minor */
@@ -3144,6 +3199,59 @@ export interface components {
         EntryPageOut: {
             /** Entries */
             entries: components["schemas"]["EntryOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** ExpiringCount */
+        ExpiringCount: {
+            /** Count */
+            count: number;
+            /** Days */
+            days: number;
+        };
+        /** ExpiringOut */
+        ExpiringOut: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Days Left */
+            days_left: number;
+            /**
+             * Expiry Date
+             * Format: date
+             */
+            expiry_date: string;
+            /** Lot Code */
+            lot_code: string | null;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity Remaining */
+            quantity_remaining: number;
+            /** Sku */
+            sku: string;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+            /** Value Minor */
+            value_minor: number | null;
+        };
+        /** ExpiringPage */
+        ExpiringPage: {
+            /** Days */
+            days: number;
+            /** Items */
+            items: components["schemas"]["ExpiringOut"][];
             /** Next Cursor */
             next_cursor: string | null;
         };
@@ -3762,6 +3870,8 @@ export interface components {
         };
         /** MarkdownIn */
         MarkdownIn: {
+            /** Batch Id */
+            batch_id?: string | null;
             /** Label Count */
             label_count: number;
             /** Price */
@@ -3783,6 +3893,8 @@ export interface components {
          * @description A markdown with its sticker counts. Sticker codes are never listed.
          */
         MarkdownOut: {
+            /** Batch Id */
+            batch_id: string | null;
             /** Cancelled At */
             cancelled_at: string | null;
             /** Cancelled By */
@@ -10070,6 +10182,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_expiring_api_stock_expiring_get: {
+        parameters: {
+            query?: {
+                days?: number | null;
+                category_id?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpiringPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    count_expiring_api_stock_expiring_count_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpiringCount"];
                 };
             };
         };

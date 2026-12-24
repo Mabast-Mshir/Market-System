@@ -71,6 +71,16 @@ class StockBatchEntry(Base):
     quantity_delta: Mapped[int] = mapped_column(BigInteger)
 
 
+class StockAdjustmentKey(Base):
+    """Insert-only: which movement an adjustment by hand made, for a request sent again."""
+
+    __tablename__ = "stock_adjustment_keys"
+
+    key: Mapped[UUID] = mapped_column(primary_key=True)
+    movement_id: Mapped[UUID]  # not a foreign key (migration 0028)
+    body_hash: Mapped[str]
+
+
 class DailySalesDay(Base):
     """A business day whose sales are summed up in ProductDailySales (stock/daily_sales.py)."""
 

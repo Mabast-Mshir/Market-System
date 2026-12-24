@@ -31,7 +31,7 @@ from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.purchasing import corrections, orders, receipts
 from supermarket.purchasing.supplier_return_models import SupplierReturn, SupplierReturnLine
-from supermarket.stock.batches import drawn_by
+from supermarket.stock.batches import batch_invalid, batch_short, drawn_by
 from supermarket.stock.models import StockBatch
 from supermarket.stock.rules import MAX_DELTA, MovementType
 from supermarket.stock.service import (
@@ -213,17 +213,9 @@ def _check_batches(ctx: Ctx, lines: Sequence[SupplierReturnLineIn]) -> None:
             continue
         batch = batches.get(line.batch_id)
         if batch is None or batch.product_id != line.product_id:
-            raise ValidationFailed(
-                "The batch is not one of this product in this store",
-                code="stock_batch_invalid",
-                details={"batch_id": str(line.batch_id)},
-            )
+            raise batch_invalid(line.batch_id)
         if batch.quantity_remaining < wanted[batch.id]:
-            raise Conflict(
-                "The batch does not hold that much",
-                code="batch_short",
-                details={"batch_id": str(batch.id), "remaining": batch.quantity_remaining},
-            )
+            raise batch_short(batch)
 
 
 def _check_stock(lines: Sequence[SupplierReturnLineIn], stock: dict[UUID, StockNow]) -> None:
