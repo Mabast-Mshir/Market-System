@@ -6,7 +6,7 @@ import { ApiError } from "../../api/client";
 import { clearSessionKeys } from "../../app/clearKeys";
 import { initI18n } from "../../i18n";
 import { renderAt } from "../products/testUtils";
-import { clearStockAdjustKeys } from "./stockAdjustKey";
+import { stockAdjustKeys } from "./stockAdjustKey";
 import { StockPage } from "./StockPage";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
@@ -24,7 +24,7 @@ const movement = {
 };
 
 beforeEach(() => {
-  clearStockAdjustKeys();
+  stockAdjustKeys.clear();
   mocked.mockReset();
   mocked.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path.startsWith("/api/stock/adjustments")) return { ...movement, id: "m2" };
@@ -148,6 +148,36 @@ describe("StockPage", () => {
       await save();
       await waitFor(() => expect(sent()).toHaveLength(4));
       expect(sent()[3]).not.toBe(sent()[0]);
+    });
+
+    it("stays the same when a retry is refused, since the first may have been recorded", async () => {
+      answering(
+        () => Promise.reject(new ApiError(0, "network", "offline")),
+        () => Promise.reject(new ApiError(401, "not_authenticated", "signed out")),
+      );
+      renderAt("/stock", routes, CLERK);
+      await fill();
+      for (let i = 1; i <= 3; i++) {
+        await save();
+        await waitFor(() => expect(sent()).toHaveLength(i));
+        await screen.findByRole(i < 3 ? "alert" : "status");
+      }
+      expect(new Set(sent()).size).toBe(1);
+    });
+
+    it("stays the same when the user signs out while it is being sent", async () => {
+      answering(() => new Promise(() => {}));
+      const view = renderAt("/stock", routes, CLERK);
+      await fill();
+      await save();
+      await waitFor(() => expect(sent()).toHaveLength(1));
+      view.unmount();
+      clearSessionKeys();
+      renderAt("/stock", routes, CLERK);
+      await fill();
+      await save();
+      await waitFor(() => expect(sent()).toHaveLength(2));
+      expect(sent()[1]).toBe(sent()[0]);
     });
 
     it("is dropped when the server refuses", async () => {

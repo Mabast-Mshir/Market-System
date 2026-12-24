@@ -9,7 +9,7 @@ import { apiErrorText } from "../../lib/errors";
 import { isUnknownOutcome } from "../till/useScanQueue";
 import { adjustableTypes, type AdjustableType } from "./permissions";
 import { parseQuantity, type QuantityError } from "./quantity";
-import { dropStockAdjustKey, markStockAdjustUnknown, stockAdjustKey } from "./stockAdjustKey";
+import { stockAdjustKeys } from "./stockAdjustKey";
 import type { Balance } from "./types";
 
 type Adjustment = Omit<components["schemas"]["AdjustmentBody"], "idempotency_key">;
@@ -33,14 +33,14 @@ export function AdjustmentForm({ product }: { product: Balance }) {
     mutationFn: (body: Adjustment) =>
       apiFetch("/api/stock/adjustments", {
         method: "POST",
-        json: { ...body, idempotency_key: stockAdjustKey(signature(body)) },
+        json: { ...body, idempotency_key: stockAdjustKeys.send(signature(body)) },
       }),
     onError: (error, body) => {
-      if (isUnknownOutcome(error)) markStockAdjustUnknown(signature(body)); // sent again, it reuses the key
-      else dropStockAdjustKey(signature(body));
+      if (isUnknownOutcome(error)) stockAdjustKeys.unanswered(signature(body)); // sent again, it reuses the key
+      else stockAdjustKeys.refused(signature(body));
     },
     onSuccess: (_, body) => {
-      dropStockAdjustKey(signature(body));
+      stockAdjustKeys.recorded(signature(body));
       setQuantity("");
       setReason("");
       setSaved(true);

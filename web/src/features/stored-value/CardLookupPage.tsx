@@ -9,7 +9,7 @@ import { apiErrorText } from "../../lib/errors";
 import { formatDateTime, formatMoney, parseMoney } from "../../lib/format";
 import { isUnknownOutcome } from "../till/useScanQueue";
 import { lookupCard, type Card } from "./api";
-import { cardAdjustKey, dropCardAdjustKey, markCardAdjustUnknown } from "./cardAdjustKey";
+import { cardAdjustKeys } from "./cardAdjustKey";
 import { CardSummary } from "./CardSummary";
 
 type Entry = components["schemas"]["EntryOut"];
@@ -78,20 +78,20 @@ function AdjustForm({ card, onAdjusted, onUnsure }: { card: Card; onAdjusted: (b
     const body = { amount_minor: minor, reason: reason.trim() };
     const sig = JSON.stringify([card.id, body.amount_minor, body.reason]);
     try {
-      const entry = await adjust.mutateAsync({ ...body, idempotency_key: cardAdjustKey(sig) });
-      dropCardAdjustKey(sig);
+      const entry = await adjust.mutateAsync({ ...body, idempotency_key: cardAdjustKeys.send(sig) });
+      cardAdjustKeys.recorded(sig);
       setAmount("");
       setReason("");
       setNote({ error: false, text: t("storedValue.adjusted") });
       onAdjusted(entry.balance_after);
     } catch (err) {
       if (isUnknownOutcome(err)) {
-        markCardAdjustUnknown(sig); // the same entry sent again reuses the key
+        cardAdjustKeys.unanswered(sig); // the same entry sent again reuses the key
         setNote({ error: true, text: t("storedValue.adjustUnknown") });
         onUnsure();
         return;
       }
-      dropCardAdjustKey(sig);
+      cardAdjustKeys.refused(sig);
       setNote({ error: true, text: apiErrorText(err) });
     }
   }

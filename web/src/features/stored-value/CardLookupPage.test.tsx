@@ -6,7 +6,7 @@ import { ApiError } from "../../api/client";
 import { clearSessionKeys } from "../../app/clearKeys";
 import { initI18n } from "../../i18n";
 import { renderAt } from "../products/testUtils";
-import { clearCardAdjustKeys } from "./cardAdjustKey";
+import { cardAdjustKeys } from "./cardAdjustKey";
 import { CardLookupPage } from "./CardLookupPage";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
@@ -21,7 +21,7 @@ let adjustErrors: ApiError[];
 const posts = (path: string) => (mocked.mock.calls as [string, Init | undefined][]).filter(([p, i]) => p === path && i?.method === "POST").map(([, i]) => i!.json);
 
 beforeEach(() => {
-  clearCardAdjustKeys();
+  cardAdjustKeys.clear();
   card = { ...CARD };
   adjustErrors = [];
   mocked.mockReset();
@@ -91,6 +91,22 @@ describe("CardLookupPage", () => {
     expect(b.idempotency_key).toBe(a.idempotency_key);
     expect(screen.getAllByText("$15.00").length).toBeGreaterThan(0);
     expect(within(form).getByLabelText("Amount (use - to take off)")).toHaveValue("");
+  });
+
+  it("keeps the key of an unanswered adjustment when a retry is refused", async () => {
+    adjustErrors = [new ApiError(0, "network_error", "x"), new ApiError(403, "forbidden", "x")];
+    open();
+    await lookUp();
+    const form = screen.getByRole("form", { name: "Adjust balance" });
+    await userEvent.type(within(form).getByLabelText("Amount (use - to take off)"), "-5.00");
+    await userEvent.type(within(form).getByLabelText("Reason"), "till error");
+    for (let i = 1; i <= 3; i++) {
+      await userEvent.click(within(form).getByRole("button", { name: "Adjust balance" }));
+      await waitFor(() => expect(posts("/api/gift-cards/g1/adjust")).toHaveLength(i));
+      await within(form).findByRole(i < 3 ? "alert" : "status");
+    }
+    const keys = posts("/api/gift-cards/g1/adjust").map((p) => p.idempotency_key);
+    expect(new Set(keys).size).toBe(1);
   });
 
   it("says when no card has the code, and when too many were tried", async () => {

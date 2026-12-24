@@ -10,7 +10,7 @@ import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { formatDateTime, formatMoney } from "../../lib/format";
 import { isUnknownOutcome } from "../till/useScanQueue";
-import { adjustKey, dropAdjustKey, markAdjustUnknown } from "./adjustKey";
+import { adjustKeys } from "./adjustKey";
 import { CustomerForm, type Customer, type CustomerPatch } from "./CustomerForm";
 
 type History = components["schemas"]["HistoryPageOut"];
@@ -45,20 +45,20 @@ function AdjustForm({ id, onDone }: { id: string; onDone: () => void }) {
     const body = { points: n, reason: reason.trim() };
     const sig = JSON.stringify([id, body.points, body.reason]);
     try {
-      await adjust.mutateAsync({ ...body, idempotency_key: adjustKey(sig) });
-      dropAdjustKey(sig);
+      await adjust.mutateAsync({ ...body, idempotency_key: adjustKeys.send(sig) });
+      adjustKeys.recorded(sig);
       setPoints("");
       setReason("");
       setNote({ error: false, text: t("customers.adjusted") });
       onDone();
     } catch (err) {
       if (isUnknownOutcome(err)) {
-        markAdjustUnknown(sig); // the same entry sent again reuses the key
+        adjustKeys.unanswered(sig); // the same entry sent again reuses the key
         setNote({ error: true, text: t("customers.adjustUnknown") });
         onDone();
         return;
       }
-      dropAdjustKey(sig);
+      adjustKeys.refused(sig);
       setNote({ error: true, text: apiErrorText(err) });
     }
   }

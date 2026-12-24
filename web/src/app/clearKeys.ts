@@ -1,8 +1,8 @@
-import { clearAdjustKeys } from "../features/customers/adjustKey";
+import { adjustKeys } from "../features/customers/adjustKey";
 import { dropManualSaleKey } from "../features/manual-sales/manualSaleKey";
 import { clearPriceListKey } from "../features/price-lists/priceListKey";
-import { clearStockAdjustKeys } from "../features/stock/stockAdjustKey";
-import { clearCardAdjustKeys } from "../features/stored-value/cardAdjustKey";
+import { stockAdjustKeys } from "../features/stock/stockAdjustKey";
+import { cardAdjustKeys } from "../features/stored-value/cardAdjustKey";
 import { clearCashMovementKey, clearNoSaleKey } from "../features/till/drawerKeys";
 import { resetPaymentKey } from "../features/till/paymentKey";
 import { clearReturnKey } from "../features/till/returnKey";
@@ -22,7 +22,7 @@ export function clearSessionKeys(): void {
   clearNoSaleKey({ keepUnknown: true });
   dropManualSaleKey({ keepUnknown: true });
   clearPriceListKey({ keepUnknown: true });
-  clearAdjustKeys({ keepUnknown: true });
-  clearCardAdjustKeys({ keepUnknown: true });
-  clearStockAdjustKeys({ keepUnknown: true });
+  adjustKeys.clear({ keepUnknown: true });
+  cardAdjustKeys.clear({ keepUnknown: true });
+  stockAdjustKeys.clear({ keepUnknown: true });
 }

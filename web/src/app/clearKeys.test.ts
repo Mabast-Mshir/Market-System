@@ -11,8 +11,9 @@ import {
 import { clearPriceListKey, markPriceListUnknown, priceListKey } from "../features/price-lists/priceListKey";
 import { paymentKey } from "../features/till/paymentKey";
 import { clearReturnKey, markReturnUnknown, returnKey } from "../features/till/returnKey";
-import { adjustKey, clearAdjustKeys, markAdjustUnknown } from "../features/customers/adjustKey";
-import { clearStockAdjustKeys, markStockAdjustUnknown, stockAdjustKey } from "../features/stock/stockAdjustKey";
+import { adjustKeys } from "../features/customers/adjustKey";
+import { stockAdjustKeys } from "../features/stock/stockAdjustKey";
+import { cardAdjustKeys } from "../features/stored-value/cardAdjustKey";
 import { clearSessionKeys } from "./clearKeys";
 
 afterEach(() => {
@@ -21,8 +22,7 @@ afterEach(() => {
   clearNoSaleKey();
   dropManualSaleKey();
   clearPriceListKey();
-  clearAdjustKeys();
-  clearStockAdjustKeys();
+  for (const keys of [adjustKeys, stockAdjustKeys, cardAdjustKeys]) keys.clear();
 });
 
 describe("clearSessionKeys (M13)", () => {
@@ -67,21 +67,19 @@ describe("clearSessionKeys (M13)", () => {
     expect(cashMovementKey("c")).not.toBe(cash);
   });
 
-  it("keeps a points adjustment whose outcome is unknown, and only that one", () => {
-    const unsure = adjustKey("unsure");
-    const settled = adjustKey("settled");
-    markAdjustUnknown("unsure");
+  it.each([
+    ["points", adjustKeys],
+    ["stock", stockAdjustKeys],
+    ["card balance", cardAdjustKeys],
+  ])("keeps the keys of %s adjustments that are unanswered or being sent, and only those", (_, keys) => {
+    const unsure = keys.send("unsure");
+    keys.unanswered("unsure");
+    const sending = keys.send("sending");
+    const settled = keys.send("settled");
+    keys.recorded("settled");
     clearSessionKeys();
-    expect(adjustKey("unsure")).toBe(unsure);
-    expect(adjustKey("settled")).not.toBe(settled);
-  });
-
-  it("keeps a stock adjustment whose outcome is unknown, and only that one", () => {
-    const unsure = stockAdjustKey("unsure");
-    const settled = stockAdjustKey("settled");
-    markStockAdjustUnknown("unsure");
-    clearSessionKeys();
-    expect(stockAdjustKey("unsure")).toBe(unsure);
-    expect(stockAdjustKey("settled")).not.toBe(settled);
+    expect(keys.send("unsure")).toBe(unsure);
+    expect(keys.send("sending")).toBe(sending);
+    expect(keys.send("settled")).not.toBe(settled);
   });
 });

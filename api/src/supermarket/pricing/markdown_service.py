@@ -5,10 +5,12 @@ A sticker code is the store's `markdown_prefix` (20-29), a 10-digit serial from 
 `markdown_label_serial` sequence and the GTIN check digit. Codes never appear in lists or
 audit rows: only the print data carries them.
 
-A markdown may be made from a batch: its stickers carry the batch's expiry date, and selling
-one draws that batch first. No more stickers than the batch still holds.
+A markdown may be made from a batch: its stickers carry the batch's expiry date, also when
+that is corrected later, and selling one draws that batch first. No more stickers than the
+batch still holds, and none once it has expired.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -34,6 +36,7 @@ from supermarket.pricing.promotion_service import decode_time_cursor, encode_tim
 from supermarket.pricing.service import current_prices
 from supermarket.purchasing.corrections import batches_now
 from supermarket.stock.batches import batch_short, chosen_batch
+from supermarket.stock.models import StockBatch
 from supermarket.stock.service import lock_stock
 from supermarket.stores.service import get_store
 
@@ -66,6 +69,7 @@ class Counts:
 class MarkdownPage:
     items: list[Markdown]
     counts: dict[UUID, Counts]
+    use_by: dict[UUID, date | None]  # as of now (use_by_now)
     next_cursor: str | None
 
 
@@ -135,10 +139,39 @@ def snapshot(md: Markdown) -> dict[str, Any]:
     }
 
 
+def _refuse_expired(ctx: Ctx, expiry_date: date) -> None:
+    store = get_store(ctx.session, _store_id(ctx))
+    if expiry_date < rules.business_day(ctx.clock.now(), store.timezone, store.business_day_cutoff):
+        raise ValidationFailed(
+            "The batch is past its expiry date",
+            code="already_expired",
+            details={"expiry_date": expiry_date.isoformat()},
+        )
+
+
+def use_by_now(session: Session, items: Sequence[Markdown]) -> dict[UUID, date | None]:
+    """What the stickers of each markdown must say: the typed date, or for one made from a
+    batch the date its goods have now. None if a correction took the date away."""
+    kept_in = batches_now(session, {md.batch_id for md in items if md.batch_id is not None})
+    batch_ids = {batch_id for batch_id in kept_in.values() if batch_id is not None}
+    dates: dict[UUID | None, date] = {}
+    if batch_ids:
+        dates = {
+            batch_id: expiry_date
+            for batch_id, expiry_date in session.execute(
+                select(StockBatch.id, StockBatch.expiry_date).where(StockBatch.id.in_(batch_ids))
+            )
+        }
+    return {
+        md.id: md.use_by if md.batch_id is None else dates.get(kept_in[md.batch_id]) for md in items
+    }
+
+
 def _use_by(ctx: Ctx, body: MarkdownIn) -> date | None:
     if body.batch_id is None:
         return body.use_by
     batch = chosen_batch(ctx.session, _store_id(ctx), body.product_id, body.batch_id)
+    _refuse_expired(ctx, batch.expiry_date)
     if body.use_by not in (None, batch.expiry_date):
         raise ValidationFailed(
             "Stickers made from a batch carry its expiry date",
@@ -356,13 +389,18 @@ def list_markdowns(ctx: Ctx, cursor: str | None, *, limit: int = PAGE_SIZE) -> M
     return MarkdownPage(
         items,
         _counts(ctx.session, [m.id for m in items]),
+        use_by_now(ctx.session, items),
         encode_time_cursor(items[-1].created_at, items[-1].id) if more else None,
     )
 
 
 def labels_for_print(ctx: Ctx, markdown_id: UUID) -> list[dict[str, Any]]:
-    """The print data of the stickers still to sell (neither sold nor voided)."""
+    """The print data of the stickers still to sell (neither sold nor voided). Those of a batch
+    that has expired since are refused."""
     md = get_markdown(ctx.session, _store_id(ctx), markdown_id)
+    use_by = use_by_now(ctx.session, [md])[md.id]
+    if md.batch_id is not None and use_by is not None:
+        _refuse_expired(ctx, use_by)
     product = ctx.session.get(Product, md.product_id)
     assert product is not None
     codes = ctx.session.scalars(
@@ -387,7 +425,7 @@ def labels_for_print(ctx: Ctx, markdown_id: UUID) -> list[dict[str, Any]]:
             "name": dict(product.name),
             "original_minor": md.original_minor,
             "price_minor": md.price_minor,
-            "use_by": md.use_by,
+            "use_by": use_by,
             "quantity_grams": md.quantity_grams,
         }
         for code in codes

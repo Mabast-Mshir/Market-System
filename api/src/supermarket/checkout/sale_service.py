@@ -53,6 +53,7 @@ from supermarket.pricing.tax_service import current_rate_bp
 from supermarket.purchasing.corrections import batches_now
 from supermarket.shifts.models import Shift
 from supermarket.shifts.service import add_drawer_entry
+from supermarket.stock.models import StockBatch
 from supermarket.stock.rules import MovementType
 from supermarket.stock.service import lock_stock, record_movement
 from supermarket.stored_value import service as stored_value
@@ -330,21 +331,48 @@ class Sold(NamedTuple):
     batch_id: UUID | None = None  # the batch its markdown sticker was made from
 
 
+def _by_batch(ctx: Ctx, product_id: UUID, lines: list[Sold]) -> list[Sold]:
+    """A product's lines, each sticker with the batch that keeps its goods now, in the order in
+    which they draw. First the stickers their own batch can serve, so that no other line empties
+    it before them; then those it serves in part; then the lines without a batch, or with one
+    that is empty."""
+    named = {ln.batch_id for ln in lines if ln.batch_id is not None}
+    if not named:
+        return lines
+    # Read under the lock: a correction may just have moved a batch to its right date.
+    lock_stock(ctx, [product_id])
+    kept_in = batches_now(ctx.session, named)
+    left = {
+        batch_id: quantity
+        for batch_id, quantity in ctx.session.execute(
+            select(StockBatch.id, StockBatch.quantity_remaining).where(
+                StockBatch.id.in_([b for b in kept_in.values() if b is not None]),
+                StockBatch.quantity_remaining > 0,
+            )
+        )
+    }
+    served: list[Sold] = []
+    in_part: list[Sold] = []
+    others: list[Sold] = []
+    for ln in lines:
+        batch_id = kept_in[ln.batch_id] if ln.batch_id is not None else None
+        if batch_id is None or not left.get(batch_id):
+            others.append(ln._replace(batch_id=None))
+        elif ln.quantity <= left[batch_id]:
+            left[batch_id] -= ln.quantity
+            served.append(ln._replace(batch_id=batch_id))
+        else:
+            in_part.append(ln._replace(batch_id=batch_id))
+    return served + in_part + others
+
+
 def _sell_stock(ctx: Ctx, sale_id: UUID, items: list[Sold]) -> None:
-    """One SOLD movement per line, in sorted product order: two writers selling the same
-    products in opposite orders must take the product and balance locks in the same order, or
-    they deadlock. Within a product, the stickers made from a batch go first, so that a line
-    without one does not empty that batch before them; then by position."""
-    ordered = sorted(items, key=lambda ln: (ln.product_id, ln.batch_id is None, ln.position))
-    for product_id, group in groupby(ordered, key=lambda ln: ln.product_id):
-        lines = list(group)
-        named = {ln.batch_id for ln in lines if ln.batch_id is not None}
-        kept_in: dict[UUID, UUID | None] = {}
-        if named:
-            # Read under the lock: a correction may just have moved a batch to its right date.
-            lock_stock(ctx, [product_id])
-            kept_in = batches_now(ctx.session, named)
-        for ln in lines:
+    """One SOLD movement per line, in sorted product order (then `_by_batch`, else position):
+    two writers selling the same products in opposite orders must take the product and balance
+    locks in the same order, or they deadlock."""
+    ordered = sorted(items, key=lambda ln: (ln.product_id, ln.position))
+    for product_id, lines in groupby(ordered, key=lambda ln: ln.product_id):
+        for ln in _by_batch(ctx, product_id, list(lines)):
             record_movement(
                 ctx,
                 product_id=product_id,
@@ -352,7 +380,7 @@ def _sell_stock(ctx: Ctx, sale_id: UUID, items: list[Sold]) -> None:
                 quantity_delta=-ln.quantity,
                 reason=None,
                 reference=("sale", sale_id),
-                batch_id=kept_in[ln.batch_id] if ln.batch_id is not None else None,
+                batch_id=ln.batch_id,
             )
 
 

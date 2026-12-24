@@ -327,6 +327,17 @@ def test_adjustment_replay_is_single(world, db, clock):  # noqa: F811
     assert manager.post("/api/stock/adjustments", json=no_key | {"reason": "x"}).status_code == 422
 
 
+def test_a_replay_shows_costs_only_to_those_who_may_see_them(world, client_as):  # noqa: F811
+    manager, _, p, ctx = world
+    move(ctx, p.id, MovementType.RECEIVED, 4, unit_cost_micro=150_000_000)
+    key = uuid4()
+    first = made(adjusting(manager, p.id, -1, key=key))
+    assert first["unit_cost_micro"] == 150_000_000
+    again = made(adjusting(client_as("stock_clerk"), p.id, -1, key=key))
+    assert again == first | {"unit_cost_micro": None}
+    assert on_hand(ctx.session, p.id) == 3
+
+
 def test_a_key_of_another_store_is_refused(world, db, clock):  # noqa: F811
     _, store, p, _ = world
     abroad = make_store(db, clock, code="EXP2")
@@ -414,6 +425,34 @@ def test_a_sticker_line_draws_before_a_normal_line(till, db, clock):
     assert remaining(db, p.id) == {SOON: 0, LATER: 0} and on_hand(db, p.id) == -1
 
 
+def test_a_sticker_without_goods_leaves_the_batches_of_others(till, db, clock):
+    """In a basket: a sticker whose batch is empty, two of a batch that holds one of them, and
+    one of the batch that expires first. The first and third must not take the last one's."""
+    client, store, _, ctx, _ = till
+    cheese = product(db, clock, store, "CHEESE", "20.00", unit_type="weight")
+    batches = {day(o): deliver(ctx, cheese.id, 1000, day(o)) for o in (5, 6, 7)}
+    codes = []
+    for offset, grams, count in ((7, 100, 1), (6, 200, 2), (5, 400, 1)):
+        codes += stick(db, clock, store, cheese, batches[day(offset)], count, quantity_grams=grams)[
+            1
+        ]
+    for offset, gone in ((7, 1000), (6, 800), (5, 600)):
+        move(ctx, cheese.id, MovementType.DAMAGED, -gone, batch_id=batches[day(offset)])
+    for code in codes:
+        basket = ok_scan(client, code)
+    made(complete(client, basket, [cash(400)]))
+    drawn = db.execute(
+        select(StockMovement.quantity_delta, StockBatchEntry.batch_id)
+        .outerjoin(StockBatchEntry, StockBatchEntry.movement_id == StockMovement.id)
+        .where(StockMovement.movement_type == "sold")
+    ).all()
+    assert sorted(drawn, key=str) == sorted(
+        [(-100, None), (-200, batches[day(6)]), (-200, None), (-400, batches[day(5)])], key=str
+    )
+    assert on_hand(db, cheese.id) == -300
+    assert verify_ledger(db.connection(), store.id) == []
+
+
 def test_a_sticker_of_an_empty_batch_still_sells(till, db, clock):
     client, store, p, ctx, late = till
     _, (code,) = stick(db, clock, store, p, late)
@@ -477,6 +516,68 @@ def test_sticker_count_capped_by_the_batch(till, db, clock, client_as):
     move(ctx, p.id, MovementType.DAMAGED, -2, batch_id=late)
     assert error(post(1), 409, "batch_short")["details"]["remaining"] == 0
     made(post(1, batch_id=None))
+
+
+def test_no_stickers_of_expired_goods(till, db, clock, client_as):
+    """The business day ends at 04:00 in Baghdad, which is 01:00 UTC."""
+    _, store, p, ctx, _ = till
+    yesterday, today = (deliver(ctx, p.id, 5, day(o)) for o in (-1, 0))
+    with pytest.raises(ValidationFailed) as refused:
+        stick(db, clock, store, p, yesterday)
+    assert refused.value.code == "already_expired"
+    assert refused.value.details == {"expiry_date": day(-1).isoformat()}
+    of_today, codes = stick(db, clock, store, p, today, 2)
+    undated = markdowns.create_markdown(
+        clerk_ctx(db, clock, store),
+        markdowns.MarkdownIn(
+            product_id=p.id, price="1.00", reason="r", label_count=1, use_by=day(-1)
+        ),
+    )
+
+    def printed(md):
+        return client_as("stock_clerk").post(f"/api/markdowns/{md.id}/labels")
+
+    clock.set(datetime(2026, 12, 19, 0, 59, tzinfo=UTC))  # still the 18th's business day
+    stick(db, clock, store, p, today)
+    assert {lb["code"] for lb in ok(printed(of_today))["labels"]} == set(codes)
+    clock.set(datetime(2026, 12, 19, 1, 0, tzinfo=UTC))
+    prints = len(audits(db, "markdown.print"))
+    refused = error(printed(of_today), 422, "already_expired")
+    assert refused["details"] == {"expiry_date": TODAY.isoformat()}
+    assert len(audits(db, "markdown.print")) == prints
+    with pytest.raises(ValidationFailed) as again:
+        stick(db, clock, store, p, today)
+    assert again.value.code == "already_expired"
+    ok(printed(undated))  # made without a batch: its date was typed
+
+
+def test_stickers_show_the_current_date_of_their_batch(supplied, db, clock):  # noqa: F811
+    manager, store, acme, milk, *_ = supplied
+    set_price(db, clock, store, milk, "2.00")
+    mar, feb = "2027-03-10", "2027-02-10"
+    receipt, row = delivered(manager, acme, milk, 5, expiry_date=mar)
+    moved, _ = stick(db, clock, store, milk, UUID(row["batch_id"]), 2)
+    typed = markdowns.create_markdown(
+        clerk_ctx(db, clock, store),
+        markdowns.MarkdownIn(
+            product_id=milk.id, price="1.00", reason="r", label_count=1, use_by=SOON
+        ),
+    )
+
+    def shown():
+        listed = {m["id"]: m["use_by"] for m in ok(manager.get("/api/markdowns"))["items"]}
+        assert listed[str(typed.id)] == SOON.isoformat()
+        labels = ok(manager.post(f"/api/markdowns/{moved.id}/labels"))["labels"]
+        assert len(labels) == 2
+        return {listed[str(moved.id)], *(lb["use_by"] for lb in labels)}
+
+    assert shown() == {mar}
+    ok(correct(manager, receipt, row, expiry_date=feb))
+    assert shown() == {feb}
+    ok(correct(manager, receipt, row, expiry_date=(TODAY + timedelta(days=1)).isoformat()))
+    assert shown() == {(TODAY + timedelta(days=1)).isoformat()}
+    ok(correct(manager, receipt, row, expiry_date=None))
+    assert shown() == {None}
 
 
 def test_sticker_batch_is_checked(till, db, clock):

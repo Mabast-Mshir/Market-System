@@ -66,22 +66,25 @@ class CancelOut(BaseModel):
     voided: int
 
 
-def markdown_out(md: Markdown, counts: Counts) -> MarkdownOut:
+def markdown_out(md: Markdown, counts: Counts, use_by: date | None) -> MarkdownOut:
     data = {c.key: getattr(md, c.key) for c in Markdown.__table__.columns}
+    data["use_by"] = use_by  # of its batch as it is now, if it was made from one
     return MarkdownOut(**data, sold=counts.sold, voided=counts.voided, unsold=counts.unsold)
 
 
 @router.post("", status_code=201)
 def create_markdown(body: MarkdownIn, ctx: CreateCtx) -> MarkdownOut:
     md = service.create_markdown(ctx, body)
-    return markdown_out(md, service.counts_of(ctx.session, md.id))
+    return markdown_out(md, service.counts_of(ctx.session, md.id), md.use_by)
 
 
 @router.get("")
 def list_markdowns(ctx: CreateCtx, cursor: str | None = None) -> MarkdownPageOut:
     page = service.list_markdowns(ctx, cursor)
     return MarkdownPageOut(
-        items=[markdown_out(m, page.counts.get(m.id, Counts())) for m in page.items],
+        items=[
+            markdown_out(m, page.counts.get(m.id, Counts()), page.use_by[m.id]) for m in page.items
+        ],
         next_cursor=page.next_cursor,
     )
 
