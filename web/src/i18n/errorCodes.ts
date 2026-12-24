@@ -232,4 +232,6 @@ export const API_ERROR_CODES = [
   "packs_invalid",
   "pack_size_required",
   "duplicate_order_line",
+  "order_total_too_large",
+  "order_too_many_lines",
 ] as const;

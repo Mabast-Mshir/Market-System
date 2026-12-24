@@ -2,13 +2,15 @@ from datetime import time
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
 from supermarket.checkout.settings_models import CheckoutSettings
 from supermarket.core.context import Ctx
 from supermarket.core.errors import NotFound, ValidationFailed
-from supermarket.stores.models import Store
+from supermarket.stores.models import Store, StoreCounter
 
 
 def validate_timezone(timezone: str) -> None:
@@ -82,3 +84,19 @@ def get_store(session: Session, store_id: UUID) -> Store:
     if store is None:
         raise NotFound("Store not found")
     return store
+
+
+def lock_counter(session: Session, store_id: UUID) -> StoreCounter:
+    """The store's document numbers (created if missing), locked to the end of the
+    transaction."""
+    session.execute(
+        pg_insert(StoreCounter)
+        .values(store_id=store_id)
+        .on_conflict_do_nothing(index_elements=["store_id"])
+    )
+    return session.execute(
+        select(StoreCounter)
+        .where(StoreCounter.store_id == store_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()

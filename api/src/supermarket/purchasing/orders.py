@@ -4,9 +4,12 @@ A line is a snapshot of what the supplier sells (supplier SKU, pack size, pack c
 it is written. `quantity_received` is in base units and is written only by goods-in and delivery
 corrections: they call `lock_order`, change the lines, then call `refresh_status`.
 
-Lock order: the order's row, then `store_counters`. Creating takes the number under the
+Lock order: the order's row, then `store_counters`, then the products of the lines being
+written, in id order (as the catalogue import locks them). Creating takes the number under the
 counter's lock, in the transaction that writes the order, so numbers have no gaps and no
 duplicates.
+
+The known line costs of an order never add up to more than a JSON number holds exactly.
 
 A user without costs.view can neither set nor change a cost: the known one is copied for them.
 """
@@ -22,11 +25,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, StrictInt
 from sqlalchemy import BigInteger, Uuid, any_, bindparam, cast, func, select, tuple_
 from sqlalchemy.dialects.postgresql import ARRAY
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, lazyload, object_session
 
 from supermarket.audit import service as audit
 from supermarket.auth.permissions import Permission
+from supermarket.catalogue import service as catalogue
 from supermarket.catalogue.models import Product
 from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.rules import business_day
@@ -37,10 +41,11 @@ from supermarket.core.errors import (
     PermissionDenied,
     ValidationFailed,
 )
+from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.purchasing.order_models import PurchaseOrder, PurchaseOrderLine
-from supermarket.stores.models import Store, StoreCounter
-from supermarket.stores.service import get_store
+from supermarket.stores.models import Store
+from supermarket.stores.service import get_store, lock_counter
 from supermarket.suppliers import service as suppliers
 from supermarket.suppliers.models import Supplier, SupplierProduct
 
@@ -49,6 +54,7 @@ NOTES_MAX = 1000
 PACKS_MAX = 100_000
 LINES_MAX = 5_000
 OPEN = ("sent", "partly_received")
+KEY_CONSTRAINT = "purchase_orders_idempotency_key_key"
 
 
 class OrderLineIn(BaseModel):
@@ -249,6 +255,8 @@ def _plan_lines(
 ) -> list[dict[str, Any]]:
     """The values of each line to be written, in order. `order` is the draft being replaced:
     its lines keep their snapshot, unless the supplier changes."""
+    if len(wanted) > LINES_MAX:
+        raise ValidationFailed(f"At most {LINES_MAX} lines", code="order_too_many_lines")
     ids = [w.product_id for w in wanted]
     if len(set(ids)) != len(ids):
         raise ValidationFailed("A product is on two lines", code="duplicate_order_line")
@@ -310,6 +318,23 @@ def _plan_lines(
     return planned
 
 
+def _check_total(planned: Sequence[dict[str, Any]]) -> None:
+    """No amount in the refusal: it may be made of costs the caller cannot see."""
+    total = sum(v["packs"] * (v["pack_cost_minor"] or 0) for v in planned)
+    if total > MAX_AMOUNT_MINOR:
+        raise ValidationFailed("The order's total is too large", code="order_total_too_large")
+
+
+def _lock_products(session: Session, planned: Sequence[dict[str, Any]]) -> None:
+    """What writing the lines would lock one by one, in the order they were typed."""
+    session.execute(
+        select(Product.id)
+        .where(Product.id.in_([v["product"].id for v in planned]))
+        .order_by(Product.id)
+        .with_for_update(read=True, key_share=True)
+    )
+
+
 def _new_line(values: dict[str, Any]) -> PurchaseOrderLine:
     return PurchaseOrderLine(product_id=values["product"].id, quantity_received=0, **values)
 
@@ -350,21 +375,6 @@ def _record(
 # ---- creating ---------------------------------------------------------------------------------
 
 
-def lock_counter(session: Session, store_id: UUID) -> StoreCounter:
-    """The store's document numbers, locked to the end of the transaction."""
-    session.execute(
-        pg_insert(StoreCounter)
-        .values(store_id=store_id)
-        .on_conflict_do_nothing(index_elements=["store_id"])
-    )
-    return session.execute(
-        select(StoreCounter)
-        .where(StoreCounter.store_id == store_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).scalar_one()
-
-
 def _hash(request: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
 
@@ -391,33 +401,48 @@ def _insert(
     expected_date: date | None,
     key: UUID,
     request_hash: str,
-    extra: dict | None = None,
+    copied_from: str | None = None,
+    left_out: list[dict[str, Any]] | None = None,
 ) -> PurchaseOrder:
     store = _store(ctx)
+    _check_total(planned)
     # Everything is validated: only now lock the counter.
     counter = lock_counter(ctx.session, store.id)
     raced = _replay(ctx, key, request_hash)  # a retry that committed while we waited
     if raced is not None:
         return raced
+    _lock_products(ctx.session, planned)
     now = ctx.clock.now()
-    order = PurchaseOrder(
-        store_id=store.id,
-        number=f"PO-{counter.next_po_number:06d}",
-        supplier_id=supplier_id,
-        status="draft",
-        expected_date=expected_date,
-        notes=notes,
-        created_by=ctx.actor.user_id,
-        created_at=now,
-        updated_at=now,
-        closed_short=False,
-        idempotency_key=key,
-        request_hash=request_hash,
-        lines=[_new_line(v) for v in planned],
-    )
-    counter.next_po_number += 1
-    ctx.session.add(order)
-    ctx.session.flush()
+    try:
+        with ctx.session.begin_nested():  # a refused key gives the number back
+            order = PurchaseOrder(
+                store_id=store.id,
+                number=f"PO-{counter.next_po_number:06d}",
+                supplier_id=supplier_id,
+                status="draft",
+                expected_date=expected_date,
+                notes=notes,
+                created_by=ctx.actor.user_id,
+                created_at=now,
+                updated_at=now,
+                closed_short=False,
+                idempotency_key=key,
+                request_hash=request_hash,
+                left_out=left_out or [],
+                lines=[_new_line(v) for v in planned],
+            )
+            counter.next_po_number += 1
+            ctx.session.add(order)
+    except IntegrityError as exc:
+        if catalogue.constraint_name(exc) != KEY_CONSTRAINT:
+            raise
+        found = _replay(ctx, key, request_hash)  # another store committed the key first
+        if found is None:
+            raise
+        return found
+    extra = None
+    if copied_from is not None:
+        extra = {"copied_from": copied_from, "left_out": order.left_out}
     _record(ctx, "purchase_order.created", order, None, extra)
     return order
 
@@ -460,7 +485,7 @@ def create_order(
 
 def copy_order(ctx: Ctx, order_id: UUID, idempotency_key: UUID) -> PurchaseOrder:
     """A new draft with the same products, packs, pack sizes and notes, priced as the supplier
-    sells them now. Discontinued products are left out."""
+    sells them now. Discontinued products are left out, and listed in `left_out`."""
     source = get_order(ctx, order_id)
     request_hash = _hash({"copy": str(order_id)})
     early = _replay(ctx, idempotency_key, request_hash)
@@ -468,9 +493,14 @@ def copy_order(ctx: Ctx, order_id: UUID, idempotency_key: UUID) -> PurchaseOrder
         return early
     _require_active(_lock_supplier(ctx.session, source.supplier_id))
     offers = _supplied(ctx.session, source.supplier_id, [ln.product_id for ln in source.lines])
-    planned = []
+    planned: list[dict[str, Any]] = []
+    left_out = []
     for line in source.lines:
-        if line.product.status == "discontinued":
+        product = line.product
+        if product.status == "discontinued":
+            left_out.append(
+                {"product_id": str(product.id), "sku": product.sku, "name": dict(product.name)}
+            )
             continue
         offer = offers.get(line.product_id)
         if offer is not None and offer.pack_size != line.pack_size:
@@ -494,7 +524,8 @@ def copy_order(ctx: Ctx, order_id: UUID, idempotency_key: UUID) -> PurchaseOrder
         expected_date=None,
         key=idempotency_key,
         request_hash=request_hash,
-        extra={"copied_from": source.number},
+        copied_from=source.number,
+        left_out=left_out,
     )
 
 
@@ -519,12 +550,13 @@ def update_order(
     """Replace a draft as a whole, if nobody changed it since the caller read it."""
     order = lock_order(ctx, order_id)
     _require_draft(order)
-    if order.updated_at != expected_updated_at:
-        raise Conflict("The order was changed by someone else", code="order_changed")
+    _require_unchanged(order, expected_updated_at)
     cleaned = _clean_notes(notes)
     if supplier_id != order.supplier_id:
         _require_active(_lock_supplier(ctx.session, supplier_id))
     planned = _plan_lines(ctx, supplier_id, lines, order)
+    _check_total(planned)
+    _lock_products(ctx.session, planned)  # before anything is flushed
     before = _snapshot(order)
     present = {ln.product_id: ln for ln in order.lines}
     written = []
@@ -557,10 +589,17 @@ def _move(
     return order
 
 
-def send_order(ctx: Ctx, order_id: UUID) -> PurchaseOrder:
-    """Mark a draft as sent. The expected date defaults to today and the supplier's lead time."""
+def _require_unchanged(order: PurchaseOrder, expected_updated_at: datetime) -> None:
+    if order.updated_at != expected_updated_at:
+        raise Conflict("The order was changed by someone else", code="order_changed")
+
+
+def send_order(ctx: Ctx, order_id: UUID, expected_updated_at: datetime) -> PurchaseOrder:
+    """Mark a draft, as the caller read it, as sent. The expected date defaults to today and
+    the supplier's lead time."""
     order = lock_order(ctx, order_id)
     _require_draft(order)
+    _require_unchanged(order, expected_updated_at)
     supplier = _lock_supplier(ctx.session, order.supplier_id)
     _require_active(supplier)
     if not order.lines:

@@ -21,6 +21,7 @@ from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.pricing.codes import code_in_use
 from supermarket.pricing.models import TaxClass
+from supermarket.purchasing.order_models import PurchaseOrderLine
 from supermarket.stock.models import StockMovement
 from supermarket.stores.models import Store
 from supermarket.suppliers.models import ProductStockLevel, SupplierProduct
@@ -259,14 +260,22 @@ def _ensure_no_movements(session: Session, product_id: UUID) -> None:
         )
 
 
-UNIT_TYPE_IN_USE = "Remove the product's suppliers and stock levels before changing its unit type"
+UNIT_TYPE_IN_USE = (
+    "Remove the product's suppliers and stock levels before changing its unit type. "
+    "If it is on a purchase order, make a new product instead"
+)
 
 
 def supplied_products(session: Session, product_ids: Collection[UUID]) -> set[UUID]:
-    """Those with supplier rows or stock levels: their pack sizes and levels are in the
-    product's unit, so the unit type is fixed while they exist."""
+    """Those with supplier rows, stock levels or purchase order lines: their pack sizes,
+    levels and quantities are in the product's unit, so the unit type is fixed while they
+    exist (order lines for ever)."""
     found: set[UUID] = set()
-    for column in (SupplierProduct.product_id, ProductStockLevel.product_id):
+    for column in (
+        SupplierProduct.product_id,
+        ProductStockLevel.product_id,
+        PurchaseOrderLine.product_id,
+    ):
         found.update(session.scalars(select(column).where(column.in_(product_ids)).distinct()))
     return found
 

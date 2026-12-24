@@ -44,6 +44,7 @@ def upgrade() -> None:
             idempotency_key uuid NOT NULL
                 CONSTRAINT purchase_orders_idempotency_key_key UNIQUE,
             request_hash text NOT NULL,
+            left_out jsonb NOT NULL DEFAULT '[]',
             CONSTRAINT purchase_orders_number_key UNIQUE (store_id, number)
         )
         """

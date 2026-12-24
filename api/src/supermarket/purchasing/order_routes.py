@@ -54,6 +54,12 @@ class OrderUpdateBody(BaseModel):
     expected_updated_at: AwareDatetime
 
 
+class OrderSendBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_updated_at: AwareDatetime
+
+
 class OrderCopyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -75,6 +81,12 @@ class OrderLineOut(BaseModel):
     pack_cost_minor: int | None  # null without costs.view, or unknown
 
 
+class LeftOutOut(BaseModel):
+    product_id: UUID
+    sku: str
+    name: dict[str, str]
+
+
 class OrderOut(BaseModel):
     id: UUID
     number: str
@@ -92,6 +104,7 @@ class OrderOut(BaseModel):
     closed_short: bool
     cancelled_at: datetime | None
     lines: list[OrderLineOut]
+    left_out: list[LeftOutOut]  # discontinued lines a copy did not take over
     total_cost_minor: int | None  # null without costs.view, or a cost is unknown
 
 
@@ -160,6 +173,7 @@ def _order_out(ctx: Ctx, order: PurchaseOrder) -> OrderOut:
         closed_short=order.closed_short,
         cancelled_at=order.cancelled_at,
         lines=[_line_out(ln, costs) for ln in order.lines],
+        left_out=order.left_out,
         total_cost_minor=orders.total_cost_minor(order.lines) if costs else None,
     )
 
@@ -230,8 +244,8 @@ def update_order(order_id: UUID, body: OrderUpdateBody, ctx: ManageCtx) -> Order
 
 
 @router.post("/{order_id}/send")
-def send_order(order_id: UUID, ctx: ManageCtx) -> OrderOut:
-    return _order_out(ctx, orders.send_order(ctx, order_id))
+def send_order(order_id: UUID, body: OrderSendBody, ctx: ManageCtx) -> OrderOut:
+    return _order_out(ctx, orders.send_order(ctx, order_id, body.expected_updated_at))
 
 
 @router.post("/{order_id}/cancel")

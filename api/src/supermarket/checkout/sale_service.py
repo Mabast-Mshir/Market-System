@@ -27,7 +27,6 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -61,7 +60,7 @@ from supermarket.stored_value.models import (
     live_loads,
 )
 from supermarket.stored_value.service import mask_code
-from supermarket.stores.models import StoreCounter
+from supermarket.stores.service import lock_counter
 
 KEY_CONSTRAINT = "sales_idempotency_key_key"
 
@@ -808,18 +807,8 @@ def _write_manual(
 ) -> Sale:
     session = ctx.session
     store = basket_service._store(ctx)
-    # Everything is validated: only now lock the store's counter (creating it if missing).
-    session.execute(
-        pg_insert(StoreCounter)
-        .values(store_id=store.id, next_manual_number=1)
-        .on_conflict_do_nothing(index_elements=["store_id"])
-    )
-    counter = session.execute(
-        select(StoreCounter)
-        .where(StoreCounter.store_id == store.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).scalar_one()
+    # Everything is validated: only now lock the store's counter.
+    counter = lock_counter(session, store.id)
     number = counter.next_manual_number
 
     sale_lines = [

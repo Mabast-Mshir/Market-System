@@ -1,9 +1,11 @@
 """Purchase orders. An order's lines change only under the lock of the order's row."""
 
 from datetime import date, datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from supermarket.catalogue.models import Product
@@ -53,6 +55,8 @@ class PurchaseOrder(Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     idempotency_key: Mapped[UUID]
     request_hash: Mapped[str]
+    # the lines a copy did not take over (product_id, sku, name), as they were then
+    left_out: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
 
     lines: Mapped[list[PurchaseOrderLine]] = relationship(
         lazy="selectin",

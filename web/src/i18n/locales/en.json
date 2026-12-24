@@ -62,7 +62,7 @@
     "missing_default_locale_name": "A name in the store's main language is required",
     "unknown_tax_class": "That tax class does not exist",
     "unknown_category": "That category does not exist",
-    "unit_type_in_use": "Remove the product's suppliers and stock levels before changing its unit type",
+    "unit_type_in_use": "Remove the product's suppliers and stock levels before changing its unit type. If it is on a purchase order, make a new product instead.",
     "unit_type_locked": "The unit type cannot be changed once the product has stock or sales",
     "invalid_barcode": "That barcode is not valid",
     "barcode_taken": "That barcode already belongs to a product",
@@ -299,7 +299,9 @@
     "product_discontinued": "A discontinued product cannot be ordered",
     "packs_invalid": "Packs must be a whole number from 1 to 100,000",
     "pack_size_required": "Give the pack size: this supplier does not list the product",
-    "duplicate_order_line": "A product is on the order twice"
+    "duplicate_order_line": "A product is on the order twice",
+    "order_total_too_large": "The order's total is too large",
+    "order_too_many_lines": "An order can have at most 5,000 lines"
   },
   "products": {
     "list": {

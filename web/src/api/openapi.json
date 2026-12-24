@@ -2805,6 +2805,33 @@
         "title": "LabelPromotion",
         "type": "object"
       },
+      "LeftOutOut": {
+        "properties": {
+          "name": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Name",
+            "type": "object"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "sku",
+          "name"
+        ],
+        "title": "LeftOutOut",
+        "type": "object"
+      },
       "LevelsBody": {
         "additionalProperties": false,
         "properties": {
@@ -4086,6 +4113,13 @@
             "title": "Id",
             "type": "string"
           },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOutOut"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/OrderLineOut"
@@ -4182,6 +4216,7 @@
           "closed_short",
           "cancelled_at",
           "lines",
+          "left_out",
           "total_cost_minor"
         ],
         "title": "OrderOut",
@@ -4213,6 +4248,21 @@
           "next_cursor"
         ],
         "title": "OrderPage",
+        "type": "object"
+      },
+      "OrderSendBody": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_updated_at": {
+            "format": "date-time",
+            "title": "Expected Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_updated_at"
+        ],
+        "title": "OrderSendBody",
         "type": "object"
       },
       "OrderSummaryOut": {
@@ -12823,6 +12873,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderSendBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

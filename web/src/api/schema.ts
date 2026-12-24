@@ -2987,6 +2987,20 @@ export interface components {
             ends_at: string;
             summary: components["schemas"]["SummaryOut"];
         };
+        /** LeftOutOut */
+        LeftOutOut: {
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Sku */
+            sku: string;
+        };
         /** LevelsBody */
         LevelsBody: {
             /** Min Level */
@@ -3467,6 +3481,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Left Out */
+            left_out: components["schemas"]["LeftOutOut"][];
             /** Lines */
             lines: components["schemas"]["OrderLineOut"][];
             /** Notes */
@@ -3505,6 +3521,14 @@ export interface components {
             items: components["schemas"]["OrderSummaryOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /** OrderSendBody */
+        OrderSendBody: {
+            /**
+             * Expected Updated At
+             * Format: date-time
+             */
+            expected_updated_at: string;
         };
         /** OrderSummaryOut */
         OrderSummaryOut: {
@@ -7792,7 +7816,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderSendBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
