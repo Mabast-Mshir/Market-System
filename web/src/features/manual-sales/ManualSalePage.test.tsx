@@ -5,7 +5,8 @@ import { Route } from "react-router-dom";
 import { initI18n } from "../../i18n";
 import { STORE, product, renderAt } from "../products/testUtils";
 import { ManualSalePage } from "./ManualSalePage";
-import { dropManualSaleKey } from "./manualSaleKey";
+import { clearSessionKeys } from "../../app/clearKeys";
+import { clearManualSales } from "./manualSaleKey";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { ApiError as RealApiError, apiFetch } from "../../api/client";
@@ -27,7 +28,7 @@ let postImpl: () => Promise<unknown>;
 
 beforeEach(() => {
   mocked.mockReset();
-  dropManualSaleKey();
+  clearManualSales();
   postImpl = async () => ({ receipt_code: "M-000007" });
   mocked.mockImplementation(async (path: string) => {
     if (path === "/api/settings/checkout") return settings;
@@ -133,6 +134,61 @@ describe("ManualSalePage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByTestId("manual-code");
     expect(posts()[1][1]!.json).toEqual(posts()[0][1]!.json);
+  });
+
+  const failing = (...errors: RealApiError[]) => {
+    postImpl = async () => {
+      const e = errors.shift();
+      if (e) throw e;
+      return { receipt_code: "M-000012" };
+    };
+  };
+  const bodies = () => posts().map(([, i]) => i!.json);
+
+  it.each([401, 403])("a retry refused with %s after no answer still offers only the same sale", async (status) => {
+    failing(new RealApiError(0, "network_error", "x"), new RealApiError(status, "forbidden", "x"));
+    const first = await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+    expect(screen.getByLabelText("Note")).toBeDisabled();
+    first.unmount(); // signed out and in again
+    clearSessionKeys();
+    renderAt("/sales/manual", routes, ["sales.manual_entry"], baghdad);
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await screen.findByTestId("manual-code");
+    expect(bodies()[1]).toEqual(bodies()[0]);
+    expect(bodies()[2]).toEqual(bodies()[0]);
+  });
+
+  it("another refusal after no answer opens the form; the same sale keeps its key, a changed one does not", async () => {
+    failing(new RealApiError(0, "network_error", "x"), new RealApiError(409, "no_tax_rate", "x"), new RealApiError(409, "no_tax_rate", "x"));
+    await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Record sale" }));
+    await waitFor(() => expect(posts()).toHaveLength(3));
+    await userEvent.type(await screen.findByLabelText("Note"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await screen.findByTestId("manual-code");
+    const [a, b, c, changed] = bodies().map((body) => body.idempotency_key);
+    expect([b, c]).toEqual([a, a]);
+    expect(changed).not.toBe(a);
+  });
+
+  it("signing out while it is being sent leaves the sale to retry", async () => {
+    postImpl = () => new Promise(() => {});
+    const first = await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    first.unmount();
+    clearSessionKeys();
+    failing();
+    renderAt("/sales/manual", routes, ["sales.manual_entry"], baghdad);
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await screen.findByTestId("manual-code");
+    expect(bodies()[1]).toEqual(bodies()[0]);
   });
 
   it("a definite error drops the key and unlocks the form", async () => {

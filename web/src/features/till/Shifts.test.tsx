@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import { initI18n } from "../../i18n";
+import { cashMovementKeys } from "./drawerKeys";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
@@ -12,6 +13,7 @@ const mocked = vi.mocked(apiFetch);
 beforeAll(() => initI18n("en"));
 let server: FakeServer;
 beforeEach(() => {
+  cashMovementKeys.clear();
   server = new FakeServer();
   server.attach(mocked);
   server.signedIn = true;
@@ -293,6 +295,60 @@ describe("CashMovementDialog", () => {
     const posts = server.posts("/api/shifts/current/cash-movements");
     expect(posts).toHaveLength(2);
     expect(posts[1].json).toEqual(posts[0].json);
+  });
+
+  /** The movement's requests get these answers in turn, then succeed. */
+  function answers(...list: (ApiError | Promise<never>)[]) {
+    server.hook = (c) => {
+      const next = c.path === "/api/shifts/current/cash-movements" ? list.shift() : undefined;
+      if (next instanceof ApiError) throw next;
+      return next;
+    };
+  }
+  const sentKeys = () =>
+    server.posts("/api/shifts/current/cash-movements").map((p) => (p.json as { idempotency_key: string }).idempotency_key);
+  async function record(d: HTMLElement) {
+    await userEvent.type(within(d).getByLabelText("Amount"), "5");
+    await userEvent.type(within(d).getByLabelText("Reason"), "float");
+    await userEvent.click(within(d).getByRole("button", { name: "Record" }));
+  }
+
+  it.each([[403, "forbidden"], [409, "shift_closed"]])("a retry refused with %s after no answer keeps the key", async (status, code) => {
+    answers(new ApiError(0, "network_error", "x"), new ApiError(status, code, "x"));
+    const d = await openDialog();
+    await record(d);
+    await userEvent.click(await within(d).findByRole("button", { name: "Retry" }));
+    await userEvent.click(await within(d).findByRole("button", { name: "Record" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sentKeys()).toHaveLength(3);
+    expect(new Set(sentKeys()).size).toBe(1);
+  });
+
+  it("a first refusal drops the key", async () => {
+    answers(new ApiError(409, "shift_closed", "x"));
+    const d = await openDialog();
+    await record(d);
+    await within(d).findByRole("alert");
+    await userEvent.click(within(d).getByRole("button", { name: "Record" }));
+    await waitFor(() => expect(sentKeys()).toHaveLength(2));
+    expect(sentKeys()[1]).not.toBe(sentKeys()[0]);
+  });
+
+  it("cancelling an approval whose request is on its way leaves the outcome unknown", async () => {
+    answers(new ApiError(403, "approval_required", "x"), new Promise<never>(() => {}));
+    const d = await openDialog();
+    await record(d);
+    const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
+    await userEvent.type(within(approval).getByLabelText("Supervisor username"), "sam");
+    await userEvent.type(within(approval).getByLabelText("PIN"), "5678");
+    await userEvent.click(within(approval).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(sentKeys()).toHaveLength(2));
+    await userEvent.click(within(approval).getByRole("button", { name: "Cancel" }));
+    expect(await within(d).findByRole("alert")).toHaveTextContent("did not answer");
+    await userEvent.click(within(d).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sentKeys()).toHaveLength(3);
+    expect(new Set(sentKeys()).size).toBe(1);
   });
 
   it("cancelling the approval keeps the movement dialog open without an error", async () => {

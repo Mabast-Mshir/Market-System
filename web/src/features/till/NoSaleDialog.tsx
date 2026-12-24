@@ -6,7 +6,7 @@ import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import type { ReceiptDoc } from "./checkoutApi";
-import { clearNoSaleKey, markNoSaleUnknown, noSaleKey } from "./drawerKeys";
+import { noSaleKeys } from "./drawerKeys";
 import { printDoc } from "./printDoc";
 import { isUnknownOutcome } from "./useScanQueue";
 
@@ -35,24 +35,24 @@ export function NoSaleDialog({ onClose }: { onClose: () => void }) {
 
   async function send() {
     if (text === "") return;
-    const key = noSaleKey(text);
+    const key = noSaleKeys.send(text);
     setError(null);
     setPhase("sending");
     try {
       const slip = await mutation.mutateAsync({ reason: text, idempotency_key: key });
-      clearNoSaleKey();
+      noSaleKeys.recorded(text);
       onClose();
       printDoc(slip); // the slip is what opens the drawer
     } catch (err) {
       if (isUnknownOutcome(err)) {
-        markNoSaleUnknown(); // kept even across a sign-out
+        noSaleKeys.unanswered(text); // kept even across a sign-out
         setPhase("unknown");
         setError(t("till.noSale.unknown"));
         return;
       }
+      noSaleKeys.refused(text); // keeps the key if an earlier attempt went unanswered
       setPhase("edit");
       if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) return;
-      clearNoSaleKey();
       setError(apiErrorText(err));
     }
   }

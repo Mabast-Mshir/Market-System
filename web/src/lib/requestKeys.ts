@@ -13,6 +13,8 @@ export interface RequestKeys {
   refused(sig: string): void;
   /** No answer: it may have been recorded. */
   unanswered(sig: string): void;
+  /** Whether the request may have been recorded: it is being sent, or was never answered. */
+  isUnknown(sig: string): boolean;
   /** Forget the keys; with keepUnknown, those being sent or never answered are kept. */
   clear(opts?: { keepUnknown?: boolean }): void;
 }
@@ -41,10 +43,12 @@ export function requestKeys(): RequestKeys {
       slot.sending -= 1;
       slot.unknown = true;
     },
+    isUnknown(sig) {
+      const slot = slots.get(sig);
+      return slot !== undefined && (slot.unknown || slot.sending > 0);
+    },
     clear({ keepUnknown = false } = {}) {
-      for (const [sig, slot] of slots) {
-        if (!(keepUnknown && (slot.unknown || slot.sending > 0))) slots.delete(sig);
-      }
+      for (const sig of [...slots.keys()]) if (!(keepUnknown && this.isUnknown(sig))) slots.delete(sig);
     },
   };
 }

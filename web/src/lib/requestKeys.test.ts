@@ -33,6 +33,20 @@ it("keeps the key while the same request is still being sent elsewhere", () => {
   expect(keys.send("a")).toBe(key);
 });
 
+it("knows which requests may have been recorded", () => {
+  const keys = requestKeys();
+  expect(keys.isUnknown("a")).toBe(false);
+  keys.send("a");
+  expect(keys.isUnknown("a")).toBe(true);
+  keys.refused("a");
+  expect(keys.isUnknown("a")).toBe(false);
+  keys.send("a");
+  keys.unanswered("a");
+  expect(keys.isUnknown("a")).toBe(true);
+  keys.send("b"); // another request does not push it out
+  expect(keys.isUnknown("a")).toBe(true);
+});
+
 it("settling a forgotten request does nothing", () => {
   const keys = requestKeys();
   keys.send("a");

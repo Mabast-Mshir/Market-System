@@ -10,7 +10,7 @@ import { apiFetch } from "../api/client";
 import { createQueryClient } from "../api/queryClient";
 import { AuthProvider } from "./AuthProvider";
 import { useAuth } from "./auth";
-import { dropManualSaleKey, manualSaleKey, parkManualSale, pendingManualSale } from "../features/manual-sales/manualSaleKey";
+import { clearManualSales, manualSaleUnanswered, pendingManualSale, sendManualSale } from "../features/manual-sales/manualSaleKey";
 
 const meBody = {
   id: "u1", username: "admin", display_name: "Admin", role: "owner", permissions: ["users.manage"],
@@ -137,13 +137,14 @@ describe("AuthProvider", () => {
     });
     setup();
     await screen.findByText("hello Admin");
-    const key = manualSaleKey();
-    parkManualSale({ idempotency_key: key } as never);
+    const sale = { occurred_at: "2026-12-20T09:30:00Z", lines: [], tenders: [], note: "slip" };
+    const { idempotency_key: key } = sendManualSale(sale);
+    manualSaleUnanswered(sale);
     await userEvent.click(screen.getByRole("button", { name: "logout" }));
     await screen.findByText("anonymous");
     // dropping it would let the same slip, typed again, be recorded twice
-    expect(pendingManualSale()).not.toBeNull();
-    expect(manualSaleKey()).toBe(key);
-    dropManualSaleKey();
+    expect(pendingManualSale()).toEqual(sale);
+    expect(sendManualSale(sale).idempotency_key).toBe(key);
+    clearManualSales();
   });
 });

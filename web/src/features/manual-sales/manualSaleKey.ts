@@ -1,30 +1,49 @@
 import type { components } from "../../api/schema";
+import { requestKeys } from "../../lib/requestKeys";
 
 type Body = components["schemas"]["ManualSaleBody"];
+export type ManualSale = Omit<Body, "idempotency_key">;
 
 /**
- * The idempotency key of the manual sale being entered: one per form, not per content, kept
- * outside the page so a remount keeps it. The server replays by key alone, so a key must never
- * go out with a different body: after an unknown outcome the exact body is parked here and only
- * that body is resent. Both are dropped on success or on a definite error.
+ * Manual sales being sent, kept outside the page so that a remount or a sign-out keeps them. The
+ * server replays by key alone, so a key never goes out with a different body: there is one key
+ * per content, and while its outcome is unknown the exact content is parked for Retry.
  */
-let slot: { key: string; pending: Body | null } | null = null;
+const keys = requestKeys();
+const sigOf = (sale: ManualSale) => JSON.stringify(sale);
+let parked: ManualSale | null = null;
 
-export function manualSaleKey(): string {
-  if (!slot) slot = { key: crypto.randomUUID(), pending: null };
-  return slot.key;
+/** The sale whose outcome is unknown, or null. */
+export function pendingManualSale(): ManualSale | null {
+  return parked;
 }
 
-/** The body whose outcome is unknown (it carries the key), or null. */
-export function pendingManualSale(): Body | null {
-  return slot?.pending ?? null;
+export function sendManualSale(sale: ManualSale): Body {
+  parked = sale; // it may be recorded from now on
+  return { ...sale, idempotency_key: keys.send(sigOf(sale)) };
 }
 
-export function parkManualSale(body: Body): void {
-  if (slot) slot.pending = body;
+export function manualSaleRecorded(sale: ManualSale): void {
+  keys.recorded(sigOf(sale));
+  parked = null;
 }
 
-/** Forget the key; with keepUnknown, a parked body (outcome unknown) and its key are kept. */
-export function dropManualSaleKey(opts: { keepUnknown?: boolean } = {}): void {
-  if (!(opts.keepUnknown && slot?.pending)) slot = null;
+export function manualSaleUnanswered(sale: ManualSale): void {
+  keys.unanswered(sigOf(sale));
+}
+
+/**
+ * This attempt was refused. The form opens again, except after an unanswered attempt that a
+ * signed-out or forbidden retry says nothing about (`access`): then only Retry makes sense. In
+ * either case the same content keeps the key of an unanswered attempt.
+ */
+export function manualSaleRefused(sale: ManualSale, { access }: { access: boolean }): void {
+  keys.refused(sigOf(sale));
+  if (!(access && keys.isUnknown(sigOf(sale)))) parked = null;
+}
+
+/** Forget everything; with keepUnknown, what may have been recorded is kept. */
+export function clearManualSales(opts: { keepUnknown?: boolean } = {}): void {
+  keys.clear(opts);
+  if (parked && !keys.isUnknown(sigOf(parked))) parked = null;
 }

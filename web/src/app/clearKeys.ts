@@ -1,11 +1,11 @@
 import { adjustKeys } from "../features/customers/adjustKey";
-import { dropManualSaleKey } from "../features/manual-sales/manualSaleKey";
-import { clearPriceListKey } from "../features/price-lists/priceListKey";
+import { clearManualSales } from "../features/manual-sales/manualSaleKey";
+import { priceListKeys } from "../features/price-lists/priceListKey";
 import { stockAdjustKeys } from "../features/stock/stockAdjustKey";
 import { cardAdjustKeys } from "../features/stored-value/cardAdjustKey";
-import { clearCashMovementKey, clearNoSaleKey } from "../features/till/drawerKeys";
+import { cashMovementKeys, noSaleKeys } from "../features/till/drawerKeys";
 import { resetPaymentKey } from "../features/till/paymentKey";
-import { clearReturnKey } from "../features/till/returnKey";
+import { returnKeys } from "../features/till/returnKey";
 
 /**
  * Forget the idempotency keys this browser holds when a user signs out or the till switches
@@ -17,11 +17,11 @@ import { clearReturnKey } from "../features/till/returnKey";
  */
 export function clearSessionKeys(): void {
   resetPaymentKey();
-  clearReturnKey({ keepUnknown: true });
-  clearCashMovementKey({ keepUnknown: true });
-  clearNoSaleKey({ keepUnknown: true });
-  dropManualSaleKey({ keepUnknown: true });
-  clearPriceListKey({ keepUnknown: true });
+  returnKeys.clear({ keepUnknown: true });
+  cashMovementKeys.clear({ keepUnknown: true });
+  noSaleKeys.clear({ keepUnknown: true });
+  clearManualSales({ keepUnknown: true });
+  priceListKeys.clear({ keepUnknown: true });
   adjustKeys.clear({ keepUnknown: true });
   cardAdjustKeys.clear({ keepUnknown: true });
   stockAdjustKeys.clear({ keepUnknown: true });

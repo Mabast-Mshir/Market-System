@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../../api/client";
+import { ApiError, apiFetch } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
 import { Dialog } from "../../components/Dialog";
@@ -13,10 +13,11 @@ import { looksLikeCardNumber } from "../till/payRules";
 import { isUnknownOutcome } from "../till/useScanQueue";
 import { displayName, type Product } from "../products/types";
 import { useProductSearch } from "../products/useProductSearch";
-import { dropManualSaleKey, manualSaleKey, parkManualSale, pendingManualSale } from "./manualSaleKey";
+import {
+  manualSaleRecorded, manualSaleRefused, manualSaleUnanswered, pendingManualSale, sendManualSale, type ManualSale,
+} from "./manualSaleKey";
 
 type SaleOut = components["schemas"]["SaleOut"];
-type ManualSaleBody = components["schemas"]["ManualSaleBody"];
 
 /** The server's effective note limit (the body schema allows more, the service enforces this). */
 export const NOTE_MAX = 500;
@@ -83,8 +84,8 @@ export function ManualSalePage() {
   const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The body whose outcome is unknown. While it is set the form is locked and only Retry is offered.
-  const [pending, setPending] = useState<ManualSaleBody | null>(() => pendingManualSale());
+  // The sale whose outcome is unknown. While it is set the form is locked and only Retry is offered.
+  const [pending, setPending] = useState<ManualSale | null>(() => pendingManualSale());
   const [done, setDone] = useState<SaleOut | null>(null);
 
   // No member and no card scan on a manual sale: the server refuses points, gift card and store credit.
@@ -119,23 +120,19 @@ export function ManualSalePage() {
   if (lines.length === 0) problems.push("noLines");
   if (noteText === "" || noteText.length > NOTE_MAX || noteCard) problems.push("note");
 
-  async function send(body: ManualSaleBody) {
+  async function send(sale: ManualSale) {
     setBusy(true);
     setError(null);
     try {
-      const sale = await apiFetch<SaleOut>("/api/sales/manual", { method: "POST", json: body });
-      dropManualSaleKey();
+      const stored = await apiFetch<SaleOut>("/api/sales/manual", { method: "POST", json: sendManualSale(sale) });
+      manualSaleRecorded(sale);
       setPending(null);
-      setDone(sale);
+      setDone(stored);
     } catch (err) {
-      if (isUnknownOutcome(err)) {
-        // The sale may be recorded: only this exact body (it carries the key) may be sent again.
-        parkManualSale(body);
-        setPending(body);
-      } else {
-        dropManualSaleKey();
-        setPending(null);
-      }
+      // After no answer the sale may be recorded: only this exact sale may be sent again.
+      if (isUnknownOutcome(err)) manualSaleUnanswered(sale);
+      else manualSaleRefused(sale, { access: err instanceof ApiError && (err.status === 401 || err.status === 403) });
+      setPending(pendingManualSale());
       setError(apiErrorText(err));
     } finally {
       setBusy(false);
@@ -148,7 +145,6 @@ export function ManualSalePage() {
     setShowErrors(true);
     if (problems.length > 0 || busy) return;
     void send({
-      idempotency_key: manualSaleKey(),
       occurred_at: iso!,
       lines: bodyLines,
       tenders: bodyTenders,

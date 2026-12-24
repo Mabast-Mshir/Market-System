@@ -7,7 +7,7 @@ import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { amountExample, parseMoney } from "../../lib/format";
 import { shiftKey } from "./api";
-import { cashMovementKey, clearCashMovementKey, markCashMovementUnknown } from "./drawerKeys";
+import { cashMovementKeys } from "./drawerKeys";
 import { isUnknownOutcome } from "./useScanQueue";
 import { useTillSession } from "./useTillSession";
 
@@ -47,25 +47,26 @@ export function CashMovementDialog({ onClose }: { onClose: () => void }) {
   async function send() {
     if (!valid || minor === null) return;
     const movement: Movement = { kind, amount_minor: minor, reason: reason.trim() };
-    const key = cashMovementKey(JSON.stringify(movement)); // same movement, same key
+    const sig = JSON.stringify(movement);
+    const key = cashMovementKeys.send(sig); // same movement, same key
     setError(null);
     setPhase("sending");
     try {
       await mutation.mutateAsync({ ...movement, idempotency_key: key });
-      clearCashMovementKey();
+      cashMovementKeys.recorded(sig);
       void queryClient.invalidateQueries({ queryKey: shiftKey });
       onClose();
     } catch (err) {
       if (isUnknownOutcome(err)) {
-        markCashMovementUnknown(); // kept even across a sign-out
+        cashMovementKeys.unanswered(sig); // kept even across a sign-out
         setPhase("unknown"); // it may be recorded: only the same request may go again
         setError(t("till.cash.unknown"));
         return;
       }
+      cashMovementKeys.refused(sig); // keeps the key if an earlier attempt went unanswered
       setPhase("edit");
       if (err instanceof ApprovalCancelled) return; // the cashier changed their mind: stay here
       if (err instanceof ApiError && err.status === 401) return; // the lock screen takes over
-      clearCashMovementKey(); // a definite refusal: nothing was recorded
       setError(apiErrorText(err));
     }
   }

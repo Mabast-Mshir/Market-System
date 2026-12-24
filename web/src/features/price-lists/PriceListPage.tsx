@@ -10,13 +10,10 @@ import { CsvErrorTable } from "../../components/CsvErrorTable";
 import { CsvUpload } from "../../components/CsvUpload";
 import { apiErrorText } from "../../lib/errors";
 import { formatDateTime, formatMoney } from "../../lib/format";
-import { clearPriceListKey, isPriceListUnknown, markPriceListUnknown, priceListKey } from "./priceListKey";
+import { priceListKeys } from "./priceListKey";
 
 type Check = components["schemas"]["PriceListCheck"];
 type Result = components["schemas"]["PriceListResult"];
-
-/** The server answered that it did not schedule this request's list. */
-const REFUSED = ["price_list_changed", "price_list_invalid", "idempotency_conflict"];
 
 /** No answer, or one that may come after the server committed. */
 const isUnknownOutcome = (e: unknown) =>
@@ -47,7 +44,7 @@ export function PriceListPage() {
 
   const check = useMutation({
     mutationFn: async (f: File) => {
-      setMaybe(isPriceListUnknown(await f.text()));
+      setMaybe(priceListKeys.isUnknown(await f.text()));
       return apiFetch<Check>("/api/price-lists/check", { method: "POST", body: form(f) });
     },
     onSuccess: () => setStale(null),
@@ -55,21 +52,19 @@ export function PriceListPage() {
   const apply = useMutation({
     mutationFn: async ({ f, rows }: { f: File; rows: number }): Promise<Result | null> => {
       const content = await f.text();
-      const batchId = priceListKey(content);
+      const batchId = priceListKeys.send(content);
       try {
         const body = form(f, { batch_id: batchId, expected_rows: String(rows) });
         const stored = await apiFetch<Result>("/api/price-lists/apply", { method: "POST", body });
-        clearPriceListKey();
+        priceListKeys.recorded(content);
         setMaybe(false);
         return stored;
       } catch (e) {
-        if (e instanceof ApiError && REFUSED.includes(e.code)) {
-          clearPriceListKey();
-          setMaybe(false);
-        } else if (isUnknownOutcome(e)) {
-          markPriceListUnknown(content, batchId);
-          setMaybe(true);
-        }
+        if (isUnknownOutcome(e)) priceListKeys.unanswered(content);
+        // An earlier attempt was stored, with other rows to change: its outcome is known now.
+        else if (e instanceof ApiError && e.code === "idempotency_conflict") priceListKeys.recorded(content);
+        else priceListKeys.refused(content);
+        setMaybe(priceListKeys.isUnknown(content));
         if (e instanceof ApiError && e.code === "price_list_changed") {
           setChanged(true);
           check.mutate(f);

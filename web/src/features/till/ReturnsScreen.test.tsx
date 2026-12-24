@@ -4,7 +4,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { ApiError } from "../../api/client";
 import { initI18n } from "../../i18n";
 import { CREDIT_TENDER, FakeCheckout, GIFT_TENDER, POINTS_TENDER, RECEIPT, TENDERS } from "./checkoutTestUtils";
-import { clearReturnKey } from "./returnKey";
+import { noSaleKeys } from "./drawerKeys";
+import { returnKeys } from "./returnKey";
 import { FakeBasket } from "./sellTestUtils";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
 
@@ -17,7 +18,8 @@ let server: FakeServer;
 let checkout: FakeCheckout;
 let print: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
-  clearReturnKey();
+  returnKeys.clear();
+  noSaleKeys.clear();
   server = new FakeServer();
   server.attach(mocked);
   server.signedIn = true;
@@ -252,6 +254,27 @@ describe("NoSaleDialog", () => {
     expect(checkout.noSales).toHaveLength(2);
     expect(checkout.noSales[1]).toEqual(checkout.noSales[0]);
     expect(typeof checkout.noSales[0].idempotency_key).toBe("string");
+  });
+
+  it("a refused retry after no answer keeps the key", async () => {
+    const answers = [new ApiError(0, "network_error", "x"), new ApiError(403, "forbidden", "x")];
+    const handle = checkout.handle.bind(checkout);
+    checkout.handle = async (c) => {
+      const e = c.path === "/api/till/no-sale" ? answers.shift() : undefined;
+      if (!e) return handle(c);
+      checkout.noSales.push((c.json ?? {}) as Record<string, unknown>);
+      throw e;
+    };
+    renderTill();
+    await screen.findByRole("textbox", { name: "Scan a barcode" });
+    key("F11");
+    const dlg = await screen.findByRole("dialog", { name: "No sale" });
+    await userEvent.type(within(dlg).getByLabelText("Reason"), "change");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Open drawer" }));
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Retry" }));
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Open drawer" }));
+    await waitFor(() => expect(checkout.noSales).toHaveLength(3));
+    expect(new Set(checkout.noSales.map((n) => n.idempotency_key)).size).toBe(1);
   });
 
   it("a new no-sale after a success gets a new key", async () => {
@@ -575,5 +598,26 @@ describe("ReturnsScreen: gift cards and store credit", () => {
     await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
     await within(dlg).findByTestId("return-refund");
     expect(new Set(keys()).size).toBe(1);
+  });
+
+  it("another return in between does not push out the key of an unanswered one", async () => {
+    checkout.returnErrors = [
+      new ApiError(0, "network_error", "x"), new ApiError(429, "lookup_throttled", "x"), new ApiError(422, "card_not_in_sale", "x"),
+    ];
+    const dlg = await refundToCard();
+    const send = async (code: string, button = "Refund") => {
+      if (button === "Refund") await userEvent.type(within(dlg).getByLabelText("Gift card code"), code);
+      await userEvent.click(await within(dlg).findByRole("button", { name: button }));
+    };
+    await send("GIFTCARD0001");
+    await send("GIFTCARD0001", "Retry");
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(2));
+    await send("GIFTCARD0009");
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(3));
+    await send("GIFTCARD0001");
+    await within(dlg).findByTestId("return-refund");
+    const [a, b, other, c] = keys();
+    expect([b, c]).toEqual([a, a]);
+    expect(other).not.toBe(a);
   });
 });

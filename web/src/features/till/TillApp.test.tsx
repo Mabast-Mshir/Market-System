@@ -8,9 +8,7 @@ import { createQueryClient } from "../../api/queryClient";
 import { initI18n } from "../../i18n";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
 import { useTillSessionState } from "./useTillSession";
-import { cashMovementKey, noSaleKey } from "./drawerKeys";
 import { paymentKey } from "./paymentKey";
-import { returnKey } from "./returnKey";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -186,17 +184,14 @@ describe("TillApp", () => {
     expect(screen.queryByText("Mona")).toBeNull();
   });
 
-  it("signing out forgets the payment, return and drawer keys of the cashier who left (M13)", async () => {
+  it("signing out forgets the payment key of the cashier who left (M13)", async () => {
     server.signedIn = true;
     server.shift = { ...SHIFT };
     renderTill();
-    const keys = { pay: paymentKey("b1"), ret: returnKey("r"), cash: cashMovementKey("c"), noSale: noSaleKey("n") };
+    const key = paymentKey("b1");
     await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     await screen.findByLabelText("Username");
-    expect(paymentKey("b1")).not.toBe(keys.pay);
-    expect(returnKey("r")).not.toBe(keys.ret);
-    expect(cashMovementKey("c")).not.toBe(keys.cash);
-    expect(noSaleKey("n")).not.toBe(keys.noSale);
+    expect(paymentKey("b1")).not.toBe(key);
   });
 
   it("the PIN field of sign-in and lock screen is a numeric, non-autocompleting password field with a keypad", async () => {

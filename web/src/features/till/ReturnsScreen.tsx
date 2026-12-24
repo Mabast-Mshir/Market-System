@@ -13,7 +13,7 @@ import { useTillSettings } from "./api";
 import { createReturn, fetchReturnable, findSaleByReceipt, printReturnReceipt, type RefundLimits, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
 import { looksLikeCardNumber } from "./payRules";
 import { printDoc } from "./printDoc";
-import { clearReturnKey, markReturnUnknown, returnKey } from "./returnKey";
+import { returnKeys } from "./returnKey";
 import { isUnknownOutcome } from "./useScanQueue";
 import { useTillMoney } from "./useTillSession";
 import { parseKgUnbounded } from "./weight";
@@ -232,32 +232,32 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       ...(reasonText !== "" ? { reason: reasonText } : {}),
     };
     const sig = JSON.stringify(core);
-    const key = returnKey(sig); // same request, same key, even after a close and reopen
+    const key = returnKeys.send(sig); // same request, same key, even after a close and reopen
     setError(null);
     setPhase("sending");
     try {
       const ret = await submitReturn.mutateAsync({ key, core, permission: noReceipt ? "refunds.no_receipt" : "refunds.issue" });
-      clearReturnKey();
+      returnKeys.recorded(sig);
       submitReturn.reset(); // drop the card code from the mutation's state
       setCardCode("");
       setResult(ret);
       setPhase("done");
       await printSlip(ret.id);
     } catch (err) {
-      if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) {
-        setPhase("edit");
-        if (err instanceof ApprovalCancelled && core.sale_id) void refresh(core.sale_id);
-        return;
-      }
       if (isUnknownOutcome(err)) {
-        markReturnUnknown(); // kept even across a sign-out
+        returnKeys.unanswered(sig); // kept even across a sign-out
         setPhase("unknown");
         setError(t("till.returns.unknown"));
         return;
       }
       // Refused, so nothing was paid: forget the key and the card code in its slot. A key whose
       // earlier attempt went unanswered is kept, as that one may still have been paid.
-      clearReturnKey({ keepUnknown: true });
+      returnKeys.refused(sig);
+      if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) {
+        setPhase("edit");
+        if (err instanceof ApprovalCancelled && core.sale_id) void refresh(core.sale_id);
+        return;
+      }
       submitReturn.reset();
       setCardCode("");
       setPhase("edit");

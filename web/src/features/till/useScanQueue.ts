@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError } from "../../api/client";
+import { ApiError, ApprovalCancelled } from "../../api/client";
 
 export const DUPLICATE_WINDOW_MS = 50;
 
@@ -22,6 +22,7 @@ type Options = {
  */
 /** No answer, or an answer that may come after the server committed the scan: never re-send these. */
 export function isUnknownOutcome(e: unknown): boolean {
+  if (e instanceof ApprovalCancelled) return e.unanswered;
   return e instanceof ApiError && (e.status === 0 || e.status >= 502 || e.code === "invalid_response");
 }
 

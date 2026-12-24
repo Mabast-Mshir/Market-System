@@ -63,11 +63,17 @@ export async function apiFetch<T>(path: string, init: ApiInit = {}): Promise<T> 
 
 export type ApprovalIn = components["schemas"]["ApprovalIn"];
 
-/** Thrown by withApproval when the supervisor dialog was cancelled; callers may ignore it. */
+/**
+ * Thrown by withApproval when the supervisor dialog was cancelled; callers may ignore it, unless
+ * `unanswered`: the approved request was already on its way, so it may have been carried out.
+ */
 export class ApprovalCancelled extends Error {
-  constructor() {
+  unanswered: boolean;
+
+  constructor(unanswered = false) {
     super("Approval cancelled");
     this.name = "ApprovalCancelled";
+    this.unanswered = unanswered;
   }
 }
 
