@@ -4,6 +4,8 @@ The importer has already loaded and validated everything, so this applies the pl
 Core statements (no per-row lookups, no ORM objects in the identity map). It writes exactly what
 the catalogue and pricing services write, built from the same helpers (search text, audit
 payloads), and takes the same locks: existing products are locked FOR UPDATE before they change.
+Before any product it takes the supply lock exclusively (R24): the supply import (suppliers/
+supply_csv.py) locks products in two passes, so the two imports must not run side by side.
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -31,6 +33,7 @@ from supermarket.pricing.models import Price
 from supermarket.pricing.service import price_snapshot
 from supermarket.stock.models import StockMovement
 from supermarket.stores.models import Store
+from supermarket.suppliers.service import lock_all_supply
 
 WRITE_CHUNK = 2000
 LOCK_CHUNK = 5000
@@ -127,6 +130,7 @@ def apply_plans(
     tax_codes: dict[UUID, str],
     categories: dict[CategoryKey, UUID],
 ) -> None:
+    lock_all_supply(ctx.session)
     category_of = _Categories(ctx, categories)
     # Existing products first, in id order over every chunk (then the new ones, in file order):
     # a price list being scheduled share-locks products in id order, so neither waits in a ring.

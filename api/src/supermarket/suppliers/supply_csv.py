@@ -490,7 +490,7 @@ def apply_supply(
     request repeated after an unknown outcome returns the first result.
 
     Locks: the batch, the whole supply lock (no edit runs beside the import), the suppliers
-    named, then the products, all by id (`_write_chunk`)."""
+    named by id, and last the products whose expiry tracking changes, by id (`_write`)."""
     lock_batch(ctx.session, "supply-import", batch_id)
     sha256 = hashlib.sha256(data).hexdigest()
     if replay := _replay(ctx, batch_id, sha256, expected_rows):
@@ -528,47 +528,34 @@ def apply_supply(
 
 
 def _write(ctx: Ctx, plan: Plan, batch_id: UUID) -> None:
-    tax_codes: dict[UUID, str] = {}
-    if plan.expiry:
-        rows = ctx.session.execute(select(TaxClass.id, TaxClass.code))
-        tax_codes = {row.id: row.code for row in rows}
-    products = sorted(plan.offers.keys() | plan.levels.keys() | plan.expiry.keys())
+    """Supplier rows and levels first: they take only the foreign keys' locks on products, so
+    tills go on selling. The products whose expiry tracking changes are locked last, so that
+    tills wait for them as briefly as possible (R22)."""
+    products = sorted(plan.offers.keys() | plan.levels.keys())
     for chunk in _chunks(products, WRITE_CHUNK):
-        _write_chunk(ctx, plan, chunk, tax_codes, batch_id)
+        _write_offers_and_levels(ctx, plan, chunk, batch_id)
+    if plan.expiry:
+        _write_expiry(ctx, plan.expiry, batch_id)
     ctx.session.expire_all()  # Core writes bypassed the ORM; drop anything cached
 
 
-def _write_chunk(
-    ctx: Ctx, plan: Plan, chunk: Sequence[UUID], tax_codes: dict[UUID, str], batch_id: UUID
-) -> None:
+def _entry(
+    ctx: Ctx, batch_id: UUID, action: str, product_id: UUID, before: dict | None, after: dict
+) -> dict[str, Any]:
+    return audit.entry_values(
+        ctx,
+        action=action,
+        entity_type="product",
+        entity_id=product_id,
+        before=before,
+        after=after | {"batch_id": batch_id},
+    )
+
+
+def _write_offers_and_levels(ctx: Ctx, plan: Plan, chunk: Sequence[UUID], batch_id: UUID) -> None:
     session = ctx.session
     now = ctx.clock.now()
     trail: list[dict[str, Any]] = []
-
-    def note(action: str, product_id: UUID, before: dict | None, after: dict) -> None:
-        trail.append(
-            audit.entry_values(
-                ctx,
-                action=action,
-                entity_type="product",
-                entity_id=product_id,
-                before=before,
-                after=after | {"batch_id": batch_id},
-            )
-        )
-
-    # Products in id order over all chunks, like every writer of many products. One statement
-    # and one strength per chunk: a second one would lock out of order. Where nothing on the
-    # product itself changes, the lock is the foreign keys' own, which lets sales go on.
-    changing = any(product_id in plan.expiry for product_id in chunk)
-    p = Product.__table__.c
-    locked = session.execute(
-        select(Product.__table__)
-        .where(p.id.in_(chunk))
-        .order_by(p.id)
-        .with_for_update(key_share=True, read=not changing)
-    ).all()
-
     offers: list[dict[str, Any]] = []
     losing: list[UUID] = []
     levels: list[dict[str, Any]] = []
@@ -578,31 +565,12 @@ def _write_chunk(
             if before is not None and before["is_preferred"] and not after["is_preferred"]:
                 losing.append(product_id)
             action = "supplier_product.updated" if before else "supplier_product.added"
-            note(action, product_id, before, after)
+            trail.append(_entry(ctx, batch_id, action, product_id, before, after))
         if product_id in plan.levels:
             before, after = plan.levels[product_id]
             levels.append({"store_id": ctx.store_id, "product_id": product_id} | after)
-            note("product.levels_updated", product_id, before, after)
-    tracking: dict[bool | None, list[UUID]] = {}
-    for product in locked:
-        # read again under the lock: the catalogue may have changed it since the check
-        if product.id not in plan.expiry or product.track_expiry is plan.expiry[product.id]:
-            continue
-        track = plan.expiry[product.id]
-        tracking.setdefault(track, []).append(product.id)
-        before = product_snapshot(
-            sku=product.sku,
-            name=product.name,
-            brand=product.brand,
-            plu=product.plu,
-            category_id=product.category_id,
-            unit_type=product.unit_type,
-            tax_class_code=tax_codes[product.tax_class_id],
-            status=product.status,
-            track_expiry=product.track_expiry,
-        )
-        note("product.updated", product.id, before, before | {"track_expiry": track})
-
+            action = "product.levels_updated"
+            trail.append(_entry(ctx, batch_id, action, product_id, before, after))
     if losing:  # first: only one supplier of a product may be preferred at a time
         s = SupplierProduct.__table__
         session.execute(
@@ -610,13 +578,53 @@ def _write_chunk(
         )
     _upsert(session, SupplierProduct.__table__, offers)
     _upsert(session, ProductStockLevel.__table__, levels)
-    for track, ids in tracking.items():
-        session.execute(
-            update(Product.__table__)
-            .where(p.id.in_(ids))
-            .values(track_expiry=track, updated_at=now)
-        )
     audit.record_many(ctx, trail)
+
+
+def _write_expiry(ctx: Ctx, expiry: dict[UUID, bool | None], batch_id: UUID) -> None:
+    """In product id order, as sales lock them. The first pass may already hold the foreign
+    keys' lock on some of these products; the catalogue import, which locks many products
+    exclusively, is kept out by the supply lock (R24)."""
+    session = ctx.session
+    now = ctx.clock.now()
+    rows = session.execute(select(TaxClass.id, TaxClass.code))
+    tax_codes = {row.id: row.code for row in rows}
+    p = Product.__table__.c
+    for chunk in _chunks(sorted(expiry), WRITE_CHUNK):
+        # read again under the lock: the catalogue may have changed the product since the check
+        locked = session.execute(
+            select(Product.__table__)
+            .where(p.id.in_(chunk))
+            .order_by(p.id)
+            .with_for_update(key_share=True)
+        ).all()
+        trail: list[dict[str, Any]] = []
+        changed: dict[bool | None, list[UUID]] = {}
+        for product in locked:
+            track = expiry[product.id]
+            if product.track_expiry is track:
+                continue
+            changed.setdefault(track, []).append(product.id)
+            before = product_snapshot(
+                sku=product.sku,
+                name=product.name,
+                brand=product.brand,
+                plu=product.plu,
+                category_id=product.category_id,
+                unit_type=product.unit_type,
+                tax_class_code=tax_codes[product.tax_class_id],
+                status=product.status,
+                track_expiry=product.track_expiry,
+            )
+            after = before | {"track_expiry": track}
+            trail.append(_entry(ctx, batch_id, "product.updated", product.id, before, after))
+        for track, ids in changed.items():
+            session.execute(
+                update(Product.__table__)
+                .where(p.id.in_(ids))
+                .values(track_expiry=track, updated_at=now)
+            )
+        audit.record_many(ctx, trail)
 
 
 def _upsert(session: Session, table: Any, rows: list[dict[str, Any]]) -> None:
@@ -640,10 +648,11 @@ def export_columns(ctx: Ctx) -> list[str]:
     ]
 
 
-def export_supply(session: Session, store: Store, columns: Sequence[str]) -> Iterator[str]:
+def export_supply(
+    session: Session, *, store_id: UUID, currency_exponent: int, columns: Sequence[str]
+) -> Iterator[str]:
     """The file in parts, read from one statement (so from one moment) as it is sent: a row per
     product and supplier, and one for a product that only has stock levels."""
-    store_id, exponent = store.id, store.currency_exponent
     s, level = SupplierProduct, ProductStockLevel
     stmt = (
         select(
@@ -685,7 +694,7 @@ def export_supply(session: Session, store: Store, columns: Sequence[str]) -> Ite
             "supplier_code": text(row.code),
             "supplier_sku": text(row.supplier_sku),
             "pack_size": text(row.pack_size),
-            "pack_cost": "" if cost is None else format_amount(cost, exponent),
+            "pack_cost": "" if cost is None else format_amount(cost, currency_exponent),
             "case_barcode": display_barcode(row.case_barcode) if row.case_barcode else "",
             "preferred": preferred,
             "min_level": text(row.min_level),

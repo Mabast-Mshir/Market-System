@@ -56,9 +56,15 @@ def apply_supply(
 def export_supply(ctx: ManageCtx, session: StreamSession) -> StreamingResponse:
     if ctx.store_id is None:
         raise ValidationFailed("A store is required", code="store_required")
-    store = get_store(ctx.session, ctx.store_id)
+    # plain values: an object of ctx.session is of no use once that session has committed
+    exponent = get_store(ctx.session, ctx.store_id).currency_exponent
     return StreamingResponse(
-        service.export_supply(session, store, service.export_columns(ctx)),
+        service.export_supply(
+            session,
+            store_id=ctx.store_id,
+            currency_exponent=exponent,
+            columns=service.export_columns(ctx),
+        ),
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="supply.csv"'},
     )

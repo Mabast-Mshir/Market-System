@@ -7,9 +7,18 @@ import time
 from uuid import uuid4
 
 import pytest
-from factories import assert_purged, make_product, make_store, purge_store, system_ctx
+from conftest import login
+from factories import (
+    assert_purged,
+    make_product,
+    make_store,
+    make_user,
+    purge_store,
+    system_ctx,
+)
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from test_import import count_statements
 from test_suppliers import BARCODE, CASE, audits, error, new_supplier, put_product, put_supply
@@ -17,10 +26,12 @@ from test_suppliers import BARCODE, CASE, audits, error, new_supplier, put_produ
 from supermarket.app import create_app
 from supermarket.audit import service as audit_service
 from supermarket.auth import service as auth
-from supermarket.auth.deps import current_ctx
 from supermarket.auth.permissions import Permission
+from supermarket.catalogue.importer import import_products
 from supermarket.catalogue.models import Product
 from supermarket.core.errors import Conflict
+from supermarket.stock import service as stock
+from supermarket.stock.rules import MovementType
 from supermarket.stores.models import Store
 from supermarket.suppliers import service, supply_csv
 from supermarket.suppliers.models import ProductStockLevel, Supplier, SupplierProduct
@@ -672,18 +683,128 @@ def test_a_second_apply_of_a_batch_waits_then_replays(committed, app_engine, clo
     assert results[0].offers_changed == 4
 
 
-def test_export_reads_after_the_route_has_returned(committed, settings, clock, monkeypatch):
-    """Without the test session: the response streams from a session that is still open."""
+@pytest.mark.parametrize(
+    ("path", "lines"), [(EXPORT, 5), ("/api/catalogue/export.csv", 3)], ids=["supply", "products"]
+)
+def test_exports_work_on_the_apps_own_sessions(
+    committed, owner_engine, settings, clock, monkeypatch, path, lines
+):
+    """Nothing overridden: the request's session is committed and closed before the body goes
+    out, so whatever the body still needs must not hang on it."""
     monkeypatch.setattr(supply_csv, "EXPORT_CHUNK", 1)
+    with Session(owner_engine) as s:
+        username = make_user(s, clock, s.get(Store, committed["store"])).username
+        s.commit()
     app = create_app(settings, clock=clock)
     with TestClient(app) as client:
-
-        def ctx():
-            with Session(app.state.engine) as s:
-                yield full_ctx(s, clock, committed["store"])
-
-        app.dependency_overrides[current_ctx] = ctx
-        r = client.get(EXPORT)
+        login(client, username)
+        r = client.get(path)
         assert r.status_code == 200, r.text
-        assert len(r.text.splitlines()) == 5
+        assert len(r.text.splitlines()) == lines and "CONSUP-2" in r.text
         assert app.state.engine.pool.checkedout() == 0
+
+
+def test_a_supply_and_a_catalogue_import_do_not_deadlock(committed, app_engine, clock, monkeypatch):
+    """The catalogue import starts when the supply import has written product 2's levels and is
+    about to lock product 1: without a shared lock each would wait for the other."""
+    supply = b"sku,min_level,reorder_level,track_expiry\nCONSUP-1,,,yes\nCONSUP-2,1,2,\n"
+    products = b"sku,name,brand\nCONSUP-1,One,New\nCONSUP-2,Two,New\n"
+    outcome: list[object] = []
+
+    def catalogue_import() -> None:
+        try:
+            with Session(app_engine) as s:
+                ctx = full_ctx(s, clock, committed["store"])
+                outcome.append(import_products(ctx, products, dry_run=False).updates)
+                s.commit()
+        except BaseException as exc:  # noqa: BLE001 - surfaced below
+            outcome.append(exc)
+
+    thread = threading.Thread(target=catalogue_import)
+    real = supply_csv._write_expiry
+
+    def meanwhile(*args, **kwargs):
+        thread.start()
+        thread.join(timeout=0.7)
+        assert thread.is_alive(), outcome
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(supply_csv, "_write_expiry", meanwhile)
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, committed["store"])
+        supply_csv.apply_supply(ctx, supply, batch_id=uuid4(), expected_rows=2)
+        s.commit()
+    thread.join(timeout=30)
+    assert outcome == [2]
+    with Session(app_engine) as s:
+        rows = s.execute(select(Product.sku, Product.brand, Product.track_expiry)).all()
+        assert sorted(rows) == [("CONSUP-1", "New", True), ("CONSUP-2", "New", None)]
+
+
+def test_a_supply_import_waits_for_a_catalogue_import(committed, app_engine, clock):
+    done: list[int] = []
+
+    def supply_import() -> None:
+        with Session(app_engine) as s:
+            ctx = full_ctx(s, clock, committed["store"])
+            result = supply_csv.apply_supply(ctx, IMPORT, batch_id=uuid4(), expected_rows=4)
+            s.commit()
+            done.append(result.offers_changed)
+
+    thread = threading.Thread(target=supply_import)
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, committed["store"])
+        import_products(ctx, b"sku,name\nCONSUP-1,One\n", dry_run=False)
+        thread.start()
+        thread.join(timeout=0.7)
+        assert thread.is_alive()
+        s.commit()
+    thread.join(timeout=30)
+    assert done == [4]
+
+
+def test_products_can_be_sold_while_an_import_is_uncommitted(committed, app_engine, clock):
+    """Only a product whose expiry tracking really changes is held, not its neighbours."""
+    content = (
+        b"sku,supplier_code,supplier_sku,min_level,reorder_level,track_expiry\n"
+        b"CONSUP-1,,,,,yes\nCONSUP-2,CONSUP-A,S-7,3,4,inherit\n"
+    )
+    tracked, plain = committed["products"]
+
+    def sell(product_id):
+        with Session(app_engine) as till:
+            till.execute(text("set local lock_timeout = '300ms'"))
+            ctx = full_ctx(till, clock, committed["store"])
+            stock.record_movement(
+                ctx,
+                product_id=product_id,
+                movement_type=MovementType.SOLD,
+                quantity_delta=-1,
+                reason=None,
+            )
+            till.rollback()
+
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, committed["store"])
+        supply_csv.apply_supply(ctx, content, batch_id=uuid4(), expected_rows=2)
+        sell(plain)
+        with pytest.raises(OperationalError, match="lock timeout"):
+            sell(tracked)
+        s.rollback()
+
+
+def test_a_replay_is_for_the_store_not_the_user(world, db, clock, client_as):
+    manager, store, *_ = world
+    file = HEADER + "A1,ACME,,1,,,,,,\n"
+    batch_id = uuid4()
+    first = apply(manager, file, batch_id=batch_id)
+    assert first.status_code == 200, first.text
+    again = apply(client_as("manager"), file, batch_id=batch_id)
+    assert again.status_code == 200 and again.json() == first.json()
+
+    elsewhere = make_store(db, clock, code="OTHER")
+    user = make_user(db, clock, elsewhere)
+    stranger = TestClient(manager.app)
+    login(stranger, user.username)
+    error(apply(stranger, file, batch_id=batch_id), 409, "idempotency_conflict")
+    assert len(audits(db, "supply.imported")) == 1
