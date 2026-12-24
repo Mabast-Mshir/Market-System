@@ -84,15 +84,19 @@ class StockCountDroppedEntry(Base):
 
 
 class StockCountResult(Base):
-    """A product to correct, fixed when posting starts. Done: it has its movement, or why it
-    could not be corrected."""
+    """A product to correct, or whose records were mended, written when posting starts. Done: it
+    has its correction, with the movement unless that is 0, or why it could not be corrected."""
 
     __tablename__ = "stock_count_results"
 
     count_id: Mapped[UUID] = mapped_column(ForeignKey("stock_counts.id"), primary_key=True)
     product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"), primary_key=True)
     counted: Mapped[int] = mapped_column(BigInteger)
-    expected: Mapped[int] = mapped_column(BigInteger)
+    expected: Mapped[int] = mapped_column(BigInteger)  # by its entries alone
+    # Mended in the records since it was counted (count_rules.records_changed): when posting
+    # started, and once it is done, when it was corrected.
+    records_changed: Mapped[int] = mapped_column(BigInteger)
+    correction: Mapped[int | None] = mapped_column(BigInteger)  # counted less all that; 0: none
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     movement_id: Mapped[UUID | None]
     unit_cost_micro: Mapped[int | None] = mapped_column(BigInteger)  # as on the movement

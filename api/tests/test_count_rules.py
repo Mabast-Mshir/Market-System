@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from supermarket.stock.count_rules import CountEntry, correction, expected
+from supermarket.stock.count_rules import CountEntry, Mend, correction, expected
 
 SHELF, STOCKROOM = "shelf", "stockroom"
 
@@ -70,59 +70,89 @@ def test_nothing_counted_is_refused():
         correction([])
 
 
-@pytest.mark.parametrize("seed", range(300))
-def test_the_correction_is_the_true_difference_in_any_order(seed):
-    """A shop where every movement is recorded, some deliveries wrongly and corrected later.
-    Whatever happens before, between and after the two entries, the correction makes the system
-    say what is there, once every delivery that came before the last entry is corrected."""
-    rng = random.Random(seed)
-    lost = rng.randint(-5, 5)
-    on_shelf, in_store = rng.randint(200, 300), rng.randint(200, 300)
-    system = on_shelf + in_store + lost
-    received = 0
-    wrong: list[tuple[int, int]] = []  # (by how much a delivery is over, when it came)
-    since_stockroom = 0
-    stockroom_at = None
-    entries = []
+# 10 came and were typed as 100; 10 are counted. What is mended afterwards is not corrected twice.
+def test_records_mended_after_the_count():
+    def one(place):
+        return CountEntry(SHELF, 10, 100, 0, place=place)
 
-    def happen(step, sales_only=False):
-        nonlocal on_shelf, in_store, system, received, since_stockroom
-        kind = "sale" if sales_only else rng.choice(["sale", "delivery", "fix", "return"])
+    assert correction([one(5)], [Mend(-90, 6, document_place=1)]) == 0
+    assert correction([one(5)], [Mend(-90, 6)]) == 0  # by hand
+    assert correction([one(5)], [Mend(-90, 4)]) == -90  # before it: the balance has it
+    assert correction([one(5)], [Mend(-90, 8, document_place=7)]) == -90  # of new goods
+
+
+def test_records_mended_when_both_areas_are_counted():
+    """6 and 12 are there, the system says 20 at place 3 and 7; 2 are missing."""
+    first, second = CountEntry(SHELF, 6, 20, 0, place=3), CountEntry(STOCKROOM, 12, 20, 0, place=7)
+    for mend, expected_correction in (
+        (Mend(-2, 5), 0),  # by hand between the two: after the balance of the shelf
+        (Mend(-2, 8), 0),
+        (Mend(-2, 8, document_place=1), 0),
+        (Mend(-2, 8, document_place=5), 0),  # counted in the stockroom
+        (Mend(-2, 9, document_place=8), -2),
+    ):
+        assert correction([first, second], [mend]) == expected_correction, mend
+    first, second = CountEntry(STOCKROOM, 12, 20, 0, place=3), CountEntry(SHELF, 6, 20, 0, place=7)
+    for mend, expected_correction in (
+        (Mend(-2, 5), -2),  # the balance of the shelf has it
+        (Mend(-2, 8), 0),
+        (Mend(-2, 8, document_place=1), 0),
+        (Mend(-2, 8, document_place=5), -2),  # came after the stockroom was counted
+    ):
+        assert correction([first, second], [mend]) == expected_correction, mend
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_the_stock_is_right_whenever_the_records_are_mended(seed):
+    """A shop where every movement is recorded, some wrongly and mended at any moment up to
+    posting. The correction leaves the system wrong by just what is still to be mended on
+    documents that came after the count."""
+    rng = random.Random(seed)
+    on_shelf, in_store = rng.randint(200, 300), rng.randint(200, 300)
+    system = on_shelf + in_store + rng.randint(-5, 5)
+    received = place = 0
+    wrong: list[tuple[int, int]] = []  # documents: by how much they are over, and their place
+    mends: list[Mend] = []
+    entries: list[CountEntry] = []
+
+    def happen(kind=None):
+        nonlocal on_shelf, in_store, system, received, place
+        place += 1
+        kind = kind or rng.choice(["sale", "delivery", "fix", "fix", "return", "by hand"])
         n = rng.randint(1, 9)
         if kind == "sale":
             on_shelf, system = on_shelf - n, system - n
-        elif kind == "delivery":
-            over = rng.choice([0, 20, -n])
+        elif kind in ("delivery", "return"):
+            n, over = (n if kind == "delivery" else -n), rng.choice([0, 20, -7])
             in_store += n
             system, received = system + n + over, received + n + over
             if over:
-                wrong.append((over, step))
-        elif kind == "return":
-            in_store, system, received = in_store - n, system - n, received - n
+                wrong.append((over, place))
+        elif kind == "by hand":
+            system += n - 5
+            mends.append(Mend(n - 5, place))
         elif wrong:
             over, came = wrong.pop(rng.randrange(len(wrong)))
             system, received = system - over, received - over
-            if stockroom_at is not None and came < stockroom_at:
-                since_stockroom -= over
+            mends.append(Mend(-over, place, came))
 
-    areas = rng.sample([SHELF, STOCKROOM], 2)
-    step = 0
-    for area in areas:
+    for area in rng.choice([[SHELF, STOCKROOM], [STOCKROOM, SHELF]]):
         for _ in range(rng.randint(0, 6)):
-            step += 1
-            happen(step)
-        if area == areas[-1]:
-            while wrong:
-                over, came = wrong.pop()
-                system, received = system - over, received - over
-                if stockroom_at is not None and came < stockroom_at:
-                    since_stockroom -= over
-        step += 1
-        if area == SHELF:
-            entries.append(CountEntry(SHELF, on_shelf, system, received, since_stockroom))
-        else:
-            entries.append(CountEntry(STOCKROOM, in_store, system, received, 0))
-            stockroom_at = step
-    for _ in range(3):
-        happen(step, sales_only=True)
-    assert system + correction(entries) == on_shelf + in_store
+            happen()
+        place += 1
+        quantity = on_shelf if area == SHELF else in_store
+        corrected = 0
+        if area == SHELF and entries:
+            seen = entries[-1].place
+            corrected = sum(
+                m.quantity
+                for m in mends
+                if m.document_place is not None and m.document_place < seen < m.place
+            )
+        entries.append(CountEntry(area, quantity, system, received, corrected, place))
+        stockroom_at = next((e.place for e in entries if e.area == STOCKROOM), 0)
+    for _ in range(rng.randint(0, 8)):
+        happen()
+    # A document that came after the stockroom was counted is still wrong until it is mended.
+    system += correction(entries, mends)
+    assert system == on_shelf + in_store + sum(over for over, came in wrong if came > stockroom_at)

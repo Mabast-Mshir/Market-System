@@ -27,7 +27,8 @@ from supermarket.auth.permissions import Permission
 from supermarket.catalogue import service as catalogue
 from supermarket.core.errors import Conflict
 from supermarket.ops import jobs
-from supermarket.stock import counts
+from supermarket.purchasing import corrections, receipts, supplier_returns
+from supermarket.stock import counts, service
 from supermarket.stock.batches import NewBatch
 from supermarket.stock.count_models import (
     StockCount,
@@ -586,6 +587,217 @@ def test_uncounted_products_page_by_sku(world, db, clock):
     assert [r["value_minor"] for r in first["items"]] == [None, 500]  # at what ACME asks
 
 
+# ---- records mended after the count -------------------------------------------------------------
+
+
+def adjust(client, product, quantity, kind="count_correction"):
+    sent = {
+        "product_id": str(product.id),
+        "movement_type": kind,
+        "quantity_delta": quantity,
+        "reason": "By hand",
+        "idempotency_key": str(uuid4()),
+    }
+    response = client.post("/api/stock/adjustments", json=sent)
+    assert response.status_code == 201, response.text
+
+
+def only_line(client, count):
+    (line,) = review(client, count)["items"]
+    return line
+
+
+@pytest.mark.parametrize("moment", ["while counting", "while reviewing"])
+def test_a_delivery_corrected_after_the_count_is_not_corrected_twice(world, db, moment):
+    """10 came, were typed as 100, and 10 are counted. The manager mends the delivery."""
+    manager, clerk, store, acme, milk, *_ = world
+    receipt, row = delivered(manager, acme, milk, 100)
+    count = start(clerk)
+    ok(enter(clerk, count, milk, 10))
+    if moment == "while reviewing":
+        reviewed(clerk, count)
+        line = only_line(manager, count)
+        assert (line["expected"], line["records_changed"], line["difference"]) == (100, 0, -90)
+    ok(correct(manager, receipt, row, quantity=10))
+    seen = reviewed(clerk, count)
+    line = only_line(manager, count)
+    assert (line["expected"], line["records_changed"], line["difference"]) == (10, -90, 0)
+    assert review(manager, count)["totals"]["different"] == 0
+    before = last_move(db, milk).id
+    posted = ok(post(manager, count, seen["version"]))
+    assert posted["progress"] == {"done": 1, "total": 1, "failed": 0}
+    assert stock(db, store, milk)[0] == 10
+    assert last_move(db, milk).id == before  # nothing to correct, no movement
+    result = db.scalars(select(StockCountResult)).one()
+    kept = (result.counted, result.expected, result.records_changed, result.correction)
+    assert (kept, result.movement_id) == ((10, 100, -90, 0), None)
+    # what is mended after posting does not change what the count shows
+    ok(correct(manager, receipt, row, quantity=12))
+    assert only_line(manager, count) == line | {"result": "posted"}
+    (entry,) = audits(db, "stock_count.post")
+    assert (entry.after["up"], entry.after["down"]) == (0, 0)
+    sound(db, store)
+
+
+def test_goods_that_came_after_the_count_are_theirs_whatever_was_typed(world, db):
+    """8 of 10 are there. 5 more come after the count, typed as 50 and corrected; 3 more on a
+    line first said to be all damaged."""
+    manager, _, store, acme, milk, *_ = world
+    delivered(manager, acme, milk, 10)
+    count = start(manager)
+    ok(enter(manager, count, milk, 8))
+    receipt, row = delivered(manager, acme, milk, 50)
+    ok(correct(manager, receipt, row, quantity=5))
+    receipt, row = delivered(manager, acme, milk, 0, damaged_quantity=3)
+    ok(correct(manager, receipt, row, quantity=3))
+    reviewed(manager, count)
+    line = only_line(manager, count)
+    assert (line["records_changed"], line["difference"]) == (0, -2)
+    ok(post(manager, count))
+    assert stock(db, store, milk)[0] == 16
+
+
+@pytest.mark.parametrize("kind", ["count_correction", "opening_balance", "unknown_loss"])
+def test_an_adjustment_by_hand_after_the_count(world, db, kind):
+    """The system says 10 and 13 are there, or 7. Someone mends it by hand; a loss is goods
+    that went after the count."""
+    manager, _, store, acme, milk, *_ = world
+    delivered(manager, acme, milk, 10)
+    count = start(manager)
+    there, change = (7, -3) if kind == "unknown_loss" else (13, 3)
+    ok(enter(manager, count, milk, there))
+    adjust(manager, milk, change, kind)
+    reviewed(manager, count)
+    line = only_line(manager, count)
+    assert line["records_changed"] == (0 if kind == "unknown_loss" else 3)
+    ok(post(manager, count))
+    assert stock(db, store, milk)[0] == (4 if kind == "unknown_loss" else 13)
+
+
+@pytest.mark.parametrize("order", [("shelf", "stockroom"), ("stockroom", "shelf")])
+@pytest.mark.parametrize(
+    "mend", ["delivery", "delivery between", "void", "by hand", "hand between"]
+)
+def test_records_mended_after_both_areas(world, db, order, mend):
+    """6 on the shelf and 12 in the stockroom; what is wrong in the records is mended while the
+    count is reviewed, or, by hand, between the two entries."""
+    manager, clerk, store, acme, milk, *_ = world
+    there = {"shelf": 6, "stockroom": 12}
+    receipt, row = delivered(manager, acme, milk, 108 if mend == "delivery" else 18)
+    if mend == "void":
+        gone = send_back(manager, acme, milk, 5)
+    count = start(clerk)
+    ok(enter(clerk, count, milk, there[order[0]], order[0]))
+    if mend == "delivery between":
+        receipt, row = delivered(manager, acme, milk, 50)  # 4 came
+        there["stockroom"] += 4
+    if mend == "hand between":
+        adjust(manager, milk, 7)
+        adjust(manager, milk, -7)
+        adjust(manager, milk, 2)
+    ok(enter(clerk, count, milk, there[order[1]], order[1]))
+    reviewed(clerk, count)
+    if mend == "delivery":
+        ok(correct(manager, receipt, row, quantity=18))
+    elif mend == "delivery between":
+        ok(correct(manager, receipt, row, quantity=4))
+    elif mend == "void":
+        ok(manager.post(f"/api/supplier-returns/{gone}/void", json={"reason": "Never left"}))
+    elif mend == "by hand":
+        adjust(manager, milk, 5)
+    ok(post(manager, count))
+    assert stock(db, store, milk)[0] == sum(there.values())
+    sound(db, store)
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_the_stock_is_right_whenever_the_records_are_mended(world, db, clock, seed):
+    """The simulated shops of test_count_rules, on the real documents: the database works the
+    mends out as the rules do."""
+    manager, _, store, acme, milk, *_ = world
+    rng, ctx = random.Random(seed), full_ctx(db, clock, store.id)
+    there = {"shelf": rng.randint(200, 300), "stockroom": rng.randint(200, 300)}
+    move(db, clock, store, milk, sum(there.values()) + rng.randint(-5, 5))
+    wrong = []  # (by how much it is over, whether the stockroom was still to be counted, the mend)
+    stockroom_counted = False
+
+    def deliver():
+        came, over = rng.randint(1, 9), rng.choice([0, 20, -1])
+        receipt = receipts.start_receipt(ctx, uuid4(), UUID(acme["id"]), None)
+        sent = {"product_id": milk.id, "version": 0, "damaged_quantity": 1}
+        data = receipts.GoodsReceiptLineIn(quantity=came + over, **sent)
+        _, line = receipts.put_line(ctx, receipt.id, uuid4(), data)
+        receipts.post_receipt(ctx, receipt.id)
+        there["stockroom"] += came
+
+        def fix():
+            data = {"quantity": came, "reason": "Mistyped", "idempotency_key": uuid4()}
+            corrections.correct_line(
+                ctx, receipt.id, line.id, corrections.ReceiptCorrectionIn(**data)
+            )
+
+        if over:
+            wrong.append((over, not stockroom_counted, fix))
+
+    def send():
+        n, never_left = rng.randint(1, 9), rng.random() < 0.5
+        line = {"product_id": milk.id, "quantity": n, "reason": "damaged"}
+        data = {"supplier_id": acme["id"], "lines": [line], "idempotency_key": uuid4()}
+        made = supplier_returns.create_supplier_return(
+            ctx, supplier_returns.SupplierReturnIn.model_validate(data)
+        )
+        if never_left:
+            void = supplier_returns.void_supplier_return
+            wrong.append((-n, not stockroom_counted, lambda: void(ctx, made.id, "Never left")))
+        else:
+            there["stockroom"] -= n
+
+    def happen():
+        kind = rng.choice(["sale", "delivery", "return", "fix", "fix", "by hand"])
+        if kind == "sale":
+            there["shelf"] -= 1
+            move(db, clock, store, milk, -1)
+        elif kind == "delivery":
+            deliver()
+        elif kind == "return":
+            send()
+        elif kind == "by hand":
+            service.adjust_stock(
+                ctx,
+                product_id=milk.id,
+                movement_type=MovementType.COUNT_CORRECTION,
+                quantity_delta=rng.choice([-3, 4]),
+                reason="By hand",
+                idempotency_key=uuid4(),
+            )
+        elif wrong:
+            wrong.pop(rng.randrange(len(wrong)))[2]()
+
+    count = counts.create_count(ctx, uuid4(), "scanned")
+    for area in rng.choice([["shelf", "stockroom"], ["stockroom", "shelf"]]):
+        for _ in range(rng.randint(0, 4)):
+            happen()
+        counts.add_entry(
+            ctx, count.id, uuid4(), product_id=milk.id, area=area, quantity=there[area]
+        )
+        stockroom_counted = stockroom_counted or area == "stockroom"
+    for _ in range(rng.randint(0, 3)):
+        happen()
+    version = counts.to_review(ctx, count.id).version
+    for _ in range(rng.randint(0, 3)):
+        happen()
+    ((line,), _), before = counts.review_lines(ctx, count.id, cursor=None), stock(db, store, milk)
+    counts.post_count(ctx, count.id, version)
+    # what came after the stockroom was counted is wrong until it is mended
+    still = sum(over for over, counted, _ in wrong if not counted)
+    assert stock(db, store, milk)[0] == sum(there.values()) + still
+    assert stock(db, store, milk)[0] == before[0] + line.difference
+    for _, counted, fix in wrong:
+        if not counted:
+            fix()
+    assert stock(db, store, milk)[0] == sum(there.values())
+
+
 # ---- the review ---------------------------------------------------------------------------------
 
 
@@ -870,6 +1082,107 @@ def test_large_count_posts_in_chunks_and_resumes(five, app_engine, clock, monkey
         assert verify_ledger(s.connection(), five["store"]) == []
     idle = jobs.job_post_counts(app_engine, clock)
     assert jobs.JOB_SCHEDULE["post_counts"].idle(idle)
+
+
+def test_records_mended_while_the_job_is_halfway(five, app_engine, clock, chunk_of_2):
+    """Each product was typed as 100 where 10 came, but for the last, which agrees. The job has
+    done two; the others are mended, one by hand, before it goes on."""
+    products = five["products"]
+    with Session(app_engine) as s:
+        store = s.get(Store, five["store"])
+        for product_id in products[:-1]:
+            move(s, clock, store, product_id, 100)
+        move(s, clock, store, products[-1], 12)
+        s.commit()
+    count_id, version = many(
+        app_engine, clock, five, dict.fromkeys(products[:-1], 10) | {products[-1]: 12}
+    )
+
+    def by_hand(session, product_id, quantity):
+        service.adjust_stock(
+            full_ctx(session, clock, five["store"]),
+            product_id=product_id,
+            movement_type=MovementType.COUNT_CORRECTION,
+            quantity_delta=quantity,
+            reason="By hand",
+            idempotency_key=uuid4(),
+        )
+
+    with Session(app_engine) as s:
+        counts.post_count(full_ctx(s, clock, five["store"]), count_id, version)
+        s.commit()
+        (waiting,) = counts.waiting_counts(s)
+        assert counts.post_next(s, clock, waiting) == (2, 0, False)
+        s.commit()
+        by_hand(s, products[2], -90)
+        by_hand(s, products[3], -40)
+        by_hand(s, products[4], 5)  # wrongly: 12 were counted
+        s.commit()
+    assert jobs.job_post_counts(app_engine, clock)["products"] == 3
+    assert balances(app_engine, five) == dict.fromkeys(products[:-1], 10) | {products[-1]: 12}
+    with Session(app_engine) as s:
+        rows = s.execute(
+            select(StockCountResult.records_changed, StockCountResult.correction)
+            .where(StockCountResult.count_id == count_id)
+            .order_by(StockCountResult.product_id)
+        ).all()
+        assert [tuple(r) for r in rows] == [(0, -90), (0, -90), (-90, 0), (-40, -50), (5, -5)]
+
+
+def test_a_mend_beside_posting_is_not_lost(committed, app_engine, clock):  # noqa: F811
+    """The mend holds the stock when posting comes to it: posting waits, and then sees it."""
+    product = committed["product"]
+    with Session(app_engine) as s:
+        move(s, clock, s.get(Store, committed["store"]), product, 100)
+        s.commit()
+    count_id, version = many(app_engine, clock, committed, {product: 10})
+
+    def post_it(session):
+        ctx = full_ctx(session, clock, committed["store"])
+        return counts.post_count(ctx, count_id, version).status
+
+    with Session(app_engine) as s:
+        service.adjust_stock(
+            full_ctx(s, clock, committed["store"]),
+            product_id=product,
+            movement_type=MovementType.COUNT_CORRECTION,
+            quantity_delta=-90,
+            reason="By hand",
+            idempotency_key=uuid4(),
+        )
+        assert beside(app_engine, s, post_it) == ["posted"]
+    assert balances(app_engine, committed)[product] == 10
+
+
+def test_setting_to_zero_waits_for_a_mend(two_counts, committed, app_engine, clock):  # noqa: F811
+    """What it reads is clearly before or after every document."""
+    product = committed["product"]
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, committed["store"])
+        move(s, clock, s.get(Store, committed["store"]), product, 100)
+        counts.to_review(ctx, two_counts[0])
+        s.commit()
+
+    def zero(session):
+        ctx = full_ctx(session, clock, committed["store"])
+        return counts.set_to_zero(ctx, two_counts[0])[1]
+
+    with Session(app_engine) as s:
+        service.adjust_stock(
+            full_ctx(s, clock, committed["store"]),
+            product_id=product,
+            movement_type=MovementType.COUNT_CORRECTION,
+            quantity_delta=-90,
+            reason="By hand",
+            idempotency_key=uuid4(),
+        )
+        assert beside(app_engine, s, zero) == [1]
+    with Session(app_engine) as s:
+        assert s.scalar(select(StockCountEntry.balance_at_entry)) == 10
+        line = counts.review_lines(
+            full_ctx(s, clock, committed["store"]), two_counts[0], cursor=None
+        )[0][0]
+        assert (line.records_changed, line.difference) == (0, -10)
 
 
 def test_a_product_that_fails_does_not_hold_up_the_rest(five, app_engine, clock, chunk_of_2):
@@ -1289,6 +1602,25 @@ def test_a_count_of_100k_products(owner_engine, clock, capsys):
                 conn.execute(text(sql), p | {"c": count_id, "last": products[199]})
         with owner.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             conn.execute(text("analyze"))
+
+            # 500 mended by hand and 300,000 other movements since
+            mend = text(
+                "insert into stock_movements (id, occurred_at, store_id, product_id, "
+                "movement_type, quantity_delta) select uuidv7(), :now, :s, product_id, :kind, "
+                ":q from stock_balances, generate_series(1, :times) where product_id > :last "
+                "order by product_id limit :n"
+            )
+            last = {"last": products[199]}
+            conn.execute(
+                mend, p | last | {"kind": "count_correction", "q": 1, "times": 1, "n": 500}
+            )
+            conn.execute(mend, p | last | {"kind": "sold", "q": -1, "times": 4, "n": 300_000})
+            conn.execute(
+                text(
+                    "update stock_balances b set quantity = (select sum(quantity_delta) "
+                    "from stock_movements m where m.product_id = b.product_id)"
+                )
+            )
 
         def open_review(ctx):
             counts.review_lines(ctx, count_id, cursor=None)

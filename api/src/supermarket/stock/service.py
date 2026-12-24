@@ -154,6 +154,17 @@ def _lock_balance(
     return row.quantity, row.avg_cost_micro
 
 
+def lock_records(ctx: Ctx, *, exclusive: bool = False) -> None:
+    """Taken, shared, by everything that posts, corrects or voids a document that moves stock, or
+    corrects the stock by hand, before it locks any stock; exclusive by a stock count that sets
+    many products to zero, so that none of these happens while it reads the stock. Tills do not
+    take it."""
+    how = "pg_advisory_xact_lock" if exclusive else "pg_advisory_xact_lock_shared"
+    ctx.session.execute(
+        text(f"SELECT {how}(hashtextextended(:key, 0))"), {"key": f"stock-records:{ctx.store_id}"}
+    )
+
+
 class StockNow(NamedTuple):
     quantity: int
     average: int | None
@@ -442,6 +453,7 @@ def adjust_stock(
     early = _adjusted(ctx, idempotency_key, body_hash)
     if early is not None:
         return early, False
+    lock_records(ctx)
     lock_stock(ctx, [product_id])
     raced = _adjusted(ctx, idempotency_key, body_hash)  # committed while we waited
     if raced is not None:

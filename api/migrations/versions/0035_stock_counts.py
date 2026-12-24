@@ -116,6 +116,14 @@ def upgrade() -> None:
         """
     )
     grant_app("stock_count_dropped_entries", "SELECT, INSERT")
+    # Movements that mend the records and move no goods: few, and looked up by a count's review.
+    # The condition is that of stock/counts.py.
+    op.execute(
+        "CREATE INDEX stock_movements_mends_idx ON stock_movements (store_id, occurred_at) "
+        "WHERE movement_type = 'receipt_correction' "
+        "OR movement_type IN ('count_correction', 'opening_balance') "
+        "AND reference_type IS DISTINCT FROM 'stock_count'"
+    )
     # The differing products of a count, from the moment posting starts. movement_id has no
     # foreign key: movements move between partitions (migration 0028).
     op.execute(
@@ -125,16 +133,21 @@ def upgrade() -> None:
             product_id uuid NOT NULL REFERENCES products (id),
             counted bigint NOT NULL,
             expected bigint NOT NULL,
+            records_changed bigint NOT NULL,
+            correction bigint,
             done_at timestamptz,
             movement_id uuid,
             unit_cost_micro bigint,
             set_average boolean NOT NULL DEFAULT false,
             error text,
             PRIMARY KEY (count_id, product_id),
-            CONSTRAINT stock_count_results_differs CHECK (counted <> expected),
             CONSTRAINT stock_count_results_done CHECK (
-                num_nonnulls(movement_id, error) = CASE WHEN done_at IS NULL THEN 0 ELSE 1 END
+                num_nonnulls(correction, error) = CASE WHEN done_at IS NULL THEN 0 ELSE 1 END
             ),
+            CONSTRAINT stock_count_results_correction
+                CHECK (correction = counted - expected - records_changed),
+            CONSTRAINT stock_count_results_moved
+                CHECK ((movement_id IS NOT NULL) = (coalesce(correction, 0) <> 0)),
             CONSTRAINT stock_count_results_average CHECK (
                 NOT set_average OR (movement_id IS NOT NULL AND unit_cost_micro IS NOT NULL)
             )
@@ -151,11 +164,13 @@ def upgrade() -> None:
     )
     grant_app(
         "stock_count_results",
-        "SELECT, INSERT, UPDATE (done_at, movement_id, unit_cost_micro, set_average, error)",
+        "SELECT, INSERT, UPDATE (records_changed, correction, done_at, movement_id, "
+        "unit_cost_micro, set_average, error)",
     )
 
 
 def downgrade() -> None:
+    op.execute("DROP INDEX stock_movements_mends_idx")
     for table in (
         "stock_count_results",
         "stock_count_dropped_entries",

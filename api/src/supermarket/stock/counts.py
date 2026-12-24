@@ -2,8 +2,10 @@
 
 A count is open while people walk the shop and add entries from their phones. A manager then
 reviews it: entries stop, unless the count is reopened. Posting corrects the stock of every
-product by a fixed difference, what was counted less what was expected when it was counted
-(count_rules), so what is sold in the meantime stays sold.
+product by what was counted less what was expected when it was counted (count_rules), so what is
+sold in the meantime stays sold. Only movements that mend the records, a delivery's correction
+for one, still change that difference: the review works them in, and posting does so again when it
+holds the lock of the product's stock.
 
 Entries come over poor connections. The phone chooses their ids, and an entry is never edited: a
 recount replaces the entries it names, those that have not arrived yet included. So a request
@@ -13,10 +15,12 @@ Counting is blind: nothing here tells someone without stock_counts.post what the
 errors included. The routes leave it out of what they answer.
 
 Lock order: the count's row (shared by entries, exclusive for everything else), `store_counters`,
-the claims in product order, then stock in product order. A product is in one unposted count at
+the records of the store (stock.service.lock_records), the claims in product order, then stock in
+product order. A product is in one unposted count at
 most: `stock_count_claims` has it as its key, so two counts that add it at once meet there.
 Setting products to zero locks no stock: one statement reads every balance at one moment, after
-the claims are taken, because a count that just gave a claim up has corrected the stock.
+the claims are taken, because a count that just gave a claim up has corrected the stock. It keeps
+out every document and mend while it runs, so that each is clearly before or after the entries.
 
 More than CHUNK products are posted by the worker, CHUNK a transaction. What is to be done is
 written down when posting starts, and each transaction holds the count's row, so it does not
@@ -60,7 +64,13 @@ from supermarket.stock.count_models import (
 from supermarket.stock.count_rules import Area
 from supermarket.stock.models import StockBalance, StockMovement
 from supermarket.stock.rules import MAX_DELTA, MovementType
-from supermarket.stock.service import in_category, lock_stock, record_movement
+from supermarket.stock.service import (
+    StockNow,
+    in_category,
+    lock_records,
+    lock_stock,
+    record_movement,
+)
 from supermarket.stores.service import lock_counter
 from supermarket.suppliers import service as suppliers
 
@@ -324,20 +334,33 @@ _RECEIVED = text(
     """
 )
 
+
+def _posted_after(place: str) -> str:
+    """Whether the document that movement `c` corrects was posted after a place in the ledger. A
+    line of a delivery has a place even if nothing of it came."""
+    return f"""(
+        c.reference_type = 'goods_receipt' AND EXISTS (
+            SELECT FROM goods_receipt_lines d
+            WHERE d.receipt_id = c.reference_id AND d.product_id = c.product_id
+              AND d.ledger_position > {place}
+        )
+        OR c.reference_type = 'supplier_return' AND EXISTS (
+            SELECT FROM stock_movements d
+            WHERE d.store_id = c.store_id AND d.product_id = c.product_id
+              AND d.occurred_at >= :since AND d.id > {place}
+              AND d.movement_type = 'supplier_return' AND d.reference_id = c.reference_id
+        )
+    )"""
+
+
 # Corrections made after a place in the ledger, on documents that were posted before it. (The
 # void of a supplier return is one too: the goods never left.)
 _CORRECTED = text(
-    """
+    f"""
     SELECT CAST(coalesce(sum(c.quantity_delta), 0) AS bigint) FROM stock_movements c
     WHERE c.store_id = :store_id AND c.product_id = :product_id AND c.occurred_at >= :since
       AND c.movement_type = 'receipt_correction' AND c.id > :place
-      AND NOT EXISTS (
-          SELECT FROM stock_movements d
-          WHERE d.store_id = c.store_id AND d.product_id = c.product_id
-            AND d.occurred_at >= :since AND d.id > :place
-            AND d.movement_type IN ('received', 'supplier_return')
-            AND d.reference_type = c.reference_type AND d.reference_id = c.reference_id
-      )
+      AND NOT {_posted_after(":place")}
     """
 )
 
@@ -587,12 +610,16 @@ def list_entries(
         stmt = stmt.where(StockCountEntry.product_id == product_id)
     if cursor:
         try:
-            stmt = stmt.where(place < UUID(cursor))
+            last_place, last_id = map(UUID, cursor.split("."))
         except ValueError as exc:
             raise ValidationFailed("Invalid cursor", code="invalid_cursor") from exc
-    rows = ctx.session.execute(stmt.order_by(place.desc()).limit(limit + 1)).all()
+        stmt = stmt.where(tuple_(place, StockCountEntry.id) < tuple_(last_place, last_id))
+    rows = ctx.session.execute(
+        stmt.order_by(place.desc(), StockCountEntry.id.desc()).limit(limit + 1)
+    ).all()
     items = [EntryRow(*row) for row in rows[:limit]]
-    return items, str(items[-1].entry.ledger_position) if len(rows) > limit else None
+    last = items[-1].entry if len(rows) > limit else None
+    return items, f"{last.ledger_position}.{last.id}" if last else None
 
 
 def list_products(
@@ -625,10 +652,14 @@ def _by_sku(stmt, cursor: str | None, limit: int):
 
 # ---- the review -------------------------------------------------------------------------------
 
-# Per product: what was counted and what was expected, as count_rules.expected works it out (a
-# test holds the two together).
+# Per product: what was counted and what was expected, as count_rules.expected works it out, and
+# the places from which count_rules.records_changed looks for mends (tests hold them together).
 _COUNTED = """
-    SELECT product_id, counted,
+    SELECT product_id, counted, last_at,
+           CASE WHEN stockroom_at IS NULL THEN last_at
+                ELSE coalesce(shelf_at, last_at) END AS reference_at,
+           CASE WHEN shelf_at IS NULL THEN last_at
+                ELSE coalesce(stockroom_at, last_at) END AS goods_seen_at,
            CASE WHEN shelf_at IS NULL OR stockroom_at IS NULL THEN last_balance
                 ELSE shelf_balance + stockroom_received - shelf_received
                      + CASE WHEN stockroom_at < shelf_at THEN shelf_corrected ELSE 0 END
@@ -636,6 +667,7 @@ _COUNTED = """
     FROM (
         SELECT product_id, CAST(sum(quantity) AS bigint) AS counted,
                (array_agg(balance_at_entry ORDER BY ledger_position DESC))[1] AS last_balance,
+               (array_agg(ledger_position ORDER BY ledger_position DESC))[1] AS last_at,
                (array_agg(ledger_position ORDER BY ledger_position DESC)
                    FILTER (WHERE area = 'shelf'))[1] AS shelf_at,
                (array_agg(balance_at_entry ORDER BY ledger_position DESC)
@@ -654,26 +686,76 @@ _COUNTED = """
     ) entries
 """
 
-# The cost of a line: once it is posted, the one it was posted at; before, the one it would be.
-# `kind` puts the lines in groups: a difference with a known value, one without, no difference.
+
+def _with_mends(counted: str, only: str = "") -> str:
+    """The start of a statement: `counted`, rows of _COUNTED, and `mended`, the products among them
+    with a count_rules.records_changed. It starts from the mends, which are few and have an index
+    of their own (stock_movements_mends_idx, with this same condition). `only` limits them."""
+    return f"""
+    WITH counted AS MATERIALIZED ({counted}),
+    mends AS MATERIALIZED (
+        SELECT * FROM stock_movements
+        WHERE store_id = :store_id AND occurred_at >= :since {only}
+          AND (movement_type = 'receipt_correction'
+               OR movement_type IN ('count_correction', 'opening_balance')
+                  AND reference_type IS DISTINCT FROM 'stock_count')
+    ),
+    mended AS MATERIALIZED (
+        SELECT c.product_id, CAST(sum(c.quantity_delta) AS bigint) AS quantity
+        FROM mends c JOIN counted e ON e.product_id = c.product_id
+        WHERE c.movement_type <> 'receipt_correction' AND c.id > e.reference_at
+           OR c.movement_type = 'receipt_correction' AND c.id > e.last_at
+              AND NOT {_posted_after("e.goods_seen_at")}
+        GROUP BY c.product_id
+    )"""
+
+
+# `expected` has the records' changes in it: as they are now, or, once a product is posted, as they
+# were then. The cost of a line: once it is posted, the one it was posted at; before, the one it
+# would be. `kind` puts the lines in groups: a difference with a known value, one without, no
+# difference.
 _LINES = f"""
-    WITH counted AS MATERIALIZED ({_COUNTED}),
-    priced AS (
-        SELECT c.product_id, c.counted, c.expected, c.counted - c.expected AS difference,
-               CASE WHEN r.movement_id IS NOT NULL THEN r.unit_cost_micro
-                    ELSE coalesce(b.avg_cost_micro, offer.unit_cost_micro) END AS cost,
+    {_with_mends(_COUNTED)},
+    changed AS (
+        SELECT e.product_id, e.counted, e.expected,
+               CASE WHEN r.done_at IS NOT NULL THEN r.records_changed
+                    WHEN :fixed THEN 0 ELSE coalesce(m.quantity, 0) END AS records_changed,
+               r.movement_id, r.unit_cost_micro, r.error,
                CASE WHEN r.product_id IS NULL THEN NULL WHEN r.done_at IS NULL THEN 'waiting'
-                    WHEN r.error IS NULL THEN 'posted' ELSE 'failed' END AS result,
-               r.error
-        FROM counted c
-        LEFT JOIN stock_balances b ON b.store_id = :store_id AND b.product_id = c.product_id
-        LEFT JOIN ({suppliers.PREFERRED_COSTS}) offer ON offer.product_id = c.product_id
+                    WHEN r.error IS NULL THEN 'posted' ELSE 'failed' END AS result
+        FROM counted e
+        LEFT JOIN mended m ON m.product_id = e.product_id
         LEFT JOIN LATERAL (
             SELECT * FROM stock_count_results
-            WHERE count_id = :count_id AND product_id = c.product_id LIMIT 1
+            WHERE count_id = :count_id AND product_id = e.product_id LIMIT 1
         ) r ON true
+    ),
+    priced AS (
+        SELECT c.product_id, c.counted, c.expected + c.records_changed AS expected,
+               c.records_changed, c.counted - c.expected - c.records_changed AS difference,
+               CASE WHEN c.movement_id IS NOT NULL THEN c.unit_cost_micro
+                    ELSE coalesce(b.avg_cost_micro, offer.unit_cost_micro) END AS cost,
+               c.result, c.error
+        FROM changed c
+        LEFT JOIN stock_balances b ON b.store_id = :store_id AND b.product_id = c.product_id
+        LEFT JOIN ({suppliers.PREFERRED_COSTS}) offer ON offer.product_id = c.product_id
     )
 """
+
+
+def _of_count(count: StockCount) -> dict[str, Any]:
+    """The parameters of a statement about what a count found."""
+    return {
+        "count_id": count.id,
+        "store_id": count.store_id,
+        "since": count.created_at - _MARGIN,
+    }
+
+
+def _of_lines(count: StockCount) -> dict[str, Any]:
+    """Those of _LINES. What was done to the records later no longer touches a closed count."""
+    return _of_count(count) | {"fixed": count.status in ("posted", "cancelled")}
+
 
 _REVIEW = text(
     f"""
@@ -721,7 +803,8 @@ class ReviewLine:
     name: dict[str, str]
     unit_type: str
     counted: int
-    expected: int
+    expected: int  # with records_changed
+    records_changed: int  # since it was counted
     difference: int
     unit_cost_micro: int | None
     result: str | None  # waiting, posted, failed; None: there is nothing to post, or not yet
@@ -771,9 +854,8 @@ def review_lines(
     )
     rows = ctx.session.execute(
         _REVIEW,
-        {
-            "store_id": count.store_id,
-            "count_id": count.id,
+        _of_lines(count)
+        | {
             "costs": Permission.COSTS_VIEW in ctx.permissions,
             "only_failed": only_failed,
             "limit": limit + 1,
@@ -788,6 +870,7 @@ def review_lines(
             r.unit_type,
             r.counted,
             r.expected,
+            r.records_changed,
             r.difference,
             r.cost,
             r.result,
@@ -804,7 +887,7 @@ def review_lines(
 
 def review_totals(ctx: Ctx, count_id: UUID) -> ReviewTotals:
     count = get_count(ctx, count_id)
-    row = ctx.session.execute(_TOTALS, {"store_id": count.store_id, "count_id": count.id}).one()
+    row = ctx.session.execute(_TOTALS, _of_lines(count)).one()
     return ReviewTotals(
         row.products,
         row.different,
@@ -918,7 +1001,7 @@ _ZERO_ENTRIES = text(
                SELECT coalesce(sum(m.quantity_delta), 0) FROM stock_movements m
                WHERE m.store_id = c.store_id AND m.product_id = c.product_id
                  AND m.occurred_at >= :since AND m.movement_type IN {_ARRIVALS}
-           ), 0, uuidv7(), :counted_by, :counted_at
+           ), 0, :place, :counted_by, :counted_at
     FROM stock_count_claims c
     LEFT JOIN stock_balances b ON b.store_id = c.store_id AND b.product_id = c.product_id
     WHERE c.count_id = :count_id AND (
@@ -941,6 +1024,7 @@ def set_to_zero(ctx: Ctx, count_id: UUID) -> tuple[StockCount, int, int]:
     session = ctx.session
     count = _lock_count(ctx, count_id)
     _require_review(count)
+    lock_records(ctx, exclusive=True)
     session.execute(
         upsert(StockCountClaim)
         .from_select(
@@ -958,6 +1042,7 @@ def set_to_zero(ctx: Ctx, count_id: UUID) -> tuple[StockCount, int, int]:
             {
                 "count_id": count.id,
                 "since": count.created_at - _MARGIN,
+                "place": uuid7(),
                 "counted_by": ctx.actor.user_id,
                 "counted_at": ctx.clock.now(),
             },
@@ -973,11 +1058,23 @@ def set_to_zero(ctx: Ctx, count_id: UUID) -> tuple[StockCount, int, int]:
 
 # ---- posting ----------------------------------------------------------------------------------
 
+# Also a product whose difference is explained by now: its result says so.
 _DIFFERENCES = text(
     f"""
-    INSERT INTO stock_count_results (count_id, product_id, counted, expected)
-    SELECT :count_id, product_id, counted, expected FROM ({_COUNTED}) counted
-    WHERE counted <> expected
+    {_with_mends(_COUNTED)}
+    INSERT INTO stock_count_results (count_id, product_id, counted, expected, records_changed)
+    SELECT :count_id, e.product_id, e.counted, e.expected, coalesce(m.quantity, 0)
+    FROM counted e LEFT JOIN mended m ON m.product_id = e.product_id
+    WHERE e.counted <> e.expected OR m.quantity <> 0
+    ON CONFLICT DO NOTHING
+    """
+)
+
+_ONE = "AND product_id = :product_id"
+_CHANGED_NOW = text(
+    f"""
+    {_with_mends(_COUNTED.replace("GROUP BY", f"{_ONE} GROUP BY"), _ONE)}
+    SELECT quantity FROM mended
     """
 )
 
@@ -1012,7 +1109,7 @@ def post_count(ctx: Ctx, count_id: UUID, version: int) -> StockCount:
     _require_review(count)
     if count.version != version:
         raise Conflict("The count was changed since you reviewed it", code="count_changed")
-    different = _rows(session.execute(_DIFFERENCES, {"count_id": count.id}))
+    different = _rows(session.execute(_DIFFERENCES, _of_count(count)))
     count.status = "posting"
     count.posted_by = ctx.actor.user_id
     session.flush()
@@ -1030,10 +1127,16 @@ def _is_the_connections_fault(exc: Exception) -> bool:
     )
 
 
-def _correct(ctx: Ctx, count: StockCount, product_id: UUID, difference: int, cost: int | None):
-    """Move the stock of one product. Returns the movement, and whether the product had no
-    average cost and got `cost`."""
-    stock = lock_stock(ctx, [product_id])[product_id]
+def _correct(
+    ctx: Ctx,
+    count: StockCount,
+    product_id: UUID,
+    stock: StockNow,
+    difference: int,
+    cost: int | None,
+) -> tuple[StockMovement, bool]:
+    """Move the stock of one product, which is locked and is `stock` now. Returns the movement,
+    and whether the product had no average cost and got `cost`."""
     kind = MovementType.COUNT_CORRECTION
     if difference > 0 and stock.quantity == 0:
         moved = ctx.session.scalar(
@@ -1065,39 +1168,51 @@ def _post_some(ctx: Ctx, count: StockCount) -> tuple[int, int]:
     session = ctx.session
     result = StockCountResult
     waiting = session.execute(
-        select(result.product_id, (result.counted - result.expected).label("difference"))
+        select(result.product_id, (result.counted - result.expected).label("found"))
         .where(result.count_id == count.id, result.done_at.is_(None))
         .order_by(result.product_id)
         .limit(CHUNK + 1)
     ).all()
     last, waiting = len(waiting) <= CHUNK, waiting[:CHUNK]
-    costs = suppliers.preferred_costs(session, [w.product_id for w in waiting])
+    product_ids = [w.product_id for w in waiting]
+    costs = suppliers.preferred_costs(session, product_ids)
     # Up to 100,000 rows, so before any stock is locked.
     products = _give_up_claims(ctx, count) if last else 0
     done = []
-    for product_id, difference in waiting:
+    for product_id, found in waiting:
+        # From here on the tills wait for this product, and nobody mends its records.
+        stock = lock_stock(ctx, [product_id])[product_id]
+        records_changed = (
+            session.scalar(_CHANGED_NOW, _of_count(count) | {"product_id": product_id}) or 0
+        )
+        difference = found - records_changed
         outcome: dict[str, Any] = {
             "count_id": count.id,
             "product_id": product_id,
+            "records_changed": records_changed,
+            "correction": difference,
             "movement_id": None,
             "unit_cost_micro": None,
             "set_average": False,
             "error": None,
         }
+        done.append(outcome)
+        if difference == 0:
+            continue
         try:
             with session.begin_nested():
-                movement, found = _correct(
-                    ctx, count, product_id, difference, costs.get(product_id)
+                movement, set_average = _correct(
+                    ctx, count, product_id, stock, difference, costs.get(product_id)
                 )
                 outcome["movement_id"] = movement.id
                 outcome["unit_cost_micro"] = movement.unit_cost_micro
-                outcome["set_average"] = found
+                outcome["set_average"] = set_average
         except Exception as exc:
             if _is_the_connections_fault(exc):
                 raise
             logger.warning("stock count %s: product %s failed", count.id, product_id, exc_info=True)
+            outcome["correction"] = None
             outcome["error"] = exc.code if isinstance(exc, DomainError) else type(exc).__name__
-        done.append(outcome)
     if done:
         now = ctx.clock.now()
         session.execute(update(result), [outcome | {"done_at": now} for outcome in done])
@@ -1112,12 +1227,11 @@ def _close(ctx: Ctx, count: StockCount, products: int) -> None:
     count.posted_at = ctx.clock.now()
     ctx.session.flush()
     result = StockCountResult
-    failed = result.error.is_not(None)
     up, down, wrong = ctx.session.execute(
         select(
-            func.count().filter(result.counted > result.expected, ~failed),
-            func.count().filter(result.counted < result.expected, ~failed),
-            func.count().filter(failed),
+            func.count().filter(result.correction > 0),
+            func.count().filter(result.correction < 0),
+            func.count(result.error),
         ).where(result.count_id == count.id)
     ).one()
     not_found = ctx.session.scalar(
@@ -1172,5 +1286,13 @@ def post_next(session: Session, clock: Clock, waiting: Waiting) -> Posted:
     count = _lock_count(ctx, waiting.count_id)
     if count.status != "posting":  # someone else finished it
         return Posted(0, 0, True)
+    waiting_now = session.scalar(
+        select(func.count()).where(
+            StockCountResult.count_id == count.id, StockCountResult.done_at.is_(None)
+        )
+    )
+    if (waiting_now or 0) <= CHUNK:
+        # The records of a product that agreed when posting started may have changed since.
+        session.execute(_DIFFERENCES, _of_count(count))
     products, failed = _post_some(ctx, count)
     return Posted(products, failed, count.status == "posted")

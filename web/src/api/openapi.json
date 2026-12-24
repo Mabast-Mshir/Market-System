@@ -2195,7 +2195,7 @@
         "type": "object"
       },
       "CountProgressOut": {
-        "description": "Of the products that differ.",
+        "description": "Of the products that differ, or whose records changed since they were counted.",
         "properties": {
           "done": {
             "title": "Done",
@@ -9519,6 +9519,10 @@
             "title": "Product Id",
             "type": "string"
           },
+          "records_changed": {
+            "title": "Records Changed",
+            "type": "integer"
+          },
           "result": {
             "anyOf": [
               {
@@ -9577,6 +9581,7 @@
           "unit_type",
           "counted",
           "expected",
+          "records_changed",
           "difference",
           "unit_cost_micro",
           "value_minor",

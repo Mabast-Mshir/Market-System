@@ -7,7 +7,7 @@ it is. A quantity of 0 means the goods never came. A product that is missing fro
 cannot be added: it is received as another delivery, without an order.
 
 Lock order: the receipt's row, its order's row, the supply lock (shared) and that of the product
-whose supplier cost changes, then the product and its stock.
+whose supplier cost changes, the store's records (shared), then the product and its stock.
 """
 
 from collections.abc import Collection
@@ -41,7 +41,7 @@ from supermarket.purchasing.receipts import Cost
 from supermarket.stock.batches import Delivered, tracks_expiry
 from supermarket.stock.costing import unit_cost_micro
 from supermarket.stock.rules import MAX_DELTA
-from supermarket.stock.service import correct_receipt, lock_stock, required_reason
+from supermarket.stock.service import correct_receipt, lock_records, lock_stock, required_reason
 from supermarket.stores.service import get_store
 from supermarket.suppliers import service as suppliers
 
@@ -314,6 +314,7 @@ def correct_line(
             {line.product_id: [(new.pack_size, new.pack_cost_minor)]},
             replacing=(old.pack_size, old.pack_cost_minor),
         )
+    lock_records(ctx)
     now = ctx.clock.now()
     correction_id = uuid7()
     delivered = _delivered(new)

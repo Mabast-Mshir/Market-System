@@ -3344,7 +3344,7 @@ export interface components {
         };
         /**
          * CountProgressOut
-         * @description Of the products that differ.
+         * @description Of the products that differ, or whose records changed since they were counted.
          */
         CountProgressOut: {
             /** Done */
@@ -6013,6 +6013,8 @@ export interface components {
              * Format: uuid
              */
             product_id: string;
+            /** Records Changed */
+            records_changed: number;
             /** Result */
             result: ("waiting" | "posted" | "failed") | null;
             /** Sku */

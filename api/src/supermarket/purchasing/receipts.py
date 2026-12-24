@@ -6,8 +6,9 @@ a request that arrives late can neither undo a colleague's edit nor bring a line
 receiver may continue any draft. Nothing moves before posting, which happens once.
 
 Lock order: the receipt's row, its order's row, the supply lock (shared) and those of the
-products whose supplier cost changes, `store_counters`, then stock in product order. Everything
-that can be refused or prepared comes before stock, because the tills wait for it.
+products whose supplier cost changes, `store_counters`, the store's records (shared), then stock
+in product order. Everything that can be refused or prepared comes before stock, because the tills
+wait for it.
 
 Costs. A line takes its pack cost when it is saved: from the order's line, else from what the
 supplier's product costs now. Someone with costs.view may type another one; from then on the
@@ -51,7 +52,7 @@ from supermarket.purchasing.receipt_models import (
 from supermarket.stock.batches import NewBatch, tracks_expiry
 from supermarket.stock.costing import unit_cost_micro
 from supermarket.stock.rules import MAX_DELTA, MovementType
-from supermarket.stock.service import StockNow, lock_stock, record_movement
+from supermarket.stock.service import StockNow, lock_records, lock_stock, record_movement
 from supermarket.stores.models import Store
 from supermarket.stores.service import get_store, lock_counter
 from supermarket.suppliers import service as suppliers
@@ -729,6 +730,7 @@ def post_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
             typed.setdefault(line.product_id, []).append((line.pack_size, line.pack_cost_minor))
     suppliers.record_delivery_costs(ctx, receipt.supplier_id, typed)
     counter = lock_counter(session, store.id)
+    lock_records(ctx)
     # The delivery is judged and recorded at one moment, read once nothing is waited for but stock.
     now = ctx.clock.now()
     _refuse_expiry_dates(ctx, store, lines, now)

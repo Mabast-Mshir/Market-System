@@ -67,7 +67,7 @@ class CountPostBody(BaseModel):
 
 
 class CountProgressOut(BaseModel):
-    """Of the products that differ."""
+    """Of the products that differ, or whose records changed since they were counted."""
 
     done: int  # failed ones included
     total: int
@@ -138,7 +138,10 @@ class ReviewLineOut(BaseModel):
     name: dict[str, str]
     unit_type: UnitType
     counted: int
-    expected: int
+    expected: int  # when it was counted, and records_changed
+    # Mended in the records since it was counted (deliveries corrected, supplier returns voided,
+    # corrections by hand): already in `expected`. 0: nothing was.
+    records_changed: int
     difference: int
     unit_cost_micro: int | None  # null without costs.view, or unknown, like the value
     value_minor: int | None  # of the difference, below 0 for goods that are missing
@@ -249,6 +252,7 @@ def _line_out(line: ReviewLine, costs: bool) -> ReviewLineOut:
         unit_type=line.unit_type,
         counted=line.counted,
         expected=line.expected,
+        records_changed=line.records_changed,
         difference=line.difference,
         unit_cost_micro=cost,
         value_minor=_value(line.difference, cost),

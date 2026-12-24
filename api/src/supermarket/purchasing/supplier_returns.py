@@ -7,7 +7,8 @@ once the caller confirms it: the balance then goes negative.
 Voiding, once and with a reason, brings the goods back at the cost they left at and into the
 batches they left. It never changes the average.
 
-Lock order: the return's row, `store_counters`, then stock in product order.
+Lock order: the return's row, `store_counters`, the store's records (shared), then stock in
+product order.
 """
 
 from collections.abc import Sequence
@@ -36,6 +37,7 @@ from supermarket.stock.models import StockBatch
 from supermarket.stock.rules import MAX_DELTA, MovementType
 from supermarket.stock.service import (
     StockNow,
+    lock_records,
     lock_stock,
     record_movement,
     required_reason,
@@ -258,6 +260,7 @@ def create_supplier_return(ctx: Ctx, data: SupplierReturnIn) -> SupplierReturn:
     raced = _replay(ctx, data.idempotency_key, request_hash)  # committed while we waited
     if raced is not None:
         return raced
+    lock_records(ctx)
     now = ctx.clock.now()
     made = SupplierReturn(
         id=uuid7(),
@@ -368,6 +371,7 @@ def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> SupplierRetu
             return made
         raise Conflict("The return was already voided", code="supplier_return_voided")
     lines = lines_of(session, made.id)
+    lock_records(ctx)
     lock_stock(ctx, [ln.product_id for ln in lines])
     # Read under the locks: a correction may just have moved a batch to its right date.
     drawn = drawn_by(session, [ln.movement_id for ln in lines])
