@@ -279,7 +279,16 @@
     "lead_time_invalid": "The lead time must be 0 to 365 days",
     "supplier_inactive": "An inactive supplier cannot be preferred",
     "levels_invalid": "The reorder level cannot be below the minimum, and neither can be negative",
-    "pack_size_invalid": "The pack size must be a whole number from 1 to 1,000,000"
+    "pack_size_invalid": "The pack size must be a whole number from 1 to 1,000,000",
+    "supply_import_changed": "The file changed since it was checked; check it again",
+    "supply_import_invalid": "The file has errors; nothing was imported",
+    "unknown_supplier": "No supplier has this code",
+    "duplicate_supplier_row": "The same product and supplier appear on an earlier line",
+    "conflicting_values": "An earlier line gives this product another value",
+    "two_preferred": "Only one supplier of a product can be preferred",
+    "case_pack_size": "Another supplier of this product has this case barcode with a different pack size",
+    "forbidden_column": "You do not have permission to import this column",
+    "forbidden_pack_size": "Changing this pack size needs permission to see costs"
   },
   "products": {
     "list": {

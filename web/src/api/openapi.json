@@ -544,6 +544,32 @@
         "title": "Body_apply_price_list_api_price_lists_apply_post",
         "type": "object"
       },
+      "Body_apply_supply_api_supply_import_apply_post": {
+        "properties": {
+          "batch_id": {
+            "format": "uuid",
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "expected_rows": {
+            "title": "Expected Rows",
+            "type": "integer"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "batch_id",
+          "expected_rows"
+        ],
+        "title": "Body_apply_supply_api_supply_import_apply_post",
+        "type": "object"
+      },
       "Body_check_price_list_api_price_lists_check_post": {
         "properties": {
           "file": {
@@ -557,6 +583,21 @@
           "file"
         ],
         "title": "Body_check_price_list_api_price_lists_check_post",
+        "type": "object"
+      },
+      "Body_check_supply_api_supply_import_check_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_check_supply_api_supply_import_check_post",
         "type": "object"
       },
       "Body_import_csv_api_catalogue_import_post": {
@@ -7962,6 +8003,87 @@
         "title": "SupplierProductPage",
         "type": "object"
       },
+      "SupplyCheck": {
+        "description": "What applying the file would change; the counts are 0 while it has errors.",
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/RowError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "expiry_changed": {
+            "title": "Expiry Changed",
+            "type": "integer"
+          },
+          "levels_changed": {
+            "title": "Levels Changed",
+            "type": "integer"
+          },
+          "offers_added": {
+            "title": "Offers Added",
+            "type": "integer"
+          },
+          "offers_changed": {
+            "title": "Offers Changed",
+            "type": "integer"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "errors",
+          "offers_added",
+          "offers_changed",
+          "levels_changed",
+          "expiry_changed"
+        ],
+        "title": "SupplyCheck",
+        "type": "object"
+      },
+      "SupplyImportResult": {
+        "properties": {
+          "batch_id": {
+            "format": "uuid",
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "expiry_changed": {
+            "title": "Expiry Changed",
+            "type": "integer"
+          },
+          "levels_changed": {
+            "title": "Levels Changed",
+            "type": "integer"
+          },
+          "offers_added": {
+            "title": "Offers Added",
+            "type": "integer"
+          },
+          "offers_changed": {
+            "title": "Offers Changed",
+            "type": "integer"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "batch_id",
+          "rows",
+          "offers_added",
+          "offers_changed",
+          "levels_changed",
+          "expiry_changed"
+        ],
+        "title": "SupplyImportResult",
+        "type": "object"
+      },
       "SupplyIn": {
         "additionalProperties": false,
         "description": "Only the fields sent are changed; `null` removes the levels, or lets the category\ndecide about expiry.",
@@ -13519,6 +13641,102 @@
           }
         },
         "summary": "Put Supplier Product",
+        "tags": [
+          "suppliers"
+        ]
+      }
+    },
+    "/api/supply/export": {
+      "get": {
+        "operationId": "export_supply_api_supply_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export Supply",
+        "tags": [
+          "suppliers"
+        ]
+      }
+    },
+    "/api/supply/import/apply": {
+      "post": {
+        "operationId": "apply_supply_api_supply_import_apply_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_apply_supply_api_supply_import_apply_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Supply",
+        "tags": [
+          "suppliers"
+        ]
+      }
+    },
+    "/api/supply/import/check": {
+      "post": {
+        "operationId": "check_supply_api_supply_import_check_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_check_supply_api_supply_import_check_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyCheck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Supply",
         "tags": [
           "suppliers"
         ]

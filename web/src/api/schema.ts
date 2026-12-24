@@ -1533,6 +1533,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/supply/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Supply */
+        get: operations["export_supply_api_supply_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/supply/import/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Supply */
+        post: operations["apply_supply_api_supply_import_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/supply/import/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Supply */
+        post: operations["check_supply_api_supply_import_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tax-classes": {
         parameters: {
             query?: never;
@@ -1995,8 +2046,31 @@ export interface components {
              */
             file: string;
         };
+        /** Body_apply_supply_api_supply_import_apply_post */
+        Body_apply_supply_api_supply_import_apply_post: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Expected Rows */
+            expected_rows: number;
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
         /** Body_check_price_list_api_price_lists_check_post */
         Body_check_price_list_api_price_lists_check_post: {
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
+        /** Body_check_supply_api_supply_import_check_post */
+        Body_check_supply_api_supply_import_check_post: {
             /**
              * File
              * Format: binary
@@ -4710,6 +4784,42 @@ export interface components {
             items: components["schemas"]["SupplierProductOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+        };
+        /**
+         * SupplyCheck
+         * @description What applying the file would change; the counts are 0 while it has errors.
+         */
+        SupplyCheck: {
+            /** Errors */
+            errors: components["schemas"]["RowError"][];
+            /** Expiry Changed */
+            expiry_changed: number;
+            /** Levels Changed */
+            levels_changed: number;
+            /** Offers Added */
+            offers_added: number;
+            /** Offers Changed */
+            offers_changed: number;
+            /** Rows */
+            rows: number;
+        };
+        /** SupplyImportResult */
+        SupplyImportResult: {
+            /**
+             * Batch Id
+             * Format: uuid
+             */
+            batch_id: string;
+            /** Expiry Changed */
+            expiry_changed: number;
+            /** Levels Changed */
+            levels_changed: number;
+            /** Offers Added */
+            offers_added: number;
+            /** Offers Changed */
+            offers_changed: number;
+            /** Rows */
+            rows: number;
         };
         /**
          * SupplyIn
@@ -8251,6 +8361,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RemovedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_supply_api_supply_export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    apply_supply_api_supply_import_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_apply_supply_api_supply_import_apply_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplyImportResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_supply_api_supply_import_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_check_supply_api_supply_import_check_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplyCheck"];
                 };
             };
             /** @description Validation Error */

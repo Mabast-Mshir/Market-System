@@ -78,6 +78,11 @@ def record(
 
 
 def record_many(ctx: Ctx, entries: list[dict[str, Any]]) -> None:
-    """Insert rows built with `entry_values` in one batched statement."""
+    """Insert rows built with `entry_values` in a few batched statements.
+
+    The ORM leaves None values out and starts a new statement whenever the columns differ from
+    the row before, so rows with the same columns are put together. Their ids keep the order in
+    which they were built."""
     if entries:
-        ctx.session.execute(insert(AuditLog), entries)
+        rows = sorted(entries, key=lambda entry: [value is None for value in entry.values()])
+        ctx.session.execute(insert(AuditLog), rows)

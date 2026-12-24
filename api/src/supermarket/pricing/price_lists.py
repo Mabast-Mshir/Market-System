@@ -12,17 +12,15 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, tuple_
+from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
 from supermarket.audit.models import AuditLog
 from supermarket.auth.models import User
 from supermarket.catalogue.csv_io import (
     ErrorList,
-    MalformedCsv,
     RowError,
-    decode_csv_bytes,
-    iter_records,
-    unescape_cell,
+    read_table,
 )
 from supermarket.catalogue.models import Product
 from supermarket.checkout.rules import business_day_end, contains_card_number
@@ -124,65 +122,13 @@ def _parse_moment(text: str, timezone: str, cutoff: time) -> datetime | None:
         return None
 
 
-def _read(data: bytes, errors: ErrorList) -> tuple[list[tuple[int, dict[str, str]]], int]:
-    """The data rows as {column: cell} with their line numbers, and how many rows were seen."""
-    text = decode_csv_bytes(data)
-    rows: list[tuple[int, dict[str, str]]] = []
-    keys: list[str] | None = None
-    count = 0
-    try:
-        for line, cells in iter_records(text):
-            if keys is None:
-                keys = [c.strip().lower() for c in cells]
-                if not _check_header(keys, line, errors):
-                    return [], 0
-                continue
-            if count >= MAX_ROWS:
-                errors.add(line, None, "too_many_rows", f"More than {MAX_ROWS} rows")
-                break
-            count += 1
-            if len(cells) > len(keys):
-                message = f"{len(cells)} cells but {len(keys)} columns"
-                errors.add(line, None, "column_count", message)
-                continue
-            values: dict[str, str] = {}
-            for key, raw in zip(keys, cells + [""] * (len(keys) - len(cells)), strict=True):
-                if "\x00" in raw:
-                    errors.add(line, key, "invalid_text", "Cell contains an invalid character")
-                    break
-                values[key] = unescape_cell(raw.strip())
-            else:
-                rows.append((line, values))
-    except MalformedCsv as exc:
-        errors.add(exc.line, None, "malformed_csv", str(exc))
-    else:
-        if keys is None:
-            errors.add(1, None, "empty_file", "The file is empty")
-        elif count == 0:
-            errors.add(1, None, "no_rows", "The file has a header but no rows")
-    return rows, count
-
-
-def _check_header(keys: list[str], line: int, errors: ErrorList) -> bool:
-    before = errors.total
-    for i, key in enumerate(keys):
-        if key not in _COLUMNS:
-            errors.add(line, key[:40], "unknown_column", f"Unknown column {key[:40]!r}")
-        elif key in keys[:i]:
-            errors.add(line, key, "duplicate_column", f"Column {key!r} appears twice")
-    for key in _REQUIRED:
-        if key not in keys:
-            errors.add(line, key, "missing_column", f"Column {key} is required")
-    return errors.total == before
-
-
 # ---- check and apply -------------------------------------------------------------------------
 
 
 def _validate(ctx: Ctx, data: bytes, now: datetime) -> PriceListCheck:
     store = _store(ctx)
     errors = ErrorList()
-    rows, count = _read(data, errors)
+    rows, count = read_table(data, errors, columns=_COLUMNS, required=_REQUIRED, max_rows=MAX_ROWS)
 
     wanted = {values["sku"].lower() for _, values in rows if values["sku"]}
     products: dict[str, tuple[UUID, str]] = {}
@@ -251,6 +197,19 @@ def _validate(ctx: Ctx, data: bytes, now: datetime) -> PriceListCheck:
     return PriceListCheck(count, listed, changes)
 
 
+def lock_batch(session: Session, kind: str, batch_id: UUID) -> None:
+    """Held to the end of the transaction: a concurrent twin waits, then replays."""
+    session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"{kind}:{batch_id}", 0)))
+    )
+
+
+def audited_filename(filename: str) -> str | None:
+    """§2: a card number is never stored, not even as a file name."""
+    name = filename.replace("\x00", "")
+    return None if contains_card_number(name) else name[:MAX_FILENAME]
+
+
 def check_price_list(ctx: Ctx, data: bytes) -> PriceListCheck:
     """Validate every row against the database; writes nothing."""
     return _validate(ctx, data, ctx.clock.now())
@@ -283,10 +242,7 @@ def apply_price_list(
     The client names the batch, so a request repeated after an unknown outcome returns the
     first result instead of scheduling the list twice.
     """
-    # held to the end of the transaction: a concurrent twin waits, then replays
-    ctx.session.execute(
-        select(func.pg_advisory_xact_lock(func.hashtextextended(f"price-list:{batch_id}", 0)))
-    )
+    lock_batch(ctx.session, "price-list", batch_id)
     sha256 = hashlib.sha256(data).hexdigest()
     if replay := _replay(ctx, batch_id, sha256, expected_rows):
         return replay
@@ -307,7 +263,6 @@ def apply_price_list(
     rows = [
         NewPrice(c.product_id, c.new_minor, c.effective_from, c.effective_to) for c in check.changes
     ]
-    name = filename.replace("\x00", "")
     with ctx.session.begin_nested():
         schedule_prices(ctx, rows, batch_id=batch_id, now=now)
         audit.record(
@@ -319,8 +274,7 @@ def apply_price_list(
                 "batch_id": batch_id,
                 "rows": len(rows),
                 "sha256": sha256,
-                # §2: a card number is never stored, not even as a file name
-                "filename": None if contains_card_number(name) else name[:MAX_FILENAME],
+                "filename": audited_filename(filename),
             },
         )
     return PriceListResult(scheduled=len(rows), batch_id=batch_id)

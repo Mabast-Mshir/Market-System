@@ -3,23 +3,28 @@
 A supplier's contact name, phone, e-mail, address and notes stay out of audit values: audits
 name the fields that changed, never what they hold.
 
-Every change of a product's suppliers or levels first takes the product's supply lock (an
-advisory lock, so that selling and receiving the product are not held up), then, to make a
-supplier preferred, that supplier's row FOR SHARE, then the locks of the case barcodes it
-records, in code order.
+Every change of a product's suppliers or levels first takes the supply lock, shared, and then
+the product's own (advisory locks, so that selling and receiving are not held up), then the lock
+of the case barcode it records, then, to make a supplier preferred, that supplier's row FOR
+SHARE. The CSV import (supply_csv.py) takes the supply lock exclusively instead: no edit runs
+beside it, so it needs no lock per product or per code.
+
+The rules on supplier rows are functions of their own, used by the single edits here and by the
+import: `check_pack_size`, `check_pack_cost`, `clean_supplier_sku`, `normalised_case`,
+`changes_known_cost`, `final_preferred`, `case_barcode_problems` and `check_levels`.
 
 A supplier is preferred for a product only while it is active (`is_preferred`); the stored
 choice is kept and returns when the supplier is reactivated.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
-from sqlalchemy import func, select, text, tuple_
+from sqlalchemy import Row, func, select, text, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -39,7 +44,7 @@ from supermarket.core.errors import (
     ValidationFailed,
 )
 from supermarket.customers.service import clean_email, clean_phone
-from supermarket.pricing.codes import code_in_use, shop_codes_in_use
+from supermarket.pricing.codes import CHUNK, code_in_use, shop_codes_in_use
 from supermarket.stock.batches import tracks_expiry
 from supermarket.stock.costing import MAX_PACK_COST_MINOR, MAX_PACK_SIZE, unit_cost_micro
 from supermarket.suppliers.models import ProductStockLevel, Supplier, SupplierProduct
@@ -151,9 +156,13 @@ def _clean(value: str | None, limit: int) -> str | None:
     return cleaned
 
 
+def is_supplier_code(text: str) -> bool:
+    return _CODE.fullmatch(text) is not None
+
+
 def _values(data: SupplierIn) -> dict:
     code = data.code.strip()
-    if not _CODE.fullmatch(code):
+    if not is_supplier_code(code):
         raise ValidationFailed(
             "A supplier code is 1 to 20 letters, digits or dashes", code="supplier_code_invalid"
         )
@@ -244,7 +253,7 @@ def list_suppliers(
     """By code, which is also the cursor."""
     stmt = select(Supplier)
     if cursor is not None:
-        if not _CODE.fullmatch(cursor):
+        if not is_supplier_code(cursor):
             raise ValidationFailed("Invalid cursor", code="invalid_cursor")
         stmt = stmt.where(Supplier.code > cursor)
     rows = list(session.scalars(stmt.order_by(Supplier.code).limit(limit + 1)))
@@ -285,14 +294,21 @@ def offers_of_supplier(
     return items, catalogue._encode_cursor(items[-1].product) if more else None
 
 
+def lock_all_supply(session: Session) -> None:
+    """For a writer of many products: waits for the edits under way and holds off new ones."""
+    session.execute(text("select pg_advisory_xact_lock(hashtextextended('supply', 0))"))
+
+
 def _lock_supply(session: Session, product_id: UUID) -> None:
+    session.execute(text("select pg_advisory_xact_lock_shared(hashtextextended('supply', 0))"))
     session.execute(
         text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"),
         {"k": f"supply:{product_id}"},
     )
 
 
-def _snapshot(row: SupplierProduct) -> dict:
+def offer_snapshot(row: SupplierProduct | Row[Any]) -> dict[str, Any]:
+    """The audit payload of a supplier row; shared with the import."""
     return {
         "supplier_id": row.supplier_id,
         "supplier_sku": row.supplier_sku,
@@ -321,7 +337,59 @@ def _need_costs(ctx: Ctx, message: str) -> None:
         raise PermissionDenied(message, details={"missing": [str(Permission.COSTS_VIEW)]})
 
 
-def _normalised_case(raw: str) -> str:
+def check_pack_size(pack_size: int) -> None:
+    if not 1 <= pack_size <= MAX_PACK_SIZE:
+        raise ValidationFailed("Invalid pack size", code="pack_size_invalid")
+
+
+def check_pack_cost(cost: int) -> None:
+    if not 0 <= cost <= MAX_PACK_COST_MINOR:
+        raise ValidationFailed("Invalid pack cost", code="pack_cost_invalid")
+
+
+def clean_supplier_sku(value: str | None) -> str | None:
+    return _clean(value, SKU_MAX)
+
+
+def changes_known_cost(row: SupplierProduct | Row[Any] | None, pack_size: int) -> bool:
+    """Whether a new pack size changes a unit cost: that needs costs.view (R17)."""
+    return row is not None and row.pack_cost_minor is not None and row.pack_size != pack_size
+
+
+class PreferredRefused(Exception):
+    def __init__(self, reason: Literal["supplier_inactive", "two_preferred"], supplier_id: UUID):
+        super().__init__(reason)
+        self.reason = reason
+        self.supplier_id = supplier_id
+
+
+def final_preferred(
+    stored: Mapping[UUID, bool],
+    wanted: Sequence[tuple[UUID, bool | None]],
+    is_active: Callable[[UUID], bool],
+) -> UUID | None:
+    """The supplier a product prefers once `wanted` is saved: each supplier row written, in
+    order, with its choice (None: says nothing). `stored` holds the choices saved now.
+
+    One supplier at most, and only an active one, can be chosen; choosing it takes the place of
+    the present one. The first supplier of a product becomes preferred, unless it says
+    otherwise or is inactive. `is_active` is asked only about a supplier that would become
+    preferred, so it may lock the supplier."""
+    chosen = [supplier_id for supplier_id, choice in wanted if choice]
+    if len(chosen) > 1:
+        raise PreferredRefused("two_preferred", chosen[1])
+    if chosen:
+        if not is_active(chosen[0]):
+            raise PreferredRefused("supplier_inactive", chosen[0])
+        return chosen[0]
+    if not stored and wanted and wanted[0][1] is None:
+        first = wanted[0][0]
+        return first if is_active(first) else None
+    given_up = {supplier_id for supplier_id, choice in wanted if choice is False}
+    return next((s for s, on in stored.items() if on and s not in given_up), None)
+
+
+def normalised_case(raw: str) -> str:
     try:
         return normalise_barcode(raw)
     except InvalidBarcode as exc:
@@ -330,34 +398,37 @@ def _normalised_case(raw: str) -> str:
         ) from exc
 
 
+def _lock_case_code(session: Session, code: str) -> None:
+    session.execute(
+        text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"case:{code}"}
+    )
+
+
 def case_barcode_problems(session: Session, uses: Sequence[CaseUse]) -> list[dict | None]:
     """For each row about to be saved, why its case barcode is refused (the details of a
     `code_in_use`), or None. A code belongs to one product in one pack size, however many
     suppliers record it; nothing else may hold it (R15: not the product's own barcode either).
 
-    The caller holds the supply lock of every product named and keeps the transaction open
-    until the rows are saved: the codes are locked here, in sorted order."""
+    To save the rows, the caller must hold the lock of every code (`_lock_case_code`), or the
+    whole supply lock, until the end of the transaction."""
     codes = sorted({u.code for u in uses if u.code is not None})
     if not codes:
         return [None] * len(uses)
-    for code in codes:
-        session.execute(
-            text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"case:{code}"}
-        )
     replaced = {(u.supplier_id, u.product_id) for u in uses}
     holders: dict[str, set[tuple[UUID, int]]] = {}
     stored: set[str] = set()
-    for row in session.execute(
-        select(
-            SupplierProduct.supplier_id,
-            SupplierProduct.product_id,
-            SupplierProduct.case_barcode,
-            SupplierProduct.pack_size,
-        ).where(SupplierProduct.case_barcode.in_(codes))
-    ):
-        stored.add(row.case_barcode)
-        if (row.supplier_id, row.product_id) not in replaced:
-            holders.setdefault(row.case_barcode, set()).add((row.product_id, row.pack_size))
+    for i in range(0, len(codes), CHUNK):
+        for row in session.execute(
+            select(
+                SupplierProduct.supplier_id,
+                SupplierProduct.product_id,
+                SupplierProduct.case_barcode,
+                SupplierProduct.pack_size,
+            ).where(SupplierProduct.case_barcode.in_(codes[i : i + CHUNK]))
+        ):
+            stored.add(row.case_barcode)
+            if (row.supplier_id, row.product_id) not in replaced:
+                holders.setdefault(row.case_barcode, set()).add((row.product_id, row.pack_size))
     taken = shop_codes_in_use(
         session,
         [u.code for u in uses if u.code and u.code != u.current and u.code not in stored],
@@ -387,12 +458,11 @@ def put_supplier_product(
     sent_cost = "pack_cost_minor" in data.model_fields_set
     if sent_cost:
         _need_costs(ctx, "Setting a cost needs costs.view")
-    if not 1 <= data.pack_size <= MAX_PACK_SIZE:
-        raise ValidationFailed("Invalid pack size", code="pack_size_invalid")
+    check_pack_size(data.pack_size)
     cost = data.pack_cost_minor
-    if cost is not None and not 0 <= cost <= MAX_PACK_COST_MINOR:
-        raise ValidationFailed("Invalid pack cost", code="pack_cost_invalid")
-    supplier_sku = _clean(data.supplier_sku, SKU_MAX)
+    if cost is not None:
+        check_pack_cost(cost)
+    supplier_sku = clean_supplier_sku(data.supplier_sku)
     session = ctx.session
     supplier = get_supplier(session, supplier_id)
     product = catalogue.get_product(session, product_id)
@@ -406,38 +476,44 @@ def put_supplier_product(
         )
     }
     row = rows.get(supplier_id)
-    if row is not None and row.pack_cost_minor is not None and row.pack_size != data.pack_size:
+    if changes_known_cost(row, data.pack_size):
         _need_costs(ctx, "Changing the pack size of a known cost needs costs.view")
-    before = _snapshot(row) if row else None
+    before = offer_snapshot(row) if row else None
     current_case = row.case_barcode if row else None
-    case_barcode = (
-        _normalised_case(data.case_barcode) if (data.case_barcode or "").strip() else None
-    )
+    case_barcode = normalised_case(data.case_barcode) if (data.case_barcode or "").strip() else None
+    if case_barcode is not None:
+        _lock_case_code(session, case_barcode)
     use = CaseUse(supplier_id, product_id, case_barcode, data.pack_size, current_case)
     (problem,) = case_barcode_problems(session, [use])
     if problem is not None:
         raise Conflict("The code is already in use", code="code_in_use", details=problem)
-    was_preferred = row is not None and row.is_preferred
-    preferred = was_preferred if data.is_preferred is None else data.is_preferred
-    # the first supplier of a product becomes preferred, unless it is inactive
-    first = not rows and data.is_preferred is None
-    if first or data.is_preferred:
-        active = session.scalar(
-            select(Supplier.active).where(Supplier.id == supplier_id).with_for_update(read=True)
+
+    def is_active(asked: UUID) -> bool:
+        return bool(
+            session.scalar(
+                select(Supplier.active).where(Supplier.id == asked).with_for_update(read=True)
+            )
         )
-        if first:
-            preferred = bool(active)
-        elif not active:
-            raise Conflict("An inactive supplier cannot be preferred", code="supplier_inactive")
+
+    stored = {r.supplier_id: r.is_preferred for r in rows.values()}
+    try:
+        chosen = final_preferred(stored, [(supplier_id, data.is_preferred)], is_active)
+    except PreferredRefused as exc:  # one row is saved, so it can only be inactive
+        raise Conflict(
+            "An inactive supplier cannot be preferred", code="supplier_inactive"
+        ) from exc
+    preferred = chosen == supplier_id
     now = ctx.clock.now()
     if preferred:
         for other in rows.values():
             if other.supplier_id != supplier_id and other.is_preferred:
-                lost = _snapshot(other)
+                lost = offer_snapshot(other)
                 other.is_preferred = False
                 other.updated_at = now
                 session.flush()  # before the new one: only one may be preferred at a time
-                _audit_offer(ctx, "supplier_product.updated", product_id, lost, _snapshot(other))
+                _audit_offer(
+                    ctx, "supplier_product.updated", product_id, lost, offer_snapshot(other)
+                )
     if row is None:
         row = SupplierProduct(supplier_id=supplier_id, product_id=product_id)
         session.add(row)
@@ -450,7 +526,7 @@ def put_supplier_product(
     row.updated_at = now
     session.flush()
     action = "supplier_product.updated" if before else "supplier_product.added"
-    _audit_offer(ctx, action, product_id, before, _snapshot(row))
+    _audit_offer(ctx, action, product_id, before, offer_snapshot(row))
     return Offer(row, supplier, product)
 
 
@@ -464,7 +540,7 @@ def remove_supplier_product(ctx: Ctx, supplier_id: UUID, product_id: UUID) -> UU
         raise NotFound("The supplier does not supply this product")
     if row.pack_cost_minor is not None:
         _need_costs(ctx, "Removing a known cost needs costs.view")
-    before = _snapshot(row)
+    before = offer_snapshot(row)
     session.delete(row)
     session.flush()
     _audit_offer(ctx, "supplier_product.removed", product_id, before, None)
@@ -505,22 +581,27 @@ def stock_levels(session: Session, store_id: UUID, product_id: UUID) -> ProductS
     return session.get(ProductStockLevel, (store_id, product_id), populate_existing=True)
 
 
-def _level_values(row: ProductStockLevel | None) -> dict:
+def level_values(row: ProductStockLevel | Row[Any] | None) -> dict[str, Any]:
     return {
         "min_level": row.min_level if row else None,
         "reorder_level": row.reorder_level if row else None,
     }
 
 
-def _set_levels(ctx: Ctx, product_id: UUID, levels: LevelsBody | None) -> None:
-    assert ctx.store_id is not None
-    if levels is not None and not 0 <= levels.min_level <= levels.reorder_level <= LEVEL_MAX:
+def check_levels(min_level: int, reorder_level: int) -> None:
+    if not 0 <= min_level <= reorder_level <= LEVEL_MAX:
         raise ValidationFailed(
             "The reorder level cannot be below the minimum", code="levels_invalid"
         )
+
+
+def _set_levels(ctx: Ctx, product_id: UUID, levels: LevelsBody | None) -> None:
+    assert ctx.store_id is not None
+    if levels is not None:
+        check_levels(levels.min_level, levels.reorder_level)
     session = ctx.session
     row = stock_levels(session, ctx.store_id, product_id)
-    before = _level_values(row)
+    before = level_values(row)
     if levels is None:
         if row is None:
             return
@@ -539,7 +620,7 @@ def _set_levels(ctx: Ctx, product_id: UUID, levels: LevelsBody | None) -> None:
         entity_type="product",
         entity_id=product_id,
         before=before,
-        after=_level_values(row),
+        after=level_values(row),
     )
 
 
