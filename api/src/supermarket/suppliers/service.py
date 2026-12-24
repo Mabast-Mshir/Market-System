@@ -19,7 +19,7 @@ choice is kept and returns when the supplier is reactivated.
 """
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
@@ -612,6 +612,26 @@ def last_cost(session: Session, product_id: UUID, supplier_id: UUID | None) -> i
         if cost is not None:
             return cost
     return None
+
+
+# What a base unit costs now from each product's preferred supplier, where that is known: as
+# `offer_cost_micro` says (unit_cost_micro: halves are rounded up).
+PREFERRED_COSTS = """
+    SELECT sp.product_id, CAST(div(
+        2 * CAST(sp.pack_cost_minor AS numeric) * 1000000 + sp.pack_size, 2 * sp.pack_size
+    ) AS bigint) AS unit_cost_micro
+    FROM supplier_products sp
+    JOIN suppliers s ON s.id = sp.supplier_id
+    WHERE sp.is_preferred AND s.active AND sp.pack_cost_minor IS NOT NULL
+"""
+
+
+def preferred_costs(session: Session, product_ids: Collection[UUID]) -> dict[UUID, int]:
+    """`last_cost` of many products at once, without those whose cost is unknown."""
+    rows = session.execute(
+        text(f"{PREFERRED_COSTS} AND sp.product_id = ANY(:ids)"), {"ids": list(product_ids)}
+    )
+    return {row.product_id: row.unit_cost_micro for row in rows}
 
 
 # ---- a product's supply -------------------------------------------------------------------

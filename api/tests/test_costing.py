@@ -86,6 +86,16 @@ def test_replay_worked_examples():
     assert replay(7, None, []) == ([], 7, None)
 
 
+def test_replay_uses_a_cost_found_by_a_count_only_while_none_is_known():
+    # 10 came at an unknown cost, a count found 2 more and the supplier's 40; then 12 at 60
+    history = [Receipt(10, None, 2, cost(40)), Receipt(12, cost(60), 0, cost(99))]
+    assert replay(0, None, history) == ([(0, None), (12, cost(40))], 24, cost(50))
+    # had the 10 been known to cost 50, the count would have found that
+    history[0] = Receipt(10, cost(50), 2, cost(40))
+    assert replay(0, None, history).average == cost(55)
+    assert replay(0, None, [Receipt(0, cost(9), 3, cost(40))]).average == cost(40)
+
+
 def test_value_minor():
     assert value_minor(10, cost(150)) == 1500
     assert value_minor(3, 33_333_333) == 100  # 99.999999

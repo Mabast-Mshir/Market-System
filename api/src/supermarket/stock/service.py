@@ -221,6 +221,8 @@ def _set_balance(
     )
 
 
+_COUNTED = (MovementType.COUNT_CORRECTION, MovementType.OPENING_BALANCE)
+
 # In Session.info: the last movement this session recorded, and its transaction.
 _LAST_MOVEMENT = "stock.last_movement"
 
@@ -261,6 +263,7 @@ def record_movement(
     batch_id: UUID | None = None,
     wasted_return: StockMovement | None = None,
     batches_back: Mapping[UUID, int] | None = None,
+    cost_if_unknown: int | None = None,
     occurred_at: datetime | None = None,
 ) -> StockMovement:
     """Append a ledger row and move the balance, in the caller's transaction.
@@ -268,7 +271,8 @@ def record_movement(
     The balance row is locked before anything is computed, so concurrent callers never lose an
     update to the quantity or the average cost. `unit_cost_micro` is what a delivery cost, or what
     the goods of an undone movement were recorded at (None: unknown); every other movement is
-    stamped with the average. Only a delivery changes the average (and `correct_receipt`).
+    stamped with the average. Only a delivery changes the average (and `correct_receipt`), but
+    `cost_if_unknown`, for a stock count, becomes the average where there is none yet.
 
     `new_batch` is the batch a delivery opens. Stock going out is drawn from the batch
     `batch_id` names, then from the open batches by earliest expiry; one that is empty, or not
@@ -287,6 +291,8 @@ def record_movement(
     corrects = movement_type == MovementType.RECEIPT_CORRECTION
     if unit_cost_micro is not None and not (received or corrects):
         raise ValueError(f"unit_cost_micro is not accepted for {movement_type.value}")
+    if cost_if_unknown is not None and movement_type not in _COUNTED:
+        raise ValueError(f"cost_if_unknown is not accepted for {movement_type.value}")
     if new_batch is not None and not received:
         raise ValueError(f"new_batch is not accepted for {movement_type.value}")
     if batches_back and not (corrects and sum(batches_back.values()) <= quantity_delta):
@@ -302,6 +308,8 @@ def record_movement(
     reason = _clean_reason(reason)
     now = occurred_at or ctx.clock.now()
     quantity, average = _lock_balance(ctx.session, store_id, product_id, now)
+    if average is None:
+        average = cost_if_unknown
     movement = _append(
         ctx,
         product_id=product_id,
@@ -627,6 +635,14 @@ def _decode_expiry_cursor(cursor: str) -> tuple[date, UUID, UUID]:
         raise invalid from exc
 
 
+def in_category(category_id: UUID) -> ColumnElement[bool]:
+    """The condition that a product is in this category or one below it."""
+    tree = select(Category.id).where(Category.id == category_id).cte("tree", recursive=True)
+    # UNION, not UNION ALL: a corrupt cycle ends
+    tree = tree.union(select(Category.id).join(tree, Category.parent_id == tree.c.id))
+    return Product.category_id.in_(select(tree.c.id))
+
+
 def _expiring(store_id: UUID, until: date) -> tuple[ColumnElement[bool], ...]:
     """The conditions of the partial index stock_batches_expiry_idx."""
     return (
@@ -670,10 +686,7 @@ def list_expiring(
         .where(*_expiring(store_id, until))
     )
     if category_id is not None:
-        tree = select(Category.id).where(Category.id == category_id).cte("tree", recursive=True)
-        # UNION, not UNION ALL: a corrupt cycle ends
-        tree = tree.union(select(Category.id).join(tree, Category.parent_id == tree.c.id))
-        stmt = stmt.where(Product.category_id.in_(select(tree.c.id)))
+        stmt = stmt.where(in_category(category_id))
     if after:
         stmt = stmt.where(tuple_(*order) > tuple_(*_decode_expiry_cursor(after)))
     rows = [ExpiringRow(*row) for row in session.execute(stmt.order_by(*order).limit(limit + 1))]

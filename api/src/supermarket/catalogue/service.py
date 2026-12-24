@@ -23,6 +23,7 @@ from supermarket.pricing.codes import code_in_use
 from supermarket.pricing.models import TaxClass
 from supermarket.purchasing.order_models import PurchaseOrderLine
 from supermarket.purchasing.receipt_models import GoodsReceiptLine
+from supermarket.stock.count_models import StockCountClaim
 from supermarket.stock.models import StockMovement
 from supermarket.stores.models import Store
 from supermarket.suppliers.models import ProductStockLevel, SupplierProduct
@@ -263,20 +264,22 @@ def _ensure_no_movements(session: Session, product_id: UUID) -> None:
 
 UNIT_TYPE_IN_USE = (
     "Remove the product's suppliers and stock levels before changing its unit type. "
+    "If it is being counted, post or cancel the count first. "
     "If it is on a purchase order or a delivery, make a new product instead"
 )
 
 
 def supplied_products(session: Session, product_ids: Collection[UUID]) -> set[UUID]:
-    """Those with supplier rows, stock levels, purchase order lines or delivery lines: their
-    pack sizes, levels and quantities are in the product's unit, so the unit type is fixed
-    while they exist (order lines for ever)."""
+    """Those with supplier rows, stock levels, purchase order lines, delivery lines or entries in
+    an unposted stock count: their pack sizes, levels and quantities are in the product's unit,
+    so the unit type is fixed while they exist (order lines for ever)."""
     found: set[UUID] = set()
     for column in (
         SupplierProduct.product_id,
         ProductStockLevel.product_id,
         PurchaseOrderLine.product_id,
         GoodsReceiptLine.product_id,
+        StockCountClaim.product_id,
     ):
         found.update(session.scalars(select(column).where(column.in_(product_ids)).distinct()))
     return found

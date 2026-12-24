@@ -33,12 +33,14 @@ def average_after_receipt(
 
 
 class Receipt(NamedTuple):
-    """Goods received, and by how much all other movements changed the stock between them and
-    the next goods received."""
+    """Goods received, and what happened between them and the next goods received: by how much all
+    other movements changed the stock, and the first cost that a stock count found for a product
+    that had none."""
 
     quantity: int  # 0: they never came
     cost: int | None
     moved_after: int
+    found_after: int | None = None
 
 
 class Replay(NamedTuple):
@@ -48,13 +50,15 @@ class Replay(NamedTuple):
 
 
 def replay(balance: int, average: int | None, receipts: Iterable[Receipt]) -> Replay:
-    """The history of a product's stock from a known point on. Only goods received change the
-    average, so what else moved between two receipts counts as one sum."""
+    """The history of a product's stock from a known point on. Only goods received change a
+    known average, so what else moved between two receipts counts as one sum."""
     before = []
-    for quantity, cost, moved_after in receipts:
+    for quantity, cost, moved_after, found_after in receipts:
         before.append((balance, average))
         if quantity:
             average = average_after_receipt(balance, average, quantity, cost)
+        if average is None:
+            average = found_after
         balance += quantity + moved_after
     return Replay(before, balance, average)
 

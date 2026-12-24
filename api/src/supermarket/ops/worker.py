@@ -70,6 +70,7 @@ def build_scheduler(
         "suggestions": lambda: jobs.job_suggestions(app_engine, clock),
         "mail_retention": lambda: jobs.job_mail_retention(app_engine, clock),
         "send_receipt_emails": lambda: jobs.job_send_receipt_emails(app_engine, settings, clock),
+        "post_counts": lambda: jobs.job_post_counts(app_engine, clock),
         "wal_offsite_sync": lambda: jobs.job_wal_offsite_sync(settings, clock),
         "disk_space": lambda: jobs.job_disk_space(settings),
     }

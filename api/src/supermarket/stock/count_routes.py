@@ -1,0 +1,419 @@
+"""Stock counts. Counting is blind: what the system expects, differences and values are only in
+the answers of the routes that need stock_counts.post; elsewhere the fields that would hint at
+them are null without it. Costs and values are null without costs.view."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
+
+from supermarket.auth.deps import require, require_any
+from supermarket.auth.permissions import Permission
+from supermarket.catalogue.service import MAX_PAGE
+from supermarket.checkout.rules import divide_round
+from supermarket.core.context import Ctx
+from supermarket.stock import counts
+from supermarket.stock.costing import MICRO
+from supermarket.stock.count_models import StockCount
+from supermarket.stock.counts import CountSummary, EntryRow, ReviewLine, Scope
+
+router = APIRouter(prefix="/api/stock-counts", tags=["stock counts"])
+
+ReadCtx = Annotated[
+    Ctx,
+    Depends(
+        require_any(Permission.STOCK_COUNTS_COUNT, Permission.STOCK_COUNTS_POST), scope="function"
+    ),
+]
+CountCtx = Annotated[Ctx, Depends(require(Permission.STOCK_COUNTS_COUNT), scope="function")]
+PostCtx = Annotated[Ctx, Depends(require(Permission.STOCK_COUNTS_POST), scope="function")]
+Limit = Annotated[int, Query(ge=1, le=MAX_PAGE)]
+Status = Literal["open", "review", "posting", "posted", "cancelled"]
+Area = Literal["shelf", "stockroom"]
+UnitType = Literal["each", "weight"]
+
+
+class StockCountBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scope: Scope
+    category_id: UUID | None = None  # with scope category: it and those below it
+
+
+class CountEntryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: UUID
+    area: Area
+    quantity: StrictInt  # base units: pieces, or grams for weighed goods
+
+
+class RecountBody(BaseModel):
+    """`entry_ids`: every entry of the product the client knows of, also those it has sent
+    without an answer yet."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: UUID
+    entry_ids: Annotated[list[UUID], Field(max_length=1000)]
+
+
+class CountPostBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: StrictInt  # the count's, as it was reviewed
+
+
+class CountProgressOut(BaseModel):
+    """Of the products that differ."""
+
+    done: int  # failed ones included
+    total: int
+    failed: int
+
+
+class StockCountOut(BaseModel):
+    id: UUID
+    number: str
+    scope: Scope
+    category_id: UUID | None
+    category_name: dict[str, str] | None
+    status: Status
+    version: int
+    created_by_id: UUID | None
+    created_by_name: str | None
+    created_at: datetime
+    posted_by_id: UUID | None  # who started posting it
+    posted_by_name: str | None
+    posted_at: datetime | None  # when all of it was posted
+
+
+class StockCountDetailOut(StockCountOut):
+    progress: CountProgressOut | None  # once posting started; null without stock_counts.post
+
+
+class StockCountPage(BaseModel):
+    items: list[StockCountOut]
+    next_cursor: str | None
+
+
+class CountEntryOut(BaseModel):
+    id: UUID
+    product_id: UUID
+    sku: str
+    name: dict[str, str]
+    unit_type: UnitType
+    area: Area
+    quantity: int
+    counted_by_id: UUID | None
+    counted_by_name: str | None
+    counted_at: datetime
+    replaced_at: datetime | None  # by a recount: it no longer counts
+    not_found: bool | None  # set to zero by the review; null without stock_counts.post
+
+
+class CountEntryPage(BaseModel):
+    items: list[CountEntryOut]
+    next_cursor: str | None
+
+
+class CountProductOut(BaseModel):
+    product_id: UUID
+    sku: str
+    name: dict[str, str]
+    unit_type: UnitType
+    counted: bool
+
+
+class CountProductPage(BaseModel):
+    items: list[CountProductOut]
+    next_cursor: str | None
+
+
+class ReviewLineOut(BaseModel):
+    product_id: UUID
+    sku: str
+    name: dict[str, str]
+    unit_type: UnitType
+    counted: int
+    expected: int
+    difference: int
+    unit_cost_micro: int | None  # null without costs.view, or unknown, like the value
+    value_minor: int | None  # of the difference, below 0 for goods that are missing
+    result: Literal["waiting", "posted", "failed"] | None  # once posting started, if it differs
+    error: str | None  # why it failed: its stock was left alone
+
+
+class ReviewTotalsOut(BaseModel):
+    products: int  # counted
+    different: int
+    # These three are null without costs.view.
+    without_cost: int | None  # different ones that are not in the values
+    surplus_minor: int | None
+    missing_minor: int | None  # 0 or below
+
+
+class ReviewPage(BaseModel):
+    totals: ReviewTotalsOut | None  # on the first page only
+    items: list[ReviewLineOut]
+    next_cursor: str | None
+
+
+class UncountedOut(BaseModel):
+    product_id: UUID
+    sku: str
+    name: dict[str, str]
+    unit_type: UnitType
+    status: Literal["active", "discontinued"]
+    quantity: int  # what the system says there is
+    unit_cost_micro: int | None  # null without costs.view, or unknown, like the value
+    value_minor: int | None
+    other_count: str | None  # the count that has it: it cannot be set to zero in this one
+
+
+class UncountedPage(BaseModel):
+    count: int  # on all pages
+    items: list[UncountedOut]
+    next_cursor: str | None
+
+
+class SetToZeroOut(BaseModel):
+    count: StockCountDetailOut
+    products: int  # set to zero by this request
+    in_other_count: int  # left out, because another count has them
+
+
+def _summary_out(s: CountSummary) -> StockCountOut:
+    c = s.count
+    return StockCountOut(
+        id=c.id,
+        number=c.number,
+        scope=c.scope,
+        category_id=c.category_id,
+        category_name=s.category_name,
+        status=c.status,
+        version=c.version,
+        created_by_id=c.created_by,
+        created_by_name=s.created_by_name,
+        created_at=c.created_at,
+        posted_by_id=c.posted_by,
+        posted_by_name=s.posted_by_name,
+        posted_at=c.posted_at,
+    )
+
+
+def _may_post(ctx: Ctx) -> bool:
+    return Permission.STOCK_COUNTS_POST in ctx.permissions
+
+
+def _count_out(ctx: Ctx, count: StockCount) -> StockCountDetailOut:
+    progress = None
+    if _may_post(ctx) and count.status in ("posting", "posted"):
+        done = counts.progress(ctx.session, count.id)
+        progress = CountProgressOut(done=done.done, total=done.total, failed=done.failed)
+    summary = _summary_out(counts.summary_of(ctx, count))
+    return StockCountDetailOut(**dict(summary), progress=progress)
+
+
+def _entry_out(ctx: Ctx, row: EntryRow) -> CountEntryOut:
+    entry = row.entry
+    return CountEntryOut(
+        id=entry.id,
+        product_id=entry.product_id,
+        sku=row.product.sku,
+        name=row.product.name,
+        unit_type=row.product.unit_type,
+        area=entry.area,
+        quantity=entry.quantity,
+        counted_by_id=entry.counted_by,
+        counted_by_name=row.counted_by_name,
+        counted_at=entry.counted_at,
+        replaced_at=entry.replaced_at,
+        not_found=entry.not_found if _may_post(ctx) else None,
+    )
+
+
+def _value(quantity: int, cost: int | None) -> int | None:
+    """Of a difference or a balance: below 0 like the quantity, unlike the value of stock."""
+    return None if cost is None else divide_round(quantity * cost, MICRO)
+
+
+def _line_out(line: ReviewLine, costs: bool) -> ReviewLineOut:
+    cost = line.unit_cost_micro if costs else None
+    return ReviewLineOut(
+        product_id=line.product_id,
+        sku=line.sku,
+        name=line.name,
+        unit_type=line.unit_type,
+        counted=line.counted,
+        expected=line.expected,
+        difference=line.difference,
+        unit_cost_micro=cost,
+        value_minor=_value(line.difference, cost),
+        result=line.result,
+        error=line.error,
+    )
+
+
+@router.get("")
+def list_counts(
+    ctx: ReadCtx,
+    status: Status | None = None,
+    cursor: str | None = None,
+    limit: Limit = counts.PAGE_SIZE,
+) -> StockCountPage:
+    """Newest first."""
+    items, next_cursor = counts.list_counts(ctx, status=status, cursor=cursor, limit=limit)
+    return StockCountPage(items=[_summary_out(s) for s in items], next_cursor=next_cursor)
+
+
+@router.put("/{count_id}")
+def create_count(count_id: UUID, body: StockCountBody, ctx: CountCtx) -> StockCountDetailOut:
+    """Start a count under an id the client chose; sent again, it answers the same one."""
+    return _count_out(ctx, counts.create_count(ctx, count_id, body.scope, body.category_id))
+
+
+@router.get("/{count_id}")
+def get_count(count_id: UUID, ctx: ReadCtx) -> StockCountDetailOut:
+    return _count_out(ctx, counts.get_count(ctx, count_id))
+
+
+@router.get("/{count_id}/products")
+def list_products(
+    count_id: UUID, ctx: ReadCtx, cursor: str | None = None, limit: Limit = counts.PAGE_SIZE
+) -> CountProductPage:
+    """What to count in a count of negative stock; empty for the other scopes."""
+    items, next_cursor = counts.list_products(ctx, count_id, cursor=cursor, limit=limit)
+    return CountProductPage(
+        items=[
+            CountProductOut(
+                product_id=p.id, sku=p.sku, name=p.name, unit_type=p.unit_type, counted=counted
+            )
+            for p, counted in items
+        ],
+        next_cursor=next_cursor,
+    )
+
+
+@router.get("/{count_id}/entries")
+def list_entries(
+    count_id: UUID,
+    ctx: ReadCtx,
+    product_id: UUID | None = None,
+    cursor: str | None = None,
+    limit: Limit = counts.PAGE_SIZE,
+) -> CountEntryPage:
+    """The entries that count, the latest first, without those a recount replaced."""
+    items, next_cursor = counts.list_entries(
+        ctx, count_id, product_id=product_id, cursor=cursor, limit=limit
+    )
+    return CountEntryPage(items=[_entry_out(ctx, row) for row in items], next_cursor=next_cursor)
+
+
+@router.put("/{count_id}/entries/{entry_id}")
+def add_entry(count_id: UUID, entry_id: UUID, body: CountEntryBody, ctx: CountCtx) -> CountEntryOut:
+    """Add what was found, under an id the client chose. Sent again, it changes nothing."""
+    entry = counts.add_entry(
+        ctx,
+        count_id,
+        entry_id,
+        product_id=body.product_id,
+        area=body.area,
+        quantity=body.quantity,
+    )
+    return _entry_out(ctx, counts.entry_row(ctx, entry))
+
+
+@router.post("/{count_id}/recount", status_code=204)
+def recount(count_id: UUID, body: RecountBody, ctx: CountCtx) -> None:
+    """Replace a product's entries, so that it can be counted again from nothing."""
+    counts.recount(ctx, count_id, body.product_id, body.entry_ids)
+
+
+@router.post("/{count_id}/to-review")
+def to_review(count_id: UUID, ctx: CountCtx) -> StockCountDetailOut:
+    """Counting is finished: no more entries, unless the count is reopened."""
+    return _count_out(ctx, counts.to_review(ctx, count_id))
+
+
+@router.post("/{count_id}/reopen")
+def reopen(count_id: UUID, ctx: CountCtx) -> StockCountDetailOut:
+    return _count_out(ctx, counts.reopen(ctx, count_id))
+
+
+@router.post("/{count_id}/cancel")
+def cancel(count_id: UUID, ctx: CountCtx) -> StockCountDetailOut:
+    """Until posting starts."""
+    return _count_out(ctx, counts.cancel(ctx, count_id))
+
+
+@router.get("/{count_id}/review")
+def review(
+    count_id: UUID,
+    ctx: PostCtx,
+    only_failed: bool = False,
+    cursor: str | None = None,
+    limit: Limit = counts.PAGE_SIZE,
+) -> ReviewPage:
+    """The counted products, the largest difference in value first, then the differences without
+    a known value by quantity, then those that agree."""
+    costs = Permission.COSTS_VIEW in ctx.permissions
+    items, next_cursor = counts.review_lines(
+        ctx, count_id, only_failed=only_failed, cursor=cursor, limit=limit
+    )
+    totals = None
+    if cursor is None:
+        t = counts.review_totals(ctx, count_id)
+        totals = ReviewTotalsOut(
+            products=t.products,
+            different=t.different,
+            without_cost=t.without_cost if costs else None,
+            surplus_minor=divide_round(t.surplus_micro, MICRO) if costs else None,
+            missing_minor=divide_round(t.missing_micro, MICRO) if costs else None,
+        )
+    return ReviewPage(
+        totals=totals, items=[_line_out(line, costs) for line in items], next_cursor=next_cursor
+    )
+
+
+@router.get("/{count_id}/uncounted")
+def list_uncounted(
+    count_id: UUID, ctx: PostCtx, cursor: str | None = None, limit: Limit = counts.PAGE_SIZE
+) -> UncountedPage:
+    """The products in the count's scope that have stock and were not counted, by SKU."""
+    costs = Permission.COSTS_VIEW in ctx.permissions
+    items, next_cursor, total = counts.list_uncounted(ctx, count_id, cursor=cursor, limit=limit)
+    return UncountedPage(
+        count=total,
+        items=[
+            UncountedOut(
+                product_id=row.product.id,
+                sku=row.product.sku,
+                name=row.product.name,
+                unit_type=row.product.unit_type,
+                status=row.product.status,
+                quantity=row.quantity,
+                unit_cost_micro=row.unit_cost_micro if costs else None,
+                value_minor=_value(row.quantity, row.unit_cost_micro) if costs else None,
+                other_count=row.other_count,
+            )
+            for row in items
+        ],
+        next_cursor=next_cursor,
+    )
+
+
+@router.post("/{count_id}/set-to-zero")
+def set_to_zero(count_id: UUID, ctx: PostCtx) -> SetToZeroOut:
+    """Not found: count 0 of every product that is listed as not counted."""
+    count, products, left_out = counts.set_to_zero(ctx, count_id)
+    return SetToZeroOut(count=_count_out(ctx, count), products=products, in_other_count=left_out)
+
+
+@router.post("/{count_id}/post")
+def post_count(count_id: UUID, body: CountPostBody, ctx: PostCtx) -> StockCountDetailOut:
+    """Correct the stock. A large count is then `posting`: the worker does it, and `progress`
+    tells how far it is."""
+    return _count_out(ctx, counts.post_count(ctx, count_id, body.version))

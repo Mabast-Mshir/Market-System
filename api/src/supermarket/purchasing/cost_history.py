@@ -2,8 +2,10 @@
 
 Every posted delivery line keeps the stock and the average it found. From the corrected line on,
 the goods received are replayed with what is true of each line now, in their place; everything
-else that moved only changes the quantity. Corrections of deliveries are left out: their effect
-is in the lines. So the result is exactly what it would be had each line been typed right.
+else that moved only changes the quantity. Only a stock count that gave a product without an
+average the supplier's cost does so again, if the product still has none by then. Corrections of
+deliveries are left out: their effect is in the lines. So the result is exactly what it would be
+had each line been typed right.
 
 The order is that of the movements' ids, which are given under the lock of the balance row.
 `occurred_at` is read before that lock is waited for, so it can disagree with what really came
@@ -67,6 +69,18 @@ _MOVED = text(
     """
 ).bindparams(bindparam("places", type_=ARRAY(Uuid)))
 
+# The first cost that a stock count gave the product after each line and before the next one.
+_FOUND = text(
+    """
+    SELECT DISTINCT ON (place) width_bucket(r.movement_id, :places) AS place, r.unit_cost_micro
+    FROM stock_count_results r
+    JOIN stock_counts c ON c.id = r.count_id
+    WHERE c.store_id = :store_id AND r.product_id = :product_id
+      AND r.set_average AND r.movement_id > :start
+    ORDER BY place, r.movement_id
+    """
+).bindparams(bindparam("places", type_=ARRAY(Uuid)))
+
 
 def replay_from(
     session: Session,
@@ -126,6 +140,10 @@ def replay_from(
         row.place: row.moved
         for row in session.execute(_MOVED, where | {"places": places, "since": since})
     }
+    found_costs = {
+        row.place: row.unit_cost_micro
+        for row in session.execute(_FOUND, where | {"places": places})
+    }
     receipts = []
     for place, line in enumerate(lines, start=1):
         if line.id == line_id:
@@ -134,7 +152,7 @@ def replay_from(
             brought = line.quantity, None
         else:
             brought = line.quantity, unit_cost_micro(line.pack_cost, line.pack_size)
-        receipts.append(Receipt(*brought, moved.get(place, 0)))
+        receipts.append(Receipt(*brought, moved.get(place, 0), found_costs.get(place)))
     result = replay(start.balance_before, start.average_before_micro, receipts)
     if result.balance != balance:
         return unknown(f"it leads to {result.balance} units, not {balance}")

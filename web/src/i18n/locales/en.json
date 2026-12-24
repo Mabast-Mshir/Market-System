@@ -63,7 +63,7 @@
     "missing_default_locale_name": "A name in the store's main language is required",
     "unknown_tax_class": "That tax class does not exist",
     "unknown_category": "That category does not exist",
-    "unit_type_in_use": "Remove the product's suppliers and stock levels before changing its unit type. If it is on a purchase order or a delivery, make a new product instead.",
+    "unit_type_in_use": "Remove the product's suppliers and stock levels before changing its unit type. If it is being counted, post or cancel the count first. If it is on a purchase order or a delivery, make a new product instead.",
     "unit_type_locked": "The unit type cannot be changed once the product has stock or sales",
     "invalid_barcode": "That barcode is not valid",
     "barcode_taken": "That barcode already belongs to a product",
@@ -330,7 +330,17 @@
     "suggestion_outdated": "The supplier or pack size of a product changed. Refresh the list.",
     "batch_not_accepted": "Stock that is added cannot go into a batch",
     "use_by_of_batch": "Stickers made from a batch carry its expiry date",
-    "expiry_alert_invalid": "Use 0 to 60 days for the expiry warning"
+    "expiry_alert_invalid": "Use 0 to 60 days for the expiry warning",
+    "count_not_open": "This stock count is being reviewed. Reopen it to go on counting.",
+    "count_not_in_review": "Finish counting and review the count first",
+    "count_posted": "This stock count is already being posted",
+    "count_cancelled": "This stock count was cancelled",
+    "count_changed": "The count changed since you reviewed it. Check it again.",
+    "count_category_invalid": "Choose a category for a count by category",
+    "product_not_in_count": "This product is not part of this count",
+    "in_other_count": "This product is being counted in another stock count",
+    "entry_replaced": "This entry was replaced by a recount",
+    "entries_changed": "Someone else added an entry for this product. Check it and try again."
   },
   "products": {
     "list": {
@@ -627,7 +637,8 @@
       "daily_sales": "Daily sales summary",
       "suggestions": "Reorder suggestions",
       "mail_retention": "Old email clean-up",
-      "send_receipt_emails": "Receipt emails"
+      "send_receipt_emails": "Receipt emails",
+      "post_counts": "Posting of large stock counts"
     },
     "jobNever": "{{job}} has not run yet.",
     "diskLow": "Disk space is low where backups or database logs are kept. Free some space or add a disk."

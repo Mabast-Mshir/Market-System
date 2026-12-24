@@ -1,0 +1,1367 @@
+"""Stock counts: entries from phones, recounts, the review, posting, and who sees what."""
+
+import random
+import threading
+import time as timer
+from datetime import timedelta
+from uuid import UUID, uuid4
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from conftest import API_DIR, login
+from factories import make_product, make_store, make_user, system_ctx
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, func, select, text, update
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
+from test_delivery_corrections import correct, delivered, held, sound, without_ids
+from test_goods_in_concurrency import seller, shop, together  # noqa: F401 - shop is a fixture
+from test_purchase_orders import beside, buyer_with, committed, ok  # noqa: F401 - a fixture
+from test_schema_checks import _scratch_db
+from test_suppliers import audits, error, new_supplier, put_product
+from test_supply_import import full_ctx
+
+from supermarket.app import create_app
+from supermarket.auth.permissions import Permission
+from supermarket.catalogue import service as catalogue
+from supermarket.core.errors import Conflict
+from supermarket.ops import jobs
+from supermarket.stock import counts
+from supermarket.stock.batches import NewBatch
+from supermarket.stock.count_models import (
+    StockCount,
+    StockCountClaim,
+    StockCountEntry,
+    StockCountResult,
+)
+from supermarket.stock.count_rules import CountEntry, correction, expected
+from supermarket.stock.ledger_check import verify_ledger
+from supermarket.stock.models import StockBalance, StockMovement
+from supermarket.stock.rules import MovementType
+from supermarket.stock.service import record_movement
+from supermarket.stores.models import Store
+from supermarket.suppliers import service as suppliers
+from supermarket.suppliers.models import SupplierProduct
+
+URL = "/api/stock-counts"
+MICRO = 1_000_000
+
+
+@pytest.fixture
+def world(db, clock, client_as):
+    """A manager and a clerk; MILK (ACME, 12 for 6.00), RICE by weight, EGGS without a supplier."""
+    manager = client_as("manager")
+    store = db.scalars(select(Store)).first()
+    milk = make_product(db, clock, store, sku="MILK-1")
+    rice = make_product(db, clock, store, sku="RICE-1", unit_type="weight")
+    eggs = make_product(db, clock, store, sku="EGGS-1")
+    acme = new_supplier(manager)
+    put_product(manager, acme, milk, pack_size=12, pack_cost_minor=600)
+    return manager, client_as("stock_clerk"), store, acme, milk, rice, eggs
+
+
+def move(db, clock, store, product, quantity, kind=None, **extra):
+    kind = kind or (MovementType.SOLD if quantity < 0 else MovementType.RECEIVED)
+    return record_movement(
+        system_ctx(db, clock, store.id),
+        product_id=getattr(product, "id", product),
+        movement_type=kind,
+        quantity_delta=quantity,
+        reason=None,
+        **extra,
+    )
+
+
+def start(client, scope="scanned", **extra):
+    return ok(client.put(f"{URL}/{uuid4()}", json={"scope": scope} | extra))
+
+
+def enter(client, count, product, quantity, area="shelf", entry_id=None):
+    sent = {"product_id": str(product.id), "area": area, "quantity": quantity}
+    return client.put(f"{URL}/{count['id']}/entries/{entry_id or uuid4()}", json=sent)
+
+
+def redo(client, count, product, *entries):
+    sent = {"product_id": str(product.id), "entry_ids": [str(e) for e in entries]}
+    return client.post(f"{URL}/{count['id']}/recount", json=sent)
+
+
+def act(client, count, action):
+    return client.post(f"{URL}/{count['id']}/{action}")
+
+
+def reviewed(client, count):
+    return ok(act(client, count, "to-review"))
+
+
+def post(client, count, version=None):
+    version = version or ok(client.get(f"{URL}/{count['id']}"))["version"]
+    return client.post(f"{URL}/{count['id']}/post", json={"version": version})
+
+
+def review(client, count, **params):
+    return ok(client.get(f"{URL}/{count['id']}/review", params=params))
+
+
+def lines(client, count, **params):
+    return {
+        r["sku"]: (r["counted"], r["expected"], r["difference"])
+        for r in review(client, count, **params)["items"]
+    }
+
+
+def uncounted(client, count, **params):
+    return ok(client.get(f"{URL}/{count['id']}/uncounted", params=params))
+
+
+def stock(db, store, product):
+    row = db.get(StockBalance, (store.id, product.id), populate_existing=True)
+    return (row.quantity, row.avg_cost_micro) if row else (0, None)
+
+
+def last_move(db, product):
+    return db.scalars(
+        select(StockMovement)
+        .where(StockMovement.product_id == product.id)
+        .order_by(StockMovement.id.desc())
+        .limit(1)
+    ).one()
+
+
+# ---- counting and posting -----------------------------------------------------------------------
+
+
+def test_sales_after_the_count_entry_are_kept(world, db, clock):
+    """The till sells after the entry, during the review and before posting."""
+    manager, clerk, store, _, milk, *_ = world
+    move(db, clock, store, milk, 10, unit_cost_micro=50 * MICRO)
+    count = start(clerk)
+    assert (count["number"], count["status"]) == ("SC-000001", "open")
+    ok(enter(clerk, count, milk, 7))  # 3 are missing
+    move(db, clock, store, milk, -2)
+    reviewed(clerk, count)
+    move(db, clock, store, milk, -1)
+    assert lines(manager, count) == {"MILK-1": (7, 10, -3)}
+    posted = ok(post(manager, count))
+    assert (posted["status"], posted["progress"]) == (
+        "posted",
+        {"done": 1, "total": 1, "failed": 0},
+    )
+    assert stock(db, store, milk) == (4, 50 * MICRO)
+    moved = last_move(db, milk)
+    assert (moved.movement_type, moved.quantity_delta) == ("count_correction", -3)
+    assert (moved.reference_type, str(moved.reference_id)) == ("stock_count", count["id"])
+    assert moved.unit_cost_micro == 50 * MICRO
+    assert ok(post(manager, count)) == posted  # sent again
+    assert stock(db, store, milk)[0] == 4
+    (entry,) = audits(db, "stock_count.post")
+    assert entry.after == {
+        "number": "SC-000001",
+        "products": 1,
+        "not_found": 0,
+        "up": 0,
+        "down": 1,
+        "failed": 0,
+    }
+    sound(db, store)
+
+
+@pytest.mark.parametrize("order", [("shelf", "stockroom"), ("stockroom", "shelf")])
+@pytest.mark.parametrize(
+    "between", ["sale", "delivery", "corrected", "new corrected", "return", "voided", "waste"]
+)
+def test_what_moves_between_the_two_areas(world, db, clock, order, between):
+    """The shelf holds 6 and the stockroom 12, the system says 20: 2 are missing, whatever
+    happens between the two entries."""
+    manager, _, store, acme, milk, *_ = world
+    there = {"shelf": 6, "stockroom": 12}
+    receipt, row = delivered(manager, acme, milk, 20)
+    if between == "corrected":
+        ok(correct(manager, receipt, row, quantity=110))  # it is corrected back below
+    if between == "voided":
+        gone = send_back(manager, acme, milk, 5)
+    count = start(manager)
+    ok(enter(manager, count, milk, there[order[0]], order[0]))
+    if between == "sale":
+        move(db, clock, store, milk, -1)
+        there["shelf"] -= 1
+    elif between == "waste":
+        move(db, clock, store, milk, -1, MovementType.DAMAGED)
+        there["shelf"] -= 1
+    elif between == "delivery":
+        delivered(manager, acme, milk, 10)
+        there["stockroom"] += 10
+    elif between == "corrected":
+        ok(correct(manager, receipt, row, quantity=20))
+    elif between == "new corrected":
+        second, its_row = delivered(manager, acme, milk, 100)
+        ok(correct(manager, second, its_row, quantity=10))
+        there["stockroom"] += 10
+    elif between == "return":
+        send_back(manager, acme, milk, 3)
+        there["stockroom"] -= 3
+    else:
+        ok(manager.post(f"/api/supplier-returns/{gone}/void", json={"reason": "Never left"}))
+    ok(enter(manager, count, milk, there[order[1]], order[1]))
+    move(db, clock, store, milk, -1)
+    reviewed(manager, count)
+    assert lines(manager, count)["MILK-1"][2] == -2
+    ok(post(manager, count))
+    assert stock(db, store, milk)[0] == sum(there.values()) - 1
+    sound(db, store)
+
+
+def send_back(client, supplier, product, quantity):
+    sent = {
+        "supplier_id": supplier["id"],
+        "lines": [{"product_id": str(product.id), "quantity": quantity, "reason": "damaged"}],
+        "idempotency_key": str(uuid4()),
+    }
+    response = client.post("/api/supplier-returns", json=sent)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def test_first_count_gives_opening_stock_and_cost(world, db, clock):
+    manager, clerk, store, _, milk, rice, eggs = world
+    count = start(clerk, "all")
+    ok(enter(clerk, count, milk, 24))
+    ok(enter(clerk, count, milk, 12, "stockroom"))
+    ok(enter(clerk, count, rice, 5_400))  # grams
+    ok(enter(clerk, count, eggs, 0))
+    reviewed(clerk, count)
+    (first, *rest) = review(manager, count)["items"]
+    assert (first["sku"], first["unit_cost_micro"], first["value_minor"]) == (
+        "MILK-1",
+        50 * MICRO,
+        1800,
+    )
+    assert [r["sku"] for r in rest] == ["RICE-1", "EGGS-1"]
+    ok(post(manager, count))
+    assert stock(db, store, milk) == (36, 50 * MICRO)
+    assert stock(db, store, rice) == (5_400, None)
+    for product, cost in ((milk, 50 * MICRO), (rice, None)):
+        moved = last_move(db, product)
+        assert (moved.movement_type, moved.unit_cost_micro) == ("opening_balance", cost)
+    assert db.scalar(select(func.count()).where(StockMovement.product_id == eggs.id)) == 0
+    # the next count of the same product is no opening balance, and the average stays
+    db.execute(update(SupplierProduct).values(pack_cost_minor=1200))
+    again = start(clerk)
+    ok(enter(clerk, again, milk, 40))
+    reviewed(clerk, again)
+    ok(post(manager, again))
+    assert last_move(db, milk).movement_type == "count_correction"
+    assert stock(db, store, milk) == (40, 50 * MICRO)
+
+
+def test_a_product_that_moved_before_has_no_opening_balance(world, db, clock):
+    manager, _, store, _, milk, *_ = world
+    move(db, clock, store, milk, 3)  # at an unknown cost
+    move(db, clock, store, milk, -3)
+    count = start(manager)
+    ok(enter(manager, count, milk, 5))
+    reviewed(manager, count)
+    ok(post(manager, count))
+    moved = last_move(db, milk)
+    assert (moved.movement_type, moved.unit_cost_micro) == ("count_correction", 50 * MICRO)
+    assert stock(db, store, milk) == (5, 50 * MICRO)
+
+
+def test_correction_down_draws_batches(world, db, clock):
+    manager, _, store, _, milk, _, eggs = world
+    today = clock.now().date()
+    for days, quantity in ((40, 6), (10, 4)):
+        batch = NewBatch(None, today + timedelta(days=days))
+        move(db, clock, store, milk, quantity, new_batch=batch)
+        move(db, clock, store, eggs, quantity, new_batch=NewBatch(None, batch.expiry_date))
+    count = start(manager)
+    ok(enter(manager, count, milk, 5))
+    ok(enter(manager, count, eggs, 13))
+    reviewed(manager, count)
+    ok(post(manager, count))
+    assert [q for _, q in held(db, milk)] == [0, 5]  # the earliest first
+    assert [q for _, q in held(db, eggs)] == [4, 6]  # the 3 found have no known batch
+    sound(db, store)
+
+
+# ---- entries from a phone -----------------------------------------------------------------------
+
+
+def test_resending_a_line_does_not_double_it(world, db):
+    _, clerk, _, _, milk, _, eggs = world
+    count, other = start(clerk), start(clerk)
+    entry_id = uuid4()
+    first = ok(enter(clerk, count, milk, 5, entry_id=entry_id))
+    assert ok(enter(clerk, count, milk, 5, entry_id=entry_id)) == first
+    assert db.scalar(select(func.count()).select_from(StockCountEntry)) == 1
+    for sent in (
+        enter(clerk, count, milk, 6, entry_id=entry_id),
+        enter(clerk, count, milk, 5, "stockroom", entry_id=entry_id),
+        enter(clerk, count, eggs, 5, entry_id=entry_id),
+        enter(clerk, other, milk, 5, entry_id=entry_id),
+        redo(clerk, other, milk, entry_id),
+        redo(clerk, count, eggs, entry_id),
+    ):
+        error(sent, 409, "idempotency_conflict")
+    # also when counting is over
+    reviewed(clerk, count)
+    assert ok(enter(clerk, count, milk, 5, entry_id=entry_id)) == first
+
+
+def test_a_count_sent_twice_is_one(world, db, clock):
+    _, clerk, *_ = world
+    count_id = uuid4()
+    first = ok(clerk.put(f"{URL}/{count_id}", json={"scope": "all"}))
+    assert ok(clerk.put(f"{URL}/{count_id}", json={"scope": "all"})) == first
+    sent = clerk.put(f"{URL}/{count_id}", json={"scope": "negative"})
+    error(sent, 409, "idempotency_conflict")
+    assert start(clerk)["number"] == "SC-000002"
+    assert len(audits(db, "stock_count.create")) == 2
+    other = counts.create_count(
+        system_ctx(db, clock, make_store(db, clock, code="OTHER").id), uuid4(), "all"
+    )
+    assert other.number == "SC-000001"
+    error(clerk.get(f"{URL}/{other.id}"), 404, "not_found")
+    error(clerk.put(f"{URL}/{other.id}", json={"scope": "all"}), 409, "idempotency_conflict")
+
+
+def test_a_recount_replaces_and_nothing_comes_back(world, db, clock):
+    manager, clerk, store, _, milk, *_ = world
+    move(db, clock, store, milk, 10)
+    count = start(clerk)
+    old = uuid4()
+    ok(enter(clerk, count, milk, 5, entry_id=old))
+    lost, late = uuid4(), uuid4()  # sent, but no answer: one arrived, one has not yet
+    ok(enter(clerk, count, milk, 1, "stockroom", entry_id=lost))
+    error(redo(clerk, count, milk, old), 409, "entries_changed")
+    assert redo(clerk, count, milk, old, lost, late).status_code == 204
+    assert db.scalar(select(func.count()).select_from(StockCountClaim)) == 0
+
+    new = uuid4()
+    ok(enter(clerk, count, milk, 8, entry_id=new))
+    # everything that was on its way arrives late
+    assert ok(enter(clerk, count, milk, 5, entry_id=old))["replaced_at"] is not None
+    error(enter(clerk, count, milk, 2, entry_id=late), 409, "entry_replaced")
+    assert redo(clerk, count, milk, old, lost, late).status_code == 204
+    listed = ok(clerk.get(f"{URL}/{count['id']}/entries", params={"product_id": str(milk.id)}))
+    assert [(e["id"], e["quantity"]) for e in listed["items"]] == [(str(new), 8)]
+    reviewed(clerk, count)
+    assert lines(manager, count) == {"MILK-1": (8, 10, -2)}
+    # a recount that comes late does not disturb the review, a new one is refused
+    assert redo(clerk, count, milk, old).status_code == 204
+    error(redo(clerk, count, milk, new), 409, "count_not_open")
+
+
+def test_a_recount_without_entries(world):
+    _, clerk, _, _, milk, *_ = world
+    count = start(clerk)
+    assert redo(clerk, count, milk).status_code == 204
+    ok(enter(clerk, count, milk, 1))
+    error(redo(clerk, count, milk), 409, "entries_changed")
+
+
+def test_entries_are_checked(world):
+    _, clerk, _, _, milk, *_ = world
+    count = start(clerk)
+    for quantity in (-1, 10**12 + 1):
+        error(enter(clerk, count, milk, quantity), 422, "quantity_invalid")
+    assert enter(clerk, count, milk, 1.5).status_code == 422
+    assert enter(clerk, count, milk, 1, "cellar").status_code == 422
+    sent = {"product_id": str(uuid4()), "area": "shelf", "quantity": 1}
+    error(clerk.put(f"{URL}/{count['id']}/entries/{uuid4()}", json=sent), 404, "not_found")
+
+
+def test_entries_page_the_latest_first(world):
+    _, clerk, _, _, milk, *_ = world
+    count = start(clerk)
+    for quantity in range(1, 6):
+        ok(enter(clerk, count, milk, quantity))
+    path, seen, cursor = f"{URL}/{count['id']}/entries", [], None
+    while True:
+        page = ok(clerk.get(path, params={"limit": 2} | ({"cursor": cursor} if cursor else {})))
+        seen += [e["quantity"] for e in page["items"]]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert seen == [5, 4, 3, 2, 1]
+    error(clerk.get(path, params={"cursor": "x"}), 422, "invalid_cursor")
+
+
+# ---- status -------------------------------------------------------------------------------------
+
+
+def test_the_life_of_a_count(world, db, clock):
+    manager, clerk, store, _, milk, *_ = world
+    count = start(clerk)
+    error(post(manager, count), 409, "count_not_in_review")
+    error(act(manager, count, "set-to-zero"), 409, "count_not_in_review")
+    ok(enter(clerk, count, milk, 1))
+    before = reviewed(clerk, count)
+    assert reviewed(clerk, count) == before  # sent again
+    error(enter(clerk, count, milk, 1), 409, "count_not_open")
+    assert ok(act(clerk, count, "reopen"))["status"] == "open"
+    assert ok(act(clerk, count, "reopen"))["status"] == "open"
+    ok(enter(clerk, count, milk, 1))
+    reviewed(clerk, count)
+    error(post(manager, count, before["version"]), 409, "count_changed")  # not what was seen
+    ok(post(manager, count))
+    assert stock(db, store, milk)[0] == 2
+    for sent in (
+        enter(clerk, count, milk, 1),
+        redo(clerk, count, milk, uuid4()),
+        *(act(manager, count, a) for a in ("to-review", "reopen", "cancel", "set-to-zero")),
+        manager.get(f"{URL}/{count['id']}/uncounted"),
+    ):
+        error(sent, 409, "count_posted")
+    assert lines(manager, count) == {"MILK-1": (2, 0, 2)}  # still to be read
+
+
+def test_a_cancelled_count_lets_its_products_go(world, db, clock):
+    manager, clerk, store, _, milk, *_ = world
+    count, other = start(clerk), start(clerk)
+    ok(enter(clerk, count, milk, 1))
+    found = error(enter(clerk, other, milk, 1), 409, "in_other_count")
+    assert found["details"] == {"number": "SC-000001"}
+    reviewed(clerk, count)
+    assert ok(act(clerk, count, "cancel"))["status"] == "cancelled"
+    assert ok(act(clerk, count, "cancel"))["status"] == "cancelled"
+    ok(enter(clerk, other, milk, 1))
+    for sent in (
+        enter(clerk, count, milk, 1),
+        *(act(manager, count, a) for a in ("to-review", "reopen", "set-to-zero")),
+        post(manager, count),
+    ):
+        error(sent, 409, "count_cancelled")
+    assert stock(db, store, milk)[0] == 0
+
+
+def test_counts_are_listed(world, clock):
+    _, clerk, *_ = world
+    made = []
+    for _ in range(3):
+        made.append(start(clerk)["number"])
+        clock.set(clock.now() + timedelta(minutes=1))
+    first = ok(clerk.get(URL, params={"limit": 2}))
+    rest = ok(clerk.get(URL, params={"cursor": first["next_cursor"]}))
+    assert [c["number"] for c in first["items"] + rest["items"]] == made[::-1]
+    act(clerk, first["items"][0], "cancel")
+    listed = ok(clerk.get(URL, params={"status": "open"}))["items"]
+    assert [c["number"] for c in listed] == made[1::-1]
+
+
+# ---- scope, and what was not counted ------------------------------------------------------------
+
+
+def test_uncounted_products_untouched_by_default(world, db, clock):
+    manager, clerk, store, _, milk, rice, eggs = world
+    move(db, clock, store, milk, 10)
+    move(db, clock, store, rice, 900)
+    move(db, clock, store, eggs, 2)
+    move(db, clock, store, eggs, -2)  # none left, and none counted: not worth listing
+    count = start(clerk, "all")
+    ok(enter(clerk, count, milk, 9))
+    listed = uncounted(manager, count)
+    assert listed["count"] == 1
+    assert [(r["sku"], r["quantity"]) for r in listed["items"]] == [("RICE-1", 900)]
+    reviewed(clerk, count)
+    ok(post(manager, count))
+    assert (stock(db, store, milk)[0], stock(db, store, rice)[0]) == (9, 900)
+
+
+def test_not_found_sets_zero(world, db, clock):
+    manager, clerk, store, _, milk, rice, eggs = world
+    move(db, clock, store, milk, 10)
+    move(db, clock, store, rice, 900)
+    move(db, clock, store, eggs, -4)
+    catalogue.update_product(
+        system_ctx(db, clock, store.id), rice.id, catalogue.ProductPatch(status="discontinued")
+    )
+    other = start(clerk)
+    ok(enter(clerk, other, eggs, 0))
+    count = start(clerk, "all")
+    ok(enter(clerk, count, milk, 9))
+    before = reviewed(clerk, count)
+    assert [
+        (r["sku"], r["status"], r["other_count"]) for r in uncounted(manager, count)["items"]
+    ] == [
+        ("EGGS-1", "active", "SC-000001"),
+        ("RICE-1", "discontinued", None),
+    ]
+    error(act(clerk, count, "set-to-zero"), 403, "forbidden")
+    done = ok(act(manager, count, "set-to-zero"))
+    assert (done["products"], done["in_other_count"]) == (1, 1)
+    assert done["count"]["version"] == before["version"] + 1
+    again = ok(act(manager, count, "set-to-zero"))
+    assert (again["products"], again["count"]) == (0, done["count"])
+    (entry,) = db.scalars(select(StockCountEntry).where(StockCountEntry.not_found))
+    assert (entry.product_id, entry.quantity, entry.balance_at_entry) == (rice.id, 0, 900)
+    assert db.get(StockCount, UUID(count["id"])).created_by != entry.counted_by is not None
+    (audited,) = audits(db, "stock_count.set_to_zero")
+    assert audited.actor_user_id == entry.counted_by
+    assert audited.after == {"number": "SC-000002", "products": 1, "in_other_count": 1}
+    move(db, clock, store, rice, -100)  # it was there after all: the sale is kept
+    ok(post(manager, count))
+    assert stock(db, store, rice)[0] == -100
+    assert stock(db, store, eggs)[0] == -4
+
+
+def test_a_product_set_to_zero_is_found_after_all(world, db, clock):
+    """Reopened: 700 g were in the stockroom, 100 g of them delivered since."""
+    manager, clerk, store, acme, _, rice, _ = world
+    move(db, clock, store, rice, 900)
+    count = start(clerk, "all")
+    reviewed(clerk, count)
+    ok(act(manager, count, "set-to-zero"))
+    ok(act(clerk, count, "reopen"))
+    delivered(manager, acme, rice, 100)
+    ok(enter(clerk, count, rice, 700, "stockroom"))
+    reviewed(clerk, count)
+    assert lines(manager, count) == {"RICE-1": (700, 1000, -300)}
+
+
+def test_a_category_includes_those_below_it(world, db, clock):
+    manager, clerk, store, _, milk, rice, eggs = world
+    ctx = system_ctx(db, clock, store.id)
+    food = catalogue.create_category(ctx, parent_id=None, name={"en": "Food"})
+    fresh = catalogue.create_category(ctx, parent_id=food.id, name={"en": "Fresh"})
+    milk.category_id, rice.category_id = fresh.id, food.id
+    db.flush()
+    for product in (milk, rice, eggs):
+        move(db, clock, store, product, 10)
+    count = start(clerk, "category", category_id=str(food.id))
+    assert count["category_name"] == {"en": "Food"}
+    assert [r["sku"] for r in uncounted(manager, count)["items"]] == ["MILK-1", "RICE-1"]
+    ok(enter(clerk, count, milk, 10))
+    error(enter(clerk, count, eggs, 10), 409, "product_not_in_count")
+    reviewed(clerk, count)
+    assert ok(act(manager, count, "set-to-zero"))["products"] == 1
+    for sent in (
+        {"scope": "category"},
+        {"scope": "all", "category_id": str(food.id)},
+    ):
+        error(clerk.put(f"{URL}/{uuid4()}", json=sent), 422, "count_category_invalid")
+    missing = {"scope": "category", "category_id": str(uuid4())}
+    error(clerk.put(f"{URL}/{uuid4()}", json=missing), 404, "not_found")
+
+
+def test_a_count_of_negative_stock_keeps_its_products(world, db, clock):
+    manager, clerk, store, _, milk, rice, eggs = world
+    move(db, clock, store, milk, -2)
+    move(db, clock, store, eggs, -1)
+    count = start(clerk, "negative")
+    move(db, clock, store, rice, -5)  # later: not in this count
+    move(db, clock, store, eggs, 3)
+    path = f"{URL}/{count['id']}/products"
+    ok(enter(clerk, count, milk, 4))
+    page = ok(clerk.get(path, params={"limit": 1}))
+    rest = ok(clerk.get(path, params={"cursor": page["next_cursor"]}))
+    listed = page["items"] + rest["items"]
+    assert [(p["sku"], p["counted"]) for p in listed] == [("EGGS-1", False), ("MILK-1", True)]
+    assert "quantity" not in listed[0]
+    error(enter(clerk, count, rice, 1), 409, "product_not_in_count")
+    assert [r["sku"] for r in uncounted(manager, count)["items"]] == ["EGGS-1"]
+    reviewed(clerk, count)
+    ok(post(manager, count))
+    assert stock(db, store, milk)[0] == 4
+
+
+def test_a_scanned_count_lists_nothing_as_uncounted(world, db, clock):
+    manager, clerk, store, _, milk, *_ = world
+    move(db, clock, store, milk, 10)
+    count = start(clerk)
+    assert uncounted(manager, count) == {"count": 0, "items": [], "next_cursor": None}
+
+
+def test_uncounted_products_page_by_sku(world, db, clock):
+    manager, clerk, store, _, milk, rice, eggs = world
+    for product in (milk, rice, eggs):
+        move(db, clock, store, product, 10)
+    count = start(clerk, "all")
+    first = uncounted(manager, count, limit=2)
+    rest = uncounted(manager, count, cursor=first["next_cursor"])
+    assert (first["count"], rest["count"], rest["next_cursor"]) == (3, 3, None)
+    skus = [r["sku"] for r in first["items"] + rest["items"]]
+    assert skus == ["EGGS-1", "MILK-1", "RICE-1"]
+    assert [r["value_minor"] for r in first["items"]] == [None, 500]  # at what ACME asks
+
+
+# ---- the review ---------------------------------------------------------------------------------
+
+
+def test_the_review_shows_the_largest_value_first(world, db, clock):
+    manager, clerk, store, _, milk, rice, eggs = world
+    more = [make_product(db, clock, store, sku=f"X-{n}") for n in range(4)]
+    for product, cost in ((milk, 3), (eggs, 100), (more[0], 7)):
+        move(db, clock, store, product, 50, unit_cost_micro=cost * MICRO)
+    move(db, clock, store, rice, 50)  # no cost known, like the other X
+    count = start(clerk)
+    found = [(milk, 10), (eggs, 47), (more[0], 50), (rice, 45), (more[1], 9), (more[2], 0)]
+    for product, quantity in found:
+        ok(enter(clerk, count, product, quantity))
+    page, seen, cursor = None, [], None
+    while page is None or cursor:
+        page = review(manager, count, limit=2, **({"cursor": cursor} if cursor else {}))
+        assert (page["totals"] is None) == (cursor is not None)
+        seen += [(r["sku"], r["difference"], r["value_minor"]) for r in page["items"]]
+        cursor = page["next_cursor"]
+    assert seen[:4] == [
+        ("EGGS-1", -3, -300),
+        ("MILK-1", -40, -120),
+        ("X-1", 9, None),
+        ("RICE-1", -5, None),
+    ]
+    assert {s[:2] for s in seen[4:]} == {("X-0", 0), ("X-2", 0)}
+    assert review(manager, count)["totals"] == {
+        "products": 6,
+        "different": 4,
+        "without_cost": 2,
+        "surplus_minor": 0,
+        "missing_minor": -420,
+    }
+    for bad in ("x", "WzBd", "WzAsICIxIiwgMV0", "WzUsICIxIiwgIngiXQ"):
+        sent = manager.get(f"{URL}/{count['id']}/review", params={"cursor": bad})
+        error(sent, 422, "invalid_cursor")
+
+
+def test_the_review_works_out_what_the_rules_say(world, db):
+    """The database's arithmetic is that of count_rules, for any entries."""
+    manager, clerk, _, _, milk, *_ = world
+    rng = random.Random(7)
+    count = start(clerk)
+    for _ in range(60):
+        db.execute(text("delete from stock_count_claims"))
+        db.execute(update(StockCountEntry).values(replaced_at=func.now()))
+        for _ in range(rng.randint(1, 5)):
+            entry = ok(
+                enter(clerk, count, milk, rng.randint(0, 9), rng.choice(["shelf", "stockroom"]))
+            )
+            # sm_app may not change these, so as the migration's owner would
+            fake = {
+                "balance_at_entry": rng.randint(-9, 9),
+                "received_at_entry": rng.randint(-9, 9),
+                "corrected_at_entry": rng.randint(-9, 9) if entry["area"] == "shelf" else 0,
+            }
+            row = db.get(StockCountEntry, UUID(entry["id"]))
+            db.expunge(row)
+            db.execute(
+                text(
+                    "insert into stock_count_entries select gen_random_uuid(), count_id, "
+                    "product_id, area, quantity, not_found, :balance_at_entry, "
+                    ":received_at_entry, :corrected_at_entry, ledger_position, counted_by, "
+                    "counted_at from stock_count_entries where id = :id"
+                ),
+                fake | {"id": row.id},
+            )
+            db.execute(
+                update(StockCountEntry)
+                .where(StockCountEntry.id == row.id)
+                .values(replaced_at=func.now())
+            )
+        db.expire_all()
+        live = [
+            CountEntry(
+                e.area, e.quantity, e.balance_at_entry, e.received_at_entry, e.corrected_at_entry
+            )
+            for e in db.scalars(
+                select(StockCountEntry)
+                .where(StockCountEntry.replaced_at.is_(None))
+                .order_by(StockCountEntry.ledger_position)
+            )
+        ]
+        assert lines(manager, count)["MILK-1"][1:] == (expected(live), correction(live))
+
+
+def test_preferred_costs_are_what_an_offer_costs(world, db):
+    *_, milk, _, _ = world
+    offer = db.scalars(select(SupplierProduct).where(SupplierProduct.product_id == milk.id)).one()
+    for size, cost in ((12, 600), (7, 100), (3, 1), (2_000_00, 1), (64, 1), (1_000_000, 10**12)):
+        offer.pack_size, offer.pack_cost_minor = size, cost
+        db.flush()
+        found = suppliers.preferred_costs(db, [milk.id])
+        assert found == {milk.id: suppliers.offer_cost_micro(offer)}
+        assert found[milk.id] == suppliers.last_cost(db, milk.id, None)
+    offer.pack_cost_minor = None
+    db.flush()
+    assert suppliers.preferred_costs(db, [milk.id]) == {}
+
+
+# ---- who sees what ------------------------------------------------------------------------------
+
+
+def test_clerk_cannot_see_expected_or_post(world, db, clock):
+    """7,654,321 are in stock: no answer to the clerk holds that, or anything made from it."""
+    manager, clerk, store, _, milk, rice, eggs = world
+    for product in (milk, rice, eggs):
+        move(db, clock, store, product, 7_654_321, unit_cost_micro=3 * MICRO)
+    answers = []
+
+    def keep(response):
+        answers.append(response)
+        return response
+
+    keep(clerk.put(f"{URL}/{uuid4()}", json={"scope": "all"}))
+    count = answers[0].json()
+    path, entry_id = f"{URL}/{count['id']}", uuid4()
+    for _ in range(2):  # the replay too
+        keep(enter(clerk, count, milk, 5, entry_id=entry_id))
+    keep(enter(clerk, count, milk, 6, entry_id=entry_id))
+    keep(enter(clerk, count, milk, 10**13))
+    keep(redo(clerk, count, milk))
+    other = start(clerk)
+    keep(enter(clerk, other, milk, 1))
+    keep(enter(clerk, count, rice, 5))
+    keep(act(clerk, count, "to-review"))
+    ok(act(manager, count, "set-to-zero"))
+    refused = [
+        clerk.get(f"{path}/review"),
+        clerk.get(f"{path}/uncounted"),
+        act(clerk, count, "set-to-zero"),
+        post(clerk, count),
+    ]
+    for response in refused:
+        error(keep(response), 403, "forbidden")
+    ok(post(manager, count))
+    keep(enter(clerk, count, milk, 5, entry_id=entry_id))
+    keep(enter(clerk, count, milk, 5))
+    for listing in (URL, path, f"{path}/entries", f"{path}/products"):
+        assert keep(clerk.get(listing)).status_code == 200
+    for response in answers:
+        assert "765" not in without_ids(response.text), response.text
+        for word in ("expected", "difference", "value", "balance", "cost"):
+            assert f'"{word}' not in response.text
+    assert ok(clerk.get(path))["progress"] is None
+    entries = ok(clerk.get(f"{path}/entries"))["items"]
+    assert len(entries) == 3 and {e["not_found"] for e in entries} == {None}
+
+
+def test_costs_need_their_permission(world, db, clock, client_as):
+    _, clerk, store, _, milk, rice, eggs = world
+    for product, quantity, cost in ((milk, 10, 1), (eggs, 5, 900)):
+        move(db, clock, store, product, quantity, unit_cost_micro=cost * MICRO)
+    move(db, clock, store, rice, 1, unit_cost_micro=MICRO)
+    count = start(clerk, "all")
+    ok(enter(clerk, count, milk, 0))
+    ok(enter(clerk, count, eggs, 0))
+    poster = buyer_with(db, clock, store, client_as, Permission.STOCK_COUNTS_POST)
+    page = review(poster, count)
+    # by quantity: the order would tell that eggs are worth more
+    assert [r["sku"] for r in page["items"]] == ["MILK-1", "EGGS-1"]
+    assert {(r["unit_cost_micro"], r["value_minor"]) for r in page["items"]} == {(None, None)}
+    assert page["totals"] == {
+        "products": 2,
+        "different": 2,
+        "without_cost": None,
+        "surplus_minor": None,
+        "missing_minor": None,
+    }
+    (left,) = uncounted(poster, count)["items"]
+    assert (left["quantity"], left["unit_cost_micro"], left["value_minor"]) == (1, None, None)
+    error(enter(poster, count, milk, 1), 403, "forbidden")
+    cashier = client_as("cashier")
+    error(cashier.get(URL), 403, "forbidden")
+
+
+# ---- posting many -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def chunk_of_2(monkeypatch):
+    monkeypatch.setattr(counts, "CHUNK", 2)
+
+
+def many(app_engine, clock, world, quantities, scope="scanned"):  # noqa: F811
+    """A committed count in review with one entry for each product; what the ctx was."""
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, world["store"])
+        count = counts.create_count(ctx, uuid4(), scope)
+        for product_id, quantity in quantities.items():
+            counts.add_entry(
+                ctx, count.id, uuid4(), product_id=product_id, area="shelf", quantity=quantity
+            )
+        version = counts.to_review(ctx, count.id).version
+        s.commit()
+        return count.id, version
+
+
+@pytest.fixture
+def five(committed, owner_engine, clock):  # noqa: F811
+    """Five committed products, the two of `committed` among them."""
+    skus = [f"SCMANY-{n}" for n in range(3)]
+    try:
+        with Session(owner_engine) as s:
+            store = s.get(Store, committed["store"])
+            more = [make_product(s, clock, store, sku=sku).id for sku in skus]
+            s.commit()
+        yield committed | {"products": sorted([*committed["products"], *more])}
+    finally:
+        with owner_engine.begin() as conn:
+            for table in (
+                "stock_count_results",
+                "stock_count_dropped_entries",
+                "stock_count_entries",
+                "stock_count_claims",
+                "stock_count_products",
+                "stock_movements",
+                "stock_balances",
+            ):
+                conn.execute(
+                    text(
+                        f"delete from {table} where product_id in "
+                        "(select id from products where sku like 'SCMANY-%')"
+                    )
+                )
+            conn.execute(text("delete from products where sku like 'SCMANY-%'"))
+
+
+def balances(app_engine, world):
+    with Session(app_engine) as s:
+        rows = s.execute(
+            select(StockBalance.product_id, StockBalance.quantity).where(
+                StockBalance.store_id == world["store"]
+            )
+        )
+        return {product_id: quantity for product_id, quantity in rows}
+
+
+def test_large_count_posts_in_chunks_and_resumes(five, app_engine, clock, monkeypatch, chunk_of_2):
+    products = five["products"]
+    quantities = {p: n + 1 for n, p in enumerate(products)}
+    count_id, version = many(app_engine, clock, five, quantities)
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, five["store"])
+        assert counts.post_count(ctx, count_id, version).status == "posting"
+        s.commit()
+        assert counts.progress(s, count_id) == (0, 5, 0)
+        with pytest.raises(Conflict) as refused:
+            counts.reopen(ctx, count_id)
+        assert refused.value.code == "count_posted"
+    assert set(balances(app_engine, five).values()) == {0}
+
+    # the worker stops in its second transaction
+    real, calls = counts.record_movement, []
+
+    def stops(ctx, **kwargs):
+        calls.append(kwargs["product_id"])
+        if len(calls) == 4:
+            raise KeyboardInterrupt
+        return real(ctx, **kwargs)
+
+    monkeypatch.setattr(counts, "record_movement", stops)
+    with pytest.raises(KeyboardInterrupt):
+        jobs.job_post_counts(app_engine, clock)
+    monkeypatch.setattr(counts, "record_movement", real)
+    with Session(app_engine) as s:
+        assert counts.progress(s, count_id) == (2, 5, 0)
+    assert balances(app_engine, five) == dict.fromkeys(products, 0) | {
+        p: quantities[p] for p in products[:2]
+    }
+
+    assert jobs.job_post_counts(app_engine, clock) == {
+        "counts": 1,
+        "products": 3,
+        "failed_products": 0,
+    }
+    assert balances(app_engine, five) == quantities
+    with Session(app_engine) as s:
+        count = s.get(StockCount, count_id)
+        assert (count.status, counts.progress(s, count_id)) == ("posted", (5, 5, 0))
+        assert s.scalar(select(func.count()).select_from(StockCountClaim)) == 0
+        assert verify_ledger(s.connection(), five["store"]) == []
+    idle = jobs.job_post_counts(app_engine, clock)
+    assert jobs.JOB_SCHEDULE["post_counts"].idle(idle)
+
+
+def test_a_product_that_fails_does_not_hold_up_the_rest(five, app_engine, clock, chunk_of_2):
+    first, *rest = five["products"]
+    with Session(app_engine) as s:
+        move(s, clock, s.get(Store, five["store"]), first, -5)
+        s.commit()
+    # 5 below zero and the most that can be entered: the difference is out of bounds
+    count_id, version = many(app_engine, clock, five, {first: 10**12} | dict.fromkeys(rest, 3))
+    with Session(app_engine) as s:
+        counts.post_count(full_ctx(s, clock, five["store"]), count_id, version)
+        s.commit()
+    detail = jobs.job_post_counts(app_engine, clock)
+    assert detail == {"counts": 1, "products": 5, "failed_products": 1}
+    assert balances(app_engine, five) == dict.fromkeys(rest, 3) | {first: -5}
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, five["store"])
+        assert counts.progress(s, count_id) == (5, 5, 1)
+        (line,), after = counts.review_lines(ctx, count_id, only_failed=True, cursor=None)
+        assert (line.product_id, line.result, line.error) == (first, "failed", "invalid_delta")
+        assert after is None and s.get(StockCount, count_id).status == "posted"
+        # it can be counted again
+        count = counts.create_count(ctx, uuid4(), "scanned")
+        counts.add_entry(ctx, count.id, uuid4(), product_id=first, area="shelf", quantity=1)
+
+
+def test_a_count_that_cannot_go_on_does_not_stop_the_others(
+    five, app_engine, clock, monkeypatch, chunk_of_2
+):
+    products = five["products"]
+    ids = []
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, five["store"])
+        for chosen in (products[:3], products[3:]):
+            count = counts.create_count(ctx, uuid4(), "scanned")
+            for p in chosen:
+                counts.add_entry(ctx, count.id, uuid4(), product_id=p, area="shelf", quantity=1)
+            counts.to_review(ctx, count.id)
+            ids.append((count.id, count.version))
+        s.commit()
+        monkeypatch.setattr(counts, "CHUNK", 1)
+        for count_id, version in ids:
+            counts.post_count(ctx, count_id, version)
+        s.commit()
+    real = counts._post_some
+
+    def broken(ctx, count):
+        if count.id == ids[0][0]:
+            raise RuntimeError("no")
+        return real(ctx, count)
+
+    monkeypatch.setattr(counts, "_post_some", broken)
+    with pytest.raises(jobs.JobFailed) as failed:
+        jobs.job_post_counts(app_engine, clock)
+    assert failed.value.detail["counts"] == 1
+    assert [f["count"] for f in failed.value.detail["failures"]] == ["SC-000001"]
+
+
+def test_two_post_the_same_count_at_once(five, app_engine, clock, chunk_of_2):
+    """Two workers beside each other, and the request sent twice: everything once."""
+    quantities = {p: n + 1 for n, p in enumerate(five["products"])}
+    count_id, version = many(app_engine, clock, five, quantities)
+
+    def request(session):
+        ctx = full_ctx(session, clock, five["store"])
+        return counts.post_count(ctx, count_id, version).status
+
+    assert together(app_engine, request, request) == ["posting"] * 2
+
+    def work(session):
+        products = 0
+        (waiting,) = counts.waiting_counts(session)
+        session.commit()
+        while True:
+            done = counts.post_next(session, clock, waiting)
+            session.commit()
+            products += done.products
+            if done.finished:
+                return products
+
+    assert sum(together(app_engine, work, work)) == 5
+    assert balances(app_engine, five) == quantities
+    with Session(app_engine) as s:
+        moves = select(func.count()).where(StockMovement.store_id == five["store"])
+        assert s.scalar(moves) == 5
+
+
+# ---- at the same moment -------------------------------------------------------------------------
+
+
+def adder(clock, world, count_id, product_id, entry_id=None, quantity=1):
+    def add(session):
+        ctx = full_ctx(session, clock, world["store"])
+        return counts.add_entry(
+            ctx,
+            count_id,
+            entry_id or uuid4(),
+            product_id=product_id,
+            area="shelf",
+            quantity=quantity,
+        ).quantity
+
+    return add
+
+
+@pytest.fixture
+def two_counts(committed, app_engine, clock):  # noqa: F811
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, committed["store"])
+        made = [counts.create_count(ctx, uuid4(), "all").id for _ in range(2)]
+        s.commit()
+    return made
+
+
+def test_two_counts_add_one_product_at_once(two_counts, committed, app_engine, clock):  # noqa: F811
+    first, second = (adder(clock, committed, c, committed["product"]) for c in two_counts)
+    with Session(app_engine) as s:
+        first(s)
+        assert beside(app_engine, s, second) == ["in_other_count"]
+    other = committed["products"][1]
+    results = together(
+        app_engine, *(adder(clock, committed, c, other) for c in (*two_counts, *two_counts))
+    )
+    assert sorted(map(str, results)) == ["1", "1", "in_other_count", "in_other_count"]
+
+
+def test_one_entry_twice_at_once(two_counts, committed, app_engine, clock):  # noqa: F811
+    entry_id = uuid4()
+    add = adder(clock, committed, two_counts[0], committed["product"], entry_id, 4)
+    with Session(app_engine) as s:
+        add(s)
+        assert beside(app_engine, s, add) == [4]
+    assert together(app_engine, *[add] * 4) == [4] * 4
+    with Session(app_engine) as s:
+        assert s.scalar(select(func.count()).select_from(StockCountEntry)) == 1
+
+
+def test_an_entry_beside_a_recount_that_names_it(
+    two_counts,
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+):
+    """Whichever is first, the entry does not count afterwards."""
+    count_id, product = two_counts[0], committed["product"]
+    for entry_first in (True, False):
+        entry_id = uuid4()
+        add = adder(clock, committed, count_id, product, entry_id)
+
+        def redo(session, entry_id=entry_id):
+            ctx = full_ctx(session, clock, committed["store"])
+            return counts.recount(ctx, count_id, product, [entry_id])
+
+        first, second = (add, redo) if entry_first else (redo, add)
+        with Session(app_engine) as s:
+            first(s)
+            assert beside(app_engine, s, second) == [None if entry_first else "entry_replaced"]
+        with Session(app_engine) as s:
+            live = select(func.count()).where(StockCountEntry.replaced_at.is_(None))
+            assert s.scalar(live) == 0
+
+
+def test_an_entry_beside_the_end_of_counting(two_counts, committed, app_engine, clock):  # noqa: F811
+    add = adder(clock, committed, two_counts[0], committed["product"])
+    with Session(app_engine) as s:
+        counts.to_review(full_ctx(s, clock, committed["store"]), two_counts[0])
+        assert beside(app_engine, s, add) == ["count_not_open"]
+
+
+def test_an_entry_waits_for_a_sale_and_reads_what_it_left(
+    two_counts,
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+):
+    product = committed["product"]
+    with Session(app_engine) as s:
+        store = s.get(Store, committed["store"])
+        move(s, clock, store, product, -3)
+        beside(app_engine, s, adder(clock, committed, two_counts[0], product))
+    with Session(app_engine) as s:
+        assert s.scalar(select(StockCountEntry.balance_at_entry)) == -3
+
+
+def test_setting_to_zero_after_another_count_posted(
+    two_counts,
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+):
+    """The other count gives the product up while this one waits for it: the zero is compared
+    with the stock as that count corrected it."""
+    product, (one, two) = committed["product"], two_counts
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, committed["store"])
+        move(s, clock, s.get(Store, committed["store"]), product, 10)
+        adder(clock, committed, one, product, quantity=7)(s)
+        version = counts.to_review(ctx, one).version
+        two_version = counts.to_review(ctx, two).version
+        s.commit()
+
+    def zero(session):
+        return counts.set_to_zero(full_ctx(session, clock, committed["store"]), two)[1:]
+
+    with Session(app_engine) as s:
+        counts.post_count(full_ctx(s, clock, committed["store"]), one, version)
+        assert beside(app_engine, s, zero) == [(1, 0)]
+    with Session(app_engine) as s:
+        entry = s.scalars(select(StockCountEntry).where(StockCountEntry.count_id == two)).one()
+        assert entry.balance_at_entry == 7
+        counts.post_count(full_ctx(s, clock, committed["store"]), two, two_version + 1)
+        s.commit()
+    assert balances(app_engine, committed)[product] == 0
+
+
+def test_the_unit_type_is_fixed_while_a_product_is_counted(world, db, clock):
+    _, clerk, store, _, _, _, eggs = world
+    count = start(clerk)
+    ok(enter(clerk, count, eggs, 30))
+    patch = catalogue.ProductPatch(unit_type="weight")
+    with pytest.raises(Conflict) as refused:
+        catalogue.update_product(system_ctx(db, clock, store.id), eggs.id, patch)
+    assert refused.value.code == "unit_type_in_use"
+    ok(act(clerk, count, "cancel"))
+    catalogue.update_product(system_ctx(db, clock, store.id), eggs.id, patch)
+
+
+def test_tills_sell_while_a_large_count_posts(shop, app_engine, clock, monkeypatch):  # noqa: F811
+    """Two tills sell both products while the worker corrects them, one a transaction."""
+    monkeypatch.setattr(counts, "CHUNK", 1)
+    count_id, version = many(app_engine, clock, shop, dict.fromkeys(shop["products"], 9))
+    with Session(app_engine) as s:
+        counts.post_count(full_ctx(s, clock, shop["store"]), count_id, version)
+        s.commit()
+
+    def work(_session):
+        return jobs.job_post_counts(app_engine, clock)["products"]
+
+    assert together(app_engine, work, seller(shop, 0), seller(shop, 1)) == [2, "sold", "sold"]
+    assert balances(app_engine, shop) == dict.fromkeys(shop["products"], 7)
+
+
+# ---- corrections of deliveries after a count ----------------------------------------------------
+
+
+def test_a_delivery_correction_replays_the_cost_a_count_found(world, db, clock):
+    """10 came at an unknown cost; a count finds 2 more, and the 50.00 the supplier asks by
+    now; then 12 came at 70.00: the average is 60.00."""
+    manager, _, store, acme, _, _, eggs = world
+    receipt, row = delivered(manager, acme, eggs, 10)
+    move(db, clock, store, eggs, -10)
+    put_product(manager, acme, eggs, pack_size=1, pack_cost_minor=5000)
+    count = start(manager)
+    ok(enter(manager, count, eggs, 12))
+    reviewed(manager, count)
+    ok(post(manager, count))
+    result = db.scalars(select(StockCountResult)).one()
+    assert (result.set_average, result.unit_cost_micro) == (True, 5000 * MICRO)
+    second, its_row = delivered(manager, acme, eggs, 12, pack_cost_minor=7000)
+    assert stock(db, store, eggs) == (24, 6000 * MICRO)
+    # 3 of the first 10 never came: 9 are left of the count's 12 at 50.00, and 12 at 70.00
+    ok(correct(manager, receipt, row, quantity=7))
+    average = (9 * 5000 * MICRO + 12 * 7000 * MICRO + 10) // 21
+    assert stock(db, store, eggs) == (21, average)
+    # their cost becomes known, 30.00: the count would not have asked the supplier
+    ok(correct(manager, receipt, row, pack_size=1, pack_cost_minor=3000))
+    assert stock(db, store, eggs)[1] == (9 * 3000 * MICRO + 12 * 7000 * MICRO + 10) // 21
+
+
+def test_an_opening_count_before_a_corrected_delivery(world, db, clock):
+    """R52: the first delivery finds what the opening count left, cost included."""
+    manager, _, store, acme, milk, *_ = world
+    count = start(manager)
+    ok(enter(manager, count, milk, 10))
+    reviewed(manager, count)
+    ok(post(manager, count))
+    assert last_move(db, milk).movement_type == "opening_balance"
+    receipt, row = delivered(manager, acme, milk, 10, pack_size=1, pack_cost_minor=100)
+    assert stock(db, store, milk) == (20, 75 * MICRO)
+    ok(correct(manager, receipt, row, quantity=30))
+    assert stock(db, store, milk) == (40, 87_500_000)
+
+
+def test_an_opening_count_after_a_line_that_never_came(world, db, clock):
+    """R52: 0 of a delivery came, all damaged; the opening count then sets the cost. Correcting
+    the line to 5 of unknown cost replays over the opening."""
+    manager, _, store, acme, _, _, eggs = world
+    receipt, row = delivered(manager, acme, eggs, 0, damaged_quantity=5)
+    put_product(manager, acme, eggs, pack_size=1, pack_cost_minor=80)
+    count = start(manager)
+    ok(enter(manager, count, eggs, 10))
+    reviewed(manager, count)
+    ok(post(manager, count))
+    assert last_move(db, eggs).movement_type == "opening_balance"
+    ok(correct(manager, receipt, row, quantity=5))
+    assert stock(db, store, eggs) == (15, 80 * MICRO)
+
+
+# ---- real sessions ------------------------------------------------------------------------------
+
+
+def test_counts_work_on_the_apps_own_sessions(committed, owner_engine, settings, clock):  # noqa: F811
+    """Nothing overridden: every request commits and closes its own session."""
+    with Session(owner_engine) as s:
+        store = s.get(Store, committed["store"])
+        username = make_user(s, clock, store).username
+        first, second = (s.get(catalogue.Product, p) for p in committed["products"])
+        for product in (first, second):
+            move(s, clock, store, product, 5)
+        s.commit()
+        for row in (store, first, second):
+            s.refresh(row)
+        s.expunge_all()
+    with TestClient(create_app(settings, clock=clock)) as client:
+        login(client, username)
+        count, entry_id = start(client, "all"), uuid4()
+        assert ok(client.get(URL))["items"][0]["number"] == "SC-000001"
+        sent = ok(enter(client, count, first, 4, entry_id=entry_id))
+        assert ok(enter(client, count, first, 4, entry_id=entry_id)) == sent
+        assert redo(client, count, first, entry_id).status_code == 204
+        ok(enter(client, count, first, 3))
+        assert len(ok(client.get(f"{URL}/{count['id']}/entries"))["items"]) == 1
+        assert ok(client.get(f"{URL}/{count['id']}/products"))["items"] == []
+        reviewed(client, count)
+        assert ok(act(client, count, "reopen"))["status"] == "open"
+        reviewed(client, count)
+        assert uncounted(client, count)["count"] == 1
+        assert ok(act(client, count, "set-to-zero"))["products"] == 1
+        assert lines(client, count) == {first.sku: (3, 5, -2), second.sku: (0, 5, -5)}
+        assert ok(post(client, count))["status"] == "posted"
+        assert ok(client.get(f"{URL}/{count['id']}"))["progress"]["done"] == 2
+        assert ok(act(client, start(client), "cancel"))["status"] == "cancelled"
+    with Session(owner_engine) as s:
+        assert stock(s, store, first)[0] == 3 and stock(s, store, second)[0] == 0
+
+
+# ---- many products -------------------------------------------------------------------------------
+
+
+@pytest.mark.slow
+def test_a_count_of_100k_products(owner_engine, clock, capsys):
+    """On a database of its own, committed and analysed, as autovacuum leaves it."""
+    admin, name, url = _scratch_db(owner_engine)
+    owner = create_engine(url)
+    app = create_engine(make_url(url).set(username="sm_app"))
+    said = []
+
+    def timed(label, act, limit):
+        started = timer.perf_counter()
+        with Session(app) as s:
+            result = act(full_ctx(s, clock, store_id))
+            s.commit()
+        took = timer.perf_counter() - started
+        said.append(f"{label}: {took:.2f} s")
+        assert took < limit, said
+        return result
+
+    try:
+        cfg = Config(str(API_DIR / "alembic.ini"))
+        cfg.attributes["url"] = url
+        command.upgrade(cfg, "head")
+        with Session(owner) as s:
+            store_id = make_store(s, clock).id
+            template = make_product(s, clock, s.get(Store, store_id), sku="T").id
+            s.commit()
+        p = {"s": store_id, "t": template, "now": clock.now()}
+        for sql in (
+            "insert into products (id, sku, name, unit_type, tax_class_id, search_text, "
+            "created_at, updated_at) select gen_random_uuid(), 'K' || n, name, unit_type, "
+            "tax_class_id, search_text, :now, :now "
+            "from products, generate_series(1, 100000) n where id = :t",
+            "insert into stock_balances (store_id, product_id, quantity, updated_at, "
+            "avg_cost_micro) select :s, id, 20, :now, 1000000 * (1 + length(sku)) "
+            "from products where sku like 'K%'",
+            "insert into stock_movements (id, occurred_at, store_id, product_id, movement_type, "
+            "quantity_delta) select uuidv7(), :now, :s, id, 'received', 20 "
+            "from products where sku like 'K%'",
+            "analyze",
+        ):
+            with owner.begin() as conn:
+                conn.execute(text(sql), p)
+        with Session(app) as s:
+            products = s.scalars(
+                select(StockBalance.product_id).order_by(StockBalance.product_id)
+            ).all()
+
+        def new(ctx):
+            return counts.create_count(ctx, uuid4(), "all").id
+
+        def enter_one(product_id):
+            return lambda ctx: counts.add_entry(
+                ctx, count_id, uuid4(), product_id=product_id, area="shelf", quantity=3
+            )
+
+        count_id = timed("create", new, 2)
+        took = []
+        for product_id in products[:200]:
+            started = timer.perf_counter()
+            with Session(app) as s:
+                enter_one(product_id)(full_ctx(s, clock, store_id))
+                s.commit()
+            took.append((timer.perf_counter() - started) * 1000)
+        took.sort()
+        said.append(f"add an entry: median {took[100]:.1f} ms, p95 {took[190]:.1f} ms")
+
+        # 20,000 products counted by hand: 5,000 of them differ
+        with owner.begin() as conn:
+            for sql in (
+                "insert into stock_count_claims select :s, product_id, :c from stock_balances "
+                "where product_id > :last order by product_id limit 19800",
+                "insert into stock_count_entries (id, count_id, product_id, area, quantity, "
+                "balance_at_entry, received_at_entry, corrected_at_entry, ledger_position, "
+                "counted_at) select uuidv7(), :c, product_id, 'shelf', "
+                "case when row_number() over (order by product_id) <= 4800 then 17 else 20 end, "
+                "20, 20, 0, uuidv7(), :now from stock_count_claims where product_id > :last",
+            ):
+                conn.execute(text(sql), p | {"c": count_id, "last": products[199]})
+        with owner.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(text("analyze"))
+
+        def open_review(ctx):
+            counts.review_lines(ctx, count_id, cursor=None)
+            return counts.review_totals(ctx, count_id)
+
+        timed("to review", lambda ctx: counts.to_review(ctx, count_id), 2)
+        totals = timed("open the review of 20,000", open_review, 5)
+        assert (totals.products, totals.different) == (20_000, 5_000)
+        timed(
+            "list the 80,000 not counted",
+            lambda c: counts.list_uncounted(c, count_id, cursor=None),
+            5,
+        )
+
+        # 5,000 corrections while a till sells five products at a time
+        version = timed(
+            "start posting",
+            lambda c: (
+                counts.post_count(c, count_id, c.session.get(StockCount, count_id).version).version
+            ),
+            10,
+        )
+        assert version
+        stop, sales = threading.Event(), []
+
+        def till():
+            rng = random.Random(1)
+            while not stop.is_set():
+                chosen = sorted(rng.sample(products[:5000], 5))
+                started = timer.perf_counter()
+                with Session(app) as s:
+                    ctx = system_ctx(s, clock, store_id)
+                    for product_id in chosen:
+                        record_movement(
+                            ctx,
+                            product_id=product_id,
+                            movement_type=MovementType.SOLD,
+                            quantity_delta=-1,
+                            reason=None,
+                        )
+                    s.commit()
+                sales.append((timer.perf_counter() - started) * 1000)
+                timer.sleep(0.01)
+
+        thread = threading.Thread(target=till, daemon=True)
+        thread.start()
+        started = timer.perf_counter()
+        try:
+            detail = jobs.job_post_counts(app, clock)
+            took_posting = timer.perf_counter() - started
+        finally:
+            stop.set()
+            thread.join(timeout=30)
+        assert detail == {"counts": 1, "products": 5000, "failed_products": 0}
+        sales.sort()
+        said.append(
+            f"post 5,000 corrections: {took_posting:.1f} s; meanwhile {len(sales)} sales, "
+            f"median {sales[len(sales) // 2]:.0f} ms, p95 {sales[len(sales) * 95 // 100]:.0f} ms, "
+            f"longest {sales[-1]:.0f} ms"
+        )
+
+        count_id = timed("create", new, 2)
+        timed("to review", lambda ctx: counts.to_review(ctx, count_id), 2)
+        _, zeroed, _ = timed("set 100,000 to zero", lambda c: counts.set_to_zero(c, count_id), 60)
+        assert zeroed > 99_000
+        timed("open the review of 100,000", open_review, 15)
+        with Session(app) as s:
+            assert verify_ledger(s.connection(), store_id) == []
+    finally:
+        with capsys.disabled():
+            print("\n" + "\n".join(said))
+        owner.dispose()
+        app.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+        admin.dispose()

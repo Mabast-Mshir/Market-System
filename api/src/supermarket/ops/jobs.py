@@ -40,7 +40,7 @@ from supermarket.ops.retention import (
 )
 from supermarket.ops.targets import WAL_PREFIX, target_from_url
 from supermarket.purchasing import suggestions
-from supermarket.stock import daily_sales
+from supermarket.stock import counts, daily_sales
 from supermarket.stock.ledger_check import verify_ledger
 from supermarket.stored_value.service import expire_due, verify_stored_value_ledger
 
@@ -86,6 +86,10 @@ def _mail_idle(detail: dict[str, Any]) -> bool:
     return not detail.get("attempted")
 
 
+def _counts_idle(detail: dict[str, Any]) -> bool:
+    return not detail.get("counts")
+
+
 JOB_SCHEDULE: dict[str, JobSpec] = {
     "partitions": JobSpec(timedelta(hours=48), cron={"hour": 1, "minute": 0}),
     "backup": JobSpec(timedelta(hours=36), cron={"hour": 2, "minute": 30}),
@@ -104,6 +108,13 @@ JOB_SCHEDULE: dict[str, JobSpec] = {
         timedelta(hours=24),
         interval_minutes=1,
         idle=_mail_idle,
+        heartbeat=timedelta(hours=12),
+    ),
+    # Every minute; recorded every 12 h while no large stock count is being posted.
+    "post_counts": JobSpec(
+        timedelta(hours=24),
+        interval_minutes=1,
+        idle=_counts_idle,
         heartbeat=timedelta(hours=12),
     ),
     # Runs every 5 minutes but records a run only when it uploaded something or failed
@@ -408,6 +419,32 @@ def job_suggestions(engine: Engine, clock: Clock) -> dict[str, Any]:
         counts["suggestions"] += refreshed.products
         counts["without_supplier"] += refreshed.without_supplier
     return _fail_if_any(failures, counts)
+
+
+def job_post_counts(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Go on posting the stock counts that are too large for one request, a few products a
+    transaction (see `counts.post_next`), until they are done. What a stopped run did stays
+    done. A count that cannot go on does not stop the others; products that could not be
+    corrected are shown on their count, and do not fail the run."""
+    with engine.connect() as conn, Session(bind=conn) as session:
+        waiting = counts.waiting_counts(session)
+    detail = {"counts": 0, "products": 0, "failed_products": 0}
+    failures = []
+    for count in waiting:
+        finished = False
+        try:
+            while not finished:
+                with engine.connect() as conn, Session(bind=conn) as session:
+                    done = counts.post_next(session, clock, count)
+                    session.commit()
+                detail["products"] += done.products
+                detail["failed_products"] += done.failed
+                finished = done.finished
+        except Exception as exc:
+            failures.append({"count": count.number, "error": repr(exc)})
+            continue
+        detail["counts"] += 1
+    return _fail_if_any(failures, detail)
 
 
 # At most this many messages are sent in one run.

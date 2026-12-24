@@ -102,6 +102,7 @@ def test_job_schedule_values():
         "suggestions": timedelta(hours=36),
         "mail_retention": timedelta(hours=36),
         "send_receipt_emails": timedelta(hours=24),
+        "post_counts": timedelta(hours=24),
         "wal_offsite_sync": None,  # never stale by age: a closed shop makes no WAL (R37c)
         "disk_space": timedelta(hours=3),
     }

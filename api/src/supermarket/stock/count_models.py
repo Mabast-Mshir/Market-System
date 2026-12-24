@@ -1,0 +1,101 @@
+"""Stock counts. Entries change only under a lock of the count's row (stock/counts.py)."""
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import BigInteger, DateTime, ForeignKey
+from sqlalchemy.orm import Mapped, mapped_column
+
+from supermarket.core.db import Base
+
+
+class StockCount(Base):
+    """Cancelled, never deleted."""
+
+    __tablename__ = "stock_counts"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)  # chosen by the client
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"))
+    number: Mapped[str]
+    scope: Mapped[str]  # all, category, negative, scanned
+    category_id: Mapped[UUID | None] = mapped_column(ForeignKey("categories.id"))
+    status: Mapped[str]  # open, review, posting, posted, cancelled
+    # +1 whenever what a review shows may have changed: reopened, reviewed again, set to zero
+    version: Mapped[int] = mapped_column(default=1)
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    posted_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))  # who started it
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when it ended
+
+
+class StockCountProduct(Base):
+    """Insert-only: the products of a count of negative stock, fixed when it is created."""
+
+    __tablename__ = "stock_count_products"
+
+    count_id: Mapped[UUID] = mapped_column(ForeignKey("stock_counts.id"), primary_key=True)
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"), primary_key=True)
+
+
+class StockCountClaim(Base):
+    """The unposted count that has live entries of a product. There is a row exactly while it
+    has, so a product is in one unposted count at most."""
+
+    __tablename__ = "stock_count_claims"
+
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"), primary_key=True)
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    count_id: Mapped[UUID] = mapped_column(ForeignKey("stock_counts.id"))
+
+
+class StockCountEntry(Base):
+    """What someone found, in base units. Never edited: a recount replaces it."""
+
+    __tablename__ = "stock_count_entries"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)  # chosen by the client
+    count_id: Mapped[UUID] = mapped_column(ForeignKey("stock_counts.id"))
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"))
+    area: Mapped[str]  # shelf, stockroom
+    quantity: Mapped[int] = mapped_column(BigInteger)
+    not_found: Mapped[bool] = mapped_column(default=False)  # a zero set by the review
+    # Read together, under the lock of the product's balance (count_rules.CountEntry).
+    balance_at_entry: Mapped[int] = mapped_column(BigInteger)
+    received_at_entry: Mapped[int] = mapped_column(BigInteger)
+    corrected_at_entry: Mapped[int] = mapped_column(BigInteger)
+    # Its place among the product's movements and entries, like GoodsReceiptLine.ledger_position.
+    ledger_position: Mapped[UUID]
+    counted_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    counted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    replaced_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    replaced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StockCountDroppedEntry(Base):
+    """Insert-only: an id that a recount replaced before its entry arrived."""
+
+    __tablename__ = "stock_count_dropped_entries"
+
+    entry_id: Mapped[UUID] = mapped_column(primary_key=True)
+    count_id: Mapped[UUID] = mapped_column(ForeignKey("stock_counts.id"))
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"))
+    dropped_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    dropped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class StockCountResult(Base):
+    """A product to correct, fixed when posting starts. Done: it has its movement, or why it
+    could not be corrected."""
+
+    __tablename__ = "stock_count_results"
+
+    count_id: Mapped[UUID] = mapped_column(ForeignKey("stock_counts.id"), primary_key=True)
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"), primary_key=True)
+    counted: Mapped[int] = mapped_column(BigInteger)
+    expected: Mapped[int] = mapped_column(BigInteger)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    movement_id: Mapped[UUID | None]
+    unit_cost_micro: Mapped[int | None] = mapped_column(BigInteger)  # as on the movement
+    # The product had no average cost, and got this one (read by purchasing/cost_history.py).
+    set_average: Mapped[bool] = mapped_column(default=False)
+    error: Mapped[str | None]

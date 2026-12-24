@@ -1741,6 +1741,266 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stock-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Counts
+         * @description Newest first.
+         */
+        get: operations["list_counts_api_stock_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Count */
+        get: operations["get_count_api_stock_counts__count_id__get"];
+        /**
+         * Create Count
+         * @description Start a count under an id the client chose; sent again, it answers the same one.
+         */
+        put: operations["create_count_api_stock_counts__count_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel
+         * @description Until posting starts.
+         */
+        post: operations["cancel_api_stock_counts__count_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Entries
+         * @description The entries that count, the latest first, without those a recount replaced.
+         */
+        get: operations["list_entries_api_stock_counts__count_id__entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/entries/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add Entry
+         * @description Add what was found, under an id the client chose. Sent again, it changes nothing.
+         */
+        put: operations["add_entry_api_stock_counts__count_id__entries__entry_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/post": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Count
+         * @description Correct the stock. A large count is then `posting`: the worker does it, and `progress`
+         *     tells how far it is.
+         */
+        post: operations["post_count_api_stock_counts__count_id__post_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Products
+         * @description What to count in a count of negative stock; empty for the other scopes.
+         */
+        get: operations["list_products_api_stock_counts__count_id__products_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/recount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recount
+         * @description Replace a product's entries, so that it can be counted again from nothing.
+         */
+        post: operations["recount_api_stock_counts__count_id__recount_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen */
+        post: operations["reopen_api_stock_counts__count_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review
+         * @description The counted products, the largest difference in value first, then the differences without
+         *     a known value by quantity, then those that agree.
+         */
+        get: operations["review_api_stock_counts__count_id__review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/set-to-zero": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set To Zero
+         * @description Not found: count 0 of every product that is listed as not counted.
+         */
+        post: operations["set_to_zero_api_stock_counts__count_id__set_to_zero_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/to-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * To Review
+         * @description Counting is finished: no more entries, unless the count is reopened.
+         */
+        post: operations["to_review_api_stock_counts__count_id__to_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/uncounted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Uncounted
+         * @description The products in the count's scope that have stock and were not counted, by SKU.
+         */
+        get: operations["list_uncounted_api_stock_counts__count_id__uncounted_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stock/adjustments": {
         parameters: {
             query?: never;
@@ -2982,6 +3242,117 @@ export interface components {
             labels: components["schemas"]["LabelContent"][];
             /** Sheet */
             sheet: string;
+        };
+        /** CountEntryBody */
+        CountEntryBody: {
+            /**
+             * Area
+             * @enum {string}
+             */
+            area: "shelf" | "stockroom";
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+        };
+        /** CountEntryOut */
+        CountEntryOut: {
+            /**
+             * Area
+             * @enum {string}
+             */
+            area: "shelf" | "stockroom";
+            /**
+             * Counted At
+             * Format: date-time
+             */
+            counted_at: string;
+            /** Counted By Id */
+            counted_by_id: string | null;
+            /** Counted By Name */
+            counted_by_name: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Not Found */
+            not_found: boolean | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Replaced At */
+            replaced_at: string | null;
+            /** Sku */
+            sku: string;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** CountEntryPage */
+        CountEntryPage: {
+            /** Items */
+            items: components["schemas"]["CountEntryOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** CountPostBody */
+        CountPostBody: {
+            /** Version */
+            version: number;
+        };
+        /** CountProductOut */
+        CountProductOut: {
+            /** Counted */
+            counted: boolean;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Sku */
+            sku: string;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** CountProductPage */
+        CountProductPage: {
+            /** Items */
+            items: components["schemas"]["CountProductOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
+         * CountProgressOut
+         * @description Of the products that differ.
+         */
+        CountProgressOut: {
+            /** Done */
+            done: number;
+            /** Failed */
+            failed: number;
+            /** Total */
+            total: number;
         };
         /** CreateTaxClassBody */
         CreateTaxClassBody: {
@@ -5418,6 +5789,20 @@ export interface components {
             /** Expires At */
             expires_at: string | null;
         };
+        /**
+         * RecountBody
+         * @description `entry_ids`: every entry of the product the client knows of, also those it has sent
+         *     without an answer yet.
+         */
+        RecountBody: {
+            /** Entry Ids */
+            entry_ids: string[];
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+        };
         /** RedeemedByKind */
         RedeemedByKind: {
             /** Gift Card */
@@ -5608,6 +5993,60 @@ export interface components {
             /** Lines */
             lines: components["schemas"]["ReturnableLineOut"][];
             refund_limits: components["schemas"]["RefundLimitsOut"];
+        };
+        /** ReviewLineOut */
+        ReviewLineOut: {
+            /** Counted */
+            counted: number;
+            /** Difference */
+            difference: number;
+            /** Error */
+            error: string | null;
+            /** Expected */
+            expected: number;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Result */
+            result: ("waiting" | "posted" | "failed") | null;
+            /** Sku */
+            sku: string;
+            /** Unit Cost Micro */
+            unit_cost_micro: number | null;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+            /** Value Minor */
+            value_minor: number | null;
+        };
+        /** ReviewPage */
+        ReviewPage: {
+            /** Items */
+            items: components["schemas"]["ReviewLineOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            totals: components["schemas"]["ReviewTotalsOut"] | null;
+        };
+        /** ReviewTotalsOut */
+        ReviewTotalsOut: {
+            /** Different */
+            different: number;
+            /** Missing Minor */
+            missing_minor: number | null;
+            /** Products */
+            products: number;
+            /** Surplus Minor */
+            surplus_minor: number | null;
+            /** Without Cost */
+            without_cost: number | null;
         };
         /** RowError */
         RowError: {
@@ -5815,6 +6254,14 @@ export interface components {
             /** Q */
             q?: string | null;
         };
+        /** SetToZeroOut */
+        SetToZeroOut: {
+            count: components["schemas"]["StockCountDetailOut"];
+            /** In Other Count */
+            in_other_count: number;
+            /** Products */
+            products: number;
+        };
         /** ShiftOut */
         ShiftOut: {
             /**
@@ -5884,6 +6331,110 @@ export interface components {
         StatusOut: {
             /** Jobs */
             jobs: components["schemas"]["JobStatus"][];
+        };
+        /** StockCountBody */
+        StockCountBody: {
+            /** Category Id */
+            category_id?: string | null;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "all" | "category" | "negative" | "scanned";
+        };
+        /** StockCountDetailOut */
+        StockCountDetailOut: {
+            /** Category Id */
+            category_id: string | null;
+            /** Category Name */
+            category_name: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By Id */
+            created_by_id: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            /** Posted At */
+            posted_at: string | null;
+            /** Posted By Id */
+            posted_by_id: string | null;
+            /** Posted By Name */
+            posted_by_name: string | null;
+            progress: components["schemas"]["CountProgressOut"] | null;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "all" | "category" | "negative" | "scanned";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "review" | "posting" | "posted" | "cancelled";
+            /** Version */
+            version: number;
+        };
+        /** StockCountOut */
+        StockCountOut: {
+            /** Category Id */
+            category_id: string | null;
+            /** Category Name */
+            category_name: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By Id */
+            created_by_id: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Number */
+            number: string;
+            /** Posted At */
+            posted_at: string | null;
+            /** Posted By Id */
+            posted_by_id: string | null;
+            /** Posted By Name */
+            posted_by_name: string | null;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "all" | "category" | "negative" | "scanned";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "review" | "posting" | "posted" | "cancelled";
+            /** Version */
+            version: number;
+        };
+        /** StockCountPage */
+        StockCountPage: {
+            /** Items */
+            items: components["schemas"]["StockCountOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** StockScan */
         StockScan: {
@@ -6608,6 +7159,47 @@ export interface components {
             tax_minor: number;
             /** Total Minor */
             total_minor: number;
+        };
+        /** UncountedOut */
+        UncountedOut: {
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Other Count */
+            other_count: string | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "discontinued";
+            /** Unit Cost Micro */
+            unit_cost_micro: number | null;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+            /** Value Minor */
+            value_minor: number | null;
+        };
+        /** UncountedPage */
+        UncountedPage: {
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["UncountedOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** UpcomingPage */
         UpcomingPage: {
@@ -10379,6 +10971,471 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BalancePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_counts_api_stock_counts_get: {
+        parameters: {
+            query?: {
+                status?: ("open" | "review" | "posting" | "posted" | "cancelled") | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCountPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_count_api_stock_counts__count_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCountDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_count_api_stock_counts__count_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockCountBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCountDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_api_stock_counts__count_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCountDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_entries_api_stock_counts__count_id__entries_get: {
+        parameters: {
+            query?: {
+                product_id?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountEntryPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_entry_api_stock_counts__count_id__entries__entry_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CountEntryBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountEntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_count_api_stock_counts__count_id__post_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CountPostBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCountDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_products_api_stock_counts__count_id__products_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CountProductPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recount_api_stock_counts__count_id__recount_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecountBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_api_stock_counts__count_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCountDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_api_stock_counts__count_id__review_get: {
+        parameters: {
+            query?: {
+                only_failed?: boolean;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_to_zero_api_stock_counts__count_id__set_to_zero_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetToZeroOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    to_review_api_stock_counts__count_id__to_review_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCountDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_uncounted_api_stock_counts__count_id__uncounted_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UncountedPage"];
                 };
             };
             /** @description Validation Error */
