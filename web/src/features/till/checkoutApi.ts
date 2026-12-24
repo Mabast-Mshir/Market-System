@@ -3,7 +3,7 @@ import type { components } from "../../api/schema";
 
 export type SaleOut = components["schemas"]["SaleOut"];
 export type ReceiptDoc = components["schemas"]["ReceiptDoc"];
-export type ReturnOut = components["schemas"]["ReturnOut"];
+export type ReturnOut = components["schemas"]["ReturnMadeOut"];
 export type Returnable = components["schemas"]["ReturnableOut"];
 export type RefundLimits = components["schemas"]["RefundLimitsOut"];
 export type CompleteBody = components["schemas"]["CompleteBody"];

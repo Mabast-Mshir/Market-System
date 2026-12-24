@@ -1,23 +1,18 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, apiFetch } from "../../api/client";
-import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
 import { Dialog } from "../../components/Dialog";
+import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
 import { amountExample, formatMajor, parseMoney } from "../../lib/format";
 import { useDebounced } from "../../lib/useDebounced";
 import { storeLocalInput, storeLocalToIso } from "../reports/storeTime";
 import { useCheckoutSettings } from "../tills/api";
 import { looksLikeCardNumber } from "../till/payRules";
-import { isUnknownOutcome } from "../till/useScanQueue";
 import { displayName, type Product } from "../products/types";
 import { useProductSearch } from "../products/useProductSearch";
-import {
-  manualSaleRecorded, manualSaleRefused, manualSaleUnanswered, pendingManualSale, sendManualSale, type ManualSale,
-} from "./manualSaleKey";
+import { answerSeen, forgetAnswer, forgetSeenAnswer, sendManualSale, useManualSaleState, type ManualSale } from "./manualSaleKey";
 
-type SaleOut = components["schemas"]["SaleOut"];
 
 /** The server's effective note limit (the body schema allows more, the service enforces this). */
 export const NOTE_MAX = 500;
@@ -83,10 +78,14 @@ export function ManualSalePage() {
   const [picking, setPicking] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  useState(() => forgetSeenAnswer(store.id));
+  const { parked, recorded: done, failure } = useManualSaleState(store.id);
   // The sale whose outcome is unknown. While it is set the form is locked and only Retry is offered.
-  const [pending, setPending] = useState<ManualSale | null>(() => pendingManualSale());
-  const [done, setDone] = useState<SaleOut | null>(null);
+  const pending = parked?.sale ?? null;
+  const error = failure ? apiErrorText(failure) : null;
+  useEffect(() => {
+    if (done || failure) answerSeen(store.id);
+  }, [done, failure, store.id]);
 
   // No member and no card scan on a manual sale: the server refuses points, gift card and store credit.
   const tenderConf = (settings.data?.tenders ?? []).filter((x) => !["points", "gift_card", "store_credit"].includes(x.kind));
@@ -122,21 +121,8 @@ export function ManualSalePage() {
 
   async function send(sale: ManualSale) {
     setBusy(true);
-    setError(null);
-    try {
-      const stored = await apiFetch<SaleOut>("/api/sales/manual", { method: "POST", json: sendManualSale(sale) });
-      manualSaleRecorded(sale);
-      setPending(null);
-      setDone(stored);
-    } catch (err) {
-      // After no answer the sale may be recorded: only this exact sale may be sent again.
-      if (isUnknownOutcome(err)) manualSaleUnanswered(sale);
-      else manualSaleRefused(sale, { access: err instanceof ApiError && (err.status === 401 || err.status === 403) });
-      setPending(pendingManualSale());
-      setError(apiErrorText(err));
-    } finally {
-      setBusy(false);
-    }
+    await sendManualSale(store.id, sale);
+    setBusy(false);
   }
 
   function submit(e: FormEvent) {
@@ -153,12 +139,11 @@ export function ManualSalePage() {
   }
 
   function reset() {
-    setDone(null);
+    forgetAnswer(store.id);
     setLines([]);
     setTenders([{ method: "", amount: "", reference: "" }]);
     setNote("");
     setShowErrors(false);
-    setPending(null);
     setWhen(storeLocalInput(new Date(), store.timezone));
   }
 
@@ -167,7 +152,8 @@ export function ManualSalePage() {
       <div>
         <h1>{t("manual.title")}</h1>
         <p role="status">
-          {t("manual.saved")} <strong><bdi dir="ltr" data-testid="manual-code">{done.receipt_code}</bdi></strong>
+          {done.replayed_at ? alreadyRecorded(done.replayed_at, store.timezone) : t("manual.saved")}{" "}
+          <strong><bdi dir="ltr" data-testid="manual-code">{done.receipt_code}</bdi></strong>
         </p>
         <button type="button" className="btn" onClick={reset}>{t("manual.another")}</button>
       </div>

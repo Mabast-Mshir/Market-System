@@ -83,6 +83,11 @@ class EntryOut(BaseModel):
     created_at: datetime
 
 
+class AdjustedOut(EntryOut):
+    # When it was first recorded, if this request was a repeat and recorded nothing new.
+    replayed_at: datetime | None = None
+
+
 class EntryPageOut(BaseModel):
     entries: list[EntryOut]
     next_cursor: str | None
@@ -154,14 +159,17 @@ def unblock(account_id: UUID, body: ReasonBody, ctx: ManageCtx) -> CardOut:
     return card_out(service.unblock_card(ctx, account_id, body.reason))
 
 
-@router.post("/gift-cards/{account_id}/adjust", response_model=EntryOut, status_code=201)
-def adjust(account_id: UUID, body: CardAdjustBody, ctx: ManageCtx, response: Response) -> EntryOut:
+@router.post("/gift-cards/{account_id}/adjust", response_model=AdjustedOut, status_code=201)
+def adjust(
+    account_id: UUID, body: CardAdjustBody, ctx: ManageCtx, response: Response
+) -> AdjustedOut:
     entry, created = service.adjust_balance(
         ctx, account_id, body.amount_minor, body.reason, body.idempotency_key
     )
     if not created:
         response.status_code = 200
-    return EntryOut.model_validate(entry, from_attributes=True)
+    out = AdjustedOut.model_validate(entry, from_attributes=True)
+    return out.model_copy(update={"replayed_at": None if created else entry.created_at})
 
 
 @router.get(

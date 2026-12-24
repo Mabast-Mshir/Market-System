@@ -93,6 +93,21 @@ describe("CardLookupPage", () => {
     expect(within(form).getByLabelText("Amount (use - to take off)")).toHaveValue("");
   });
 
+  it("says that a repeated adjustment was already recorded", async () => {
+    const usual = mocked.getMockImplementation()!;
+    mocked.mockImplementation(async (path, init) => {
+      const answer = await usual(path, init);
+      return path.endsWith("/adjust") ? { ...(answer as object), replayed_at: "2026-12-21T10:00:00Z" } : answer;
+    });
+    open();
+    await lookUp();
+    const form = screen.getByRole("form", { name: "Adjust balance" });
+    await userEvent.type(within(form).getByLabelText("Amount (use - to take off)"), "-5.00");
+    await userEvent.type(within(form).getByLabelText("Reason"), "till error");
+    await userEvent.click(within(form).getByRole("button", { name: "Adjust balance" }));
+    expect(await within(form).findByRole("status")).toHaveTextContent(/Already recorded at .*; nothing new was recorded/);
+  });
+
   it("keeps the key of an unanswered adjustment when a retry is refused", async () => {
     adjustErrors = [new ApiError(0, "network_error", "x"), new ApiError(403, "forbidden", "x")];
     open();

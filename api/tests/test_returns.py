@@ -3,7 +3,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from factories import make_pin_user, make_store, make_user, system_ctx
+from factories import assert_replay, make_pin_user, make_store, make_user, system_ctx
 from sqlalchemy import select, text
 from sqlalchemy.exc import ProgrammingError
 from test_sales import add, card, cash, complete, err, product, setup
@@ -421,7 +421,7 @@ def test_replay_returns_stored_return_once(client, db, clock):
     first = refund(client, sale, [(0, 1, "sellable")], key=key)
     second = refund(client, sale, [(0, 1, "sellable")], key=key, approval=None)
     assert (first.status_code, second.status_code) == (201, 200)
-    assert first.json() == second.json()
+    assert_replay(second.json(), first.json())
     db.expire_all()
     assert len(db.scalars(select(Return)).all()) == 1
     assert len(db.scalars(select(DrawerEntry).where(DrawerEntry.kind == "refund")).all()) == 1
@@ -453,7 +453,8 @@ def test_retry_that_lost_the_race_gets_the_stored_return(client, db, clock, miss
         patch.object(return_service, "_preview_refund", preview),
     ):
         again = refund(client, sale, [(0, 1, "sellable")], key=key)
-    assert (again.status_code, again.json()) == (200, first.json())
+    assert again.status_code == 200
+    assert_replay(again.json(), first.json())
     # another key is still refused
     err(refund(client, sale, [(0, 1, "sellable")]), 409, "over_return")
     assert len(db.scalars(select(Return)).all()) == 1

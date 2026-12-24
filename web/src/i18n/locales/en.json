@@ -1,4 +1,5 @@
 {
+  "alreadyRecorded": "Already recorded at {{time}}; nothing new was recorded.",
   "app": {
     "name": "Supermarket",
     "loading": "Loading…",

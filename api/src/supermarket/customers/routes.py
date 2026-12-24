@@ -108,6 +108,11 @@ class PointsEntryOut(BaseModel):
     created_at: datetime
 
 
+class PointsAdjustedOut(PointsEntryOut):
+    # When it was first recorded, if this request was a repeat and recorded nothing new.
+    replayed_at: datetime | None = None
+
+
 class PointsPageOut(BaseModel):
     balance: int
     entries: list[PointsEntryOut]  # newest first
@@ -233,14 +238,16 @@ def points(customer_id: UUID, ctx: ViewCtx, cursor: str | None = None) -> Points
     )
 
 
-@router.post("/{customer_id}/points/adjust", response_model=PointsEntryOut, status_code=201)
+@router.post("/{customer_id}/points/adjust", response_model=PointsAdjustedOut, status_code=201)
 def adjust_points(
     customer_id: UUID, body: AdjustBody, ctx: ManageCtx, response: Response
-) -> PointsEntryOut:
+) -> PointsAdjustedOut:
     """201 when written, 200 when the key replays a stored adjustment."""
     entry, created = loyalty.adjust_points(
         ctx, customer_id, body.points, body.reason, body.idempotency_key
     )
     if not created:
         response.status_code = 200
-    return _entry_out(entry)
+    return PointsAdjustedOut(
+        **dict(_entry_out(entry)), replayed_at=None if created else entry.created_at
+    )

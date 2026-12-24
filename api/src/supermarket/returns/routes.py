@@ -58,6 +58,11 @@ class ReturnOut(BaseModel):
     lines: list[ReturnLineOut]
 
 
+class ReturnMadeOut(ReturnOut):
+    # When it was first recorded, if this request was a repeat and recorded nothing new.
+    replayed_at: datetime | None = None
+
+
 class ReturnableLineOut(BaseModel):
     line: SaleLineOut
     returned_quantity: int
@@ -92,12 +97,13 @@ def return_out(ctx: Ctx, ret: Return) -> ReturnOut:
     )
 
 
-@router.post("/returns", response_model=ReturnOut, status_code=201)
-def create(body: ReturnBody, ctx: TillCtx, response: Response) -> ReturnOut:
+@router.post("/returns", response_model=ReturnMadeOut, status_code=201)
+def create(body: ReturnBody, ctx: TillCtx, response: Response) -> ReturnMadeOut:
     ret, created = service.create_return(ctx, body)
     if not created:
         response.status_code = 200
-    return return_out(ctx, ret)
+    stored = dict(return_out(ctx, ret))
+    return ReturnMadeOut(**stored, replayed_at=None if created else ret.occurred_at)
 
 
 @router.get("/sales/{sale_id}/returnable", response_model=ReturnableOut)

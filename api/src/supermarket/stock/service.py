@@ -413,10 +413,10 @@ def adjust_stock(
     reason: str,
     idempotency_key: UUID,
     batch_id: UUID | None = None,
-) -> StockMovement:
+) -> tuple[StockMovement, bool]:
     """Record waste or a correction by hand. All of what `batch_id` names comes out of that
-    batch, or the adjustment is refused. A retry with the same key returns the movement made
-    the first time."""
+    batch, or the adjustment is refused. Returns the movement, and whether this request made it:
+    a retry with the same key gets the one made the first time, and False."""
     required = ADJUSTMENT_PERMISSIONS.get(movement_type)
     if required is None:
         raise ValidationFailed(
@@ -433,11 +433,11 @@ def adjust_stock(
     body_hash = hashlib.sha256(json.dumps(body, default=str).encode()).hexdigest()
     early = _adjusted(ctx, idempotency_key, body_hash)
     if early is not None:
-        return early
+        return early, False
     lock_stock(ctx, [product_id])
     raced = _adjusted(ctx, idempotency_key, body_hash)  # committed while we waited
     if raced is not None:
-        return raced
+        return raced, False
     batch = None
     if batch_id is not None:
         batch = chosen_batch(ctx.session, store_id, product_id, batch_id)
@@ -484,7 +484,7 @@ def adjust_stock(
         after=after,
         reason=movement.reason,
     )
-    return movement
+    return movement, True
 
 
 # ---- reading ----------------------------------------------------------------------------

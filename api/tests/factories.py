@@ -432,3 +432,10 @@ def open_shift_api(client, amount: int = 100_000) -> dict:
     r = client.post("/api/shifts/open", json={"opening_float_minor": amount})
     assert r.status_code == 200, r.text
     return r.json()
+
+
+def assert_replay(again: dict, first: dict, at: str = "2026-12-18T10:00:00Z") -> None:
+    """The answer to a repeated request: the first one, and when that was recorded (by default
+    the moment of the clock fixture)."""
+    assert first["replayed_at"] is None
+    assert again == first | {"replayed_at": at}

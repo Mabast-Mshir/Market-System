@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
@@ -189,6 +189,65 @@ describe("ManualSalePage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
     await screen.findByTestId("manual-code");
     expect(bodies()[1]).toEqual(bodies()[0]);
+  });
+
+  /** Each request waits until the test answers it. */
+  function held() {
+    const waiting: { answer: (v: unknown) => void; fail: (e: unknown) => void }[] = [];
+    postImpl = () => new Promise((answer, fail) => waiting.push({ answer, fail }));
+    return waiting;
+  }
+  async function reopenWhileSending() {
+    const requests = held();
+    const first = await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    first.unmount(); // signed out and in again
+    clearSessionKeys();
+    renderAt("/sales/manual", routes, ["sales.manual_entry"], baghdad);
+    return { requests, retry: await screen.findByRole("button", { name: "Retry" }) };
+  }
+
+  it("a page opened again while the sale is being sent shows it recorded when the answer comes", async () => {
+    const { requests } = await reopenWhileSending();
+    await act(async () => requests[0].answer({ receipt_code: "M-000020", replayed_at: null }));
+    expect(await screen.findByTestId("manual-code")).toHaveTextContent("M-000020");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(posts()).toHaveLength(1);
+  });
+
+  it.each(["unanswered", "refused", "replayed"])("its Retry has the same key and records one sale, though %s", async (outcome) => {
+    const { requests, retry } = await reopenWhileSending();
+    await userEvent.click(retry);
+    await waitFor(() => expect(requests).toHaveLength(2));
+    await act(async () => requests[0].answer({ receipt_code: "M-000021", replayed_at: null }));
+    await act(async () => {
+      if (outcome === "replayed") requests[1].answer({ receipt_code: "M-000021", replayed_at: "2026-12-20T09:30:00Z" });
+      else requests[1].fail(new RealApiError(outcome === "refused" ? 401 : 0, "x", "x"));
+    });
+    expect(screen.getByTestId("manual-code")).toHaveTextContent("M-000021");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(bodies()[1]).toEqual(bodies()[0]);
+  });
+
+  it("a refused retry keeps the form locked while the first request is on its way", async () => {
+    const { requests, retry } = await reopenWhileSending();
+    await userEvent.click(retry);
+    await waitFor(() => expect(requests).toHaveLength(2));
+    await act(async () => requests[1].fail(new RealApiError(409, "no_tax_rate", "x")));
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    await act(async () => requests[0].answer({ receipt_code: "M-000022", replayed_at: null }));
+    expect(screen.getByTestId("manual-code")).toHaveTextContent("M-000022");
+  });
+
+  it("says that a repeated sale was already recorded", async () => {
+    postImpl = async () => ({ receipt_code: "M-000023", replayed_at: "2026-12-20T09:30:00Z" });
+    const first = await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/Already recorded at Dec 20, 2026, 12:30.PM; nothing new was recorded/);
+    first.unmount();
+    renderAt("/sales/manual", routes, ["sales.manual_entry"], baghdad);
+    expect(screen.queryByTestId("manual-code")).toBeNull(); // shown once
   });
 
   it("a definite error drops the key and unlocks the form", async () => {

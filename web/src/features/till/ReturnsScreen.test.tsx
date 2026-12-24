@@ -176,6 +176,30 @@ describe("ReturnsScreen", () => {
     expect(checkout.returnBodies[1]).toEqual(checkout.returnBodies[0]);
   });
 
+  it("says that a repeated refund was already recorded; another shift gets another key", async () => {
+    checkout.returnErrors = [new ApiError(500, "internal_error", "x")]; // no answer either
+    const refund = async () => {
+      const dlg = await openReturns();
+      await lookup(dlg);
+      await userEvent.type(qty(dlg, "Milk"), "1");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+      return dlg;
+    };
+    const first = renderTill();
+    await within(await refund()).findByRole("button", { name: "Retry" });
+    first.unmount();
+    server.shift = { ...SHIFT, id: "sh2" };
+    const handle = checkout.handle.bind(checkout);
+    checkout.handle = async (c) => {
+      const answer = await handle(c);
+      return c.path === "/api/returns" ? { ...(answer as object), replayed_at: "2026-12-21T09:30:00Z" } : answer;
+    };
+    renderTill();
+    const dlg = await refund();
+    expect(await within(dlg).findByText(/Already recorded at .*; nothing new was recorded/)).toBeInTheDocument();
+    expect(checkout.returnBodies[1].idempotency_key).not.toBe(checkout.returnBodies[0].idempotency_key);
+  });
+
   it("shows the translated error when the receipt is unknown", async () => {
     checkout.lookupError = new ApiError(404, "not_found", "x");
     renderTill();
@@ -275,6 +299,24 @@ describe("NoSaleDialog", () => {
     await userEvent.click(await within(dlg).findByRole("button", { name: "Open drawer" }));
     await waitFor(() => expect(checkout.noSales).toHaveLength(3));
     expect(new Set(checkout.noSales.map((n) => n.idempotency_key)).size).toBe(1);
+  });
+
+  it("says that a repeated no-sale was already recorded, and still prints its slip", async () => {
+    const handle = checkout.handle.bind(checkout);
+    checkout.handle = async (c) => {
+      const answer = await handle(c);
+      return c.path === "/api/till/no-sale" ? { ...(answer as object), replayed_at: "2026-12-21T09:30:00Z" } : answer;
+    };
+    renderTill();
+    await screen.findByRole("textbox", { name: "Scan a barcode" });
+    key("F11");
+    const dlg = await screen.findByRole("dialog", { name: "No sale" });
+    await userEvent.type(within(dlg).getByLabelText("Reason"), "change");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Open drawer" }));
+    expect(await within(dlg).findByRole("status")).toHaveTextContent(/Already recorded at .*; nothing new was recorded/);
+    expect(print).toHaveBeenCalledTimes(1);
+    await userEvent.click(within(dlg).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("a new no-sale after a success gets a new key", async () => {

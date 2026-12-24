@@ -12,7 +12,7 @@ import { dropPaymentKey, paymentKey } from "./paymentKey";
 import { cashDue, looksLikeCardNumber, maxPointsSpend, pointsFor, quickAmounts } from "./payRules";
 import { printDoc } from "./printDoc";
 import { StoredValueTender, type StoredKind, type StoredPayment } from "./StoredValueTender";
-import { isUnknownOutcome } from "./useScanQueue";
+import { isUnknownOutcome } from "../../lib/outcome";
 import { basketKey, type BasketOut } from "./useBasket";
 import { useTillMoney, useTillSession } from "./useTillSession";
 

@@ -4,18 +4,20 @@ import { useTranslation } from "react-i18next";
 import { ApiError, ApprovalCancelled, withApproval } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
+import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
 import { formatQuantity } from "../../lib/format";
 import { useDebounced } from "../../lib/useDebounced";
 import { displayName, type Product } from "../products/types";
 import { useProductSearch } from "../products/useProductSearch";
-import { useTillSettings } from "./api";
+import { useShiftId, useTillSettings } from "./api";
 import { createReturn, fetchReturnable, findSaleByReceipt, printReturnReceipt, type RefundLimits, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
 import { looksLikeCardNumber } from "./payRules";
 import { printDoc } from "./printDoc";
 import { returnKeys } from "./returnKey";
-import { isUnknownOutcome } from "./useScanQueue";
-import { useTillMoney } from "./useTillSession";
+import { isUnknownOutcome } from "../../lib/outcome";
+import { useFormKeys } from "../../lib/requestKeys";
+import { useTillMoney, useTillSession } from "./useTillSession";
 import { parseKgUnbounded } from "./weight";
 
 type Disposition = "sellable" | "waste";
@@ -63,6 +65,10 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const [cardCode, setCardCode] = useState("");
   const [reason, setReason] = useState("");
   const [phase, setPhase] = useState<Phase>("edit");
+  const keys = useFormKeys(returnKeys);
+  const shiftId = useShiftId();
+  const { user } = useTillSession();
+  const sent = useRef(""); // the signature of the request a Retry repeats
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ReturnOut | null>(null);
   const [printNote, setPrintNote] = useState<string | null>(null);
@@ -231,13 +237,14 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       ...(needsCard ? { code: cardCode.trim() } : {}),
       ...(reasonText !== "" ? { reason: reasonText } : {}),
     };
-    const sig = JSON.stringify(core);
-    const key = returnKeys.send(sig); // same request, same key, even after a close and reopen
+    if (phase !== "unknown") sent.current = JSON.stringify([shiftId, core]);
+    const sig = sent.current;
+    const key = keys.send(sig); // same request in this shift, same key, even after a close and reopen
     setError(null);
     setPhase("sending");
     try {
       const ret = await submitReturn.mutateAsync({ key, core, permission: noReceipt ? "refunds.no_receipt" : "refunds.issue" });
-      returnKeys.recorded(sig);
+      keys.recorded(sig);
       submitReturn.reset(); // drop the card code from the mutation's state
       setCardCode("");
       setResult(ret);
@@ -245,14 +252,14 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       await printSlip(ret.id);
     } catch (err) {
       if (isUnknownOutcome(err)) {
-        returnKeys.unanswered(sig); // kept even across a sign-out
+        keys.unanswered(sig); // kept even across a sign-out
         setPhase("unknown");
         setError(t("till.returns.unknown"));
         return;
       }
       // Refused, so nothing was paid: forget the key and the card code in its slot. A key whose
       // earlier attempt went unanswered is kept, as that one may still have been paid.
-      returnKeys.refused(sig);
+      keys.refused(sig);
       if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) {
         setPhase("edit");
         if (err instanceof ApprovalCancelled && core.sale_id) void refresh(core.sale_id);
@@ -282,7 +289,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     return (
       <Dialog title={t("till.returns.title")} onClose={onClose}>
         <div className="till-dialog">
-          <p role="status">{t("till.returns.done")}</p>
+          <p role="status">{result.replayed_at ? alreadyRecorded(result.replayed_at, user?.store.timezone ?? "UTC") : t("till.returns.done")}</p>
           <div className="pay-figure">
             <span className="pay-figure__label">{t("till.returns.refunded")}</span>
             <strong data-testid="return-refund" className="pay-figure--large" dir="ltr">{money(result.refund_minor)}</strong>

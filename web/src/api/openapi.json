@@ -51,6 +51,71 @@
         "title": "AdjustBody",
         "type": "object"
       },
+      "AdjustedOut": {
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "balance_after": {
+            "title": "Balance After",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          }
+        },
+        "required": [
+          "id",
+          "account_id",
+          "kind",
+          "amount_minor",
+          "balance_after",
+          "reason",
+          "created_at"
+        ],
+        "title": "AdjustedOut",
+        "type": "object"
+      },
       "AdjustmentBody": {
         "properties": {
           "batch_id": {
@@ -95,6 +160,127 @@
           "idempotency_key"
         ],
         "title": "AdjustmentBody",
+        "type": "object"
+      },
+      "AdjustmentOut": {
+        "properties": {
+          "created_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_by_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Username"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "movement_type": {
+            "title": "Movement Type",
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity_delta": {
+            "title": "Quantity Delta",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reference_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Id"
+          },
+          "reference_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Type"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          },
+          "unit_cost_micro": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Cost Micro"
+          }
+        },
+        "required": [
+          "id",
+          "product_id",
+          "movement_type",
+          "quantity_delta",
+          "reason",
+          "reference_type",
+          "reference_id",
+          "created_by",
+          "occurred_at",
+          "unit_cost_micro"
+        ],
+        "title": "AdjustmentOut",
         "type": "object"
       },
       "ApplicationOut": {
@@ -892,6 +1078,18 @@
           "reason": {
             "title": "Reason",
             "type": "string"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
           },
           "shift_id": {
             "format": "uuid",
@@ -4348,6 +4546,197 @@
         "title": "ManualSaleBody",
         "type": "object"
       },
+      "ManualSaleOut": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "basket_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basket Id"
+          },
+          "business_day": {
+            "format": "date",
+            "title": "Business Day",
+            "type": "string"
+          },
+          "card_loads_minor": {
+            "title": "Card Loads Minor",
+            "type": "integer"
+          },
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "cash_tendered_minor": {
+            "title": "Cash Tendered Minor",
+            "type": "integer"
+          },
+          "cashier_id": {
+            "format": "uuid",
+            "title": "Cashier Id",
+            "type": "string"
+          },
+          "change_minor": {
+            "title": "Change Minor",
+            "type": "integer"
+          },
+          "discount_minor": {
+            "title": "Discount Minor",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "is_manual": {
+            "title": "Is Manual",
+            "type": "boolean"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SaleLineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "manual_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Note"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/SalePaymentOut"
+            },
+            "title": "Payments",
+            "type": "array"
+          },
+          "receipt_code": {
+            "title": "Receipt Code",
+            "type": "string"
+          },
+          "receipt_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receipt Number"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          },
+          "shift_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shift Id"
+          },
+          "store_id": {
+            "format": "uuid",
+            "title": "Store Id",
+            "type": "string"
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "till_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Till Id"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "store_id",
+          "till_id",
+          "shift_id",
+          "basket_id",
+          "idempotency_key",
+          "receipt_code",
+          "receipt_number",
+          "business_day",
+          "occurred_at",
+          "recorded_at",
+          "cashier_id",
+          "amount_minor",
+          "tax_minor",
+          "total_minor",
+          "card_loads_minor",
+          "discount_minor",
+          "cash_rounding_minor",
+          "cash_tendered_minor",
+          "change_minor",
+          "is_manual",
+          "manual_note",
+          "lines",
+          "payments"
+        ],
+        "title": "ManualSaleOut",
+        "type": "object"
+      },
       "ManualSection": {
         "properties": {
           "count": {
@@ -4834,6 +5223,190 @@
           "reason"
         ],
         "title": "NoSaleBody",
+        "type": "object"
+      },
+      "NoSaleSlip": {
+        "properties": {
+          "amount_minor": {
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/TaxBand"
+            },
+            "title": "Bands",
+            "type": "array"
+          },
+          "barcode": {
+            "title": "Barcode",
+            "type": "string"
+          },
+          "card_loads": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptCardLoad"
+            },
+            "title": "Card Loads",
+            "type": "array"
+          },
+          "cash_due_minor": {
+            "default": 0,
+            "title": "Cash Due Minor",
+            "type": "integer"
+          },
+          "cash_rounding_minor": {
+            "title": "Cash Rounding Minor",
+            "type": "integer"
+          },
+          "cash_tendered_minor": {
+            "title": "Cash Tendered Minor",
+            "type": "integer"
+          },
+          "cashier": {
+            "title": "Cashier",
+            "type": "string"
+          },
+          "change_minor": {
+            "title": "Change Minor",
+            "type": "integer"
+          },
+          "currency_code": {
+            "title": "Currency Code",
+            "type": "string"
+          },
+          "currency_exponent": {
+            "title": "Currency Exponent",
+            "type": "integer"
+          },
+          "header": {
+            "additionalProperties": true,
+            "title": "Header",
+            "type": "object"
+          },
+          "is_copy": {
+            "title": "Is Copy",
+            "type": "boolean"
+          },
+          "is_manual": {
+            "title": "Is Manual",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "sale",
+              "return",
+              "no_sale"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "local_time": {
+            "title": "Local Time",
+            "type": "string"
+          },
+          "locale": {
+            "title": "Locale",
+            "type": "string"
+          },
+          "loyalty": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReceiptLoyalty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payments": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptPayment"
+            },
+            "title": "Payments",
+            "type": "array"
+          },
+          "promotions": {
+            "items": {
+              "$ref": "#/components/schemas/ReceiptPromotion"
+            },
+            "title": "Promotions",
+            "type": "array"
+          },
+          "receipt_code": {
+            "title": "Receipt Code",
+            "type": "string"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          },
+          "savings_minor": {
+            "default": 0,
+            "title": "Savings Minor",
+            "type": "integer"
+          },
+          "store_credit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReceiptStoreCredit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tax_minor": {
+            "title": "Tax Minor",
+            "type": "integer"
+          },
+          "till_code": {
+            "title": "Till Code",
+            "type": "string"
+          },
+          "total_minor": {
+            "title": "Total Minor",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "header",
+          "receipt_code",
+          "till_code",
+          "cashier",
+          "local_time",
+          "lines",
+          "amount_minor",
+          "tax_minor",
+          "total_minor",
+          "bands",
+          "payments",
+          "cash_tendered_minor",
+          "change_minor",
+          "cash_rounding_minor",
+          "currency_code",
+          "currency_exponent",
+          "locale",
+          "is_copy",
+          "is_manual",
+          "barcode"
+        ],
+        "title": "NoSaleSlip",
         "type": "object"
       },
       "OpenShiftBody": {
@@ -5663,6 +6236,91 @@
         "title": "PinLoginBody",
         "type": "object"
       },
+      "PointsAdjustedOut": {
+        "properties": {
+          "balance_after": {
+            "title": "Balance After",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "points": {
+            "title": "Points",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          },
+          "return_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Id"
+          },
+          "sale_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Id"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "points",
+          "balance_after",
+          "sale_id",
+          "return_id",
+          "reason",
+          "created_at"
+        ],
+        "title": "PointsAdjustedOut",
+        "type": "object"
+      },
       "PointsEntryOut": {
         "properties": {
           "balance_after": {
@@ -6080,6 +6738,18 @@
             "format": "uuid",
             "title": "Batch Id",
             "type": "string"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
           },
           "scheduled": {
             "title": "Scheduled",
@@ -8294,7 +8964,7 @@
         "title": "ReturnLineOut",
         "type": "object"
       },
-      "ReturnOut": {
+      "ReturnMadeOut": {
         "properties": {
           "approved_by": {
             "anyOf": [
@@ -8386,6 +9056,18 @@
             "title": "Refund Minor",
             "type": "integer"
           },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          },
           "sale_id": {
             "anyOf": [
               {
@@ -8453,7 +9135,7 @@
           "stored_value_account_id",
           "lines"
         ],
-        "title": "ReturnOut",
+        "title": "ReturnMadeOut",
         "type": "object"
       },
       "ReturnableLineOut": {
@@ -12967,7 +13649,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PointsEntryOut"
+                  "$ref": "#/components/schemas/PointsAdjustedOut"
                 }
               }
             },
@@ -13102,7 +13784,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EntryOut"
+                  "$ref": "#/components/schemas/AdjustedOut"
                 }
               }
             },
@@ -16036,7 +16718,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReturnOut"
+                  "$ref": "#/components/schemas/ReturnMadeOut"
                 }
               }
             },
@@ -16312,7 +16994,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaleOut"
+                  "$ref": "#/components/schemas/ManualSaleOut"
                 }
               }
             },
@@ -17094,7 +17776,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MovementOut"
+                  "$ref": "#/components/schemas/AdjustmentOut"
                 }
               }
             },
@@ -18366,7 +19048,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReceiptDoc"
+                  "$ref": "#/components/schemas/NoSaleSlip"
                 }
               }
             },

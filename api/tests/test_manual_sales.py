@@ -3,7 +3,15 @@ from uuid import UUID, uuid4
 
 import pytest
 from conftest import login
-from factories import make_store, make_tax_class, make_till, make_user, sign_in, system_ctx
+from factories import (
+    assert_replay,
+    make_store,
+    make_tax_class,
+    make_till,
+    make_user,
+    sign_in,
+    system_ctx,
+)
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from test_returns import staff
@@ -231,9 +239,10 @@ def test_manual_sale_replay_returns_the_same_sale(client, db, clock):
     store, _, milk = shop(db, clock, client)
     body = manual_body(clock, milk)
     first = post(client, body)
+    clock.advance(timedelta(minutes=2))
     again = post(client, body)
     assert first.status_code == 201 and again.status_code == 200
-    assert again.json() == first.json()
+    assert_replay(again.json(), first.json())
     assert len(db.scalars(select(Sale)).all()) == 1
     assert len(db.scalars(select(StockMovement)).all()) == 1
     assert counter_value(db, store) == 2

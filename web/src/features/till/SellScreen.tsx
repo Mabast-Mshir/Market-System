@@ -21,7 +21,8 @@ import { UnknownBarcodePrompt } from "./UnknownBarcodePrompt";
 import { printSaleReceipt } from "./checkoutApi";
 import { printDoc } from "./printDoc";
 import { basketKey, useBasket, type BasketOut } from "./useBasket";
-import { isUnknownOutcome, useScanQueue } from "./useScanQueue";
+import { isUnknownOutcome } from "../../lib/outcome";
+import { useScanQueue } from "./useScanQueue";
 import { useTillSession } from "./useTillSession";
 import { WeightDialog } from "./WeightDialog";
 

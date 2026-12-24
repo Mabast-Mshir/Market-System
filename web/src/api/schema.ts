@@ -2301,6 +2301,34 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** AdjustedOut */
+        AdjustedOut: {
+            /**
+             * Account Id
+             * Format: uuid
+             */
+            account_id: string;
+            /** Amount Minor */
+            amount_minor: number;
+            /** Balance After */
+            balance_after: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Reason */
+            reason: string | null;
+            /** Replayed At */
+            replayed_at?: string | null;
+        };
         /** AdjustmentBody */
         AdjustmentBody: {
             /** Batch Id */
@@ -2320,6 +2348,42 @@ export interface components {
             quantity_delta: number;
             /** Reason */
             reason: string;
+        };
+        /** AdjustmentOut */
+        AdjustmentOut: {
+            /** Created By */
+            created_by: string | null;
+            /** Created By Username */
+            created_by_username?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Movement Type */
+            movement_type: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity Delta */
+            quantity_delta: number;
+            /** Reason */
+            reason: string | null;
+            /** Reference Id */
+            reference_id: string | null;
+            /** Reference Type */
+            reference_type: string | null;
+            /** Replayed At */
+            replayed_at?: string | null;
+            /** Unit Cost Micro */
+            unit_cost_micro: number | null;
         };
         /** ApplicationOut */
         ApplicationOut: {
@@ -2659,6 +2723,8 @@ export interface components {
             kind: string;
             /** Reason */
             reason: string;
+            /** Replayed At */
+            replayed_at?: string | null;
             /**
              * Shift Id
              * Format: uuid
@@ -3861,6 +3927,80 @@ export interface components {
             /** Till Id */
             till_id?: string | null;
         };
+        /** ManualSaleOut */
+        ManualSaleOut: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Basket Id */
+            basket_id: string | null;
+            /**
+             * Business Day
+             * Format: date
+             */
+            business_day: string;
+            /** Card Loads Minor */
+            card_loads_minor: number;
+            /** Cash Rounding Minor */
+            cash_rounding_minor: number;
+            /** Cash Tendered Minor */
+            cash_tendered_minor: number;
+            /**
+             * Cashier Id
+             * Format: uuid
+             */
+            cashier_id: string;
+            /** Change Minor */
+            change_minor: number;
+            /** Discount Minor */
+            discount_minor: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
+            /** Is Manual */
+            is_manual: boolean;
+            /** Lines */
+            lines: components["schemas"]["SaleLineOut"][];
+            /** Manual Note */
+            manual_note: string | null;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Payments */
+            payments: components["schemas"]["SalePaymentOut"][];
+            /** Receipt Code */
+            receipt_code: string;
+            /** Receipt Number */
+            receipt_number: number | null;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Replayed At */
+            replayed_at?: string | null;
+            /** Shift Id */
+            shift_id: string | null;
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /** Tax Minor */
+            tax_minor: number;
+            /** Till Id */
+            till_id: string | null;
+            /** Total Minor */
+            total_minor: number;
+        };
         /** ManualSection */
         ManualSection: {
             /** Count */
@@ -4020,6 +4160,74 @@ export interface components {
             idempotency_key: string;
             /** Reason */
             reason: string;
+        };
+        /** NoSaleSlip */
+        NoSaleSlip: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Bands */
+            bands: components["schemas"]["TaxBand"][];
+            /** Barcode */
+            barcode: string;
+            /** Card Loads */
+            card_loads?: components["schemas"]["ReceiptCardLoad"][];
+            /**
+             * Cash Due Minor
+             * @default 0
+             */
+            cash_due_minor: number;
+            /** Cash Rounding Minor */
+            cash_rounding_minor: number;
+            /** Cash Tendered Minor */
+            cash_tendered_minor: number;
+            /** Cashier */
+            cashier: string;
+            /** Change Minor */
+            change_minor: number;
+            /** Currency Code */
+            currency_code: string;
+            /** Currency Exponent */
+            currency_exponent: number;
+            /** Header */
+            header: {
+                [key: string]: unknown;
+            };
+            /** Is Copy */
+            is_copy: boolean;
+            /** Is Manual */
+            is_manual: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "sale" | "return" | "no_sale";
+            /** Lines */
+            lines: components["schemas"]["ReceiptLine"][];
+            /** Local Time */
+            local_time: string;
+            /** Locale */
+            locale: string;
+            loyalty?: components["schemas"]["ReceiptLoyalty"] | null;
+            /** Payments */
+            payments: components["schemas"]["ReceiptPayment"][];
+            /** Promotions */
+            promotions?: components["schemas"]["ReceiptPromotion"][];
+            /** Receipt Code */
+            receipt_code: string;
+            /** Replayed At */
+            replayed_at?: string | null;
+            /**
+             * Savings Minor
+             * @default 0
+             */
+            savings_minor: number;
+            store_credit?: components["schemas"]["ReceiptStoreCredit"] | null;
+            /** Tax Minor */
+            tax_minor: number;
+            /** Till Code */
+            till_code: string;
+            /** Total Minor */
+            total_minor: number;
         };
         /** OpenShiftBody */
         OpenShiftBody: {
@@ -4370,6 +4578,33 @@ export interface components {
             /** Username */
             username: string;
         };
+        /** PointsAdjustedOut */
+        PointsAdjustedOut: {
+            /** Balance After */
+            balance_after: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Points */
+            points: number;
+            /** Reason */
+            reason: string | null;
+            /** Replayed At */
+            replayed_at?: string | null;
+            /** Return Id */
+            return_id: string | null;
+            /** Sale Id */
+            sale_id: string | null;
+        };
         /** PointsEntryOut */
         PointsEntryOut: {
             /** Balance After */
@@ -4531,6 +4766,8 @@ export interface components {
              * Format: uuid
              */
             batch_id: string;
+            /** Replayed At */
+            replayed_at?: string | null;
             /** Scheduled */
             scheduled: number;
         };
@@ -5287,8 +5524,8 @@ export interface components {
             /** Unit Price Minor */
             unit_price_minor: number;
         };
-        /** ReturnOut */
-        ReturnOut: {
+        /** ReturnMadeOut */
+        ReturnMadeOut: {
             /** Approved By */
             approved_by: string | null;
             /**
@@ -5334,6 +5571,8 @@ export interface components {
             reference: string | null;
             /** Refund Minor */
             refund_minor: number;
+            /** Replayed At */
+            replayed_at?: string | null;
             /** Sale Id */
             sale_id: string | null;
             /**
@@ -7476,7 +7715,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PointsEntryOut"];
+                    "application/json": components["schemas"]["PointsAdjustedOut"];
                 };
             };
             /** @description Validation Error */
@@ -7577,7 +7816,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["EntryOut"];
+                    "application/json": components["schemas"]["AdjustedOut"];
                 };
             };
             /** @description Validation Error */
@@ -9452,7 +9691,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReturnOut"];
+                    "application/json": components["schemas"]["ReturnMadeOut"];
                 };
             };
             /** @description Validation Error */
@@ -9647,7 +9886,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SaleOut"];
+                    "application/json": components["schemas"]["ManualSaleOut"];
                 };
             };
             /** @description Validation Error */
@@ -10172,7 +10411,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MovementOut"];
+                    "application/json": components["schemas"]["AdjustmentOut"];
                 };
             };
             /** @description Validation Error */
@@ -11021,7 +11260,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReceiptDoc"];
+                    "application/json": components["schemas"]["NoSaleSlip"];
                 };
             };
             /** @description Validation Error */

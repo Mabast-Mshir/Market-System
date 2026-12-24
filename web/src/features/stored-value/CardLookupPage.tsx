@@ -5,14 +5,15 @@ import { apiFetch } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
 import { Field } from "../../components/Field";
+import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
 import { formatDateTime, formatMoney, parseMoney } from "../../lib/format";
-import { isUnknownOutcome } from "../till/useScanQueue";
+import { isUnknownOutcome } from "../../lib/outcome";
+import { useFormKeys } from "../../lib/requestKeys";
 import { lookupCard, type Card } from "./api";
 import { cardAdjustKeys } from "./cardAdjustKey";
 import { CardSummary } from "./CardSummary";
 
-type Entry = components["schemas"]["EntryOut"];
 type Entries = components["schemas"]["EntryPageOut"];
 
 const REASON_MAX = 200;
@@ -57,14 +58,16 @@ function BlockForm({ card, onChange }: { card: Card; onChange: (card: Card) => v
 /** A manual correction of the balance. Money-moving: one key per adjustment until it is answered. */
 function AdjustForm({ card, onAdjusted, onUnsure }: { card: Card; onAdjusted: (balance: number) => void; onUnsure: () => void }) {
   const { t } = useTranslation();
-  const exponent = useAuth().me!.store.currency_exponent;
+  const store = useAuth().me!.store;
+  const exponent = store.currency_exponent;
+  const keys = useFormKeys(cardAdjustKeys);
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
   const adjust = useMutation({
     gcTime: 0,
     mutationFn: (body: components["schemas"]["CardAdjustBody"]) =>
-      apiFetch<Entry>(`/api/gift-cards/${card.id}/adjust`, { method: "POST", json: body }),
+      apiFetch<components["schemas"]["AdjustedOut"]>(`/api/gift-cards/${card.id}/adjust`, { method: "POST", json: body }),
   });
   const text = amount.trim();
   const size = parseMoney(text.replace(/^-/, ""), exponent);
@@ -76,22 +79,23 @@ function AdjustForm({ card, onAdjusted, onUnsure }: { card: Card; onAdjusted: (b
     if (!ready) return;
     setNote(null);
     const body = { amount_minor: minor, reason: reason.trim() };
-    const sig = JSON.stringify([card.id, body.amount_minor, body.reason]);
+    const sig = JSON.stringify([store.id, card.id, body.amount_minor, body.reason]);
     try {
-      const entry = await adjust.mutateAsync({ ...body, idempotency_key: cardAdjustKeys.send(sig) });
-      cardAdjustKeys.recorded(sig);
+      const entry = await adjust.mutateAsync({ ...body, idempotency_key: keys.send(sig) });
+      keys.recorded(sig);
       setAmount("");
       setReason("");
-      setNote({ error: false, text: t("storedValue.adjusted") });
+      const at = entry.replayed_at;
+      setNote({ error: false, text: at ? alreadyRecorded(at, store.timezone) : t("storedValue.adjusted") });
       onAdjusted(entry.balance_after);
     } catch (err) {
       if (isUnknownOutcome(err)) {
-        cardAdjustKeys.unanswered(sig); // the same entry sent again reuses the key
+        keys.unanswered(sig); // the same entry sent again reuses the key
         setNote({ error: true, text: t("storedValue.adjustUnknown") });
         onUnsure();
         return;
       }
-      cardAdjustKeys.refused(sig);
+      keys.refused(sig);
       setNote({ error: true, text: apiErrorText(err) });
     }
   }

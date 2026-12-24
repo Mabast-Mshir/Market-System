@@ -10,7 +10,7 @@ import { apiFetch } from "../api/client";
 import { createQueryClient } from "../api/queryClient";
 import { AuthProvider } from "./AuthProvider";
 import { useAuth } from "./auth";
-import { clearManualSales, manualSaleUnanswered, pendingManualSale, sendManualSale } from "../features/manual-sales/manualSaleKey";
+import { clearManualSales, manualSaleState, sendManualSale } from "../features/manual-sales/manualSaleKey";
 
 const meBody = {
   id: "u1", username: "admin", display_name: "Admin", role: "owner", permissions: ["users.manage"],
@@ -133,18 +133,19 @@ describe("AuthProvider", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith("/api/auth/me")) return json(200, meBody);
+      if (url.endsWith("/api/sales/manual")) return json(504, undefined);
       return json(204, undefined);
     });
     setup();
     await screen.findByText("hello Admin");
     const sale = { occurred_at: "2026-12-20T09:30:00Z", lines: [], tenders: [], note: "slip" };
-    const { idempotency_key: key } = sendManualSale(sale);
-    manualSaleUnanswered(sale);
+    await sendManualSale("s1", sale);
+    const { parked } = manualSaleState("s1");
+    expect(parked?.sale).toEqual(sale);
     await userEvent.click(screen.getByRole("button", { name: "logout" }));
     await screen.findByText("anonymous");
     // dropping it would let the same slip, typed again, be recorded twice
-    expect(pendingManualSale()).toEqual(sale);
-    expect(sendManualSale(sale).idempotency_key).toBe(key);
+    expect(manualSaleState("s1").parked).toEqual(parked);
     clearManualSales();
   });
 });

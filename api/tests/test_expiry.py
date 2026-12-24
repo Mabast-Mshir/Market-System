@@ -11,6 +11,7 @@ from alembic import command
 from alembic.config import Config
 from conftest import API_DIR, login
 from factories import (
+    assert_replay,
     device,
     make_pin_user,
     make_product,
@@ -310,7 +311,7 @@ def test_adjustment_replay_is_single(world, db, clock):  # noqa: F811
     first = made(adjusting(manager, p.id, -4, key=key, batch_id=batch, reason=" Broken "))
     # again, also when the batch no longer holds that much
     clock.advance(timedelta(minutes=5))
-    assert made(adjusting(manager, p.id, -4, key=key, batch_id=batch)) == first
+    assert_replay(made(adjusting(manager, p.id, -4, key=key, batch_id=batch)), first)
     assert remaining(db, p.id) == {SOON: 1} and len(audits(db, "stock.adjusted")) == 1
     other = make_product(db, clock, db.get(Store, ctx.store_id), sku="P2")
     for product_id, delta, changes in (
@@ -334,7 +335,7 @@ def test_a_replay_shows_costs_only_to_those_who_may_see_them(world, client_as): 
     first = made(adjusting(manager, p.id, -1, key=key))
     assert first["unit_cost_micro"] == 150_000_000
     again = made(adjusting(client_as("stock_clerk"), p.id, -1, key=key))
-    assert again == first | {"unit_cost_micro": None}
+    assert_replay(again, first | {"unit_cost_micro": None})
     assert on_hand(ctx.session, p.id) == 3
 
 
@@ -649,7 +650,7 @@ def test_stickers_follow_a_batch_to_its_corrected_date(
 
 def wasting(clock, world, key=None, quantity=2, batch=None, product_id=None):  # noqa: F811
     def run(session):
-        return service.adjust_stock(
+        movement, _ = service.adjust_stock(
             full_ctx(session, clock, world["store"]),
             product_id=product_id or world["products"][0],
             movement_type=MovementType.DAMAGED,
@@ -657,7 +658,8 @@ def wasting(clock, world, key=None, quantity=2, batch=None, product_id=None):  #
             reason="Broken",
             batch_id=batch,
             idempotency_key=key or uuid4(),
-        ).id
+        )
+        return movement.id
 
     return run
 
@@ -774,7 +776,7 @@ def test_expiry_works_on_the_apps_own_sessions(
         assert (item["batch_id"], item["days_left"], item["lot_code"]) == (batch, 2, "L")
         key = uuid4()
         first = made(adjusting(client, product_id, -2, key=key, batch_id=batch))
-        assert made(adjusting(client, product_id, -2, key=key, batch_id=batch)) == first
+        assert_replay(made(adjusting(client, product_id, -2, key=key, batch_id=batch)), first)
         error(adjusting(client, product_id, -4, batch_id=batch), 409, "batch_short")
         sent = {"product_id": str(product_id), "price": "1.00", "reason": "r", "batch_id": batch}
         assert made(client.post("/api/markdowns", json=sent | {"label_count": 3}))["unsold"] == 3

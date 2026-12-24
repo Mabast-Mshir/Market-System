@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from factories import make_product, make_store, make_user, sign_in, system_ctx
+from factories import assert_replay, make_product, make_store, make_user, sign_in, system_ctx
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
@@ -715,7 +715,8 @@ def test_adjust_balance_is_idempotent_and_never_negative(client, db, clock, clie
         750,
     )
     again = adj(-250, " typo ", key=key)
-    assert (again.status_code, again.json()) == (200, r.json())
+    assert again.status_code == 200
+    assert_replay(again.json(), r.json())
     err(adj(-251, key=key), 409, "idempotency_conflict")
     err(adj(-250, "another", key=key), 409, "idempotency_conflict")
     err(

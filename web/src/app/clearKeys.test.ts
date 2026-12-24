@@ -1,8 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { adjustKeys } from "../features/customers/adjustKey";
-import {
-  clearManualSales, manualSaleRecorded, manualSaleRefused, manualSaleUnanswered, pendingManualSale, sendManualSale,
-} from "../features/manual-sales/manualSaleKey";
+import { answerSeen, clearManualSales, manualSaleState, sendManualSale } from "../features/manual-sales/manualSaleKey";
 import { priceListKeys } from "../features/price-lists/priceListKey";
 import { stockAdjustKeys } from "../features/stock/stockAdjustKey";
 import { cardAdjustKeys } from "../features/stored-value/cardAdjustKey";
@@ -26,6 +24,7 @@ afterEach(() => {
   resetPaymentKey();
   for (const [, keys] of SLOTS) keys.clear();
   clearManualSales();
+  vi.restoreAllMocks();
 });
 
 describe("clearSessionKeys (M13)", () => {
@@ -47,22 +46,39 @@ describe("clearSessionKeys (M13)", () => {
     expect(paymentKey("b1")).not.toBe(key);
   });
 
-  it.each(["being sent", "unanswered"])("keeps a manual sale that is %s for Retry, with its key", (state) => {
-    const body = sendManualSale(SLIP);
-    if (state === "unanswered") manualSaleUnanswered(SLIP);
+  /** The answers of the server to the next manual sales; null: none yet. */
+  function serverAnswers(...answers: ([number, unknown] | null)[]) {
+    const bodies: { idempotency_key: string }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((_, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      const next = answers.shift();
+      return next ? Promise.resolve(new Response(JSON.stringify(next[1]), { status: next[0] })) : new Promise(() => {});
+    });
+    return bodies;
+  }
+
+  it.each(["being sent", "unanswered"])("keeps a manual sale that is %s for Retry, with its key", async (state) => {
+    const bodies = serverAnswers(state === "unanswered" ? [502, {}] : null, null);
+    const sent = sendManualSale("s1", SLIP);
+    if (state === "unanswered") await sent;
     clearSessionKeys();
-    expect(pendingManualSale()).toEqual(SLIP);
-    expect(sendManualSale(SLIP)).toEqual(body);
+    expect(manualSaleState("s1").parked?.sale).toEqual(SLIP);
+    expect(manualSaleState("s2").parked).toBeNull(); // another store's sales are not this one's
+    void sendManualSale("s1", SLIP);
+    expect(bodies[1]).toEqual(bodies[0]);
   });
 
-  it("forgets a manual sale that was answered", () => {
-    const first = sendManualSale(SLIP).idempotency_key;
-    manualSaleRecorded(SLIP);
-    expect(pendingManualSale()).toBeNull();
-    const second = sendManualSale(SLIP).idempotency_key;
-    manualSaleRefused(SLIP, { access: true });
-    expect(pendingManualSale()).toBeNull();
+  it("forgets a manual sale that was answered, once a page has shown the answer", async () => {
+    const bodies = serverAnswers([201, { receipt_code: "M-1" }], [401, {}], null);
+    await sendManualSale("s1", SLIP);
     clearSessionKeys();
-    expect(new Set([first, second, sendManualSale(SLIP).idempotency_key]).size).toBe(3);
+    expect(manualSaleState("s1").recorded).toMatchObject({ receipt_code: "M-1" });
+    answerSeen("s1");
+    clearSessionKeys();
+    expect(manualSaleState("s1")).toEqual({ parked: null, recorded: null, failure: null });
+    await sendManualSale("s1", SLIP);
+    expect(manualSaleState("s1").parked).toBeNull();
+    void sendManualSale("s1", SLIP);
+    expect(new Set(bodies.map((x) => x.idempotency_key)).size).toBe(3);
   });
 });

@@ -70,6 +70,8 @@ class PriceListCheck:
 class PriceListResult:
     scheduled: int
     batch_id: UUID
+    # When it was first recorded, if this request was a repeat and recorded nothing new.
+    replayed_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -222,16 +224,16 @@ def _replay(ctx: Ctx, batch_id: UUID, sha256: str, expected_rows: int) -> PriceL
     if not count:
         return None
     applied = ctx.session.scalar(
-        select(AuditLog.after).where(
+        select(AuditLog).where(
             AuditLog.action == "price_list.apply",
             AuditLog.entity_type == "price_list",
             AuditLog.entity_id == str(batch_id),
             AuditLog.store_id == _store(ctx).id,
         )
     )
-    if count != expected_rows or applied is None or applied.get("sha256") != sha256:
+    if count != expected_rows or applied is None or (applied.after or {}).get("sha256") != sha256:
         raise Conflict("This batch id was used for another price list", code="idempotency_conflict")
-    return PriceListResult(scheduled=count, batch_id=batch_id)
+    return PriceListResult(count, batch_id, replayed_at=applied.occurred_at)
 
 
 def apply_price_list(

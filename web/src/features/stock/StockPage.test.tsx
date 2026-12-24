@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
@@ -178,6 +178,34 @@ describe("StockPage", () => {
       await save();
       await waitFor(() => expect(sent()).toHaveLength(2));
       expect(sent()[1]).toBe(sent()[0]);
+    });
+
+    it("a retry has the same key though the first request is answered meanwhile, elsewhere", async () => {
+      let answer = (_: unknown) => {};
+      answering(() => new Promise((r) => (answer = r)), () => Promise.reject(new ApiError(500, "internal_error", "x")));
+      const first = renderAt("/stock", routes, CLERK);
+      await fill();
+      await save();
+      await waitFor(() => expect(sent()).toHaveLength(1));
+      first.unmount();
+      clearSessionKeys();
+      renderAt("/stock", routes, CLERK);
+      await fill();
+      await save();
+      await screen.findByText(/it will not be recorded twice/); // a 500 is no answer either
+      await act(async () => answer({ ...movement, replayed_at: null }));
+      await save();
+      await waitFor(() => expect(sent()).toHaveLength(3));
+      expect(new Set(sent()).size).toBe(1);
+    });
+
+    it("says that a repeated adjustment was already recorded", async () => {
+      answering(async () => ({ ...movement, replayed_at: "2026-12-20T09:30:00Z" }));
+      renderAt("/stock", routes, CLERK);
+      await fill();
+      await save();
+      expect(await screen.findByRole("status")).toHaveTextContent(/Already recorded at Dec 20, 2026, 9:30.AM; nothing new was recorded/);
+      expect(screen.queryByText("Adjustment recorded")).toBeNull();
     });
 
     it("is dropped when the server refuses", async () => {

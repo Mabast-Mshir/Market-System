@@ -1,49 +1,105 @@
+import { useSyncExternalStore } from "react";
+import { ApiError, apiFetch } from "../../api/client";
 import type { components } from "../../api/schema";
+import { isUnknownOutcome } from "../../lib/outcome";
 import { requestKeys } from "../../lib/requestKeys";
 
 type Body = components["schemas"]["ManualSaleBody"];
 export type ManualSale = Omit<Body, "idempotency_key">;
+export type RecordedSale = components["schemas"]["ManualSaleOut"];
 
 /**
- * Manual sales being sent, kept outside the page so that a remount or a sign-out keeps them. The
- * server replays by key alone, so a key never goes out with a different body: there is one key
- * per content, and while its outcome is unknown the exact content is parked for Retry.
+ * Manual sales being sent, per store, kept outside the page: a page opened again (or after a
+ * sign-out) shows the sale still being sent or never answered, and its answer when it comes.
+ * The server replays by key alone, so a key never goes out with a different body: there is one key
+ * per content, and Retry sends the parked sale with the parked key.
  */
+export interface ManualSaleState {
+  /** The sale that may have been recorded: only it may be sent. */
+  parked: { sale: ManualSale; key: string } | null;
+  /** The last answer, until the page has moved on. */
+  recorded: RecordedSale | null;
+  failure: unknown;
+}
+const EMPTY: ManualSaleState = { parked: null, recorded: null, failure: null };
+
 const keys = requestKeys();
-const sigOf = (sale: ManualSale) => JSON.stringify(sale);
-let parked: ManualSale | null = null;
+const states = new Map<string, ManualSaleState>();
+const seen = new Set<ManualSaleState>(); // answers a page has shown
+const listeners = new Set<() => void>();
+const sigOf = (storeId: string, sale: ManualSale) => JSON.stringify([storeId, sale]);
 
-/** The sale whose outcome is unknown, or null. */
-export function pendingManualSale(): ManualSale | null {
-  return parked;
+function set(storeId: string, state: ManualSaleState): void {
+  seen.delete(manualSaleState(storeId));
+  states.set(storeId, state);
+  for (const tell of listeners) tell();
+}
+function subscribe(tell: () => void): () => void {
+  listeners.add(tell);
+  return () => listeners.delete(tell);
 }
 
-export function sendManualSale(sale: ManualSale): Body {
-  parked = sale; // it may be recorded from now on
-  return { ...sale, idempotency_key: keys.send(sigOf(sale)) };
+export function manualSaleState(storeId: string): ManualSaleState {
+  return states.get(storeId) ?? EMPTY;
 }
 
-export function manualSaleRecorded(sale: ManualSale): void {
-  keys.recorded(sigOf(sale));
-  parked = null;
+export function useManualSaleState(storeId: string): ManualSaleState {
+  return useSyncExternalStore(subscribe, () => manualSaleState(storeId));
 }
 
-export function manualSaleUnanswered(sale: ManualSale): void {
-  keys.unanswered(sigOf(sale));
+/** The answer is on screen: a page opened later starts afresh. */
+export function answerSeen(storeId: string): void {
+  seen.add(manualSaleState(storeId));
 }
 
-/**
- * This attempt was refused. The form opens again, except after an unanswered attempt that a
- * signed-out or forbidden retry says nothing about (`access`): then only Retry makes sense. In
- * either case the same content keeps the key of an unanswered attempt.
- */
-export function manualSaleRefused(sale: ManualSale, { access }: { access: boolean }): void {
-  keys.refused(sigOf(sale));
-  if (!(access && keys.isUnknown(sigOf(sale)))) parked = null;
+export function forgetSeenAnswer(storeId: string): void {
+  const state = manualSaleState(storeId);
+  if (seen.has(state)) forgetAnswer(storeId);
 }
 
-/** Forget everything; with keepUnknown, what may have been recorded is kept. */
+export function forgetAnswer(storeId: string): void {
+  set(storeId, { ...manualSaleState(storeId), recorded: null, failure: null });
+}
+
+/** Send a sale, or the parked one again. Never rejects: the state tells what became of it. */
+export async function sendManualSale(storeId: string, sale: ManualSale): Promise<void> {
+  const sig = sigOf(storeId, sale);
+  const before = manualSaleState(storeId).parked;
+  const held = before && sigOf(storeId, before.sale) === sig ? before.key : undefined;
+  const key = keys.send(sig, held);
+  set(storeId, { parked: { sale, key }, recorded: null, failure: null });
+  /** False once another attempt with this key was recorded: what came of this one is known then. */
+  const waiting = () => manualSaleState(storeId).parked?.key === key;
+  try {
+    const recorded = await apiFetch<RecordedSale>("/api/sales/manual", {
+      method: "POST",
+      json: { ...sale, idempotency_key: key } satisfies Body,
+    });
+    keys.recorded(sig, key);
+    if (waiting()) set(storeId, { parked: null, recorded, failure: null });
+  } catch (failure) {
+    if (!waiting()) {
+      keys.recorded(sig, key);
+      return;
+    }
+    let parked = manualSaleState(storeId).parked;
+    if (isUnknownOutcome(failure)) keys.unanswered(sig, key);
+    else {
+      const kept = keys.refused(sig, key);
+      // The form opens again, unless another attempt may have been recorded and this answer says
+      // nothing about it: that one is still on its way, or this one was turned away at the door.
+      const access = failure instanceof ApiError && (failure.status === 401 || failure.status === 403);
+      if (!(kept && (access || keys.isSending(sig)))) parked = null;
+    }
+    set(storeId, { parked, recorded: null, failure });
+  }
+}
+
+/** Forget everything; with keepUnknown, what may have been recorded and what nobody saw is kept. */
 export function clearManualSales(opts: { keepUnknown?: boolean } = {}): void {
   keys.clear(opts);
-  if (parked && !keys.isUnknown(sigOf(parked))) parked = null;
+  for (const storeId of [...states.keys()]) {
+    if (opts.keepUnknown) forgetSeenAnswer(storeId);
+    else set(storeId, EMPTY);
+  }
 }

@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
@@ -321,6 +321,43 @@ describe("CashMovementDialog", () => {
     await userEvent.click(await within(d).findByRole("button", { name: "Record" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(sentKeys()).toHaveLength(3);
+    expect(new Set(sentKeys()).size).toBe(1);
+  });
+
+  it("says that a repeated movement was already recorded, and closes only then", async () => {
+    server.hook = (c) =>
+      c.path === "/api/shifts/current/cash-movements" ? { id: "m1", replayed_at: "2026-12-21T09:30:00Z" } : undefined;
+    const d = await openDialog();
+    await record(d);
+    expect(await within(d).findByRole("status")).toHaveTextContent(/Already recorded at .*9:30.AM; nothing new was recorded/);
+    expect(within(d).queryByRole("button", { name: "Record" })).toBeNull();
+    await userEvent.click(within(d).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a new shift never reuses the key of an old one", async () => {
+    answers(new ApiError(0, "network_error", "x"));
+    await record(await openDialog());
+    await screen.findByRole("button", { name: "Retry" });
+    cleanup();
+    server.shift = { ...SHIFT, id: "sh2" };
+    await record(await openDialog());
+    await waitFor(() => expect(sentKeys()).toHaveLength(2));
+    expect(sentKeys()[1]).not.toBe(sentKeys()[0]);
+  });
+
+  it("a retry has the same key though the first request is answered meanwhile", async () => {
+    let answer = (_: never) => {};
+    answers(new Promise<never>((r) => (answer = r)), new ApiError(0, "network_error", "x"));
+    await record(await openDialog());
+    await waitFor(() => expect(sentKeys()).toHaveLength(1));
+    cleanup(); // signed out and in again
+    const d = await openDialog();
+    await record(d);
+    const retry = await within(d).findByRole("button", { name: "Retry" });
+    await act(async () => answer({ id: "m1", replayed_at: null } as never));
+    await userEvent.click(retry);
+    await waitFor(() => expect(sentKeys()).toHaveLength(3));
     expect(new Set(sentKeys()).size).toBe(1);
   });
 

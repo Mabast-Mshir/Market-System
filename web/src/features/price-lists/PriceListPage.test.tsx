@@ -171,6 +171,16 @@ describe("PriceListPage", () => {
     },
   );
 
+  it("says that a repeated list was already scheduled", async () => {
+    mocked.mockImplementation(async (path: string) =>
+      path.endsWith("/check") ? good : { scheduled: 2, batch_id: "b-123", replayed_at: "2026-12-20T09:30:00Z" });
+    show();
+    await pick();
+    await screen.findByText("A1");
+    await schedule();
+    expect(await screen.findByText(/Already recorded at .*; nothing new was recorded/)).toBeInTheDocument();
+  });
+
   it("takes idempotency_conflict as the answer: the unanswered list was stored", async () => {
     applyFails(new ApiError(0, "network_error", "gone"), new ApiError(409, "idempotency_conflict", "x"));
     show();

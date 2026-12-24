@@ -61,6 +61,11 @@ class MovementOut(BaseModel):
     unit_cost_micro: int | None  # null without costs.view, or unknown
 
 
+class AdjustmentOut(MovementOut):
+    # When it was first recorded, if this request was a repeat and recorded nothing new.
+    replayed_at: datetime | None = None
+
+
 class MovementPage(BaseModel):
     items: list[MovementOut]
     next_cursor: str | None
@@ -141,10 +146,10 @@ def list_movements(
 
 
 @router.post("/adjustments", status_code=201)
-def adjust(body: AdjustmentBody, ctx: CtxDep) -> MovementOut:
+def adjust(body: AdjustmentBody, ctx: CtxDep) -> AdjustmentOut:
     """A request sent again with the same key answers the movement made the first time."""
     refuse_card_text(body.reason)  # no card number in any free text (§2)
-    movement = service.adjust_stock(
+    movement, created = service.adjust_stock(
         ctx,
         product_id=body.product_id,
         movement_type=body.movement_type,
@@ -153,4 +158,5 @@ def adjust(body: AdjustmentBody, ctx: CtxDep) -> MovementOut:
         batch_id=body.batch_id,
         idempotency_key=body.idempotency_key,
     )
-    return movement_out(movement, show_cost=shows_costs(ctx))
+    out = movement_out(movement, show_cost=shows_costs(ctx))
+    return AdjustmentOut(**dict(out), replayed_at=None if created else movement.occurred_at)
