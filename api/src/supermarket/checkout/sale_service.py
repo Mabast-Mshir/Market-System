@@ -50,7 +50,7 @@ from supermarket.customers.models import Customer, LoyaltyAccount
 from supermarket.mail import outbox
 from supermarket.pricing.markdown_models import Markdown, MarkdownLabel
 from supermarket.pricing.tax_service import current_rate_bp
-from supermarket.purchasing.corrections import batches_now
+from supermarket.purchasing.counted import batches_now
 from supermarket.shifts.models import Shift
 from supermarket.shifts.service import add_drawer_entry
 from supermarket.stock.models import StockBatch

@@ -5,7 +5,8 @@ that expire first. Stock records can be wrong, so more than the recorded stock m
 once the caller confirms it: the balance then goes negative.
 
 Voiding, once and with a reason, brings the goods back at the cost they left at and into the
-batches they left. It never changes the average.
+batches they left. It never changes the average. If they have been counted since, the stock has
+them already and stays as it is (counted.py).
 
 Lock order: the return's row, `store_counters`, the store's records (shared), then stock in
 product order.
@@ -30,7 +31,8 @@ from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
-from supermarket.purchasing import corrections, orders, receipts
+from supermarket.purchasing import orders, receipts
+from supermarket.purchasing.counted import batches_now, keep_as_counted
 from supermarket.purchasing.supplier_return_models import SupplierReturn, SupplierReturnLine
 from supermarket.stock.batches import batch_invalid, batch_short, drawn_by
 from supermarket.stock.models import StockBatch
@@ -375,13 +377,14 @@ def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> SupplierRetu
     lock_stock(ctx, [ln.product_id for ln in lines])
     # Read under the locks: a correction may just have moved a batch to its right date.
     drawn = drawn_by(session, [ln.movement_id for ln in lines])
-    kept_in = corrections.batches_now(session, {b for taken in drawn.values() for b in taken})
+    kept_in = batches_now(session, {b for taken in drawn.values() for b in taken})
     now = ctx.clock.now()
     # One movement a product: what was sold short meanwhile is then set against all of its lines
     # at once. They all left at the same cost, because a return does not change the average.
     by_product: dict[UUID, list[SupplierReturnLine]] = {}
     for line in lines:
         by_product.setdefault(line.product_id, []).append(line)
+    counted = []
     for product_id, its_lines in sorted(by_product.items()):
         back: dict[UUID, int] = {}
         for line in its_lines:
@@ -389,11 +392,24 @@ def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> SupplierRetu
                 batch_now = kept_in[batch_id]
                 if batch_now is not None:
                     back[batch_now] = back.get(batch_now, 0) + quantity
+        quantity = sum(ln.quantity for ln in its_lines)
+        since = keep_as_counted(
+            ctx,
+            product_id,
+            quantity,
+            document_place=min(ln.movement_id for ln in its_lines),
+            document_id=made.id,
+            in_history=False,  # the return and its void are both in it
+            reason=cleaned,
+            occurred_at=now,
+        )
+        if since is not None:
+            counted.append({"product_id": product_id, "number": since.number})
         record_movement(
             ctx,
             product_id=product_id,
             movement_type=MovementType.RECEIPT_CORRECTION,
-            quantity_delta=sum(ln.quantity for ln in its_lines),
+            quantity_delta=quantity,
             reason=cleaned,
             reference=("supplier_return", made.id),
             unit_cost_micro=its_lines[0].unit_cost_micro,
@@ -405,5 +421,11 @@ def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> SupplierRetu
     made.voided_at = now
     made.void_reason = cleaned
     session.flush()
-    _record(ctx, "supplier_return.void", made, {"number": made.number}, cleaned)
+    _record(
+        ctx,
+        "supplier_return.void",
+        made,
+        {"number": made.number, "counted_since": counted},
+        cleaned,
+    )
     return made

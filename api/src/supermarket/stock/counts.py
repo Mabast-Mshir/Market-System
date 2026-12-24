@@ -334,6 +334,13 @@ _RECEIVED = text(
     """
 )
 
+# What counts have given way for corrections of documents (purchasing/counted.py). Such a
+# correction moved no stock, so wherever it is added up, this is added too.
+_OFFSETS = """
+    SELECT CAST(coalesce(sum(o.quantity), 0) AS bigint) FROM stock_count_offsets o
+    WHERE o.store_id = :store_id AND o.product_id = :product_id
+"""
+
 
 def _posted_after(place: str) -> str:
     """Whether the document that movement `c` corrects was posted after a place in the ledger. A
@@ -372,7 +379,7 @@ def _arrivals(session: Session, count: StockCount, product_id: UUID, area: Area)
         "product_id": product_id,
         "since": count.created_at - _MARGIN,
     }
-    received = session.scalar(_RECEIVED, where) or 0
+    received = session.scalar(_RECEIVED, where) + session.scalar(text(_OFFSETS), where)
     if area == "stockroom":
         return received, 0
     stockroom = session.scalar(
@@ -388,7 +395,10 @@ def _arrivals(session: Session, count: StockCount, product_id: UUID, area: Area)
     )
     if stockroom is None:
         return received, 0
-    return received, session.scalar(_CORRECTED, where | {"place": stockroom}) or 0
+    after = where | {"place": stockroom}
+    corrected = session.scalar(_CORRECTED, after)
+    offset = session.scalar(text(f"{_OFFSETS} AND o.movement_id > :place"), after)
+    return received, corrected + offset
 
 
 def _entry_id_used() -> Conflict:
@@ -701,12 +711,19 @@ def _with_mends(counted: str, only: str = "") -> str:
                   AND reference_type IS DISTINCT FROM 'stock_count')
     ),
     mended AS MATERIALIZED (
-        SELECT c.product_id, CAST(sum(c.quantity_delta) AS bigint) AS quantity
-        FROM mends c JOIN counted e ON e.product_id = c.product_id
-        WHERE c.movement_type <> 'receipt_correction' AND c.id > e.reference_at
-           OR c.movement_type = 'receipt_correction' AND c.id > e.last_at
-              AND NOT {_posted_after("e.goods_seen_at")}
-        GROUP BY c.product_id
+        SELECT product_id, CAST(sum(quantity) AS bigint) AS quantity
+        FROM (
+            SELECT c.product_id, c.quantity_delta AS quantity
+            FROM mends c JOIN counted e ON e.product_id = c.product_id
+            WHERE c.movement_type <> 'receipt_correction' AND c.id > e.reference_at
+               OR c.movement_type = 'receipt_correction' AND c.id > e.last_at
+                  AND NOT {_posted_after("e.goods_seen_at")}
+            UNION ALL
+            SELECT o.product_id, o.quantity
+            FROM stock_count_offsets o JOIN counted e ON e.product_id = o.product_id
+            WHERE o.store_id = :store_id AND o.movement_id > e.last_at
+        ) made
+        GROUP BY product_id
     )"""
 
 
@@ -1001,6 +1018,9 @@ _ZERO_ENTRIES = text(
                SELECT coalesce(sum(m.quantity_delta), 0) FROM stock_movements m
                WHERE m.store_id = c.store_id AND m.product_id = c.product_id
                  AND m.occurred_at >= :since AND m.movement_type IN {_ARRIVALS}
+           ) + (
+               SELECT coalesce(sum(o.quantity), 0) FROM stock_count_offsets o
+               WHERE o.store_id = c.store_id AND o.product_id = c.product_id
            ), 0, :place, :counted_by, :counted_at
     FROM stock_count_claims c
     LEFT JOIN stock_balances b ON b.store_id = c.store_id AND b.product_id = c.product_id
@@ -1109,6 +1129,7 @@ def post_count(ctx: Ctx, count_id: UUID, version: int) -> StockCount:
     _require_review(count)
     if count.version != version:
         raise Conflict("The count was changed since you reviewed it", code="count_changed")
+    lock_records(ctx, exclusive=True)  # it may be closed at once: see _close
     different = _rows(session.execute(_DIFFERENCES, _of_count(count)))
     count.status = "posting"
     count.posted_by = ctx.actor.user_id
@@ -1194,17 +1215,19 @@ def _post_some(ctx: Ctx, count: StockCount) -> tuple[int, int]:
             "movement_id": None,
             "unit_cost_micro": None,
             "set_average": False,
+            "ledger_position": None,
             "error": None,
         }
         done.append(outcome)
         if difference == 0:
+            outcome["ledger_position"] = uuid7()
             continue
         try:
             with session.begin_nested():
                 movement, set_average = _correct(
                     ctx, count, product_id, stock, difference, costs.get(product_id)
                 )
-                outcome["movement_id"] = movement.id
+                outcome["movement_id"] = outcome["ledger_position"] = movement.id
                 outcome["unit_cost_micro"] = movement.unit_cost_micro
                 outcome["set_average"] = set_average
         except Exception as exc:
@@ -1223,7 +1246,11 @@ def _post_some(ctx: Ctx, count: StockCount) -> tuple[int, int]:
 
 
 def _close(ctx: Ctx, count: StockCount, products: int) -> None:
+    """The records are locked. So each document is corrected either before, and the count has
+    seen it, or after, and then finds the count posted (purchasing/counted.py): also for the
+    products that agreed, whose stock is not locked here."""
     count.status = "posted"
+    count.ledger_position = uuid7()
     count.posted_at = ctx.clock.now()
     ctx.session.flush()
     result = StockCountResult
@@ -1293,6 +1320,7 @@ def post_next(session: Session, clock: Clock, waiting: Waiting) -> Posted:
     )
     if (waiting_now or 0) <= CHUNK:
         # The records of a product that agreed when posting started may have changed since.
+        lock_records(ctx, exclusive=True)
         session.execute(_DIFFERENCES, _of_count(count))
     products, failed = _post_some(ctx, count)
     return Posted(products, failed, count.status == "posted")

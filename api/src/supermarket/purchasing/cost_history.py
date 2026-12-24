@@ -4,7 +4,9 @@ Every posted delivery line keeps the stock and the average it found. From the co
 the goods received are replayed with what is true of each line now, in their place; everything
 else that moved only changes the quantity. Only a stock count that gave a product without an
 average the supplier's cost does so again, if the product still has none by then. Corrections of
-deliveries are left out: their effect is in the lines. So the result is exactly what it would be
+deliveries are left out: their effect is in the lines. Where a count had put a wrong delivery
+right before its correction, the count's correction is replayed as it would have been: with what
+has given way of it since (counted.py), in its own place. So the result is exactly what it would be
 had each line been typed right.
 
 The order is that of the movements' ids, which are given under the lock of the balance row.
@@ -28,6 +30,7 @@ from sqlalchemy import Uuid, bindparam, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
+from supermarket.purchasing.counted import CountedSince
 from supermarket.purchasing.receipt_models import GoodsReceipt, GoodsReceiptLine
 from supermarket.stock.costing import Receipt, Replay, replay, unit_cost_micro
 
@@ -58,13 +61,15 @@ _LINES = text(
 # By how much everything else moved the stock after each line and before the next one.
 _MOVED = text(
     """
-    SELECT width_bucket(id, :places) AS place, CAST(sum(quantity_delta) AS bigint) AS moved
-    FROM stock_movements
-    WHERE store_id = :store_id AND product_id = :product_id
-      AND occurred_at >= :since AND id > :start
-      AND movement_type <> 'received'
-      AND (movement_type <> 'receipt_correction'
-           OR reference_type IS DISTINCT FROM 'goods_receipt')
+    SELECT width_bucket(coalesce(o.history_place, m.id), :places) AS place,
+           CAST(sum(m.quantity_delta) AS bigint) AS moved
+    FROM stock_movements m
+    LEFT JOIN stock_count_offsets o ON o.movement_id = m.id
+    WHERE m.store_id = :store_id AND m.product_id = :product_id
+      AND m.occurred_at >= :since AND coalesce(o.history_place, m.id) > :start
+      AND m.movement_type <> 'received'
+      AND (m.movement_type <> 'receipt_correction'
+           OR m.reference_type IS DISTINCT FROM 'goods_receipt')
     GROUP BY 1
     """
 ).bindparams(bindparam("places", type_=ARRAY(Uuid)))
@@ -91,12 +96,15 @@ def replay_from(
     *,
     change: int,
     balance: int,
+    counted: CountedSince | None = None,
 ) -> Replay | None:
     """Replay the product of a posted line from that line on, as if it had brought `quantity` at
     `cost`, and renew what the later lines found. `change` is how much more that is than what
     was true of the line so far. The caller holds the lock of the product's balance, which will
-    be `balance`. None if the history does not lead there, or not by way of what the later lines
-    found: what the average would be is then not known, nor is what they found."""
+    be `balance`. `counted` is what a count's correction has just given way, if the goods were
+    counted since: from its place on, the change makes no difference. None if the history does
+    not lead there, or not by way of what the later lines found: what the average would be is
+    then not known, nor is what they found."""
     # read again: another correction may have renewed it while this one waited for the lock
     start = session.execute(
         select(
@@ -159,10 +167,11 @@ def replay_from(
     for line, (replayed, _) in zip(lines[1:], result.before[1:], strict=True):
         if line.balance_before is None:
             return unknown("a later line does not say what it found")
-        if replayed != line.balance_before + change:
-            return unknown(
-                f"a later line found {line.balance_before + change} units, not {replayed}"
-            )
+        found = line.balance_before + change
+        if counted is not None and counted.place < line.ledger_position:
+            found += counted.quantity
+        if replayed != found:
+            return unknown(f"a later line found {found} units, not {replayed}")
     renewed = [
         {"id": line.id, "balance_before": found[0], "average_before_micro": found[1]}
         for line, found in zip(lines, result.before, strict=True)

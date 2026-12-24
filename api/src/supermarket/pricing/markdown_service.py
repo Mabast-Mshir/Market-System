@@ -34,7 +34,7 @@ from supermarket.pricing.codes import code_forms, code_in_use
 from supermarket.pricing.markdown_models import Markdown, MarkdownLabel
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.pricing.service import current_prices
-from supermarket.purchasing.corrections import batches_now
+from supermarket.purchasing.counted import batches_now
 from supermarket.stock.batches import batch_short, chosen_batch
 from supermarket.stock.models import StockBatch
 from supermarket.stock.service import lock_stock

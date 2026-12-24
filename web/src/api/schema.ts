@@ -3354,6 +3354,14 @@ export interface components {
             /** Total */
             total: number;
         };
+        /**
+         * CountedSinceOut
+         * @description The stock count that had counted the goods: the stock stayed as it was.
+         */
+        CountedSinceOut: {
+            /** Number */
+            number: string;
+        };
         /** CreateTaxClassBody */
         CreateTaxClassBody: {
             /** Code */
@@ -5608,6 +5616,7 @@ export interface components {
             corrected_by_name: string | null;
             /** Cost Missing */
             cost_missing: boolean | null;
+            counted_since: components["schemas"]["CountedSinceOut"] | null;
             /** Expiry Date */
             expiry_date: string | null;
             /**
@@ -6849,6 +6858,7 @@ export interface components {
         SupplierReturnLineOut: {
             /** Batch Id */
             batch_id: string | null;
+            counted_since: components["schemas"]["CountedSinceOut"] | null;
             /** Expiry Date */
             expiry_date: string | null;
             /**

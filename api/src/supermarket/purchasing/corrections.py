@@ -3,14 +3,14 @@
 A posted line is never edited. Each correction is a row of its own, and the latest one says what
 is true of the line: stock, average cost, batch and order follow it. The average becomes what it
 would be had the line been typed right (cost_history.py). What a correction leaves out stays as
-it is. A quantity of 0 means the goods never came. A product that is missing from the delivery
+it is. Only the stock stays where a count has counted the goods since (counted.py). A quantity of
+0 means the goods never came. A product that is missing from the delivery
 cannot be added: it is received as another delivery, without an order.
 
 Lock order: the receipt's row, its order's row, the supply lock (shared) and that of the product
 whose supplier cost changes, the store's records (shared), then the product and its stock.
 """
 
-from collections.abc import Collection
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -31,6 +31,7 @@ from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.purchasing import orders, receipts
 from supermarket.purchasing.cost_history import replay_from
+from supermarket.purchasing.counted import keep_as_counted
 from supermarket.purchasing.order_models import PurchaseOrderLine
 from supermarket.purchasing.receipt_models import (
     GoodsReceipt,
@@ -150,32 +151,6 @@ def differences_now(ctx: Ctx, receipt_id: UUID) -> list[dict[str, Any]]:
             }
         )
     return result
-
-
-def batches_now(session: Session, batch_ids: Collection[UUID]) -> dict[UUID, UUID | None]:
-    """Where the goods of each batch are kept now: in the batch itself, unless a correction of
-    its date closed it for another one, or for none."""
-    now: dict[UUID, UUID | None] = {batch_id: batch_id for batch_id in batch_ids}
-    looking = set(batch_ids)
-    while looking:
-        replaced = dict(
-            session.execute(
-                select(
-                    GoodsReceiptCorrection.previous_batch_id, GoodsReceiptCorrection.batch_id
-                ).where(
-                    GoodsReceiptCorrection.previous_batch_id.in_(looking),
-                    GoodsReceiptCorrection.previous_batch_id.is_distinct_from(
-                        GoodsReceiptCorrection.batch_id
-                    ),
-                )
-            ).all()
-        )
-        now = {
-            first: replaced.get(last, last) if last is not None else None
-            for first, last in now.items()
-        }
-        looking = {batch_id for batch_id in replaced.values() if batch_id is not None}
-    return now
 
 
 # ---- correcting -------------------------------------------------------------------------------
@@ -319,16 +294,29 @@ def correct_line(
     correction_id = uuid7()
     delivered = _delivered(new)
     stock = lock_stock(ctx, [line.product_id])[line.product_id]
+    change = new.quantity - old.quantity
+    counted = keep_as_counted(
+        ctx,
+        line.product_id,
+        change,
+        document_place=line.ledger_position,
+        document_id=correction_id,
+        batch_id=old.batch_id,
+        in_history=True,
+        reason=reason,
+        occurred_at=now,
+    )
     average, replayed = stock.average, None
-    if cost_changed or new.quantity != old.quantity:
+    if cost_changed or change:
         history = replay_from(
             session,
             receipt,
             line.id,
             delivered.quantity,
             delivered.unit_cost_micro,
-            change=new.quantity - old.quantity,
-            balance=stock.quantity + new.quantity - old.quantity,
+            change=change,
+            balance=stock.quantity + (0 if counted else change),
+            counted=counted,
         )
         replayed = history is not None
         if history is not None:
@@ -397,6 +385,7 @@ def correct_line(
             "cost_changed": cost_changed,
             "average_replayed": replayed,
             "order_status": order.status if order else None,
+            "counted_since": counted.number if counted else None,
         },
         reason=reason,
     )

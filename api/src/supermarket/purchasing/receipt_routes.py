@@ -18,6 +18,7 @@ from supermarket.catalogue.models import Product
 from supermarket.core.context import Ctx
 from supermarket.purchasing import corrections, receipts
 from supermarket.purchasing.corrections import ReceiptCorrectionIn
+from supermarket.purchasing.counted import counted_since
 from supermarket.purchasing.receipt_models import (
     GoodsReceipt,
     GoodsReceiptCorrection,
@@ -61,6 +62,12 @@ class ReceiptLineValuesOut(BaseModel):
     batch_id: UUID | None
 
 
+class CountedSinceOut(BaseModel):
+    """The stock count that had counted the goods: the stock stayed as it was."""
+
+    number: str
+
+
 class ReceiptCorrectionOut(ReceiptLineValuesOut):
     """What a correction set the line to."""
 
@@ -71,6 +78,7 @@ class ReceiptCorrectionOut(ReceiptLineValuesOut):
     corrected_at: datetime
     # false: the average cost could not be recalculated and was left alone; null: nothing to do
     average_replayed: bool | None
+    counted_since: CountedSinceOut | None  # null: the correction changed the stock
 
 
 class GoodsReceiptLineOut(BaseModel):
@@ -193,7 +201,7 @@ def _values_out(
 
 
 def _corrections_out(
-    rows: list[corrections.CorrectionRow], costs: bool
+    rows: list[corrections.CorrectionRow], costs: bool, counted: dict[UUID, str]
 ) -> list[ReceiptCorrectionOut]:
     return [
         ReceiptCorrectionOut(
@@ -204,6 +212,11 @@ def _corrections_out(
             corrected_by_name=row.corrected_by_name,
             corrected_at=row.correction.corrected_at,
             average_replayed=row.correction.average_replayed,
+            counted_since=(
+                CountedSinceOut(number=counted[row.correction.id])
+                if row.correction.id in counted
+                else None
+            ),
         )
         for row in rows
     ]
@@ -215,6 +228,8 @@ def _lines_out(
     costs = Permission.COSTS_VIEW in ctx.permissions
     tracked = tracks_expiry(ctx.session, {ln.product_id for ln in lines})
     corrected = corrections.corrections_of(ctx.session, receipt)
+    made = [row.correction.id for rows in corrected.values() for row in rows]
+    counted = {doc: number for (doc, _), number in counted_since(ctx.session, made).items()}
     return [
         GoodsReceiptLineOut(
             id=ln.id,
@@ -237,7 +252,7 @@ def _lines_out(
             effective=ReceiptLineValuesOut(
                 **_values_out(corrections.values_now(ln, corrected.get(ln.id, [])), costs)
             ),
-            corrections=_corrections_out(corrected.get(ln.id, []), costs),
+            corrections=_corrections_out(corrected.get(ln.id, []), costs, counted),
         )
         for ln in lines
     ]

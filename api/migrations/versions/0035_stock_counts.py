@@ -33,10 +33,14 @@ def upgrade() -> None:
             created_at timestamptz NOT NULL,
             posted_by uuid REFERENCES users (id),
             posted_at timestamptz,
+            ledger_position uuid,
             CONSTRAINT stock_counts_number_key UNIQUE (store_id, number),
             CONSTRAINT stock_counts_category
                 CHECK ((scope = 'category') = (category_id IS NOT NULL)),
-            CONSTRAINT stock_counts_posted CHECK ((status = 'posted') = (posted_at IS NOT NULL))
+            CONSTRAINT stock_counts_posted CHECK (
+                (status = 'posted') = (posted_at IS NOT NULL)
+                AND (status = 'posted') = (ledger_position IS NOT NULL)
+            )
         )
         """
     )
@@ -102,6 +106,11 @@ def upgrade() -> None:
         "CREATE INDEX stock_count_entries_live_idx ON stock_count_entries "
         "(count_id, product_id, ledger_position) WHERE replaced_at IS NULL"
     )
+    # By product: the counts it was in, for a correction of an earlier document.
+    op.execute(
+        "CREATE INDEX stock_count_entries_product_idx ON stock_count_entries (product_id) "
+        "WHERE replaced_at IS NULL"
+    )
     grant_app("stock_count_entries", "SELECT, INSERT, UPDATE (replaced_by, replaced_at)")
     # Ids that a recount replaced before their entry arrived, so that it never counts.
     op.execute(
@@ -137,6 +146,7 @@ def upgrade() -> None:
             correction bigint,
             done_at timestamptz,
             movement_id uuid,
+            ledger_position uuid,
             unit_cost_micro bigint,
             set_average boolean NOT NULL DEFAULT false,
             error text,
@@ -148,6 +158,8 @@ def upgrade() -> None:
                 CHECK (correction = counted - expected - records_changed),
             CONSTRAINT stock_count_results_moved
                 CHECK ((movement_id IS NOT NULL) = (coalesce(correction, 0) <> 0)),
+            CONSTRAINT stock_count_results_placed
+                CHECK ((ledger_position IS NOT NULL) = (correction IS NOT NULL)),
             CONSTRAINT stock_count_results_average CHECK (
                 NOT set_average OR (movement_id IS NOT NULL AND unit_cost_micro IS NOT NULL)
             )
@@ -165,13 +177,35 @@ def upgrade() -> None:
     grant_app(
         "stock_count_results",
         "SELECT, INSERT, UPDATE (records_changed, correction, done_at, movement_id, "
-        "unit_cost_micro, set_average, error)",
+        "ledger_position, unit_cost_micro, set_average, error)",
     )
+
+    # What a posted count's correction gave way when a document was corrected later. count_id is
+    # no foreign key: its lock would wait for a count that is being posted (count_models.py).
+    op.execute(
+        """
+        CREATE TABLE stock_count_offsets (
+            movement_id uuid PRIMARY KEY,
+            store_id uuid NOT NULL REFERENCES stores (id),
+            product_id uuid NOT NULL REFERENCES products (id),
+            count_id uuid NOT NULL,
+            quantity bigint NOT NULL,
+            document_id uuid NOT NULL,
+            history_place uuid
+        )
+        """
+    )
+    op.execute(
+        "CREATE INDEX stock_count_offsets_product_idx ON stock_count_offsets (product_id, store_id)"
+    )
+    op.execute("CREATE INDEX stock_count_offsets_document_idx ON stock_count_offsets (document_id)")
+    grant_app("stock_count_offsets", "SELECT, INSERT")
 
 
 def downgrade() -> None:
     op.execute("DROP INDEX stock_movements_mends_idx")
     for table in (
+        "stock_count_offsets",
         "stock_count_results",
         "stock_count_dropped_entries",
         "stock_count_entries",

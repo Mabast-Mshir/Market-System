@@ -12,6 +12,8 @@ from supermarket.auth.permissions import Permission
 from supermarket.catalogue import service as catalogue
 from supermarket.core.context import Ctx
 from supermarket.purchasing import supplier_returns
+from supermarket.purchasing.counted import counted_since
+from supermarket.purchasing.receipt_routes import CountedSinceOut
 from supermarket.purchasing.receipts import sees_costs
 from supermarket.purchasing.supplier_return_models import SupplierReturn
 from supermarket.purchasing.supplier_returns import ReturnSummary, SupplierReturnIn
@@ -40,6 +42,9 @@ class SupplierReturnLineOut(BaseModel):
     lot_code: str | None
     expiry_date: date | None
     unit_cost_micro: int | None  # the average then; null without costs.view, or unknown
+    # The stock count that had counted the goods when the return was voided: the stock of the
+    # product stayed as it was. Null: voiding brought it back, or the return is not voided.
+    counted_since: CountedSinceOut | None
 
 
 class SupplierReturnSummaryOut(BaseModel):
@@ -93,6 +98,7 @@ def _summary_values(ctx: Ctx, s: ReturnSummary) -> dict[str, Any]:
 def _return_out(ctx: Ctx, found: SupplierReturn) -> SupplierReturnOut:
     summary = supplier_returns.summary_of(ctx, found)
     costs = sees_costs(ctx)
+    counted = counted_since(ctx.session, [found.id])
     return SupplierReturnOut(
         **_summary_values(ctx, summary),
         notes=found.notes,
@@ -112,6 +118,11 @@ def _return_out(ctx: Ctx, found: SupplierReturn) -> SupplierReturnOut:
                 lot_code=ln.batch.lot_code if ln.batch else None,
                 expiry_date=ln.batch.expiry_date if ln.batch else None,
                 unit_cost_micro=ln.unit_cost_micro if costs else None,
+                counted_since=(
+                    CountedSinceOut(number=counted[found.id, ln.product_id])
+                    if (found.id, ln.product_id) in counted
+                    else None
+                ),
             )
             for ln in supplier_returns.lines_of(ctx.session, found.id)
         ],

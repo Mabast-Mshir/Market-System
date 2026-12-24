@@ -16,7 +16,7 @@ from sqlalchemy import create_engine, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from test_delivery_corrections import correct, delivered, held, sound, without_ids
-from test_goods_in_concurrency import seller, shop, together  # noqa: F401 - shop is a fixture
+from test_goods_in_concurrency import draft, seller, shop, together  # noqa: F401 - shop is a fixture
 from test_purchase_orders import beside, buyer_with, committed, ok  # noqa: F401 - a fixture
 from test_schema_checks import _scratch_db
 from test_suppliers import audits, error, new_supplier, put_product
@@ -34,6 +34,7 @@ from supermarket.stock.count_models import (
     StockCount,
     StockCountClaim,
     StockCountEntry,
+    StockCountOffset,
     StockCountResult,
 )
 from supermarket.stock.count_rules import CountEntry, correction, expected
@@ -798,6 +799,340 @@ def test_the_stock_is_right_whenever_the_records_are_mended(world, db, clock, se
     assert stock(db, store, milk)[0] == sum(there.values())
 
 
+# ---- documents corrected after a count was posted ----------------------------------------------
+
+
+def count_all(client, product, quantity, area="shelf"):
+    """A posted count of one product, in one area."""
+    count = start(client)
+    ok(enter(client, count, product, quantity, area))
+    reviewed(client, count)
+    return ok(post(client, count))
+
+
+def by_counts(db, product):
+    return db.scalar(
+        select(func.sum(StockMovement.quantity_delta)).where(
+            StockMovement.product_id == product.id,
+            StockMovement.movement_type == "count_correction",
+        )
+    )
+
+
+def last_correction(answer):
+    return answer["receipt"]["lines"][0]["corrections"][-1]
+
+
+JAN, FEB = "2027-01-10", "2027-02-10"
+
+
+def test_a_delivery_corrected_after_the_count_was_posted(world, db):
+    """10 came, typed as 100; 10 counted and posted; the next day the delivery is corrected."""
+    manager, _, store, acme, milk, *_ = world
+    receipt, row = delivered(manager, acme, milk, 100, expiry_date=JAN)
+    count = count_all(manager, milk, 10)
+    assert (stock(db, store, milk)[0], held(db, milk)) == (10, [(JAN, 10)])
+    sent = {"quantity": 10, "idempotency_key": str(uuid4())}
+    answer = ok(correct(manager, receipt, row, **sent))
+    assert last_correction(answer)["counted_since"] == {"number": count["number"]}
+    assert ok(correct(manager, receipt, row, **sent)) == answer  # sent again
+    assert stock(db, store, milk) == (10, 50 * MICRO)
+    assert held(db, milk) == [(JAN, 10)]
+    assert by_counts(db, milk) == 0  # nothing was lost
+    offset, corrected = db.scalars(
+        select(StockMovement).where(StockMovement.product_id == milk.id).order_by(StockMovement.id)
+    ).all()[-2:]
+    assert (offset.movement_type, offset.quantity_delta) == ("count_correction", 90)
+    assert (offset.reference_type, str(offset.reference_id)) == ("stock_count", count["id"])
+    assert (corrected.movement_type, corrected.quantity_delta) == ("receipt_correction", -90)
+    assert audits(db, "goods_in.correct")[-1].after["counted_since"] == count["number"]
+    assert only_line(manager, count)["difference"] == -90  # the count shows what it did then
+    sound(db, store)
+
+
+def test_a_delivery_corrected_upwards_after_the_count(world, db):
+    """10 came, typed as 1."""
+    manager, _, store, acme, milk, *_ = world
+    receipt, row = delivered(manager, acme, milk, 1, expiry_date=JAN)
+    count_all(manager, milk, 10)
+    assert held(db, milk) == [(JAN, 1)]
+    ok(correct(manager, receipt, row, quantity=10))
+    assert (stock(db, store, milk)[0], held(db, milk)) == (10, [(JAN, 10)])
+    assert by_counts(db, milk) == 0
+    sound(db, store)
+
+
+def test_a_delivery_corrected_twice_and_two_counts_since(world, db):
+    """100 typed, 10 came, 8 counted: 2 are lost. A second count agrees."""
+    manager, _, store, acme, milk, *_ = world
+    delivered(manager, acme, milk, 5, expiry_date=JAN)
+    receipt, row = delivered(manager, acme, milk, 100, expiry_date=FEB)
+    count_all(manager, milk, 13)
+    second = count_all(manager, milk, 13)
+    for quantity, lost in ((40, -32), (10, -2)):
+        answer = ok(correct(manager, receipt, row, quantity=quantity))
+        assert last_correction(answer)["counted_since"] == {"number": second["number"]}
+        assert stock(db, store, milk)[0] == 13
+        assert by_counts(db, milk) == lost
+        sound(db, store)
+    assert held(db, milk) == [(JAN, 3), (FEB, 10)]  # what was lost is the first to expire
+
+
+def test_a_sale_between_the_count_and_the_correction(world, db, clock):
+    manager, _, store, acme, milk, *_ = world
+    receipt, row = delivered(manager, acme, milk, 100, expiry_date=JAN)
+    count_all(manager, milk, 10)
+    move(db, clock, store, milk, -4)
+    ok(correct(manager, receipt, row, quantity=10))
+    assert (stock(db, store, milk)[0], held(db, milk)) == (6, [(JAN, 6)])
+    move(db, clock, store, milk, -8)  # more than there are
+    ok(correct(manager, receipt, row, quantity=9))
+    assert stock(db, store, milk)[0] == -2
+    sound(db, store)
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_a_date_deleted_after_the_count(world, db, together):
+    manager, _, store, acme, milk, *_ = world
+    receipt, row = delivered(manager, acme, milk, 100, expiry_date=JAN)
+    count_all(manager, milk, 10)
+    if together:
+        ok(correct(manager, receipt, row, quantity=10, expiry_date=None))
+    else:
+        answer = ok(correct(manager, receipt, row, expiry_date=None))
+        assert last_correction(answer)["counted_since"] is None  # no stock to keep
+        ok(correct(manager, receipt, row, quantity=10))
+    assert (stock(db, store, milk)[0], held(db, milk)) == (10, [(JAN, 0)])
+    sound(db, store)
+
+
+def test_a_date_changed_after_the_count(world, db):
+    manager, _, store, acme, milk, *_ = world
+    receipt, row = delivered(manager, acme, milk, 100, expiry_date=JAN)
+    count_all(manager, milk, 10)
+    ok(correct(manager, receipt, row, expiry_date=FEB))
+    ok(correct(manager, receipt, row, quantity=10))
+    assert (stock(db, store, milk)[0], held(db, milk)) == (10, [(JAN, 0), (FEB, 10)])
+    sound(db, store)
+
+
+def test_a_return_voided_after_the_count(world, db):
+    """5 of 10 were sent back on paper only; the count finds all 10."""
+    manager, _, store, acme, milk, *_ = world
+    delivered(manager, acme, milk, 10, expiry_date=JAN)
+    gone = send_back(manager, acme, milk, 5)
+    count = count_all(manager, milk, 10)
+    answer = ok(manager.post(f"/api/supplier-returns/{gone}/void", json={"reason": "Never left"}))
+    assert answer["lines"][0]["counted_since"] == {"number": count["number"]}
+    assert ok(manager.get(f"/api/supplier-returns/{gone}")) == answer
+    assert (stock(db, store, milk)[0], held(db, milk)) == (10, [(JAN, 10)])
+    assert by_counts(db, milk) == 0
+    (entry,) = audits(db, "supplier_return.void")
+    assert entry.after["counted_since"] == [{"product_id": str(milk.id), "number": count["number"]}]
+    sound(db, store)
+
+
+def test_what_a_count_did_not_see_is_corrected_as_before(world, db):
+    """A delivery that came after the entry, one between stockroom and shelf, and a product
+    whose count was cancelled."""
+    manager, _, store, acme, milk, *_ = world
+    count = start(manager)
+    ok(enter(manager, count, milk, 0, "stockroom"))
+    between = delivered(manager, acme, milk, 100)
+    ok(enter(manager, count, milk, 0))
+    after = delivered(manager, acme, milk, 100)
+    reviewed(manager, count)
+    ok(post(manager, count))
+    cancelled = start(manager)
+    ok(enter(manager, cancelled, milk, 1))
+    ok(act(manager, cancelled, "cancel"))
+    for receipt, row in (between, after):
+        answer = ok(correct(manager, receipt, row, quantity=10))
+        assert last_correction(answer)["counted_since"] is None
+    assert stock(db, store, milk)[0] == 20
+
+
+def test_the_average_after_a_count_is_as_if_typed_right(world, db):
+    """10 at 1.00 typed as 100, 10 counted, then 10 at 3.00: the average is 2.00, although the
+    history without the count would have been far below zero in between."""
+    manager, _, store, acme, milk, *_ = world
+    cost = {"pack_size": 1}
+    receipt, row = delivered(manager, acme, milk, 100, pack_cost_minor=100, **cost)
+    count_all(manager, milk, 10)
+    later, its_row = delivered(manager, acme, milk, 10, pack_cost_minor=300, **cost)
+    count_all(manager, milk, 20)
+    ok(correct(manager, receipt, row, quantity=10))
+    assert stock(db, store, milk) == (20, 200 * MICRO)
+    ok(correct(manager, later, its_row, pack_cost_minor=500))  # over what it found
+    assert stock(db, store, milk) == (20, 300 * MICRO)
+    ok(correct(manager, receipt, row, pack_cost_minor=200))
+    assert stock(db, store, milk) == (20, 350 * MICRO)
+
+
+@pytest.mark.parametrize("order", [("shelf", "stockroom"), ("stockroom", "shelf"), ("shelf",)])
+def test_a_document_of_a_posted_count_corrected_during_the_next(world, db, order):
+    """The stock did not move, so the next count, which is under way, must not see a change."""
+    manager, _, store, acme, milk, *_ = world
+    there = {"shelf": 10, "stockroom": 0}
+    receipt, row = delivered(manager, acme, milk, 100)
+    count_all(manager, milk, 10)
+    count = start(manager)
+    ok(enter(manager, count, milk, there[order[0]], order[0]))
+    ok(correct(manager, receipt, row, quantity=60))
+    if len(order) == 2:
+        ok(enter(manager, count, milk, there[order[1]], order[1]))
+    ok(correct(manager, receipt, row, quantity=10))
+    reviewed(manager, count)
+    line = only_line(manager, count)
+    assert (line["records_changed"], line["difference"]) == (0, 0)
+    ok(post(manager, count))
+    assert stock(db, store, milk)[0] == 10
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, clock, seed):
+    """Up to three counts, and documents corrected at any moment, also long after them. After
+    each step the stock is what is there, but for what is still wrong on documents that no
+    posted count has seen. A second product lives through the same with every delivery typed
+    right: in the end, without voided returns and corrections by hand, which are history of
+    their own, both have the same average cost."""
+    manager, _, store, acme, milk, _, eggs = world
+    put_product(manager, acme, eggs, pack_size=12, pack_cost_minor=600)
+    rng, ctx = random.Random(seed), full_ctx(db, clock, store.id)
+    plain = seed % 2 == 0
+    there = {"shelf": 40, "stockroom": 60}
+    # [over, step, how to mend it] of the documents that are wrong
+    wrong, step, seen, by_hand = [], 0, 0, 0
+    for product in (milk, eggs):
+        move(db, clock, store, product, 100, unit_cost_micro=40 * MICRO)
+
+    def receive(product, quantity, cost, expiry):
+        receipt = receipts.start_receipt(ctx, uuid4(), UUID(acme["id"]), None)
+        data = receipts.GoodsReceiptLineIn(
+            product_id=product.id,
+            version=0,
+            quantity=quantity,
+            damaged_quantity=1,
+            pack_size=1,
+            pack_cost_minor=cost,
+            expiry_date=expiry,
+        )
+        _, line = receipts.put_line(ctx, receipt.id, uuid4(), data)
+        receipts.post_receipt(ctx, receipt.id)
+        return receipt.id, line.id
+
+    def deliver():
+        came, over = rng.randint(1, 30), rng.choice([0, 90, 90, -1])
+        cost, expiry = rng.randint(10, 90), rng.choice([None, JAN, FEB])
+        there["stockroom"] += came
+        receive(eggs, came, cost, expiry)
+        receipt_id, line_id = receive(milk, came + over, cost, expiry)
+
+        def fix():
+            first = document[0] == over
+            left = came + (over // 3 if first and over > 0 and rng.random() < 0.5 else 0)
+            data = {"quantity": left, "reason": "Mistyped", "idempotency_key": uuid4()}
+            corrections.correct_line(
+                ctx, receipt_id, line_id, corrections.ReceiptCorrectionIn(**data)
+            )
+            return left - came
+
+        document = [over, step, fix]
+        if over:
+            wrong.append(document)
+
+    def happen():
+        nonlocal step, by_hand
+        step += 1
+        kinds = ["sale", "delivery", "fix", "fix"]
+        kind = rng.choice(kinds if plain else [*kinds, "return", "by hand"])
+        if kind == "sale":
+            n = rng.randint(1, 25)
+            there["shelf"] -= n
+            for product in (milk, eggs):
+                move(db, clock, store, product, -n)
+        elif kind == "delivery":
+            deliver()
+        elif kind == "return":
+            data = {
+                "supplier_id": acme["id"],
+                "lines": [{"product_id": milk.id, "quantity": 3, "reason": "damaged"}],
+                "allow_negative": True,
+                "idempotency_key": uuid4(),
+            }
+            made = supplier_returns.create_supplier_return(
+                ctx, supplier_returns.SupplierReturnIn.model_validate(data)
+            )
+
+            def void():
+                supplier_returns.void_supplier_return(ctx, made.id, "Never left")
+                return 0
+
+            wrong.append([-3, step, void])
+        elif kind == "by hand":
+            by_hand += 4
+            service.adjust_stock(
+                ctx,
+                product_id=milk.id,
+                movement_type=MovementType.COUNT_CORRECTION,
+                quantity_delta=4,
+                reason="By hand",
+                idempotency_key=uuid4(),
+            )
+        elif wrong:
+            mend(rng.choice(wrong))
+
+    def mend(document):
+        document[0] = document[2]()
+        if document[0] == 0:
+            wrong.remove(document)
+
+    def check():
+        still = sum(over for over, at, _ in wrong if at > seen)
+        assert stock(db, store, milk)[0] == sum(there.values()) + still + by_hand
+        assert stock(db, store, eggs)[0] == sum(there.values())
+        assert verify_ledger(db.connection(), store.id) == []
+
+    for _ in range(rng.randint(1, 3)):
+        for _ in range(rng.randint(0, 4)):
+            happen()
+            check()
+        count = counts.create_count(ctx, uuid4(), "scanned")
+        areas = rng.choice([["shelf", "stockroom"], ["stockroom", "shelf"]])
+        there["stockroom"] += min(there["shelf"], 0)  # the shelf was filled in time
+        there["shelf"] = max(there["shelf"], 0)
+        if min(there.values()) < 0:
+            counts.cancel(ctx, count.id)
+            break
+        for area in areas:
+            step += 1
+            for product in (milk, eggs):
+                quantity = there[area]
+                counts.add_entry(
+                    ctx, count.id, uuid4(), product_id=product.id, area=area, quantity=quantity
+                )
+            if area == "stockroom":
+                now_seen = step
+            if area != areas[-1] and rng.random() < 0.7:
+                deliver_or_mend = rng.choice([deliver, lambda: wrong and mend(rng.choice(wrong))])
+                step += 1
+                deliver_or_mend()
+        version = counts.to_review(ctx, count.id).version
+        for _ in range(rng.randint(0, 2)):
+            happen()
+        counts.post_count(ctx, count.id, version)
+        seen, by_hand = now_seen, 0
+        check()
+    for _ in range(rng.randint(0, 4)):
+        happen()
+        check()
+    while wrong:
+        mend(wrong[0])
+        check()
+    if plain:
+        assert stock(db, store, milk) == stock(db, store, eggs)
+
+
 # ---- the review ---------------------------------------------------------------------------------
 
 
@@ -1008,7 +1343,16 @@ def five(committed, owner_engine, clock):  # noqa: F811
         yield committed | {"products": sorted([*committed["products"], *more])}
     finally:
         with owner_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "delete from goods_receipt_corrections where receipt_id in "
+                    "(select id from goods_receipts where store_id = :s)"
+                ),
+                {"s": committed["store"]},
+            )
             for table in (
+                "goods_receipt_lines",
+                "stock_count_offsets",
                 "stock_count_results",
                 "stock_count_dropped_entries",
                 "stock_count_entries",
@@ -1127,6 +1471,74 @@ def test_records_mended_while_the_job_is_halfway(five, app_engine, clock, chunk_
             .order_by(StockCountResult.product_id)
         ).all()
         assert [tuple(r) for r in rows] == [(0, -90), (0, -90), (-90, 0), (-40, -50), (5, -5)]
+
+
+def test_a_document_corrected_while_its_count_is_posting(five, app_engine, clock, chunk_of_2):
+    """Every product but the last was typed as 100 where 10 came, and the last one as 12 where 12
+    came. The job has done two when all deliveries are corrected: to 10, and to 11."""
+    products = five["products"]
+    receipt_id = draft(
+        app_engine, clock, five, *((p, 12 if p == products[-1] else 100, {}) for p in products)
+    )
+    with Session(app_engine) as s:
+        receipts.post_receipt(full_ctx(s, clock, five["store"]), receipt_id)
+        s.commit()
+    there = dict.fromkeys(products[:-1], 10) | {products[-1]: 12}
+    count_id, version = many(app_engine, clock, five, there)
+    with Session(app_engine) as s:
+        counts.post_count(full_ctx(s, clock, five["store"]), count_id, version)
+        s.commit()
+        (waiting,) = counts.waiting_counts(s)
+        counts.post_next(s, clock, waiting)
+        s.commit()
+        ctx = full_ctx(s, clock, five["store"])
+        for line in receipts.lines_of(s, receipt_id):
+            quantity = 11 if line.product_id == products[-1] else 10
+            data = {"quantity": quantity, "reason": "Mistyped", "idempotency_key": uuid4()}
+            corrections.correct_line(
+                ctx, receipt_id, line.id, corrections.ReceiptCorrectionIn(**data)
+            )
+        s.commit()
+        offsets = s.scalars(select(StockCountOffset.product_id)).all()
+        assert sorted(offsets) == products[:2]
+    jobs.job_post_counts(app_engine, clock)
+    assert balances(app_engine, five) == there
+    with Session(app_engine) as s:
+        assert verify_ledger(s.connection(), five["store"]) == []
+
+
+@pytest.mark.parametrize("mend_first", [True, False])
+def test_a_correction_beside_the_end_of_a_count_that_agreed(
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+    mend_first,
+):
+    """12 typed, 12 counted, 11 really came: whichever is first, 12 are there. Nothing holds the
+    stock of a product that agreed, so they meet at the store's records."""
+    product = committed["product"]
+    receipt_id = draft(app_engine, clock, committed, (product, 12, {}))
+    with Session(app_engine) as s:
+        receipts.post_receipt(full_ctx(s, clock, committed["store"]), receipt_id)
+        line_id = receipts.lines_of(s, receipt_id)[0].id
+        s.commit()
+    count_id, version = many(app_engine, clock, committed, {product: 12})
+
+    def post_it(session):
+        ctx = full_ctx(session, clock, committed["store"])
+        return counts.post_count(ctx, count_id, version).status
+
+    def mend(session):
+        ctx = full_ctx(session, clock, committed["store"])
+        data = {"quantity": 11, "reason": "Mistyped", "idempotency_key": uuid4()}
+        sent = corrections.ReceiptCorrectionIn(**data)
+        return corrections.correct_line(ctx, receipt_id, line_id, sent).quantity
+
+    first, second = (mend, post_it) if mend_first else (post_it, mend)
+    with Session(app_engine) as s:
+        first(s)
+        assert beside(app_engine, s, second) == ["posted" if mend_first else 11]
+    assert balances(app_engine, committed)[product] == 12
 
 
 def test_a_mend_beside_posting_is_not_lost(committed, app_engine, clock):  # noqa: F811
@@ -1443,13 +1855,12 @@ def test_a_delivery_correction_replays_the_cost_a_count_found(world, db, clock):
     assert (result.set_average, result.unit_cost_micro) == (True, 5000 * MICRO)
     second, its_row = delivered(manager, acme, eggs, 12, pack_cost_minor=7000)
     assert stock(db, store, eggs) == (24, 6000 * MICRO)
-    # 3 of the first 10 never came: 9 are left of the count's 12 at 50.00, and 12 at 70.00
+    # 3 of the first 10 never came: the count would have found 15 more, not 12, at the same cost
     ok(correct(manager, receipt, row, quantity=7))
-    average = (9 * 5000 * MICRO + 12 * 7000 * MICRO + 10) // 21
-    assert stock(db, store, eggs) == (21, average)
+    assert stock(db, store, eggs) == (24, 6000 * MICRO)
     # their cost becomes known, 30.00: the count would not have asked the supplier
     ok(correct(manager, receipt, row, pack_size=1, pack_cost_minor=3000))
-    assert stock(db, store, eggs)[1] == (9 * 3000 * MICRO + 12 * 7000 * MICRO + 10) // 21
+    assert stock(db, store, eggs) == (24, 5000 * MICRO)
 
 
 def test_an_opening_count_before_a_corrected_delivery(world, db, clock):
@@ -1478,7 +1889,7 @@ def test_an_opening_count_after_a_line_that_never_came(world, db, clock):
     ok(post(manager, count))
     assert last_move(db, eggs).movement_type == "opening_balance"
     ok(correct(manager, receipt, row, quantity=5))
-    assert stock(db, store, eggs) == (15, 80 * MICRO)
+    assert stock(db, store, eggs) == (10, 80 * MICRO)  # counted since
 
 
 # ---- real sessions ------------------------------------------------------------------------------

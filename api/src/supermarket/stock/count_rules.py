@@ -59,6 +59,13 @@ def expected(entries: Sequence[CountEntry]) -> int:
     return shelf.balance + between
 
 
+def goods_seen[Place](entries: Sequence[tuple[str, Place]]) -> Place:
+    """Goods of documents posted before this place were counted. `entries` are the areas and
+    places in order: the latest stockroom entry decides, or with one area only, the latest."""
+    latest = dict(entries)
+    return latest["stockroom"] if len(latest) == 2 else entries[-1][1]
+
+
 def records_changed(entries: Sequence[CountEntry], mends: Iterable[Mend]) -> int:
     """What is to be added to `expected`, given the mends made so far.
 
@@ -69,14 +76,14 @@ def records_changed(entries: Sequence[CountEntry], mends: Iterable[Mend]) -> int
     latest = {entry.area: entry.place for entry in entries}
     last = entries[-1].place
     reference = latest["shelf"] if len(latest) == 2 else last
-    goods_seen = latest["stockroom"] if len(latest) == 2 else last
+    seen = goods_seen([(entry.area, entry.place) for entry in entries])
     return sum(
         mend.quantity
         for mend in mends
         if (
             mend.place > reference
             if mend.document_place is None
-            else mend.place > last and mend.document_place < goods_seen
+            else mend.place > last and mend.document_place < seen
         )
     )
 

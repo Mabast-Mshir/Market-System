@@ -2218,6 +2218,20 @@
         "title": "CountProgressOut",
         "type": "object"
       },
+      "CountedSinceOut": {
+        "description": "The stock count that had counted the goods: the stock stayed as it was.",
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "CountedSinceOut",
+        "type": "object"
+      },
       "CreateTaxClassBody": {
         "properties": {
           "code": {
@@ -8407,6 +8421,16 @@
             ],
             "title": "Cost Missing"
           },
+          "counted_since": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CountedSinceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expiry_date": {
             "anyOf": [
               {
@@ -8472,7 +8496,8 @@
           "corrected_by_id",
           "corrected_by_name",
           "corrected_at",
-          "average_replayed"
+          "average_replayed",
+          "counted_since"
         ],
         "title": "ReceiptCorrectionOut",
         "type": "object"
@@ -11932,6 +11957,16 @@
             ],
             "title": "Batch Id"
           },
+          "counted_since": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CountedSinceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "expiry_date": {
             "anyOf": [
               {
@@ -12015,7 +12050,8 @@
           "batch_id",
           "lot_code",
           "expiry_date",
-          "unit_cost_micro"
+          "unit_cost_micro",
+          "counted_since"
         ],
         "title": "SupplierReturnLineOut",
         "type": "object"

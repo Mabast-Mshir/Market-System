@@ -175,13 +175,16 @@ def open_batch(session: Session, movement: StockMovement, new: NewBatch, balance
     _add_entries(session, Cause(movement.occurred_at, movement.id), changes)
 
 
-def draw_down(session: Session, movement: StockMovement, first: UUID | None) -> None:
-    """Take a movement's outgoing quantity from the product's open batches."""
-    drawn = draw(
-        _open_batches(session, movement.store_id, movement.product_id),
-        -movement.quantity_delta,
-        first=first,
-    )
+def draw_down(
+    session: Session, movement: StockMovement, first: UUID | None, spare: int | None = None
+) -> None:
+    """Take a movement's outgoing quantity from the product's open batches. With `spare`, the
+    stock that is left, only as much as that no longer covers what they hold."""
+    batches = _open_batches(session, movement.store_id, movement.product_id)
+    quantity = -movement.quantity_delta
+    if spare is not None:
+        quantity = max(sum(b.remaining for b in batches) - max(spare, 0), 0)
+    drawn = draw(batches, quantity, first=first)
     cause = Cause(movement.occurred_at, movement.id)
     _change(session, cause, [(batch_id, -quantity) for batch_id, quantity in drawn])
 

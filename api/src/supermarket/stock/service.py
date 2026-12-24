@@ -274,6 +274,7 @@ def record_movement(
     batch_id: UUID | None = None,
     wasted_return: StockMovement | None = None,
     batches_back: Mapping[UUID, int] | None = None,
+    unbatched_first: bool = False,
     cost_if_unknown: int | None = None,
     occurred_at: datetime | None = None,
 ) -> StockMovement:
@@ -293,8 +294,11 @@ def record_movement(
     `wasted_return` is the customer return whose goods this `damaged` movement throws away at
     once: they are the returned units themselves, so nothing is drawn from the batches.
 
-    `batches_back` is what an undone movement drew from each batch; only for the
-    `receipt_correction` that brings those goods back.
+    `batches_back` is what an undone movement drew from each batch; only for the movement that
+    brings those goods back: a `receipt_correction`, or a `count_correction` that gives way.
+
+    `unbatched_first`, for a count correction that gives way downwards: the goods leave the stock
+    with no known batch, and the batches only what that does not cover.
 
     `occurred_at` is the moment of the document the movement belongs to; left out, it is now.
     """
@@ -306,7 +310,10 @@ def record_movement(
         raise ValueError(f"cost_if_unknown is not accepted for {movement_type.value}")
     if new_batch is not None and not received:
         raise ValueError(f"new_batch is not accepted for {movement_type.value}")
-    if batches_back and not (corrects and sum(batches_back.values()) <= quantity_delta):
+    counts = movement_type == MovementType.COUNT_CORRECTION
+    if unbatched_first and not (counts and quantity_delta < 0):
+        raise ValueError("unbatched_first is only accepted for a count correction going out")
+    if batches_back and not ((corrects or counts) and sum(batches_back.values()) <= quantity_delta):
         raise ValueError("batches_back is only accepted for goods brought back by a correction")
     if batch_id is not None and quantity_delta > 0:
         raise ValueError("batch_id is only accepted for stock going out")
@@ -338,7 +345,7 @@ def record_movement(
     if new_batch is not None:
         open_batch(ctx.session, movement, new_batch, quantity)
     elif quantity_delta < 0 and has_open_batches and wasted_return is None:
-        draw_down(ctx.session, movement, batch_id)
+        draw_down(ctx.session, movement, batch_id, balance if unbatched_first else None)
     elif batches_back:
         put_back(ctx.session, movement, batches_back, balance)
     ctx.session.info[_LAST_MOVEMENT] = (movement, ctx.session.get_transaction())

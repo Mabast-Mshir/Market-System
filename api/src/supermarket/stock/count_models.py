@@ -26,6 +26,7 @@ class StockCount(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     posted_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))  # who started it
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when it ended
+    ledger_position: Mapped[UUID | None]  # the same, among the movements
 
 
 class StockCountProduct(Base):
@@ -99,7 +100,25 @@ class StockCountResult(Base):
     correction: Mapped[int | None] = mapped_column(BigInteger)  # counted less all that; 0: none
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     movement_id: Mapped[UUID | None]
+    ledger_position: Mapped[UUID | None]  # its place, also where there was nothing to correct
     unit_cost_micro: Mapped[int | None] = mapped_column(BigInteger)  # as on the movement
     # The product had no average cost, and got this one (read by purchasing/cost_history.py).
     set_average: Mapped[bool] = mapped_column(default=False)
     error: Mapped[str | None]
+
+
+class StockCountOffset(Base):
+    """Insert-only: by how much a posted count's correction gave way when a document that the
+    count had seen was corrected later, or voided (purchasing/counted.py)."""
+
+    __tablename__ = "stock_count_offsets"
+
+    movement_id: Mapped[UUID] = mapped_column(primary_key=True)
+    store_id: Mapped[UUID] = mapped_column(ForeignKey("stores.id"))
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"))
+    # Not a foreign key: it would wait for a count that is being posted, which waits for this.
+    count_id: Mapped[UUID]
+    quantity: Mapped[int] = mapped_column(BigInteger)
+    document_id: Mapped[UUID]  # the correction of a delivery, or the voided supplier return
+    # Where the cost history replays it: in the place of the count's own correction.
+    history_place: Mapped[UUID | None]
