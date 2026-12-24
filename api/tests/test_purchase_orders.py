@@ -690,6 +690,41 @@ def test_one_key_in_two_stores_at_once_is_a_conflict(committed, owner_engine, ap
 
 
 @pytest.mark.parametrize("how", ["create", "replace"])
+def test_a_unit_type_changed_while_an_order_is_planned_is_refused(
+    committed, app_engine, clock, how
+):
+    """The pack size was read in pieces; the product is sold by weight once the order's write
+    gets its lock."""
+    product_id = committed["products"][1]
+    typed = [orders.OrderLineIn(product_id=product_id, packs=1, pack_size=6)]
+    with Session(app_engine) as s:
+        ctx = full_ctx(s, clock, committed["store"])
+        suppliers.remove_supplier_product(ctx, committed["supplier"], product_id)
+        draft = orders.create_order(ctx, committed["supplier"], [], uuid4())
+        draft_id, read_at = draft.id, draft.updated_at
+        s.commit()
+
+    def write_order(session):
+        ctx = full_ctx(session, clock, committed["store"])
+        if how == "create":
+            return orders.create_order(ctx, committed["supplier"], typed, uuid4()).number
+        return orders.update_order(
+            ctx, draft_id, committed["supplier"], typed, expected_updated_at=read_at
+        ).number
+
+    with Session(app_engine) as s:
+        catalogue.update_product(
+            full_ctx(s, clock, committed["store"]),
+            product_id,
+            catalogue.ProductPatch(unit_type="weight"),
+        )
+        assert beside(app_engine, s, write_order) == ["unit_type_changed"]
+    with Session(app_engine) as s:
+        assert write_order(s).startswith("PO-")  # sent again, it is planned by weight
+        assert s.scalar(select(func.count()).select_from(PurchaseOrderLine)) == 1
+
+
+@pytest.mark.parametrize("how", ["create", "replace"])
 def test_writing_an_order_does_not_deadlock_with_the_catalogue_import(
     committed, app_engine, clock, monkeypatch, how
 ):

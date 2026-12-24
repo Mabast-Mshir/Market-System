@@ -6,7 +6,7 @@ batches in a store, so the batch rows themselves are not locked.
 """
 
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from uuid import UUID
 
@@ -21,10 +21,11 @@ from supermarket.stock.models import StockBatch, StockBatchEntry, StockMovement
 
 @dataclass(frozen=True)
 class NewBatch:
-    """The batch a delivery opens."""
+    """The batch a delivery opens. Its id is known beforehand, for the delivery's own line."""
 
     lot_code: str | None
     expiry_date: date
+    id: UUID = field(default_factory=uuid7)
 
 
 def tracks_expiry(session: Session, product_ids: Collection[UUID]) -> dict[UUID, bool]:
@@ -77,10 +78,9 @@ def open_batch(session: Session, movement: StockMovement, new: NewBatch, balance
     their own, so that the batches never hold more than the stock."""
     received = movement.quantity_delta
     shortfall = min(received, max(-balance, 0))
-    batch_id = uuid7()
     session.execute(
         insert(StockBatch.__table__).values(
-            id=batch_id,
+            id=new.id,
             store_id=movement.store_id,
             product_id=movement.product_id,
             lot_code=new.lot_code,
@@ -90,9 +90,9 @@ def open_batch(session: Session, movement: StockMovement, new: NewBatch, balance
             quantity_remaining=received - shortfall,
         )
     )
-    changes = [(batch_id, received)]
+    changes = [(new.id, received)]
     if shortfall:
-        changes.append((batch_id, -shortfall))
+        changes.append((new.id, -shortfall))
     _add_entries(session, movement, changes)
 
 

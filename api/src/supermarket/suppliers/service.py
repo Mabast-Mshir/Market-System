@@ -7,7 +7,8 @@ Every change of a product's suppliers or levels first takes the supply lock, sha
 the product's own (advisory locks, so that selling and receiving are not held up), then the lock
 of the case barcode it records, then, to make a supplier preferred, that supplier's row FOR
 SHARE. The CSV import (supply_csv.py) takes the supply lock exclusively instead: no edit runs
-beside it, so it needs no lock per product or per code.
+beside it, so it needs no lock per product or per code. Posting a delivery records its typed
+costs under the locks of a single edit, product after product in id order.
 
 The rules on supplier rows are functions of their own, used by the single edits here and by the
 import: `check_pack_size`, `check_pack_cost`, `clean_supplier_sku`, `normalised_case`,
@@ -299,8 +300,13 @@ def lock_all_supply(session: Session) -> None:
     session.execute(text("select pg_advisory_xact_lock(hashtextextended('supply', 0))"))
 
 
-def _lock_supply(session: Session, product_id: UUID) -> None:
+def lock_supply_shared(session: Session) -> None:
+    """For a writer of single products: waits for, and holds off, the writers of many."""
     session.execute(text("select pg_advisory_xact_lock_shared(hashtextextended('supply', 0))"))
+
+
+def _lock_supply(session: Session, product_id: UUID) -> None:
+    lock_supply_shared(session)
     session.execute(
         text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"),
         {"k": f"supply:{product_id}"},
@@ -528,6 +534,25 @@ def put_supplier_product(
     action = "supplier_product.updated" if before else "supplier_product.added"
     _audit_offer(ctx, action, product_id, before, offer_snapshot(row))
     return Offer(row, supplier, product)
+
+
+def record_delivery_costs(
+    ctx: Ctx, supplier_id: UUID, costs: Mapping[UUID, tuple[int, int]]
+) -> None:
+    """The pack size and pack cost typed on a delivery, per product, become what the supplier's
+    products cost now. A product the supplier does not list, or lists in another pack size, is
+    left alone: a cost belongs to a pack size."""
+    session = ctx.session
+    for product_id, (pack_size, cost) in sorted(costs.items()):
+        _lock_supply(session, product_id)
+        row = session.get(SupplierProduct, (supplier_id, product_id), populate_existing=True)
+        if row is None or row.pack_size != pack_size or row.pack_cost_minor == cost:
+            continue
+        before = offer_snapshot(row)
+        row.pack_cost_minor = cost
+        row.updated_at = ctx.clock.now()
+        session.flush()
+        _audit_offer(ctx, "supplier_product.updated", product_id, before, offer_snapshot(row))
 
 
 def remove_supplier_product(ctx: Ctx, supplier_id: UUID, product_id: UUID) -> UUID | None:

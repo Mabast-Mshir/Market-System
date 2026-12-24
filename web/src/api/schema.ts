@@ -625,6 +625,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/goods-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Receipts
+         * @description Drafts first, then newest first.
+         */
+        get: operations["list_receipts_api_goods_in_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/goods-in/{receipt_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Receipt */
+        get: operations["get_receipt_api_goods_in__receipt_id__get"];
+        /**
+         * Start Receipt
+         * @description Start a delivery under an id the client chose; sent again, it answers the same one.
+         */
+        put: operations["start_receipt_api_goods_in__receipt_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/goods-in/{receipt_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Receipt */
+        post: operations["cancel_receipt_api_goods_in__receipt_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/goods-in/{receipt_id}/differences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Differences */
+        get: operations["get_differences_api_goods_in__receipt_id__differences_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/goods-in/{receipt_id}/lines/{line_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Line
+         * @description Add or replace the line with this id, which the client chose.
+         */
+        put: operations["put_line_api_goods_in__receipt_id__lines__line_id__put"];
+        post?: never;
+        /** Delete Line */
+        delete: operations["delete_line_api_goods_in__receipt_id__lines__line_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/goods-in/{receipt_id}/post": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Receipt */
+        post: operations["post_receipt_api_goods_in__receipt_id__post_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -2746,6 +2859,47 @@ export interface components {
             name: string;
         };
         /**
+         * DifferenceOut
+         * @description In base units. `short` is what the order still misses in good goods.
+         */
+        DifferenceOut: {
+            /** Damaged */
+            damaged: number;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Not Ordered */
+            not_ordered: boolean;
+            /** Ordered */
+            ordered: number;
+            /** Over */
+            over: number;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Received Before */
+            received_before: number;
+            /** Received Now */
+            received_now: number;
+            /** Short */
+            short: number;
+            /** Sku */
+            sku: string;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** DifferencesOut */
+        DifferencesOut: {
+            /** Items */
+            items: components["schemas"]["DifferenceOut"][];
+        };
+        /**
          * DrawerSection
          * @description Drawer openings that moved no money: no-sales and till receipt reprints (ruling F-2).
          */
@@ -2876,6 +3030,217 @@ export interface components {
             } | null;
             /** Reason */
             reason: string;
+        };
+        /**
+         * GoodsReceiptLineIn
+         * @description A whole line, except its cost: what is left out of `pack_size` and `pack_cost_minor` is
+         *     looked up, or stays as it was typed. `pack_cost_minor: null` means unknown.
+         */
+        GoodsReceiptLineIn: {
+            /**
+             * Damaged Quantity
+             * @default 0
+             */
+            damaged_quantity: number;
+            /** Expiry Date */
+            expiry_date?: string | null;
+            /** Lot Code */
+            lot_code?: string | null;
+            /** Pack Cost Minor */
+            pack_cost_minor?: number | null;
+            /** Pack Size */
+            pack_size?: number | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+        };
+        /** GoodsReceiptLineOut */
+        GoodsReceiptLineOut: {
+            /** Batch Id */
+            batch_id: string | null;
+            /** Cost Missing */
+            cost_missing: boolean | null;
+            /** Cost Source */
+            cost_source: ("order" | "supplier" | "typed") | null;
+            /** Damaged Quantity */
+            damaged_quantity: number;
+            /** Expiry Date */
+            expiry_date: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Lot Code */
+            lot_code: string | null;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Not Ordered */
+            not_ordered: boolean;
+            /** Pack Cost Minor */
+            pack_cost_minor: number | null;
+            /** Pack Size */
+            pack_size: number;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /** Track Expiry */
+            track_expiry: boolean;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+        };
+        /** GoodsReceiptOut */
+        GoodsReceiptOut: {
+            /** Cancelled At */
+            cancelled_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By Id */
+            created_by_id: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Line Count */
+            line_count: number;
+            /** Lines */
+            lines: components["schemas"]["GoodsReceiptLineOut"][];
+            /** Number */
+            number: string | null;
+            /** Order Id */
+            order_id: string | null;
+            /** Order Number */
+            order_number: string | null;
+            /** Posted At */
+            posted_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "posted" | "cancelled";
+            /** Supplier Code */
+            supplier_code: string;
+            /** Supplier Document */
+            supplier_document: string | null;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated By Id */
+            updated_by_id: string | null;
+            /** Updated By Name */
+            updated_by_name: string | null;
+        };
+        /** GoodsReceiptPage */
+        GoodsReceiptPage: {
+            /** Items */
+            items: components["schemas"]["GoodsReceiptSummaryOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** GoodsReceiptPostedOut */
+        GoodsReceiptPostedOut: {
+            /** Differences */
+            differences: components["schemas"]["DifferenceOut"][];
+            receipt: components["schemas"]["GoodsReceiptOut"];
+        };
+        /**
+         * GoodsReceiptStartBody
+         * @description `supplier_document` left out stays as it is.
+         */
+        GoodsReceiptStartBody: {
+            /** Order Id */
+            order_id?: string | null;
+            /** Supplier Document */
+            supplier_document?: string | null;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+        };
+        /** GoodsReceiptSummaryOut */
+        GoodsReceiptSummaryOut: {
+            /** Cancelled At */
+            cancelled_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By Id */
+            created_by_id: string | null;
+            /** Created By Name */
+            created_by_name: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Line Count */
+            line_count: number;
+            /** Number */
+            number: string | null;
+            /** Order Id */
+            order_id: string | null;
+            /** Order Number */
+            order_number: string | null;
+            /** Posted At */
+            posted_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "posted" | "cancelled";
+            /** Supplier Code */
+            supplier_code: string;
+            /** Supplier Document */
+            supplier_document: string | null;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated By Id */
+            updated_by_id: string | null;
+            /** Updated By Name */
+            updated_by_name: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -6626,6 +6991,266 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CardOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_receipts_api_goods_in_get: {
+        parameters: {
+            query?: {
+                status?: ("draft" | "posted" | "cancelled") | null;
+                supplier_id?: string | null;
+                order_id?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodsReceiptPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_receipt_api_goods_in__receipt_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodsReceiptOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_receipt_api_goods_in__receipt_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoodsReceiptStartBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodsReceiptOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_receipt_api_goods_in__receipt_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodsReceiptOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_differences_api_goods_in__receipt_id__differences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DifferencesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_line_api_goods_in__receipt_id__lines__line_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoodsReceiptLineIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodsReceiptLineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_line_api_goods_in__receipt_id__lines__line_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_receipt_api_goods_in__receipt_id__post_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodsReceiptPostedOut"];
                 };
             };
             /** @description Validation Error */

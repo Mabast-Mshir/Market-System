@@ -1,8 +1,8 @@
 """Purchase orders: draft, sent, partly received, received or cancelled.
 
 A line is a snapshot of what the supplier sells (supplier SKU, pack size, pack cost) taken when
-it is written. `quantity_received` is in base units and is written only by goods-in and delivery
-corrections: they call `lock_order`, change the lines, then call `refresh_status`.
+it is written. `quantity_received` is in base units and is written only by goods-in (receipts.py)
+and delivery corrections: they call `lock_order`, change the lines, then call `refresh_status`.
 
 Lock order: the order's row, then `store_counters`, then the products of the lines being
 written, in id order (as the catalogue import locks them). Creating takes the number under the
@@ -326,13 +326,25 @@ def _check_total(planned: Sequence[dict[str, Any]]) -> None:
 
 
 def _lock_products(session: Session, planned: Sequence[dict[str, Any]]) -> None:
-    """What writing the lines would lock one by one, in the order they were typed."""
-    session.execute(
-        select(Product.id)
-        .where(Product.id.in_([v["product"].id for v in planned]))
-        .order_by(Product.id)
-        .with_for_update(read=True, key_share=True)
-    )
+    """What writing the lines would lock one by one, in the order they were typed. The pack
+    sizes were planned in the unit the product had then: refused if it has another one now."""
+    units = {
+        product_id: unit_type
+        for product_id, unit_type in session.execute(
+            select(Product.id, Product.unit_type)
+            .where(Product.id.in_([v["product"].id for v in planned]))
+            .order_by(Product.id)
+            .with_for_update(read=True, key_share=True)
+        )
+    }
+    for values in planned:
+        product = values["product"]
+        if units[product.id] != product.unit_type:
+            raise Conflict(
+                "The product's unit type was just changed",
+                code="unit_type_changed",
+                details={"product_id": str(product.id)},
+            )
 
 
 def _new_line(values: dict[str, Any]) -> PurchaseOrderLine:

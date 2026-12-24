@@ -62,7 +62,7 @@
     "missing_default_locale_name": "A name in the store's main language is required",
     "unknown_tax_class": "That tax class does not exist",
     "unknown_category": "That category does not exist",
-    "unit_type_in_use": "Remove the product's suppliers and stock levels before changing its unit type. If it is on a purchase order, make a new product instead.",
+    "unit_type_in_use": "Remove the product's suppliers and stock levels before changing its unit type. If it is on a purchase order or a delivery, make a new product instead.",
     "unit_type_locked": "The unit type cannot be changed once the product has stock or sales",
     "invalid_barcode": "That barcode is not valid",
     "barcode_taken": "That barcode already belongs to a product",
@@ -301,7 +301,18 @@
     "pack_size_required": "Give the pack size: this supplier does not list the product",
     "duplicate_order_line": "A product is on the order twice",
     "order_total_too_large": "The order's total is too large",
-    "order_too_many_lines": "An order can have at most 5,000 lines"
+    "order_too_many_lines": "An order can have at most 5,000 lines",
+    "receipt_posted": "This delivery is already posted",
+    "receipt_cancelled": "This delivery was cancelled",
+    "receipt_empty": "The delivery has no lines",
+    "receipt_too_many_lines": "A delivery can have at most 1,000 lines: post this one and start another",
+    "receipt_text_too_long": "At most 60 characters",
+    "lot_needs_expiry": "A lot code needs an expiry date",
+    "expiry_required": "Enter the missing expiry dates",
+    "already_expired": "Some goods are past their expiry date: record them as damaged",
+    "order_closed": "This order is not waiting for goods",
+    "order_supplier_mismatch": "This order is with another supplier",
+    "unit_type_changed": "The product's unit type was just changed. Check the quantities and save again."
   },
   "products": {
     "list": {
