@@ -3,7 +3,8 @@
 This guide is for the shop's managers. It covers promotions, scheduled price lists, shelf labels,
 reduced-price stickers, members and their points, gift cards, store credit, emailed receipts and
 the money-owed report. For the till itself (keys, tenders, printers) see
-[Setting up a till](till-setup.md).
+[Setting up a till](till-setup.md); for suppliers, deliveries, expiry dates and stock counts see
+[Stock, suppliers and deliveries](stock-and-suppliers.md).
 
 Who can do what (default roles): a **manager** does everything in this guide. A **supervisor**
 can make reduced stickers and look customers up. A **stock clerk** can make reduced stickers. A

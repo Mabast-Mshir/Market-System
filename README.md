@@ -61,4 +61,6 @@ Passwords and the backup key are generated fresh on each run, passed only throug
 
 - [Setting up a till](docs/operations/till-setup.md): registering the browser, kiosk printing, drawer, scanner, scale, PINs and the daily routine.
 - [Selling on paper when the system is down](docs/operations/manual-sale-procedure.md): the paper slips, typed in later on the Manual sales page.
+- [Prices, promotions, members, gift cards and store credit](docs/operations/pricing-and-loyalty.md): promotions, price lists, labels, stickers, points and refunds to store credit.
+- [Stock, suppliers and deliveries](docs/operations/stock-and-suppliers.md): suppliers, ordering, receiving on a phone, expiry dates, waste, stock counts and average costs.
 - [Installing the server](docs/operations/install.md) and [backup and restore](docs/operations/backup-and-restore.md).

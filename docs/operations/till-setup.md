@@ -3,6 +3,8 @@
 This guide sets up one till computer and describes the daily routine. Do it once per till.
 If the system is ever down, use [Selling on paper when the system is down](manual-sale-procedure.md)
 and type the slips in afterwards on the **Manual sales** page.
+Receiving goods and counting stock on a phone are in
+[Stock, suppliers and deliveries](stock-and-suppliers.md).
 
 You need a manager or administrator account. The till computer needs a keyboard, a barcode
 scanner, an 80 mm receipt printer and (if the shop sells loose goods) a label scale.

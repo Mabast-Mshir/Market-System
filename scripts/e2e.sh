@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Phase 1, 2 and 3 acceptance runs: real database, real API, built web client, real browser.
+# Phase 1, 2, 3 and 4 acceptance runs: real database, real API, built web client, real browser.
 #
 #   bash scripts/e2e.sh
 #
-# Prints PHASE 1 ACCEPTANCE OK, then PHASE 2 ACCEPTANCE OK, then PHASE 3 ACCEPTANCE OK, each
-# only if every step of that phase passed. Phases 2 and 3 each run on their own fresh database
-# (phase 2's store uses currency exponent 0, which is fixed when a store is created); the
-# specs of phase 4, goods-in, expiry and count, run on phase 3's after it. Passwords
+# Prints PHASE 1 ACCEPTANCE OK, then the same for phases 2, 3 and 4, each only if every step of
+# that phase passed. Phases 2, 3 and 4 each run on their own fresh database (phase 2's store uses
+# currency exponent 0, which is fixed when a store is created); the smaller specs of phase 4,
+# goods-in, expiry and count, run on phase 3's after it. Passwords
 # and PINs are generated here, held in shell variables, and handed over through environment
 # variables only; the output of the browser run is filtered so they cannot appear in it. The
 # backup key and backup directory live in a temporary directory that is removed on every exit
@@ -404,5 +404,84 @@ step "stop the servers (phase 3)"
 stop_pid "$WEB_PID"; WEB_PID=""
 stop_pid "$API_PID"; API_PID=""
 
-STEP="done"
 echo "PHASE 3 ACCEPTANCE OK"
+
+# ---------------------------------------------------------------------------------------
+PHASE=4
+DB4_NAME=sm_e2e_p4
+P4_ADMIN_PW="$(openssl rand -hex 16)"
+P4_MANAGER_PW="$(openssl rand -hex 16)"
+P4_CLERK_PW="$(openssl rand -hex 16)"
+P4_USER_PW="$(openssl rand -hex 16)"  # the cashier and the supervisor (never used: they sign in by PIN)
+PIN_CASHIER4="$(pin)"; PIN_SUP4="$(pin)"
+SECRETS+=("$P4_ADMIN_PW" "$P4_MANAGER_PW" "$P4_CLERK_PW" "$P4_USER_PW" "$PIN_CASHIER4" "$PIN_SUP4")
+
+step "recreate database ${DB4_NAME}"
+docker exec -i sm-devdb psql -v ON_ERROR_STOP=1 -q -U postgres -d postgres >/dev/null <<SQL
+DROP DATABASE IF EXISTS ${DB4_NAME} WITH (FORCE);
+CREATE DATABASE ${DB4_NAME} OWNER sm_owner;
+SQL
+export SUPERMARKET_DATABASE_URL="postgresql+psycopg://sm_app@${DB_HOST}:${DB_PORT}/${DB4_NAME}"
+export SUPERMARKET_OWNER_DATABASE_URL="postgresql+psycopg://sm_owner@${DB_HOST}:${DB_PORT}/${DB4_NAME}"
+
+step "migrate (phase 4)"
+cli migrate
+
+step "init the store (USD, exponent 2, UTC) and administrator"
+SUPERMARKET_INIT_ADMIN_PASSWORD="$P4_ADMIN_PW" cli init \
+  --store-code MAIN --store-name "Main Store" --timezone UTC \
+  --currency USD --exponent 2 --prices-include-tax --locale en \
+  --admin-username admin --admin-display-name "Administrator"
+
+step "create the manager, the stock clerk, the cashier and the supervisor"
+SUPERMARKET_NEW_USER_PASSWORD="$P4_MANAGER_PW" cli create-user \
+  --username manager --display-name "Morgan Manager" --role manager
+SUPERMARKET_NEW_USER_PASSWORD="$P4_CLERK_PW" cli create-user \
+  --username clerk --display-name "Noor Clerk" --role stock_clerk
+for spec in "cashier|Casey Cashier|cashier" "sup|Sam Supervisor|supervisor"; do
+  IFS='|' read -r u d r <<<"$spec"
+  SUPERMARKET_NEW_USER_PASSWORD="$P4_USER_PW" cli create-user --username "$u" --display-name "$d" --role "$r"
+done
+
+step "create the STD tax class at 15%"
+cli create-tax-class --code STD --name Standard --rate 15
+
+step "start the API on port ${API_PORT} (phase 4 database)"
+(cd "$ROOT/api" && exec .venv/bin/uvicorn supermarket.asgi:asgi \
+  --host 127.0.0.1 --port "$API_PORT" --log-level warning) >"$WORK/api.log" 2>&1 &
+API_PID=$!
+wait_for_url "$API_URL/api/health" 60 "$API_PID"
+
+step "start the web preview on port ${WEB_PORT}"
+(cd "$ROOT/web" && exec ./node_modules/.bin/vite preview \
+  --host 127.0.0.1 --port "$WEB_PORT" --strictPort) >"$WORK/web.log" 2>&1 &
+WEB_PID=$!
+wait_for_url "$WEB_URL/" 60 "$WEB_PID"
+wait_for_url "$WEB_URL/api/health" 30 "$WEB_PID"
+
+step "run the phase 4 acceptance spec (real API): one shop week"
+# The spec's first test imports the catalogue and sets up the till; then the week's eleven steps
+# run. The summary must say exactly 12 passed.
+(
+  cd "$ROOT/web"
+  export E2E_P4W_ADMIN_PASSWORD="$P4_ADMIN_PW" E2E_P4W_MANAGER_PASSWORD="$P4_MANAGER_PW" E2E_P4W_CLERK_PASSWORD="$P4_CLERK_PW"
+  export E2E_P4W_PIN_CASHIER="$PIN_CASHIER4" E2E_P4W_PIN_SUP="$PIN_SUP4" E2E_P4W_DB="$DB4_NAME"
+  npx playwright test e2e/phase4.spec.ts --trace off 2>&1 | redact | tee "$WORK/phase4-week.log"
+  exit "${PIPESTATUS[0]}"
+)
+grep -Eq '^[[:space:]]+12 passed' "$WORK/phase4-week.log" \
+  || { echo "phase 4 spec: expected 12 passed" >&2; exit 1; }
+if grep -Eq '^[[:space:]]+[0-9]+ (skipped|flaky|failed|did not run|interrupted)' "$WORK/phase4-week.log"; then
+  echo "phase 4 spec: some tests were skipped, flaky or did not run" >&2
+  exit 1
+fi
+
+step "verify the stock ledger (phase 4)"
+cli verify-ledger
+
+step "stop the servers (phase 4)"
+stop_pid "$WEB_PID"; WEB_PID=""
+stop_pid "$API_PID"; API_PID=""
+
+STEP="done"
+echo "PHASE 4 ACCEPTANCE OK"
