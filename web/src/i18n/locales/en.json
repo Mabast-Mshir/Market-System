@@ -2439,7 +2439,8 @@
       "today": "Today",
       "tomorrow": "Tomorrow",
       "week": "This week",
-      "later": "Later"
+      "later": "Later",
+      "undated": "No date known"
     },
     "left": "{{left}} left",
     "value": "Value: {{value}}",
@@ -2477,7 +2478,14 @@
     "in_one": "In {{count}} day",
     "in_other": "In {{count}} days",
     "shownDays_one": "Up to {{count}} day ahead",
-    "shownDays_other": "Up to {{count}} days ahead"
+    "shownDays_other": "Up to {{count}} days ahead",
+    "undatedWhy": "No date is known for these: customers brought them back, or they are older stock.",
+    "checkShelf": "Check the shelf",
+    "undatedAmount": "{{amount}} without a known date",
+    "undatedCheck": "Look at the dates on the packs. Throw away only what is past its date or damaged.",
+    "undatedLeft": "{{left}} have no known date.",
+    "moreUndated": "Show more without a date",
+    "undatedShort": "Nothing was recorded: there are not that many without a known date. Check the number."
   },
   "waste": {
     "title": "Waste",

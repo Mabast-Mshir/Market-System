@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import time
 from base64 import urlsafe_b64encode
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
@@ -252,6 +253,114 @@ def test_a_page_takes_one_query_whatever_its_length(world, db, clock):  # noqa: 
             assert len(statements) == 1
     finally:
         event.remove(engine, "before_cursor_execute", seen)
+
+
+# ---- goods without a known date -----------------------------------------------------------------
+
+UNDATED = f"{URL}/undated"
+
+
+def undated(client, **params):
+    page = ok(client.get(UNDATED, params=params))
+    return [(i["sku"], i["quantity"]) for i in page["items"]]
+
+
+def test_goods_without_a_known_date(world, db, clock):  # noqa: F811
+    """What the open batches do not cover, of products that track expiry: by their own setting,
+    or by the nearest category that has one."""
+    manager, store, p, ctx = world
+    dairy, dry = (Category(name={"en": n}, created_at=clock.now()) for n in ("Dairy", "Dry"))
+    dairy.track_expiry, dry.track_expiry = True, False
+    db.add_all([dairy, dry])
+    db.flush()
+    cheese = Category(name={"en": "Cheese"}, parent_id=dairy.id, created_at=clock.now())
+    db.add(cheese)
+    db.flush()
+
+    def product_in(sku, category=None, tracks=None, **extra):
+        found = make_product(db, clock, store, sku=sku, **extra)
+        found.category_id, found.track_expiry = category and category.id, tracks
+        return found
+
+    own = product_in("own", tracks=True)
+    inherits = product_in("INHERITS", cheese, unit_type="weight")
+    never, dry_goods = product_in("NEVER", cheese, tracks=False), product_in("DRY", dry)
+    covered, below = product_in("COVERED", dairy), product_in("BELOW", dairy)
+    for found in (own, inherits, never, dry_goods, p):
+        move(ctx, found.id, MovementType.RECEIVED, 4, unit_cost_micro=2_000_000)
+    deliver(ctx, own.id, 5, day(3))
+    move(ctx, own.id, MovementType.CUSTOMER_RETURN, 1)
+    deliver(ctx, covered.id, 3, day(3))
+    move(ctx, below.id, MovementType.SOLD, -2)
+    abroad = make_store(db, clock, code="EXP2")
+    move(system_ctx(db, clock, abroad.id), covered.id, MovementType.RECEIVED, 9)
+    db.flush()
+
+    assert undated(manager) == [("INHERITS", 4), ("own", 5)]
+    page = ok(manager.get(UNDATED, params={"limit": 1}))
+    assert page["items"][0] == {
+        "product_id": str(inherits.id),
+        "sku": "INHERITS",
+        "name": {"en": "Product INHERITS"},
+        "unit_type": "weight",
+        "quantity": 4,
+        "being_counted": False,
+        "value_minor": 8,
+    }
+    assert undated(manager, cursor=page["next_cursor"]) == [("own", 5)]
+    assert undated(manager, category_id=str(dairy.id)) == [("INHERITS", 4)]
+    # they are not in the number of the menu
+    assert ok(manager.get(f"{URL}/count"))["count"] == 2
+    error(manager.get(UNDATED, params={"cursor": "x"}), 422, "invalid_cursor")
+
+
+def test_who_sees_how_much_has_no_date(world, db, client_as):  # noqa: F811
+    manager, _, p, ctx = world
+    p.track_expiry = True
+    move(ctx, p.id, MovementType.RECEIVED, 4, unit_cost_micro=2_000_000)
+    clerk = client_as("stock_clerk")
+    (seen,) = ok(clerk.get(UNDATED))["items"]
+    assert (seen["quantity"], seen["being_counted"], seen["value_minor"]) == (4, False, None)
+    ok(clerk.put(f"/api/stock-counts/{uuid4()}", json={"scope": "all"}))
+    (hidden,) = ok(clerk.get(UNDATED))["items"]
+    assert (hidden["quantity"], hidden["being_counted"], hidden["value_minor"]) == (
+        None,
+        True,
+        None,
+    )
+    (known,) = ok(manager.get(UNDATED))["items"]
+    assert (known["quantity"], known["being_counted"], known["value_minor"]) == (4, False, 8)
+    error(client_as("cashier").get(UNDATED), 403, "forbidden")
+
+
+def test_throwing_away_goods_without_a_known_date(world, db, client_as):  # noqa: F811
+    """They come out of what the batches do not hold, however early the dates of those are."""
+    manager, store, p, ctx = world
+    p.track_expiry = True
+    deliver(ctx, p.id, 5, day(-1))
+    move(ctx, p.id, MovementType.CUSTOMER_RETURN, 4)
+    refused = error(adjusting(manager, p.id, -5, undated=True), 409, "batch_short")
+    assert refused["details"] == {"batch_id": None, "remaining": 4}
+    key = uuid4()
+    first = made(adjusting(manager, p.id, -3, "expired", key, undated=True))
+    assert_replay(made(adjusting(manager, p.id, -3, "expired", key, undated=True)), first)
+    # the same without saying so takes from the batch: it is another request
+    error(adjusting(manager, p.id, -3, "expired", key), 409, "idempotency_conflict")
+    assert remaining(db, p.id) == {day(-1): 5}
+    assert undated(manager) == [(p.sku, 1)]
+    assert verify_ledger(db.connection(), store.id) == []
+    batch = db.scalar(select(StockBatch.id))
+    error(
+        adjusting(manager, p.id, -1, undated=True, batch_id=str(batch)), 422, "batch_not_accepted"
+    )
+    error(adjusting(manager, p.id, 1, "count_correction", undated=True), 422, "batch_not_accepted")
+    # whoever counts is not told how much there is
+    clerk = client_as("stock_clerk")
+    ok(clerk.put(f"/api/stock-counts/{uuid4()}", json={"scope": "all"}))
+    refused = error(adjusting(clerk, p.id, -2, undated=True), 409, "batch_short")
+    assert refused["details"] == {"batch_id": None, "remaining": None}
+    made(adjusting(clerk, p.id, -1, undated=True))
+    assert undated(manager) == []
 
 
 # ---- waste --------------------------------------------------------------------------------
@@ -909,12 +1018,20 @@ def test_expiring_among_400k_batches_uses_the_index(owner_engine, clock, capsys)
             few = service.list_expiring(s, store_id, until, category_id=category_id, after=None)
             assert 0 < len(few.items) < 50
             assert service.count_expiring(s, store_id, until) > 5000
-        first, second, of_category, count = plans
+            # goods without a known date: the whole store is worked out for each page
+            s.execute(text("update products set track_expiry = true"))
+            s.execute(text("update stock_balances set quantity = 100000"))
+            began = time.perf_counter()
+            some = service.list_undated(s, store_id, category_id=None, after=None)
+            took = time.perf_counter() - began
+            assert len(some.items) == 50 and some.next_cursor
+        first, second, of_category, count = plans[:4]
         assert all("stock_batches_expiry_idx" in plan for plan in (first, second, count))
         # a small category is found through its products
         assert "Seq Scan on stock_batches" not in of_category
         with capsys.disabled():
             print("\n\n".join(["", *plans]))
+            print(f"no known date, 20,000 products and 400,000 batches: {took:.2f} s")
     finally:
         owner.dispose()
         with admin.connect() as conn:

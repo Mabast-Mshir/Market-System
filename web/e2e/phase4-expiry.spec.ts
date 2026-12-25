@@ -19,6 +19,7 @@ const sql = (query: string) =>
 
 const CREAM = { sku: "X-CREAM", name: "Round cream 200 ml", code: "6001000009103", price: "2.00" };
 const YOG = { sku: "X-YOG", name: "Round yogurt", code: "6001000009110", price: "1.00" };
+const KEFIR = { sku: "X-KEFIR", name: "Round kefir", code: "6001000009127", price: "1.00" };
 const CLERK_PW = randomUUID();
 const CASHIER_PIN = String(randomInt(10_000_000, 99_999_999));
 
@@ -37,18 +38,21 @@ async function seed(browser: Browser) {
   const api = context.request;
   await call(api, "POST", "/api/auth/login", { username: "admin", password: env("E2E_P4_ADMIN_PASSWORD") });
   const csv = ["sku,name,name:ar,category,brand,unit_type,tax_class,barcodes,price,status",
-    ...[CREAM, YOG].map((p) => `${p.sku},${p.name},,Round,,each,STD,${p.code},${p.price},active`)].join("\n");
+    ...[CREAM, YOG, KEFIR].map((p) => `${p.sku},${p.name},,Round,,each,STD,${p.code},${p.price},active`)].join("\n");
   const imported = await api.post("/api/catalogue/import?dry_run=false", { multipart: { file: { name: "round.csv", mimeType: "text/csv", buffer: Buffer.from(`${csv}\n`) } } });
   if (!imported.ok()) throw new Error(await imported.text());
   const idOf = (sku: string) => sql(`select id from products where sku = '${sku}'`);
-  const [cream, yog] = [idOf(CREAM.sku), idOf(YOG.sku)];
+  const [cream, yog, kefir] = [idOf(CREAM.sku), idOf(YOG.sku), idOf(KEFIR.sku)];
+  await call(api, "PUT", `/api/products/${kefir}/supply`, { track_expiry: true });
   const supplier = await call<{ id: string }>(api, "POST", "/api/suppliers", { code: "ROUND", name: "Round Dairy", lead_time_days: 1, active: true });
   const receipt = randomUUID();
   await call(api, "PUT", `/api/goods-in/${receipt}`, { supplier_id: supplier.id, order_id: null });
   // The same yogurt with two dates: the sticker's goods are not those the till would take first.
-  const lines = [[cream, 5, day(0)], [yog, 2, day(0)], [yog, 8, day(1)]].map(([product_id, quantity, expiry_date]) => ({ id: randomUUID(), product_id, quantity, expiry_date }));
+  const lines = [[cream, 5, day(0)], [yog, 2, day(0)], [yog, 8, day(1)], [kefir, 3, day(30)]].map(([product_id, quantity, expiry_date]) => ({ id: randomUUID(), product_id, quantity, expiry_date }));
   for (const { id, ...line } of lines) await call(api, "PUT", `/api/goods-in/${receipt}/lines/${id}`, { version: 0, ...line });
   await call(api, "POST", `/api/goods-in/${receipt}/post`, { lines: lines.map(({ id }) => ({ id, version: 1 })) });
+  // Two more kefirs were found, from before the shop wrote dates down.
+  await call(api, "POST", "/api/stock/adjustments", { product_id: kefir, movement_type: "count_correction", quantity_delta: 2, reason: "Older stock", idempotency_key: randomUUID() });
   // Nobody receives goods past their date: these have been here for a while.
   sql(`update stock_batches set expiry_date = '${day(-2)}' where product_id = '${cream}'`);
   await call(api, "POST", "/api/users", { username: "clerk.round", display_name: "Rana Round", role_code: "stock_clerk", password: CLERK_PW });
@@ -59,7 +63,7 @@ async function seed(browser: Browser) {
   await call(tillContext.request, "POST", "/api/auth/login", { username: "admin", password: env("E2E_P4_ADMIN_PASSWORD") });
   await call(tillContext.request, "POST", `/api/tills/${till.id}/register-device`);
   await context.close();
-  return { cream, yog, tillContext };
+  return { cream, yog, kefir, tillContext };
 }
 
 type Print = { classes: string; html: string };
@@ -86,7 +90,7 @@ const narrow = async (page: Page) => expect(await page.evaluate(() => document.d
 
 test("the morning round: thrown away once, reduced, and sold from that batch", async ({ browser }) => {
   test.setTimeout(120_000);
-  const { cream, yog, tillContext } = await seed(browser);
+  const { cream, yog, kefir, tillContext } = await seed(browser);
   const context = await browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
   await context.addInitScript(recordPrints);
   const phone = await context.newPage();
@@ -104,6 +108,7 @@ test("the morning round: thrown away once, reduced, and sold from that batch", a
   await expect(past.getByRole("link", { name: /Reduce/ })).toHaveCount(0);
   await expect(group(phone, "Today")).toContainText("2 pieces left");
   await expect(group(phone, "Tomorrow")).toContainText("8 pieces left");
+  await expect(group(phone, "No date known")).toContainText("2 pieces without a known date");
   await narrow(phone);
 
   // ---- the list on paper
@@ -116,7 +121,7 @@ test("the morning round: thrown away once, reduced, and sold from that batch", a
   expect(pdf.pages).toHaveLength(1);
   expect(Math.abs(pdf.pages[0].widthPt - 210 * MM_PT)).toBeLessThan(1);
   const paper = pdf.text.replace(/\s+/g, "");
-  for (const text of [CREAM.name, YOG.name, "Tomorrow", "Thrown away"]) expect(paper).toContain(text.replace(/\s+/g, ""));
+  for (const text of [CREAM.name, YOG.name, "Tomorrow", "Thrown away", KEFIR.name, "Check the shelf"]) expect(paper).toContain(text.replace(/\s+/g, ""));
   await afterPrint(phone);
 
   // ---- the cream is thrown away; the server records it, and its answer gets lost
@@ -142,6 +147,13 @@ test("the morning round: thrown away once, reduced, and sold from that batch", a
   await expect(past).toHaveCount(0);
   expect(keys).toHaveLength(2);
   expect(keys[1]).toEqual(keys[0]);
+
+  // ---- one kefir without a date is past the one on its pack: the dated ones stay as they are
+  await group(phone, "No date known").getByRole("button", { name: /Throw away/ }).click();
+  await dialog.getByLabel("How many pieces").fill("1");
+  await dialog.getByRole("button", { name: "Throw away" }).click();
+  await expect(phone.getByText(`Thrown away: 1 piece of ${KEFIR.name}.`)).toBeVisible();
+  await expect(group(phone, "No date known")).toContainText("1 piece without a known date");
 
   // ---- three of tomorrow's yogurts are reduced
   await group(phone, "Tomorrow").getByRole("link", { name: /Reduce/ }).click();
@@ -203,14 +215,14 @@ test("the morning round: thrown away once, reduced, and sold from that batch", a
   await expect(group(phone, "Tomorrow")).toContainText("7 pieces left");
 
   // ---- the database
-  const ids = `('${cream}','${yog}')`;
+  const ids = `('${cream}','${yog}','${kefir}')`;
   expect(sql(`select p.sku, m.movement_type, m.quantity_delta, m.reason from stock_movements m join products p on p.id = m.product_id
       where m.product_id in ${ids} and m.movement_type <> 'received' order by m.occurred_at, m.id`))
-    .toBe(["X-CREAM|expired|-5|Past its date", "X-YOG|sold|-1|", "X-YOG|damaged|-1|Broken"].join("\n"));
+    .toBe(["X-KEFIR|count_correction|2|Older stock", "X-CREAM|expired|-5|Past its date", "X-KEFIR|expired|-1|Past its date", "X-YOG|sold|-1|", "X-YOG|damaged|-1|Broken"].join("\n"));
   expect(sql(`select p.sku, b.expiry_date, b.quantity_remaining from stock_batches b join products p on p.id = b.product_id where b.product_id in ${ids} order by 1, 2`))
-    .toBe([`X-CREAM|${day(-2)}|0`, `X-YOG|${day(0)}|1`, `X-YOG|${day(1)}|7`].join("\n"));
+    .toBe([`X-CREAM|${day(-2)}|0`, `X-KEFIR|${day(30)}|3`, `X-YOG|${day(0)}|1`, `X-YOG|${day(1)}|7`].join("\n"));
   expect(sql(`select p.sku, b.quantity from stock_balances b join products p on p.id = b.product_id where b.product_id in ${ids} order by 1`))
-    .toBe(["X-CREAM|0", "X-YOG|8"].join("\n"));
+    .toBe(["X-CREAM|0", "X-KEFIR|4", "X-YOG|8"].join("\n"));
   await context.close();
   await tillContext.close();
 });

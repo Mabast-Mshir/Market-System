@@ -27,6 +27,7 @@ class AdjustmentBody(BaseModel):
     quantity_delta: int
     reason: str
     batch_id: UUID | None = None  # draw from this batch only; else earliest expiry first
+    undated: bool = False  # draw from what no batch holds: goods without a known date
     idempotency_key: UUID
 
 
@@ -186,6 +187,7 @@ def adjust(body: AdjustmentBody, ctx: CtxDep) -> AdjustmentOut:
         quantity_delta=body.quantity_delta,
         reason=body.reason,
         batch_id=body.batch_id,
+        undated=body.undated,
         idempotency_key=body.idempotency_key,
     )
     out = movement_out(movement, show_cost=shows_costs(ctx))

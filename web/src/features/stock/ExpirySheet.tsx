@@ -7,20 +7,22 @@ import { displayName } from "../products/types";
 import { printElement } from "../till/printDoc";
 import { usableLocale } from "../till/Receipt";
 import { displayQuantity } from "./display";
-import { grouped, inDigits, inWords, type Expiring } from "./expiry";
+import { grouped, inDigits, inWords, type Expiring, type Undated } from "./expiry";
 import "./expirySheet.css";
 
-type Props = { items: readonly Expiring[]; days: number; category: string | null; store: Store; now: Date };
+type Props = { items: readonly Expiring[]; undated: readonly Undated[]; days: number; category: string | null; store: Store; now: Date };
 
 /**
  * The list on paper, for a round without a phone, in the shop's language. It never has a cost or a
  * value: it lies about in the shop. Rendered to static markup for printing, so it holds no state
  * and uses no context.
  */
-export function ExpirySheet({ items, days, category, store, now }: Props) {
+export function ExpirySheet({ items, undated, days, category, store, now }: Props) {
   const locale = usableLocale(store.default_locale);
   const t = i18next.getFixedT(locale);
   const box = <span className="expiry-sheet__box" />;
+  const amount = (n: number, unit: Expiring["unit_type"]) =>
+    unit === "weight" ? displayQuantity(n, "weight", locale) : t("orders.pieces", { count: n, amount: formatQuantity(n, "each", locale) });
   return (
     <article className="expiry-sheet" dir={isRtl(locale) ? "rtl" : "ltr"} lang={locale}>
       <header>
@@ -53,9 +55,7 @@ export function ExpirySheet({ items, days, category, store, now }: Props) {
                   </td>
                   <td>{inWords(b.expiry_date, locale)}<div className="expiry-sheet__code"><bdi dir="ltr">{inDigits(b.expiry_date)}</bdi></div></td>
                   <td className="num">
-                    {b.unit_type === "weight"
-                      ? displayQuantity(b.quantity_remaining, "weight", locale)
-                      : t("orders.pieces", { count: b.quantity_remaining, amount: formatQuantity(b.quantity_remaining, "each", locale) })}
+                    {amount(b.quantity_remaining, b.unit_type)}
                   </td>
                   {/* Goods past their date are never sold reduced. */}
                   <td className="tick">{group === "past" ? "—" : box}</td>
@@ -64,6 +64,25 @@ export function ExpirySheet({ items, days, category, store, now }: Props) {
               ))}
             </Fragment>
           ))}
+          {undated.length > 0 && (
+            <>
+              <tr className="expiry-sheet__group">
+                <th colSpan={5} scope="rowgroup">{t("expiry.group.undated")}<div className="expiry-sheet__code">{t("expiry.undatedWhy")}</div></th>
+              </tr>
+              {undated.map((u) => (
+                <tr key={u.product_id}>
+                  <td>
+                    <bdi>{displayName(u.name, store.default_locale)}</bdi>
+                    <div className="expiry-sheet__code"><bdi dir="ltr">{u.sku}</bdi></div>
+                  </td>
+                  <td>{t("expiry.checkShelf")}</td>
+                  <td className="num">{u.quantity === null ? t("stock.beingCounted") : amount(u.quantity, u.unit_type)}</td>
+                  <td className="tick">{box}</td>
+                  <td className="tick">{box}</td>
+                </tr>
+              ))}
+            </>
+          )}
         </tbody>
       </table>
     </article>

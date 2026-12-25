@@ -150,6 +150,11 @@
           "reason": {
             "title": "Reason",
             "type": "string"
+          },
+          "undated": {
+            "default": false,
+            "title": "Undated",
+            "type": "boolean"
           }
         },
         "required": [
@@ -13889,6 +13894,100 @@
         "title": "UncountedPage",
         "type": "object"
       },
+      "UndatedOut": {
+        "description": "Goods of which no date is known: brought back by a customer, or older stock.",
+        "properties": {
+          "being_counted": {
+            "title": "Being Counted",
+            "type": "boolean"
+          },
+          "name": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Name",
+            "type": "object"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "unit_type": {
+            "enum": [
+              "each",
+              "weight"
+            ],
+            "title": "Unit Type",
+            "type": "string"
+          },
+          "value_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Minor"
+          }
+        },
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "unit_type",
+          "quantity",
+          "being_counted",
+          "value_minor"
+        ],
+        "title": "UndatedOut",
+        "type": "object"
+      },
+      "UndatedPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UndatedOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "UndatedPage",
+        "type": "object"
+      },
       "UpcomingPage": {
         "properties": {
           "items": {
@@ -20868,6 +20967,85 @@
           }
         },
         "summary": "Count Expiring",
+        "tags": [
+          "stock"
+        ]
+      }
+    },
+    "/api/stock/expiring/undated": {
+      "get": {
+        "description": "Products that track expiry and have more in stock than their open batches hold, by SKU: the\ndates of the rest are only on the packs. They are not in the menu's number.",
+        "operationId": "list_undated_api_stock_expiring_undated_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndatedPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Undated",
         "tags": [
           "stock"
         ]

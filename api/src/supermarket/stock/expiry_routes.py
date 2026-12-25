@@ -13,7 +13,7 @@ from supermarket.checkout.settings_service import EXPIRY_ALERT_MAX, get_checkout
 from supermarket.core.context import Ctx
 from supermarket.stock import service
 from supermarket.stock.costing import value_minor
-from supermarket.stock.routes import ViewCtx, shows_costs, store_id_of
+from supermarket.stock.routes import ViewCtx, counts_blind, shows_costs, store_id_of
 from supermarket.stores.service import get_store
 
 router = APIRouter(prefix="/api/stock/expiring", tags=["stock"])
@@ -41,6 +41,24 @@ class ExpiringPage(BaseModel):
 class ExpiringCount(BaseModel):
     count: int
     days: int
+
+
+class UndatedOut(BaseModel):
+    """Goods of which no date is known: brought back by a customer, or older stock."""
+
+    product_id: UUID
+    sku: str
+    name: dict[str, str]
+    unit_type: Literal["each", "weight"]
+    # Null, like the value, while the product is being counted, as in the stock list.
+    quantity: int | None
+    being_counted: bool  # only told without stock_counts.post
+    value_minor: int | None  # at the average cost; null without costs.view, or unknown
+
+
+class UndatedPage(BaseModel):
+    items: list[UndatedOut]
+    next_cursor: str | None
 
 
 def _today(ctx: Ctx) -> date:
@@ -103,4 +121,40 @@ def count_expiring(ctx: ViewCtx) -> ExpiringCount:
     until = _today(ctx) + timedelta(days=days)
     return ExpiringCount(
         count=service.count_expiring(ctx.session, store_id_of(ctx), until), days=days
+    )
+
+
+@router.get("/undated")
+def list_undated(
+    ctx: ViewCtx,
+    category_id: UUID | None = None,
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
+) -> UndatedPage:
+    """Products that track expiry and have more in stock than their open batches hold, by SKU: the
+    dates of the rest are only on the packs. They are not in the menu's number."""
+    store_id = store_id_of(ctx)
+    page = service.list_undated(
+        ctx.session, store_id, category_id=category_id, after=cursor, limit=limit
+    )
+    hidden: set[UUID] = set()
+    if counts_blind(ctx):
+        hidden = service.counted_now(ctx.session, store_id, [r.product_id for r in page.items])
+    show_cost = shows_costs(ctx)
+    return UndatedPage(
+        items=[
+            UndatedOut(
+                product_id=row.product_id,
+                sku=row.sku,
+                name=row.name,
+                unit_type=row.unit_type,
+                quantity=None if row.product_id in hidden else row.quantity,
+                being_counted=row.product_id in hidden,
+                value_minor=value_minor(row.quantity, row.avg_cost_micro)
+                if show_cost and row.product_id not in hidden
+                else None,
+            )
+            for row in page.items
+        ],
+        next_cursor=page.next_cursor,
     )

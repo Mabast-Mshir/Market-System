@@ -8,10 +8,10 @@ import { clearSessionKeys } from "../../app/clearKeys";
 import { initI18n } from "../../i18n";
 import { keepUnsavedWork } from "../../lib/unsavedWork";
 import { renderAt } from "../products/testUtils";
-import { groupOf, type Expiring } from "./expiry";
+import { groupOf, type Expiring, type Undated } from "./expiry";
 import { ExpiryPage } from "./ExpiryPage";
 import { stockAdjustKeys } from "./stockAdjustKey";
-import { expiring } from "./testData";
+import { expiring, undatedGoods } from "./testData";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -24,12 +24,14 @@ const CHEESE = expiring({ batch_id: "b2", product_id: "p2", sku: "CHS", name: { 
 const FAR = expiring({ batch_id: "b9", product_id: "p9", sku: "JAM", name: { en: "Jam" }, expiry_date: "2027-01-05", days_left: 11 });
 
 let items: Expiring[];
+let undated: Undated[];
 let alertDays: number;
 let post: (body: Record<string, unknown>) => unknown;
 const made = (over: object = {}) => ({ id: "m1", movement_type: "expired", quantity_delta: -8, replayed_at: null, ...over });
 beforeAll(() => initI18n("en"));
 beforeEach(() => {
   items = [OLD, TODAY, TOMORROW, CHEESE];
+  undated = [];
   alertDays = 3;
   post = (body) => {
     items = items.map((i) => (i.batch_id === body.batch_id ? { ...i, quantity_remaining: i.quantity_remaining + (body.quantity_delta as number) } : i)).filter((i) => i.quantity_remaining > 0);
@@ -42,6 +44,7 @@ beforeEach(() => {
       const days = Number(new URLSearchParams(path.split("?")[1]).get("days"));
       return { items: [...items, FAR].filter((i) => i.days_left <= days), days, next_cursor: null };
     }
+    if (path.startsWith("/api/stock/expiring/undated?")) return { items: undated, next_cursor: null };
     if (path === "/api/categories") return [{ id: "c1", parent_id: null, name: { en: "Dairy" } }];
     if (path === "/api/stock/adjustments") return post(init.json as Record<string, unknown>);
     throw new Error(`unexpected ${path}`);
@@ -170,6 +173,76 @@ describe("the expiry list", () => {
     expect(printed!).not.toHaveTextContent(/value|\$/i);
     // to be reduced or thrown away; the first only for what may still be sold
     expect(printed!.querySelectorAll(".expiry-sheet__box")).toHaveLength(3);
+  });
+});
+
+describe("goods without a known date", () => {
+  const throwKefir = () => throwAway(/Throw away: Kefir, No date known/);
+
+  it("are a group of their own, which says why, and with no button to reduce", async () => {
+    undated = [undatedGoods(), undatedGoods({ product_id: "p8", name: { en: "Ham" }, unit_type: "weight", quantity: null, being_counted: true, value_minor: null })];
+    const view = show([...CLERK, "costs.view"]);
+    const part = await group("No date known");
+    expect(part).toHaveTextContent("No date is known for these: customers brought them back, or they are older stock.");
+    const [kefir, ham] = within(part).getAllByRole("listitem");
+    expect(kefir).toHaveTextContent(/Kefir.*Check the shelf.*4 pieces without a known date.*Value: \$2\.00/);
+    expect(ham).toHaveTextContent(/Ham.*Check the shelf.*Being counted/);
+    expect(ham).not.toHaveTextContent(/value/i);
+    expect(within(part).queryByRole("link")).toBeNull();
+    view.unmount();
+    undated = [];
+    show();
+    await group("Today");
+    expect(screen.queryByText("No date known")).toBeNull();
+  });
+
+  it("are thrown away from the stock without a date, as many as were found on the shelf", async () => {
+    undated = [undatedGoods()];
+    show();
+    const dialog = await throwKefir();
+    const field = within(dialog).getByLabelText("How many pieces");
+    expect(field).toHaveValue(""); // someone has to look first
+    await confirm(dialog);
+    expect(within(dialog).getByText("Enter more than 0 and at most 4 pieces")).toBeInTheDocument();
+    await userEvent.type(field, "3");
+    undated = [undatedGoods({ quantity: 1 })];
+    await confirm(dialog);
+    await screen.findByText("Thrown away: 3 pieces of Kefir.");
+    expect(sent()).toEqual([{ product_id: "p7", undated: true, movement_type: "expired", quantity_delta: -3, reason: "Past its date", idempotency_key: expect.any(String) }]);
+    await waitFor(async () => expect(await group("No date known")).toHaveTextContent("1 piece without a known date"));
+  });
+
+  it("while they are counted, does not tell how many there are, and a lost answer is asked again", async () => {
+    undated = [undatedGoods({ quantity: null, being_counted: true, value_minor: null })];
+    post = () => { throw new ApiError(409, "batch_short", "x", { batch_id: null, remaining: null }); };
+    show();
+    const dialog = await throwKefir();
+    await userEvent.type(within(dialog).getByLabelText("How many pieces"), "50");
+    expect(dialog.textContent).not.toMatch(/\d+ (pieces )?have no/);
+    await confirm(dialog);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("there are not that many without a known date");
+    post = noAnswer;
+    await confirm(dialog);
+    await within(dialog).findByText(/it is not recorded twice/);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(within(await group("No date known")).getByRole("button", { name: "Send again: Kefir" })).toBeInTheDocument();
+  });
+
+  it("are on the printed list too, with why, and boxes to tick", async () => {
+    undated = [undatedGoods()];
+    items = [];
+    let paper = "";
+    let boxes = 0;
+    vi.stubGlobal("print", () => {
+      const root = document.getElementById("expiry-print-root")!;
+      [paper, boxes] = [root.textContent!, root.querySelectorAll(".expiry-sheet__box").length];
+    });
+    show([...CLERK, "costs.view"]);
+    await group("No date known");
+    await userEvent.click(button("Print the list"));
+    await waitFor(() => expect(paper).toMatch(/No date known.*older stock.*Kefir.*Check the shelf.*4 pieces/));
+    expect(paper).not.toMatch(/\$/);
+    expect(boxes).toBe(2);
   });
 });
 

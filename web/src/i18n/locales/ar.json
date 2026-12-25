@@ -2596,7 +2596,8 @@
       "today": "اليوم",
       "tomorrow": "غداً",
       "week": "هذا الأسبوع",
-      "later": "لاحقاً"
+      "later": "لاحقاً",
+      "undated": "بلا تاريخ معروف"
     },
     "left": "بقي {{left}}",
     "value": "القيمة: {{value}}",
@@ -2650,7 +2651,14 @@
     "shownDays_two": "حتى يومين قادمين",
     "shownDays_few": "حتى {{count}} أيام قادمة",
     "shownDays_many": "حتى {{count}} يوماً قادماً",
-    "shownDays_other": "حتى {{count}} يوم قادم"
+    "shownDays_other": "حتى {{count}} يوم قادم",
+    "undatedWhy": "لا يُعرف تاريخ لهذه البضاعة: أعادها الزبائن، أو هي مخزون أقدم.",
+    "checkShelf": "افحص الرف",
+    "undatedAmount": "{{amount}} بلا تاريخ معروف",
+    "undatedCheck": "انظر إلى التواريخ على العبوات. أتلف فقط ما انتهت صلاحيته أو تلف.",
+    "undatedLeft": "{{left}} بلا تاريخ معروف.",
+    "moreUndated": "عرض المزيد بلا تاريخ",
+    "undatedShort": "لم يُسجّل شيء: لا يوجد هذا القدر بلا تاريخ معروف. راجع العدد."
   },
   "waste": {
     "title": "الهدر",

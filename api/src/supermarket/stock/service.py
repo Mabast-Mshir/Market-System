@@ -8,13 +8,26 @@ from datetime import date, datetime
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, exists, func, or_, select, text, tuple_, update
+from sqlalchemy import (
+    BigInteger,
+    ColumnElement,
+    cast,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
 from supermarket.auth.models import User
+from supermarket.auth.permissions import Permission
 from supermarket.catalogue.models import Category, Product
 from supermarket.catalogue.service import (
     MAX_PAGE,
@@ -35,6 +48,7 @@ from supermarket.stock.batches import (
     chosen_batch,
     correct_batch,
     draw_down,
+    held_in_batches,
     open_batch,
     put_back,
 )
@@ -73,6 +87,16 @@ class ExpiringRow:
     lot_code: str | None
     expiry_date: date
     quantity_remaining: int
+    avg_cost_micro: int | None
+
+
+@dataclass(frozen=True)
+class UndatedRow:
+    product_id: UUID
+    sku: str
+    name: dict[str, str]
+    unit_type: str
+    quantity: int  # of the stock, what no open batch holds
     avg_cost_micro: int | None
 
 
@@ -281,6 +305,7 @@ def record_movement(
     wasted_return: StockMovement | None = None,
     batches_back: Mapping[UUID, int] | None = None,
     gives_way: bool = False,
+    undated: bool = False,
     cost_if_unknown: int | None = None,
     occurred_at: datetime | None = None,
 ) -> StockMovement:
@@ -307,6 +332,9 @@ def record_movement(
     is recorded at the `unit_cost_micro` of that one. Goods going out leave the stock with no
     known batch, which is where the count had put them, and the batches only what that does not
     cover.
+
+    `undated`: goods with no known date go out. They leave the stock with no known batch, and the
+    batches only what that does not cover.
 
     `occurred_at` is the moment of the document the movement belongs to; left out, it is now.
     """
@@ -355,7 +383,8 @@ def record_movement(
     if new_batch is not None:
         open_batch(ctx.session, movement, new_batch, quantity)
     elif quantity_delta < 0 and has_open_batches and wasted_return is None:
-        draw_down(ctx.session, movement, batch_id, balance if gives_way else None)
+        spare = balance if gives_way or undated else None
+        draw_down(ctx.session, movement, batch_id, spare)
     elif batches_back:
         put_back(ctx.session, movement, batches_back, balance)
     ctx.session.info[_LAST_MOVEMENT] = (movement, ctx.session.get_transaction())
@@ -449,10 +478,13 @@ def adjust_stock(
     reason: str,
     idempotency_key: UUID,
     batch_id: UUID | None = None,
+    undated: bool = False,
 ) -> tuple[StockMovement, bool]:
     """Record waste or a correction by hand. All of what `batch_id` names comes out of that
-    batch, or the adjustment is refused. Returns the movement, and whether this request made it:
-    a retry with the same key gets the one made the first time, and False."""
+    batch, or the adjustment is refused; with `undated`, out of the stock that no batch holds. How
+    much that is, is not told while the product is counted, as in the stock list. Returns the
+    movement, and whether this request made it: a retry with the same key gets the one made the
+    first time, and False."""
     required = ADJUSTMENT_PERMISSIONS.get(movement_type)
     if required is None:
         raise ValidationFailed(
@@ -462,16 +494,20 @@ def adjust_stock(
         raise PermissionDenied("Permission denied", details={"missing": [str(required)]})
     cleaned = required_reason(reason)
     _check_delta(movement_type, quantity_delta)
-    if batch_id is not None and quantity_delta > 0:
+    if (batch_id is not None or undated) and quantity_delta > 0:
         raise ValidationFailed("Stock coming in has no known batch", code="batch_not_accepted")
+    if batch_id is not None and undated:
+        raise ValidationFailed("Goods of a batch have a date", code="batch_not_accepted")
     store_id = _store_id(ctx)
     body = [store_id, product_id, movement_type, quantity_delta, cleaned, batch_id]
+    if undated:
+        body.append("undated")
     body_hash = hashlib.sha256(json.dumps(body, default=str).encode()).hexdigest()
     early = _adjusted(ctx, idempotency_key, body_hash)
     if early is not None:
         return early, False
     lock_records(ctx)
-    lock_stock(ctx, [product_id])
+    stock = lock_stock(ctx, [product_id])[product_id]
     raced = _adjusted(ctx, idempotency_key, body_hash)  # committed while we waited
     if raced is not None:
         return raced, False
@@ -480,6 +516,16 @@ def adjust_stock(
         batch = chosen_batch(ctx.session, store_id, product_id, batch_id)
         if batch.quantity_remaining < -quantity_delta:
             raise batch_short(batch)
+    if undated:
+        left = max(stock.quantity, 0) - held_in_batches(ctx.session, store_id, product_id)
+        if left < -quantity_delta:
+            blind = Permission.STOCK_COUNTS_POST not in ctx.permissions
+            hidden = blind and counted_now(ctx.session, store_id, [product_id])
+            raise Conflict(
+                "There is not that much without a known date",
+                code="batch_short",
+                details={"batch_id": None, "remaining": None if hidden else left},
+            )
     try:
         with ctx.session.begin_nested():
             movement = record_movement(
@@ -489,6 +535,7 @@ def adjust_stock(
                 quantity_delta=quantity_delta,
                 reason=cleaned,
                 batch_id=batch_id,
+                undated=undated,
             )
             ctx.session.add(
                 StockAdjustmentKey(
@@ -513,6 +560,8 @@ def adjust_stock(
             "lot_code": batch.lot_code,
             "expiry_date": batch.expiry_date,
         }
+    if undated:
+        after["undated"] = True
     audit.record(
         ctx,
         action="stock.adjusted",
@@ -785,3 +834,63 @@ def count_expiring(session: Session, store_id: UUID, until: date) -> int:
         )
         or 0
     )
+
+
+def list_undated(
+    session: Session,
+    store_id: UUID,
+    *,
+    category_id: UUID | None,
+    after: str | None,
+    limit: int = 50,
+) -> Page[UndatedRow]:
+    """Products that track expiry and have more in stock than their open batches hold, by SKU.
+    Nothing says when the rest expires. One statement, which works out for the whole store what
+    the batches hold and which categories track expiry (batches.tracks_expiry)."""
+    _check_limit(limit)
+    tracks = func.coalesce(Category.track_expiry, literal(False)).label("tracks")
+    tree = (
+        select(Category.id, tracks)
+        .where(Category.parent_id.is_(None))
+        .cte("expiry_tree", recursive=True)
+    )
+    tree = tree.union_all(
+        select(Category.id, func.coalesce(Category.track_expiry, tree.c.tracks)).join(
+            tree, Category.parent_id == tree.c.id
+        )
+    )
+    held = (
+        select(StockBatch.product_id, func.sum(StockBatch.quantity_remaining).label("quantity"))
+        .where(StockBatch.store_id == store_id, StockBatch.quantity_remaining > 0)
+        .group_by(StockBatch.product_id)
+        .subquery()
+    )
+    left = StockBalance.quantity - func.coalesce(held.c.quantity, 0)
+    stmt = (
+        select(
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.unit_type,
+            cast(left, BigInteger),
+            StockBalance.avg_cost_micro,
+        )
+        .select_from(StockBalance)
+        .join(Product, Product.id == StockBalance.product_id)
+        .outerjoin(tree, tree.c.id == Product.category_id)
+        .outerjoin(held, held.c.product_id == StockBalance.product_id)
+        .where(
+            StockBalance.store_id == store_id,
+            StockBalance.quantity > 0,
+            left > 0,
+            func.coalesce(Product.track_expiry, tree.c.tracks, literal(False)),
+        )
+    )
+    if category_id is not None:
+        stmt = stmt.where(in_category(category_id))
+    order = (func.lower(Product.sku), Product.id)
+    if after:
+        stmt = stmt.where(tuple_(*order) > tuple_(*_decode_cursor(after)))
+    rows = [UndatedRow(*row) for row in session.execute(stmt.order_by(*order).limit(limit + 1))]
+    items = rows[:limit]
+    return Page(items, _encode_balance_cursor(items[-1]) if len(rows) > limit else None)

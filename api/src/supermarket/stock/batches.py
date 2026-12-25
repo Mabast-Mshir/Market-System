@@ -151,6 +151,11 @@ def _open_batches(session: Session, store_id: UUID, product_id: UUID) -> list[Op
     ]
 
 
+def held_in_batches(session: Session, store_id: UUID, product_id: UUID) -> int:
+    """How much the product's open batches hold in all."""
+    return sum(b.remaining for b in _open_batches(session, store_id, product_id))
+
+
 def open_batch(session: Session, movement: StockMovement, new: NewBatch, balance: int) -> None:
     """Open the batch a delivery brings. `balance` is the stock before the delivery: units that
     were already sold (a negative balance) are taken out of the batch at once, in an entry of

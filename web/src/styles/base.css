@@ -435,6 +435,9 @@ fieldset.date-field { margin-block-end: var(--space); }
 .expiry-group { max-inline-size: 48rem; margin-block-end: calc(var(--space) * 1.5); }
 .expiry-group h2 { font-size: 1.2rem; margin-block: 0 0.5rem; }
 .expiry-group--past h2 { color: var(--danger); }
+.expiry-group--undated { margin-block-start: calc(var(--space) * 1.5); }
+.expiry-group--undated h2 { margin-block-end: 0.15rem; }
+.expiry-group--undated > p { margin-block: 0 0.5rem; }
 .expiry-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
 .expiry-item {
   display: flex;

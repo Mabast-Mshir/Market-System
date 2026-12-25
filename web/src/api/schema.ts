@@ -2115,6 +2115,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stock/expiring/undated": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Undated
+         * @description Products that track expiry and have more in stock than their open batches hold, by SKU: the
+         *     dates of the rest are only on the packs. They are not in the menu's number.
+         */
+        get: operations["list_undated_api_stock_expiring_undated_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stock/scan": {
         parameters: {
             query?: never;
@@ -2702,6 +2723,11 @@ export interface components {
             quantity_delta: number;
             /** Reason */
             reason: string;
+            /**
+             * Undated
+             * @default false
+             */
+            undated: boolean;
         };
         /** AdjustmentOut */
         AdjustmentOut: {
@@ -7635,6 +7661,41 @@ export interface components {
             /** Set Aside */
             set_aside: number;
         };
+        /**
+         * UndatedOut
+         * @description Goods of which no date is known: brought back by a customer, or older stock.
+         */
+        UndatedOut: {
+            /** Being Counted */
+            being_counted: boolean;
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number | null;
+            /** Sku */
+            sku: string;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+            /** Value Minor */
+            value_minor: number | null;
+        };
+        /** UndatedPage */
+        UndatedPage: {
+            /** Items */
+            items: components["schemas"]["UndatedOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** UpcomingPage */
         UpcomingPage: {
             /** Items */
@@ -12050,6 +12111,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExpiringCount"];
+                };
+            };
+        };
+    };
+    list_undated_api_stock_expiring_undated_get: {
+        parameters: {
+            query?: {
+                category_id?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndatedPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -4,6 +4,15 @@ type Schemas = components["schemas"];
 /** A batch on the expiry list. */
 export type Expiring = Schemas["ExpiringOut"];
 export type ExpiringPage = Schemas["ExpiringPage"];
+/** Goods of a product that no batch holds: their date is only on the packs. */
+export type Undated = Schemas["UndatedOut"];
+export type UndatedPage = Schemas["UndatedPage"];
+/** What can be thrown away from the list. */
+export type Goods = Expiring | Undated;
+export const isDated = (goods: Goods): goods is Expiring => "batch_id" in goods;
+export const goodsKey = (goods: Goods): string => (isDated(goods) ? goods.batch_id : `undated ${goods.product_id}`);
+/** Null while the product is being counted, for someone who may not see it then. */
+export const leftOf = (goods: Goods): number | null => (isDated(goods) ? goods.quantity_remaining : goods.quantity);
 
 export const EXPIRY = "/stock/expiry";
 export const WASTE = "/stock/waste";

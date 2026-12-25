@@ -62,8 +62,9 @@ export function useAdjustment({ before = null, onRecorded, onUnsure, onSettled }
     unsure,
     isPending: mutation.isPending,
     error,
-    /** What the named batch still holds, if it is not enough. */
-    short: error instanceof ApiError && error.code === "batch_short" ? (error.details as { remaining: number }).remaining : null,
+    /** What the named batch, or the stock without a date, still holds, if it is not enough. Null
+     *  also if that is not told. */
+    short: error instanceof ApiError && error.code === "batch_short" ? (error.details as { remaining: number | null }).remaining : null,
     reset: mutation.reset,
   };
 }
