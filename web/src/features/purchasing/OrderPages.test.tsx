@@ -194,6 +194,22 @@ describe("adding products", () => {
     // a scanned card must not end up in an address
     expect(mocked.mock.calls.every(([p]) => !p.includes("6001234567890"))).toBe(true);
   });
+
+  it("adds what a case barcode of the supplier means, also if other products match the text", async () => {
+    // the catalogue does not know case barcodes, and goes on to look for the text
+    backend((path) => (path === "/api/suppliers/v1/products/search" ? [offer({ product_id: "p3", sku: "TEA1", name: { en: "Tea" }, pack_size: 6, case_barcode: "6001234567890" })] : undefined));
+    renderAt("/orders/o1", routes, MANAGER);
+    await userEvent.type(await screen.findByLabelText("Add a product"), "06001234567890{Enter}");
+    expect(await packs("Tea")).toHaveValue("1");
+    expect(screen.queryByLabelText("Packs: Tea cup")).toBeNull();
+  });
+
+  it("lists the matches when the scanned text is no barcode of the supplier's", async () => {
+    renderAt("/orders/o1", routes, MANAGER);
+    await userEvent.type(await screen.findByLabelText("Add a product"), "tea{Enter}");
+    expect(await screen.findByRole("button", { name: /Tea cup/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Packs: Tea")).toBeNull();
+  });
 });
 
 describe("a draft changed by someone else", () => {
@@ -561,6 +577,17 @@ describe("sending", () => {
     expect(screen.getByRole("heading", { name: /PO-000001/ })).toHaveTextContent("Sent");
   });
 
+  it("says that the order changed since it was printed, before marking it as sent another way", async () => {
+    marks();
+    await open();
+    await userEvent.click(button("Print or save as PDF"));
+    stored = newer();
+    await userEvent.click(button("Mark as sent"));
+    await screen.findByText(/printed or copied before is out of date/);
+    await userEvent.click(button("I already sent it another way"));
+    expect(screen.getByRole("dialog", { name: "Mark as sent" })).toHaveTextContent(/changed after it was printed or copied.*Acme Foods.*PO-000001/);
+  });
+
   it("warns before printing with costs when one is unknown", async () => {
     stored = order({ total_cost_minor: null, lines: [orderLine(), rice({ pack_cost_minor: null })] });
     await open();
@@ -640,6 +667,41 @@ describe("an order that was sent", () => {
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel order" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: /PO-000001/ })).toHaveTextContent("Cancelled"));
     expect(sent("POST")).toEqual([["/api/purchase-orders/o1/cancel", { expected_updated_at: "2026-12-20T08:00:00Z" }]]);
+  });
+
+  it("reads the order again when no answer comes to a cancel, and shows it as it is", async () => {
+    stored = order({ status: "sent" });
+    let reached = false;
+    backend((path) => {
+      if (!path.endsWith("/cancel")) return undefined;
+      if (reached) stored = { ...stored, status: "cancelled", cancelled_at: LATER, updated_at: LATER };
+      throw new ApiError(0, "network_error", "x");
+    });
+    renderAt("/orders/o1", routes, MANAGER);
+    const cancel = async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Cancel order" }));
+      await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel order" }));
+    };
+    await cancel();
+    expect(await screen.findByText(/Could not reach the server/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /PO-000001/ })).toHaveTextContent("Sent");
+    reached = true;
+    await cancel();
+    await waitFor(() => expect(screen.getByRole("heading", { name: /PO-000001/ })).toHaveTextContent("Cancelled"));
+    expect(screen.queryByText(/Could not reach the server/)).toBeNull();
+  });
+
+  it("does so for closing short", async () => {
+    stored = order({ status: "partly_received", lines: [orderLine({ quantity_received: 12 })] });
+    backend((path) => {
+      if (!path.endsWith("/close-short")) return undefined;
+      stored = { ...stored, status: "received", closed_short: true, updated_at: LATER };
+      throw new ApiError(502, "http_502", "x");
+    });
+    renderAt("/orders/o1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Close the order" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close the order" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: /PO-000001/ })).toHaveTextContent("Closed, not all received"));
   });
 
   it("does not cancel as a draft what was sent meanwhile: it says so, and then asks as for a sent order", async () => {

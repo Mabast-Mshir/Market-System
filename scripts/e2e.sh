@@ -5,7 +5,8 @@
 #
 # Prints PHASE 1 ACCEPTANCE OK, then PHASE 2 ACCEPTANCE OK, then PHASE 3 ACCEPTANCE OK, each
 # only if every step of that phase passed. Phases 2 and 3 each run on their own fresh database
-# (phase 2's store uses currency exponent 0, which is fixed when a store is created). Passwords
+# (phase 2's store uses currency exponent 0, which is fixed when a store is created); the first
+# spec of phase 4, goods-in, runs on phase 3's after it. Passwords
 # and PINs are generated here, held in shell variables, and handed over through environment
 # variables only; the output of the browser run is filtered so they cannot appear in it. The
 # backup key and backup directory live in a temporary directory that is removed on every exit
@@ -364,6 +365,17 @@ if grep -Eq '^[[:space:]]+[0-9]+ (skipped|flaky|failed|did not run|interrupted)'
   echo "phase 3 spec: some tests were skipped, flaky or did not run" >&2
   exit 1
 fi
+
+step "run the goods-in spec (phase 4): a delivery on a phone, with the connection cut in the middle"
+# On phase 3's database, with products, a supplier, an order and clerks of its own.
+(
+  cd "$ROOT/web"
+  export E2E_P4_ADMIN_PASSWORD="$P3_ADMIN_PW" E2E_P4_DB="$DB3_NAME"
+  npx playwright test e2e/phase4-goods-in.spec.ts --trace off 2>&1 | redact | tee "$WORK/phase4.log"
+  exit "${PIPESTATUS[0]}"
+)
+grep -Eq '^[[:space:]]+1 passed' "$WORK/phase4.log" \
+  || { echo "goods-in spec: expected 1 passed" >&2; exit 1; }
 
 step "verify the stock ledger (phase 3)"
 cli verify-ledger

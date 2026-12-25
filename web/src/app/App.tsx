@@ -4,6 +4,10 @@ import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from "re
 import { TillApp } from "../features/till/TillApp";
 import { LoginPage } from "../features/auth/LoginPage";
 import { CustomerDetailPage } from "../features/customers/CustomerDetailPage";
+import { DifferencesPage } from "../features/goods-in/DifferencesPage";
+import { ReceivePage } from "../features/goods-in/ReceivePage";
+import { StartReceiptPage } from "../features/goods-in/StartReceiptPage";
+import { SupplierReturnPage } from "../features/goods-in/SupplierReturnPage";
 import { PromotionEditor } from "../features/promotions/PromotionEditor";
 import { ProductDetailPage } from "../features/products/ProductDetailPage";
 import { OrderPage } from "../features/purchasing/OrderPage";
@@ -56,6 +60,11 @@ function BackOffice() {
             element={can("purchase_orders.manage") ? <OrderPage /> : <Navigate to="/orders" replace />}
           />
         )}
+        {can("goods_in.receive") && <Route path="/goods-in/new" element={<StartReceiptPage />} />}
+        {can("goods_in.receive") && <Route path="/goods-in/:id" element={<ReceivePage />} />}
+        {can("goods_in.receive") && <Route path="/goods-in/:id/differences" element={<DifferencesPage />} />}
+        {can("supplier_returns.manage") && <Route path="/supplier-returns/:id" element={<SupplierReturnPage />} />}
+        {can("supplier_returns.manage") && <Route path="/supplier-returns/new" element={<SupplierReturnPage />} />}
         <Route path="*" element={entries.length > 0 ? <Navigate to={entries[0].to} replace /> : <ComingSoon />} />
       </Route>
     </Routes>

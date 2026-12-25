@@ -14,6 +14,8 @@ import { lineOfOffer, lineOfProduct, type LineDraft } from "./orderForm";
 const DEBOUNCE_MS = 250;
 const LIMIT = 10;
 type Found = { listed: LineDraft[]; others: LineDraft[]; more: boolean };
+/** A code with and without its leading zeros is the same one (catalogue/barcodes.py). */
+const sameCode = (a: string, b: string) => a.toUpperCase().padStart(14, "0") === b.toUpperCase().padStart(14, "0");
 
 /** Finds products to order by name, code or barcode: what the supplier sells first, then the rest.
  *  A scanned code (ended with Enter) that means one product adds it at once. */
@@ -39,6 +41,9 @@ export function AddProduct({ supplier, onAdd }: {
       json: { search, limit: LIMIT },
     });
     const listed = offers.map(lineOfOffer);
+    // The catalogue does not know case barcodes: it would go on to look for products by the text.
+    const exact = offers.length === 1 && offers[0].case_barcode !== null && sameCode(offers[0].case_barcode, search.trim());
+    if (exact) return { listed, others: [], more: false };
     // With more from the supplier than fit here, a product below could be one of them unmarked.
     if (offers.length >= LIMIT || !seesAll) return { listed, others: [], more: offers.length >= LIMIT };
     const page = await apiFetch<ProductPage>("/api/products/search", {

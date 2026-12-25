@@ -599,7 +599,7 @@ def test_correction_reopens_the_order(world, db):  # noqa: F811
     assert difference(answer, milk) == (36, 0, 30, 0, 6, 0)
     listed = ok(manager.get(f"{GOODS_IN}/{receipt['id']}/differences"))
     assert listed["items"] == answer["differences"]
-    assert ok(post(manager, receipt)) == answer
+    assert ok(post(manager, receipt)) | {"replayed_at": None} == answer
     again = fetch(manager, order)
     assert (again["status"], again["closed_at"]) == ("partly_received", None)
     assert again["lines"][0]["quantity_received"] == 30
@@ -630,7 +630,10 @@ def test_correction_replay_is_single(world, db):  # noqa: F811
     other, other_row = delivered(manager, acme, milk, 7)
     key = str(uuid4())
     first = ok(correct(manager, receipt, row, quantity=10, idempotency_key=key))
-    assert ok(correct(manager, receipt, row, quantity=10, idempotency_key=key)) == first
+    assert first["replayed_at"] is None
+    again = ok(correct(manager, receipt, row, quantity=10, idempotency_key=key))
+    made_at = first["receipt"]["lines"][0]["corrections"][0]["corrected_at"]
+    assert again == first | {"replayed_at": made_at}
     assert balance(db, store, milk)[0] == 17
     for late in (
         correct(manager, receipt, row, quantity=11, idempotency_key=key),
@@ -779,7 +782,7 @@ def test_books_stay_sound_whatever_happens(world, db, clock):  # noqa: F811
         ).all()
         batch, most = rng.choice(batches) if batches and rng.random() < 0.6 else (None, 15)
         quantity = rng.randint(1, most)
-        made = supplier_returns.create_supplier_return(
+        made, _ = supplier_returns.create_supplier_return(
             ctx,
             supplier_returns.SupplierReturnIn(
                 supplier_id=supplier,
@@ -876,7 +879,7 @@ def test_corrected_mistakes_end_as_a_history_typed_right(world, db, clock, seed)
                 allow_negative=True,
                 idempotency_key=uuid4(),
             )
-            made.append(supplier_returns.create_supplier_return(ctx, data).id)
+            made.append(supplier_returns.create_supplier_return(ctx, data)[0].id)
         open_returns.append((made[0], made[1]))
 
     def void():
@@ -894,7 +897,7 @@ def test_corrected_mistakes_end_as_a_history_typed_right(world, db, clock, seed)
             to = values()
         data = corrections.ReceiptCorrectionIn(reason="r", idempotency_key=uuid4(), **to)
         try:
-            made = corrections.correct_line(ctx, *ids, data)
+            made, _ = corrections.correct_line(ctx, *ids, data)
             assert made.average_replayed is not False
         except corrections.Conflict as exc:
             assert exc.code == "nothing_to_correct"
@@ -942,7 +945,7 @@ def corrector(clock, world, ids, key=None, **changes):  # noqa: F811
 
     def run(session):
         ctx = full_ctx(session, clock, world["store"])
-        return corrections.correct_line(ctx, *ids, data).id
+        return corrections.correct_line(ctx, *ids, data)[0].id
 
     return run
 
@@ -1071,7 +1074,8 @@ def test_correcting_and_returning_on_the_apps_own_sessions(
         login(boss, manager)
         key = str(uuid4())
         dated = ok(correct(boss, receipt, row, expiry_date=FEB, idempotency_key=key))
-        assert ok(correct(boss, receipt, row, expiry_date=FEB, idempotency_key=key)) == dated
+        again = ok(correct(boss, receipt, row, expiry_date=FEB, idempotency_key=key))
+        assert again.pop("replayed_at") and dated.pop("replayed_at") is None and again == dated
         ok(correct(boss, receipt, row, quantity=8, pack_cost_minor=300))
         batch = read(boss, receipt)["lines"][0]["effective"]["batch_id"]
         body = {
@@ -1092,9 +1096,11 @@ def test_correcting_and_returning_on_the_apps_own_sessions(
         made = boss.post("/api/supplier-returns", json=body)
         assert made.status_code == 201, made.text
         again = boss.post("/api/supplier-returns", json=body)
-        assert again.json() == made.json() and made.json()["number"] == "SR-000001"
-        path = f"/api/supplier-returns/{made.json()['id']}"
-        assert ok(boss.get(path)) == made.json()
+        first = made.json()
+        assert again.json() == first | {"replayed_at": first["posted_at"]}
+        assert first["number"] == "SR-000001" and first.pop("replayed_at") is None
+        path = f"/api/supplier-returns/{first['id']}"
+        assert ok(boss.get(path)) == first
         voided = ok(boss.post(f"{path}/void", json={"reason": "Kept"}))
         assert voided["status"] == "voided"
         assert ok(boss.get("/api/supplier-returns"))["items"][0]["status"] == "voided"

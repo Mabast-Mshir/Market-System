@@ -133,7 +133,7 @@ describe("Shell menu groups", () => {
     renderShell(all);
     expect(headings()).toEqual(["Catalogue", "Prices", "Stock", "Buying", "Customers", "Reports", "Settings"]);
     const buying = screen.getByRole("list", { name: "Buying" });
-    expect(within(buying).getAllByRole("link").map((l) => l.textContent)).toEqual(["Purchase orders", "Reorder suggestions", "Suppliers", "Supply file"]);
+    expect(within(buying).getAllByRole("link").map((l) => l.textContent)).toEqual(["Purchase orders", "Deliveries", "Reorder suggestions", "Suppliers", "Returned to suppliers", "Supply file"]);
   });
 
   it("leaves out a group without a visible entry", () => {

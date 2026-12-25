@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { ApiError, apiFetch } from "../api/client";
 import { setSessionExpiredHandler } from "../api/queryClient";
 import { initI18n } from "../i18n";
+import { forgetPendingLines } from "../lib/pendingLines";
 import { forgetUnsavedWork, keepUnsavedWork } from "../lib/unsavedWork";
 import { clearSessionKeys } from "./clearKeys";
 import { AuthContext, type AuthValue, type Me } from "./auth";
@@ -22,7 +23,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const current = await apiFetch<Me>("/api/auth/me");
         await applyStoreLocale(current);
-        if (live) setMe(current);
+        if (!live) return;
+        forgetPendingLines(current.id); // someone else may have signed in in another tab
+        setMe(current);
       } catch (e) {
         // 401 means "not signed in"; anything else also lands on the login page, whose
         // own submit will surface the real error.
@@ -52,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (username: string, password: string) => {
       const current = await apiFetch<Me>("/api/auth/login", { method: "POST", json: { username, password } });
       forgetUnsavedWork(current.id); // but not this user's own
+      forgetPendingLines(current.id);
       await applyStoreLocale(current);
       setMe(current);
     },

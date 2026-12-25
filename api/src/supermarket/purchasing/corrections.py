@@ -239,8 +239,9 @@ def _require_known_pack(
 
 def correct_line(
     ctx: Ctx, receipt_id: UUID, line_id: UUID, data: ReceiptCorrectionIn
-) -> GoodsReceiptCorrection:
-    """Sent again with the same key, it returns the correction made the first time."""
+) -> tuple[GoodsReceiptCorrection, bool]:
+    """The correction, and whether it was made now: sent again with the same key, it returns the
+    one made the first time."""
     session = ctx.session
     request_hash = orders.hash_request(
         {"receipt_id": str(receipt_id), "line_id": str(line_id)}
@@ -254,7 +255,7 @@ def correct_line(
     receipt = receipts.lock_receipt(ctx, receipt_id)
     stored = _replay(ctx, data.idempotency_key, request_hash)
     if stored is not None:
-        return stored
+        return stored, False
     if receipt.status == "cancelled":
         raise Conflict("The delivery was cancelled", code="receipt_cancelled")
     if receipt.status != "posted":
@@ -391,4 +392,4 @@ def correct_line(
         },
         reason=reason,
     )
-    return correction
+    return correction, True

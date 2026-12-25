@@ -158,6 +158,22 @@ def list_supplier_returns(
     return items, encode_time_cursor(last.posted_at, last.id)
 
 
+def open_batches(ctx: Ctx, product_id: UUID) -> list[StockBatch]:
+    """The batches of a product that still hold goods, the first to expire first."""
+    catalogue.get_product(ctx.session, product_id)
+    return list(
+        ctx.session.scalars(
+            select(StockBatch)
+            .where(
+                StockBatch.store_id == _store_id(ctx),
+                StockBatch.product_id == product_id,
+                StockBatch.quantity_remaining > 0,
+            )
+            .order_by(StockBatch.expiry_date, StockBatch.received_at, StockBatch.id)
+        )
+    )
+
+
 # ---- posting ----------------------------------------------------------------------------------
 
 
@@ -239,15 +255,16 @@ def _check_stock(lines: Sequence[SupplierReturnLineIn], stock: dict[UUID, StockN
         )
 
 
-def create_supplier_return(ctx: Ctx, data: SupplierReturnIn) -> SupplierReturn:
-    """Post a return. A retry with the same key returns the one made the first time."""
+def create_supplier_return(ctx: Ctx, data: SupplierReturnIn) -> tuple[SupplierReturn, bool]:
+    """Post a return: it, and whether it was made now. A retry with the same key returns the one
+    made the first time."""
     session, store_id = ctx.session, _store_id(ctx)
     request_hash = orders.hash_request(
         data.model_dump(mode="json", exclude_unset=True, exclude={"idempotency_key"})
     )
     early = _replay(ctx, data.idempotency_key, request_hash)
     if early is not None:
-        return early
+        return early, False
     credit = data.expected_credit_minor
     if credit is not None:
         if not receipts.sees_costs(ctx):
@@ -262,7 +279,7 @@ def create_supplier_return(ctx: Ctx, data: SupplierReturnIn) -> SupplierReturn:
     counter = lock_counter(session, store_id)
     raced = _replay(ctx, data.idempotency_key, request_hash)  # committed while we waited
     if raced is not None:
-        return raced
+        return raced, False
     now = ctx.clock.now()
     made = SupplierReturn(
         id=uuid7(),
@@ -338,7 +355,7 @@ def create_supplier_return(ctx: Ctx, data: SupplierReturnIn) -> SupplierReturn:
             ],
         },
     )
-    return made
+    return made, True
 
 
 def _record(
@@ -358,8 +375,9 @@ def _record(
 # ---- voiding ----------------------------------------------------------------------------------
 
 
-def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> SupplierReturn:
-    """The goods never left. The same request sent again answers the voided return."""
+def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> tuple[SupplierReturn, bool]:
+    """The goods never left. The return, and whether it was voided now: the same request sent
+    again answers the voided return."""
     session = ctx.session
     cleaned = required_reason(reason)
     refuse_card_text(cleaned)
@@ -370,7 +388,7 @@ def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> SupplierRetu
         raise NotFound("Supplier return not found")
     if made.status == "voided":
         if (made.voided_by, made.void_reason) == (ctx.actor.user_id, cleaned):
-            return made
+            return made, False
         raise Conflict("The return was already voided", code="supplier_return_voided")
     lines = lines_of(session, made.id)
     lock_records(ctx)
@@ -436,4 +454,4 @@ def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> SupplierRetu
         {"number": made.number, "counted_since": counted},
         cleaned,
     )
-    return made
+    return made, True

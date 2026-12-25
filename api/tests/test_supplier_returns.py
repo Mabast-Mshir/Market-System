@@ -1,5 +1,6 @@
 """Goods returned to a supplier: batches, stock below zero, voiding, replays and costs."""
 
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -168,7 +169,7 @@ def test_supplier_return_void(world, db, clock):  # noqa: F811
     (entry,) = audits(db, "supplier_return.void")
     assert entry.reason == "Not collected"
     # once only: the same request changes nothing, another one is refused
-    assert ok(void(manager, made)) == voided
+    assert ok(void(manager, made)) == voided | {"replayed_at": voided["voided_at"]}
     error(void(manager, made, "Again"), 409, "supplier_return_voided")
     assert balance(db, store, yog)[0] == 13
     sound(db, store)
@@ -209,7 +210,8 @@ def test_a_return_sent_twice_is_one(world, db):  # noqa: F811
     delivered(manager, acme, milk, 12)
     key = str(uuid4())
     made = returned(manager, acme, item(milk, 2), idempotency_key=key)
-    assert returned(manager, acme, item(milk, 2), idempotency_key=key) == made
+    again = returned(manager, acme, item(milk, 2), idempotency_key=key)
+    assert again == made | {"replayed_at": made["posted_at"]}
     late = send_back(manager, acme, item(milk, 3), idempotency_key=key)
     error(late, 409, "idempotency_conflict")
     assert balance(db, store, milk)[0] == 10
@@ -310,7 +312,7 @@ def returning(clock, world, key, *lines):  # noqa: F811
 
     def run(session):
         ctx = full_ctx(session, clock, world["store"])
-        return supplier_returns.create_supplier_return(ctx, data).number
+        return supplier_returns.create_supplier_return(ctx, data)[0].number
 
     return run
 
@@ -355,13 +357,13 @@ def test_returns_and_tills_do_not_deadlock(shop, app_engine, clock):  # noqa: F8
             allow_negative=True,
             idempotency_key=uuid4(),
         )
-        made = supplier_returns.create_supplier_return(full, data)
+        made, _ = supplier_returns.create_supplier_return(full, data)
         return_id = made.id
         assert beside(app_engine, s, seller(shop, 1)) == ["sold"]
 
     def undo(session):
         ctx = full_ctx(session, clock, shop["store"])
-        return supplier_returns.void_supplier_return(ctx, return_id, "r").status
+        return supplier_returns.void_supplier_return(ctx, return_id, "r")[0].status
 
     with Session(app_engine) as s:
         undo(s)
@@ -386,10 +388,44 @@ def test_voiding_twice_at_once_brings_the_goods_back_once(
 
     def undo(session):
         ctx = full_ctx(session, clock, committed["store"])
-        return supplier_returns.void_supplier_return(ctx, return_id, "r").status
+        return supplier_returns.void_supplier_return(ctx, return_id, "r")[0].status
 
     with Session(app_engine) as s:
         undo(s)
         assert beside(app_engine, s, undo) == ["voided"]
     with Session(app_engine) as s:
         assert s.get(StockBalance, (committed["store"], product)).quantity == 10
+
+
+def test_a_repeated_request_says_when_it_was_recorded(world, db, clock):  # noqa: F811
+    manager, store, acme, milk, *_ = world
+    delivered(manager, acme, milk, 12)
+    key = str(uuid4())
+    first = returned(manager, acme, item(milk, 3), idempotency_key=key)
+    assert first["replayed_at"] is None
+    clock.advance(timedelta(minutes=5))
+    again = returned(manager, acme, item(milk, 3), idempotency_key=key)
+    assert again == first | {"replayed_at": first["posted_at"]}
+    gone = ok(void(manager, first))
+    assert gone["replayed_at"] is None and gone["voided_at"] != first["posted_at"]
+    clock.advance(timedelta(minutes=5))
+    assert ok(void(manager, first)) == gone | {"replayed_at": gone["voided_at"]}
+    assert balance(db, store, milk)[0] == 12
+    assert "replayed_at" not in ok(manager.get(f"{RETURNS}/{first['id']}"))
+
+
+def test_the_open_batches_to_choose_from(world, client_as):  # noqa: F811
+    manager, _, acme, milk, _, yog, _ = world
+    _, late = delivered(manager, acme, yog, 10, expiry_date=FEB, lot_code="L2")
+    _, early = delivered(manager, acme, yog, 4, expiry_date=JAN)
+    _, used = delivered(manager, acme, yog, 5, expiry_date=MAR)
+    returned(manager, acme, item(yog, 5, used["batch_id"]))
+    delivered(manager, acme, milk, 12)
+    batches = ok(manager.get(f"{RETURNS}/batches/{yog.id}"))
+    assert batches == [
+        {"id": early["batch_id"], "lot_code": None, "expiry_date": JAN, "quantity_remaining": 4},
+        {"id": late["batch_id"], "lot_code": "L2", "expiry_date": FEB, "quantity_remaining": 10},
+    ]
+    assert ok(manager.get(f"{RETURNS}/batches/{milk.id}")) == []
+    error(manager.get(f"{RETURNS}/batches/{uuid4()}"), 404, "not_found")
+    assert client_as("stock_clerk").get(f"{RETURNS}/batches/{yog.id}").status_code == 403

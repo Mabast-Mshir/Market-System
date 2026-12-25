@@ -3293,6 +3293,39 @@
         "title": "ForceCloseBody",
         "type": "object"
       },
+      "GoodsReceiptCorrectedOut": {
+        "description": "`replayed_at`: when the correction was made, if this request was a repeat and made none.",
+        "properties": {
+          "differences": {
+            "items": {
+              "$ref": "#/components/schemas/DifferenceOut"
+            },
+            "title": "Differences",
+            "type": "array"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/GoodsReceiptOut"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          }
+        },
+        "required": [
+          "receipt",
+          "differences"
+        ],
+        "title": "GoodsReceiptCorrectedOut",
+        "type": "object"
+      },
       "GoodsReceiptDocumentBody": {
         "additionalProperties": false,
         "properties": {
@@ -5728,6 +5761,43 @@
           "barcode"
         ],
         "title": "NoSaleSlip",
+        "type": "object"
+      },
+      "OpenBatchOut": {
+        "properties": {
+          "expiry_date": {
+            "format": "date",
+            "title": "Expiry Date",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lot_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Code"
+          },
+          "quantity_remaining": {
+            "title": "Quantity Remaining",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "lot_code",
+          "expiry_date",
+          "quantity_remaining"
+        ],
+        "title": "OpenBatchOut",
         "type": "object"
       },
       "OpenShiftBody": {
@@ -12411,6 +12481,193 @@
         "title": "SupplierReturnLineOut",
         "type": "object"
       },
+      "SupplierReturnMadeOut": {
+        "description": "The answer to a request that posts or voids. `replayed_at` is set when it was sent again:\nwhen it was done the first time.",
+        "properties": {
+          "credit_note_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Note Number"
+          },
+          "expected_credit_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Credit Minor"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "line_count": {
+            "title": "Line Count",
+            "type": "integer"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SupplierReturnLineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "posted_at": {
+            "format": "date-time",
+            "title": "Posted At",
+            "type": "string"
+          },
+          "posted_by_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted By Id"
+          },
+          "posted_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted By Name"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          },
+          "status": {
+            "enum": [
+              "posted",
+              "voided"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "supplier_code": {
+            "title": "Supplier Code",
+            "type": "string"
+          },
+          "supplier_id": {
+            "format": "uuid",
+            "title": "Supplier Id",
+            "type": "string"
+          },
+          "supplier_name": {
+            "title": "Supplier Name",
+            "type": "string"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Reason"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided At"
+          },
+          "voided_by_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided By Id"
+          },
+          "voided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided By Name"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "supplier_id",
+          "supplier_code",
+          "supplier_name",
+          "status",
+          "credit_note_number",
+          "expected_credit_minor",
+          "posted_by_id",
+          "posted_by_name",
+          "posted_at",
+          "voided_at",
+          "line_count",
+          "notes",
+          "voided_by_id",
+          "voided_by_name",
+          "void_reason",
+          "lines"
+        ],
+        "title": "SupplierReturnMadeOut",
+        "type": "object"
+      },
       "SupplierReturnOut": {
         "properties": {
           "credit_note_number": {
@@ -15904,7 +16161,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GoodsReceiptPostedOut"
+                  "$ref": "#/components/schemas/GoodsReceiptCorrectedOut"
                 }
               }
             },
@@ -20525,7 +20782,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SupplierReturnOut"
+                  "$ref": "#/components/schemas/SupplierReturnMadeOut"
                 }
               }
             },
@@ -20543,6 +20800,54 @@
           }
         },
         "summary": "Create Supplier Return",
+        "tags": [
+          "supplier returns"
+        ]
+      }
+    },
+    "/api/supplier-returns/batches/{product_id}": {
+      "get": {
+        "description": "What a line of a return can name in `batch_id`, the first to expire first.",
+        "operationId": "list_open_batches_api_supplier_returns_batches__product_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OpenBatchOut"
+                  },
+                  "title": "Response List Open Batches Api Supplier Returns Batches  Product Id  Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Open Batches",
         "tags": [
           "supplier returns"
         ]
@@ -20621,7 +20926,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SupplierReturnOut"
+                  "$ref": "#/components/schemas/SupplierReturnMadeOut"
                 }
               }
             },

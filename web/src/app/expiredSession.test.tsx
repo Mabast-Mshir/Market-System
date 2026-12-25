@@ -6,12 +6,14 @@ import { createQueryClient } from "../api/queryClient";
 import { initI18n } from "../i18n";
 import { STORE } from "../features/products/testUtils";
 import { order } from "../features/purchasing/testData";
-import { supplier } from "../features/suppliers/testData";
+import { receipt, receiptLine } from "../features/goods-in/testData";
+import { supplier, supply } from "../features/suppliers/testData";
 import { App } from "./App";
 import { AuthProvider } from "./AuthProvider";
 
 const PERMISSIONS = ["purchase_orders.manage", "costs.view", "catalogue.view"];
-const person = (id: string) => ({ id, username: id, display_name: id, role: "manager", permissions: PERMISSIONS, store: STORE });
+const person = (id: string) => ({ id, username: id, display_name: id, role: "manager", permissions, store: STORE });
+let permissions = PERMISSIONS;
 let who: string | null;
 let stored = order();
 const requests: { method: string; path: string; body: unknown }[] = [];
@@ -19,6 +21,7 @@ const requests: { method: string; path: string; body: unknown }[] = [];
 beforeEach(async () => {
   await initI18n("en");
   who = "mona";
+  permissions = PERMISSIONS;
   stored = order();
   requests.length = 0;
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
@@ -132,5 +135,54 @@ describe("a session that expires while an order is edited", () => {
     act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
     await waitFor(async () => expect(await screen.findByLabelText("Packs: Milk")).toHaveValue("3"));
     expect(screen.queryByRole("button", { name: "Restore what I typed" })).toBeNull();
+  });
+
+  it("sends the lines of a delivery that were pending once the same user is back, and never as another", async () => {
+    const scan = { product_id: "p1", sku: "MILK1", name: { en: "Milk" }, unit_type: "each", track_expiry: false, quantity: 24, source: "case" };
+    const before = globalThis.fetch;
+    let lost = true;
+    let lines: ReturnType<typeof receiptLine>[] = [];
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
+      if (who === null || path.startsWith("/api/auth")) return before(path, init);
+      const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+      if (path === "/api/goods-in/r1") return reply(receipt({ order_id: null, order_number: null, lines }));
+      if (path === "/api/stock/scan") return reply(scan);
+      if (path.endsWith("/supply")) return reply(supply({ suppliers: [] }));
+      if (!path.includes("/lines/")) return before(path, init);
+      requests.push({ method: "PUT", path, body: `as ${who}` });
+      if (lost) throw new TypeError("offline");
+      const line = receiptLine({ id: path.split("/").at(-1), quantity: 24 });
+      lines = [...lines, line];
+      return reply(line);
+    });
+    permissions = ["goods_in.receive"];
+    await openAt("/goods-in/r1");
+    await userEvent.type(await screen.findByLabelText("Scan a barcode"), "case{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "Save line" }));
+    expect(await screen.findByText("1 line not saved yet")).toBeInTheDocument();
+    who = null;
+    await userEvent.click(screen.getByRole("button", { name: "Try now" }));
+    await screen.findByLabelText("Username");
+    lost = false;
+    await signIn("mona");
+    expect(await screen.findByRole("row", { name: /Milk.*24 pieces/ })).toBeInTheDocument();
+    await waitFor(() => expect(sessionStorage.length).toBe(0));
+    const sent = requests.filter((r) => r.path.includes("/lines/"));
+    expect(new Set(sent.map((r) => r.path)).size).toBe(1);
+
+    // signing out asks while a line is pending; the next user neither sees nor sends it
+    lost = true;
+    await userEvent.type(screen.getByLabelText("Scan a barcode"), "case{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "New line" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save line" }));
+    await screen.findByText("1 line not saved yet");
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByText(/someone else signs in on this device/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Leave all the same" }));
+    lost = false;
+    await signIn("omar");
+    await screen.findByRole("heading", { name: /Delivery from/ });
+    expect(sessionStorage.length).toBe(0);
+    expect(requests.filter((r) => r.body === "as omar")).toEqual([]);
   });
 });

@@ -1,5 +1,7 @@
 import type { ReactElement } from "react";
 import { CustomerListPage } from "../features/customers/CustomerListPage";
+import { GoodsInListPage } from "../features/goods-in/GoodsInListPage";
+import { SupplierReturnListPage } from "../features/goods-in/SupplierReturnListPage";
 import { ImportPage } from "../features/import/ImportPage";
 import { MarkdownPage } from "../features/labels/MarkdownPage";
 import { ShelfLabelsPage } from "../features/labels/ShelfLabelsPage";
@@ -61,8 +63,10 @@ export const MENU: readonly MenuGroup[] = [
     title: "nav.group.buying",
     entries: [
       { to: "/orders", label: "nav.orders", permission: ORDER_READ, page: <OrderListPage /> },
+      { to: "/goods-in", label: "nav.goodsIn", permission: "goods_in.receive", page: <GoodsInListPage /> },
       { to: "/suggestions", label: "nav.suggestions", permission: "purchase_orders.manage", page: <SuggestionsPage /> },
       { to: "/suppliers", label: "nav.suppliers", permission: SUPPLIER_READ, page: <SupplierListPage /> },
+      { to: "/supplier-returns", label: "nav.supplierReturns", permission: "supplier_returns.manage", page: <SupplierReturnListPage /> },
       { to: "/supply/import", label: "nav.supplyImport", permission: "suppliers.manage", page: <SupplyImportPage /> },
     ],
   },

@@ -1,0 +1,180 @@
+// Goods-in on a phone in a stockroom with poor signal: a delivery received at 360 × 740 while the
+// connection is cut, answers get lost, the page is loaded again and a colleague edits the same
+// line. Nothing may be lost or doubled, which is checked in the database at the end. Runs against
+// the real API through scripts/e2e.sh (E2E_P4_*), with data of its own. Requests are only cut or
+// their answers dropped; none is answered by the test.
+import { expect, test, type APIRequestContext, type Browser, type Page, type Route } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+
+function env(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set; run this spec through scripts/e2e.sh`);
+  return value;
+}
+const sql = (query: string) =>
+  execFileSync("docker", ["exec", "-i", "sm-devdb", "psql", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", env("E2E_P4_DB")], { input: query }).toString().trim();
+
+const MILK = { sku: "G-MILK", name: "Goods-in milk 1 L", case: "16001000009018" };
+const YOG = { sku: "G-YOG", name: "Goods-in yogurt" };
+const RICE = { sku: "G-RICE", name: "Goods-in rice" };
+const CLERK_PW = randomUUID();
+
+async function call<T>(api: APIRequestContext, method: string, path: string, data?: unknown): Promise<T> {
+  const answer = await api.fetch(path, { method, data });
+  if (!answer.ok()) throw new Error(`${method} ${path}: ${answer.status()} ${await answer.text()}`);
+  return answer.status() === 204 ? (undefined as T) : ((await answer.json()) as T);
+}
+
+/** Products, a supplier with its packs, a sent order and two stock clerks. */
+async function seed(browser: Browser) {
+  const context = await browser.newContext();
+  const api = context.request;
+  await call(api, "POST", "/api/auth/login", { username: "admin", password: env("E2E_P4_ADMIN_PASSWORD") });
+  const product = (p: { sku: string; name: string }, unit_type: string) =>
+    call<{ id: string }>(api, "POST", "/api/products", { sku: p.sku, name: { en: p.name }, unit_type, tax_class_code: "STD" });
+  const [milk, yog, rice] = [await product(MILK, "each"), await product(YOG, "each"), await product(RICE, "weight")];
+  await call(api, "PUT", `/api/products/${yog.id}/supply`, { track_expiry: true });
+  const supplier = await call<{ id: string }>(api, "POST", "/api/suppliers", { code: "STOCKROOM", name: "Stockroom Foods", lead_time_days: 1, active: true });
+  const offer = (id: string, pack_size: number, extra = {}) =>
+    call(api, "PUT", `/api/suppliers/${supplier.id}/products/${id}`, { pack_size, expected_updated_at: null, ...extra });
+  await offer(milk.id, 24, { pack_cost_minor: 2400, case_barcode: MILK.case });
+  await offer(yog.id, 12, { pack_cost_minor: 600 });
+  await offer(rice.id, 25_000);
+  const order = await call<{ id: string; number: string; updated_at: string }>(api, "POST", "/api/purchase-orders", {
+    supplier_id: supplier.id, idempotency_key: randomUUID(),
+    lines: [{ product_id: milk.id, packs: 3 }, { product_id: yog.id, packs: 2 }, { product_id: rice.id, packs: 1 }],
+  });
+  await call(api, "POST", `/api/purchase-orders/${order.id}/send`, { expected_updated_at: order.updated_at });
+  for (const [username, display_name] of [["clerk.phone", "Paula Phone"], ["clerk.desk", "Dana Desk"]]) {
+    await call(api, "POST", "/api/users", { username, display_name, role_code: "stock_clerk", password: CLERK_PW });
+  }
+  await context.close();
+  return { order, milk, yog, rice };
+}
+
+async function signIn(page: Page, username: string) {
+  page.on("dialog", (d) => void d.accept()); // the browser's question before a reload
+  await page.goto("/");
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password").fill(CLERK_PW);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+}
+/** A scanner types fast and ends with Enter, wherever the focus is. */
+const scan = (page: Page, code: string) => page.keyboard.type(`${code}\n`);
+const row = (page: Page, name: string) => page.getByRole("region", { name: "Received so far" }).getByRole("row", { name: new RegExp(name) });
+
+test("a delivery survives a cut connection, a reload and a colleague, and gets into stock once", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const { order, milk, yog, rice } = await seed(browser);
+  const phoneContext = await browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+  const deskContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const [phone, desk] = [await phoneContext.newPage(), await deskContext.newPage()];
+  await signIn(phone, "clerk.phone");
+
+  // ---- the order is chosen and the first case scanned
+  await phone.getByRole("button", { name: "Menu" }).click();
+  await phone.getByRole("dialog").getByRole("link", { name: "Deliveries" }).click();
+  await phone.getByRole("link", { name: "Receive a delivery" }).click();
+  await phone.getByRole("button", { name: `Receive ${order.number}` }).click();
+  await expect(phone.getByLabel("Scan a barcode")).toBeFocused();
+  await scan(phone, MILK.case);
+  await expect(phone.getByLabel("How many packs")).toHaveValue("1");
+  await phone.getByRole("button", { name: "Save line" }).click();
+  await expect(row(phone, MILK.name)).toContainText("Saved");
+  await expect(phone.getByLabel("Scan a barcode")).toBeFocused();
+  const receiptId = phone.url().split("/").at(-1)!;
+
+  // ---- the connection goes: the work goes on
+  await phoneContext.setOffline(true);
+  await scan(phone, MILK.case);
+  await phone.getByRole("button", { name: "Add 1 pack (24 pieces)" }).click();
+  await expect(row(phone, MILK.name)).toContainText("Not saved yet");
+  await expect(row(phone, MILK.name)).toContainText("48 pieces");
+  await phone.getByRole("region", { name: "Still to come" }).getByRole("button", { name: new RegExp(YOG.name) }).click();
+  await phone.getByRole("button", { name: /All that is still to come/ }).click();
+  const next = new Date(Date.now() + 90 * 86_400_000).toISOString();
+  // The product's details could not be read, so the page does not know that a date is needed.
+  const date = phone.getByRole("button", { name: "Add date" });
+  if (await date.isVisible()) await date.click();
+  await phone.getByLabel("Day").pressSequentially(next.slice(8, 10) + next.slice(5, 7) + next.slice(2, 4));
+  await phone.getByRole("button", { name: "Save line" }).click();
+  await expect(phone.getByText("2 lines not saved yet")).toBeVisible();
+
+  // ---- the page loads again while nothing gets through; a colleague works on the same line
+  const cut = (route: Route) => route.abort("connectionfailed");
+  await phone.route("**/lines/**", cut);
+  await phoneContext.setOffline(false);
+  await phone.reload();
+  await expect(phone.getByText("2 lines not saved yet")).toBeVisible();
+  await expect(row(phone, YOG.name)).toContainText("24 pieces");
+  expect(await phone.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toMatch(/cost_minor|Stockroom/);
+  await signIn(desk, "clerk.desk");
+  await desk.goto("/goods-in");
+  await expect(desk.getByRole("row", { name: /Stockroom Foods/ })).toContainText("Paula Phone");
+  await desk.getByRole("link", { name: /Continue: Stockroom Foods/ }).click();
+  await desk.getByRole("button", { name: `Change ${MILK.name}` }).click();
+  await desk.getByRole("button", { name: "Some are damaged" }).click();
+  await desk.getByLabel("Damaged pieces, not put into stock").fill("2");
+  await desk.getByRole("button", { name: "Save line" }).click();
+  await expect(row(desk, MILK.name)).toContainText("2 pieces");
+  await expect(row(desk, MILK.name)).toContainText("Saved");
+
+  // ---- the signal is back, but the first answer about the yogurt gets lost
+  await phone.unroute("**/lines/**", cut);
+  const ids: string[] = [];
+  await phone.route("**/lines/**", async (route) => {
+    const body = route.request().postDataJSON() as { product_id: string };
+    if (body.product_id !== yog.id) return route.continue();
+    ids.push(route.request().url());
+    if (ids.length > 1) return route.continue();
+    await route.fetch(); // the server records it
+    await route.abort("connectionreset");
+  });
+  await phone.getByRole("button", { name: "Try now" }).click();
+  await expect(row(phone, MILK.name)).toContainText("A colleague changed this line");
+  await expect(row(phone, YOG.name)).toContainText("Saved", { timeout: 15_000 });
+  expect(ids).toHaveLength(2);
+  expect(new Set(ids).size).toBe(1);
+
+  // ---- finishing waits for the decision
+  await phone.getByRole("link", { name: "Check and finish" }).click();
+  await expect(phone.getByRole("button", { name: "Finish delivery" })).toBeDisabled();
+  await phone.getByRole("link", { name: "Back to receiving" }).click();
+  await phone.getByRole("button", { name: "Compare" }).click();
+  await expect(phone.getByRole("dialog").getByRole("row", { name: /Damaged/ })).toContainText("2 pieces");
+  await phone.getByRole("button", { name: "Save mine instead" }).click();
+  await expect(row(phone, MILK.name)).toContainText("Saved");
+  await expect(phone.getByText(/not saved yet|needs? your attention/i)).toHaveCount(0);
+
+  // ---- finished once, though the answer is lost
+  await phone.getByRole("link", { name: "Check and finish" }).click();
+  await expect(phone.getByRole("row", { name: new RegExp(MILK.name) })).toContainText("24 pieces short");
+  await expect(phone.getByRole("row", { name: new RegExp(YOG.name) })).toContainText("As ordered");
+  let posts = 0;
+  await phone.route("**/post", async (route) => {
+    if (++posts > 1) return route.continue();
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  await phone.getByRole("button", { name: "Finish delivery" }).click();
+  await expect(phone.getByRole("dialog")).toContainText(`Order ${order.number} stays open`);
+  await phone.getByRole("dialog").getByRole("button", { name: "Finish delivery" }).click();
+  await expect(phone.getByRole("heading", { name: /Delivery GR-/ })).toBeVisible({ timeout: 15_000 });
+  expect(await phone.evaluate(() => sessionStorage.length)).toBe(0);
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+
+  // ---- the database
+  const ids_ = `('${milk.id}','${yog.id}','${rice.id}')`;
+  expect(sql(`select p.sku, m.movement_type, m.quantity_delta from stock_movements m join products p on p.id = m.product_id where m.product_id in ${ids_} order by 1`))
+    .toBe(["G-MILK|received|48", "G-YOG|received|24"].join("\n"));
+  expect(sql(`select p.sku, b.quantity from stock_balances b join products p on p.id = b.product_id where b.product_id in ${ids_} and b.quantity <> 0 order by 1`))
+    .toBe(["G-MILK|48", "G-YOG|24"].join("\n"));
+  expect(sql(`select count(*), min(quantity_remaining), min(expiry_date) from stock_batches where product_id = '${yog.id}'`)).toBe(`1|24|${next.slice(0, 10)}`);
+  expect(sql(`select p.sku, l.quantity, l.damaged_quantity from goods_receipt_lines l join products p on p.id = l.product_id where l.receipt_id = '${receiptId}' order by 1`))
+    .toBe(["G-MILK|48|0", "G-YOG|24|0"].join("\n"));
+  expect(sql(`select status from purchase_orders where id = '${order.id}'`)).toBe("partly_received");
+  await phoneContext.close();
+  await deskContext.close();
+});

@@ -6,6 +6,7 @@ import { ApiError, apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { apiErrorText } from "../../lib/errors";
+import { isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
 import { useMounted } from "../../lib/useMounted";
 import { orderKeys, sendKeyed } from "./orderKeys";
@@ -43,12 +44,16 @@ export function OrderActions({ order, dirty, onChanged, onProblem }: {
     mutationFn: ({ action, order: read }: { action: "cancel" | "close-short"; order: Order }) =>
       apiFetch<Order>(`/api/purchase-orders/${read.id}/${action}`, { method: "POST", json: { expected_updated_at: read.updated_at } }),
     onSuccess: onChanged,
-    // Changed by someone else, or done already by a try whose answer was lost: show it as it is now.
-    onError: async (e) => {
-      if (!(e instanceof ApiError) || e.status !== 409) return onProblem(e, null);
+    // Changed by someone else, or done by a try whose answer was lost: show it as it is now.
+    onError: async (e, { action, order: read }) => {
+      const lost = isUnknownOutcome(e);
+      if (!lost && !(e instanceof ApiError && e.status === 409)) return onProblem(e, null);
       try {
         const now = await apiFetch<Order>(`/api/purchase-orders/${order.id}`);
-        onProblem(e, now);
+        if (lost && now.updated_at === read.updated_at) return onProblem(e, null); // it did not get there
+        const done = action === "cancel" ? now.status === "cancelled" : now.closed_short;
+        if (lost && done) onChanged(now);
+        else onProblem(e, now);
       } catch {
         onProblem(e, null);
       }

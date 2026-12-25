@@ -895,7 +895,7 @@ def test_the_stock_is_right_whenever_the_records_are_mended(world, db, clock, se
         n, never_left = rng.randint(1, 9), rng.random() < 0.5
         line = {"product_id": milk.id, "quantity": n, "reason": "damaged"}
         data = {"supplier_id": acme["id"], "lines": [line], "idempotency_key": uuid4()}
-        made = supplier_returns.create_supplier_return(
+        made, _ = supplier_returns.create_supplier_return(
             ctx, supplier_returns.SupplierReturnIn.model_validate(data)
         )
         if never_left:
@@ -986,7 +986,8 @@ def test_a_delivery_corrected_after_the_count_was_posted(world, db):
     sent = {"quantity": 10, "idempotency_key": str(uuid4())}
     answer = ok(correct(manager, receipt, row, **sent))
     assert last_correction(answer)["counted_since"] == {"number": count["number"]}
-    assert ok(correct(manager, receipt, row, **sent)) == answer  # sent again
+    again = ok(correct(manager, receipt, row, **sent))
+    assert again.pop("replayed_at") and answer.pop("replayed_at") is None and again == answer
     assert stock(db, store, milk) == (10, 50 * MICRO)
     assert held(db, milk) == [(JAN, 10)]
     assert by_counts(db, milk) == 0  # nothing was lost
@@ -1075,6 +1076,7 @@ def test_a_return_voided_after_the_count(world, db):
     count = count_all(manager, milk, 10)
     answer = ok(manager.post(f"/api/supplier-returns/{gone}/void", json={"reason": "Never left"}))
     assert answer["lines"][0]["counted_since"] == {"number": count["number"]}
+    assert answer.pop("replayed_at") is None
     assert ok(manager.get(f"/api/supplier-returns/{gone}")) == answer
     assert (stock(db, store, milk)[0], held(db, milk)) == (10, [(JAN, 10)])
     assert by_counts(db, milk) == 0
@@ -1345,7 +1347,7 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
             "idempotency_key": uuid4(),
         }
         made = supplier_returns.SupplierReturnIn.model_validate(data)
-        return supplier_returns.create_supplier_return(ctx, made).id, chosen[0]
+        return supplier_returns.create_supplier_return(ctx, made)[0].id, chosen[0]
 
     def goods_go():
         nonlocal astray
@@ -1936,7 +1938,7 @@ def test_a_correction_beside_the_end_of_a_count_that_agreed(
         ctx = full_ctx(session, clock, committed["store"])
         data = {"quantity": 11, "reason": "Mistyped", "idempotency_key": uuid4()}
         sent = corrections.ReceiptCorrectionIn(**data)
-        return corrections.correct_line(ctx, receipt_id, line_id, sent).quantity
+        return corrections.correct_line(ctx, receipt_id, line_id, sent)[0].quantity
 
     with Session(app_engine) as s:
         counts.start_posting(full_ctx(s, clock, committed["store"]), count_id, version)
@@ -2006,7 +2008,7 @@ def test_a_document_that_waits_for_a_count_holds_no_number(
             "idempotency_key": uuid4(),
         }
         made = supplier_returns.SupplierReturnIn.model_validate(data)
-        return supplier_returns.create_supplier_return(ctx, made).status
+        return supplier_returns.create_supplier_return(ctx, made)[0].status
 
     with Session(app_engine) as s:
         service.lock_records(full_ctx(s, clock, committed["store"]), exclusive=True)

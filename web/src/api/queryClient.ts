@@ -18,7 +18,8 @@ export function setSessionExpiredHandler(fn: () => void, priority = 0): () => vo
   };
 }
 
-function onSessionExpired() {
+/** For requests made outside these caches (pendingLines.ts) that got a 401. */
+export function onSessionExpired(): void {
   let best: Registered | undefined;
   for (const h of handlers) if (!best || h.priority >= best.priority) best = h;
   best?.fn();

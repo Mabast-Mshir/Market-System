@@ -3,13 +3,22 @@ import { useTranslation } from "react-i18next";
 import { useBlocker } from "react-router-dom";
 import { Dialog } from "./Dialog";
 
-type Go = () => void;
-let guard: ((go: Go) => void) | null = null;
+export type Go = () => void;
+const guards: ((go: Go) => void)[] = [];
 
-/** For what leaves the page without going to another address (signing out). */
+/** For what leaves the page without going to another address (signing out). Everyone who holds
+ *  the user back is asked in turn. */
 export function leaveSafely(go: Go): void {
-  if (guard) guard(go);
-  else go();
+  [...guards].reduceRight<Go>((next, ask) => () => ask(next), go)();
+}
+
+/** `ask` decides whether, and when, the user may go. Returns the function that ends it. */
+export function holdLeaving(ask: (go: Go) => void): () => void {
+  guards.push(ask);
+  return () => {
+    const i = guards.indexOf(ask);
+    if (i !== -1) guards.splice(i, 1);
+  };
 }
 
 /**
@@ -38,10 +47,10 @@ export function useLeaveGuard(unsaved: boolean): {
     const unload = (e: BeforeUnloadEvent) => e.preventDefault();
     const ask = (go: Go) => (released.current ? go() : setWaiting({ go }));
     window.addEventListener("beforeunload", unload);
-    guard = ask;
+    const letGo = holdLeaving(ask);
     return () => {
       window.removeEventListener("beforeunload", unload);
-      if (guard === ask) guard = null;
+      letGo();
     };
   }, [unsaved]);
 

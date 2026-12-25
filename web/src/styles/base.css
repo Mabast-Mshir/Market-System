@@ -344,3 +344,80 @@ h1:focus-visible, h2:focus-visible { outline-offset: 4px; }
 .suggestions__reason { color: var(--muted); }
 .suggestions__draft { font-weight: 600; color: #7a4b00; }
 .suggestions__packs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+
+/* Deliveries and returns to suppliers */
+.receive { max-inline-size: 36rem; }
+.receive__said:empty { display: none; }
+.receive__part { margin-block: calc(var(--space) * 1.5); }
+.receive__part h2 { font-size: 1.2rem; margin-block: 0 0.5rem; }
+.scan-box .field { margin-block-end: 0.25rem; }
+.scan-box .field input { min-block-size: 56px; font-size: 1.25rem; border-width: 2px; border-color: var(--primary); }
+.scan-box > p { min-block-size: 1.5rem; margin-block: 0.25rem; }
+.scan-box__problem { color: var(--danger); font-weight: 600; overflow-wrap: anywhere; }
+.line-form { margin-block: var(--space); padding: var(--space); border: 2px solid var(--primary); border-radius: var(--radius); background: var(--surface); }
+.line-form h2 { font-size: 1.2rem; margin-block: 0 0.75rem; }
+.line-form .btn { max-inline-size: 100%; padding-block: 0.4rem; }
+.line-form > .btn { margin-block-end: var(--space); }
+.line-form__count { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 0 var(--space); }
+.line-form__count > :only-child { grid-column: 1 / -1; }
+.line-form__count input { inline-size: 100%; }
+.line-form__total { margin-block: 0 var(--space); font-size: 1.1rem; font-weight: 700; }
+.line-form__more { margin-block-end: var(--space); }
+.line-form__end { margin-block: var(--space) 0; }
+.choice { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+fieldset.choice { margin-block-end: var(--space); }
+.choice__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 44px;
+  padding-inline: 0.9rem;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius);
+}
+.choice__option:has(:checked) { border-color: var(--primary); background: #dbe8f6; font-weight: 600; }
+.choice__option input { inline-size: 1.25rem; block-size: 1.25rem; }
+fieldset.date-field { margin-block-end: var(--space); }
+.date-field__boxes { display: flex; gap: 0.5rem; }
+.date-field__boxes label span { display: block; color: var(--muted); font-size: 0.875rem; text-align: center; }
+.date-field__boxes .cell-input { inline-size: 4.5rem; min-block-size: 56px; font-size: 1.4rem; text-align: center; }
+.date-field__boxes .date-field__y { inline-size: 6.5rem; }
+.line-state { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; }
+.line-state__sign {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.4rem;
+  block-size: 1.4rem;
+  border-radius: 50%;
+  background: #eef1f5;
+  line-height: 1;
+}
+.line-state--saved { color: #14532d; }
+.line-state--saved .line-state__sign { background: #dff3e4; }
+.line-state--unsaved { color: #7a4b00; }
+.line-state--unsaved .line-state__sign { background: #fff1d6; }
+.line-state--attention { color: var(--danger); }
+.line-state--attention .line-state__sign { background: #fdecea; }
+.row--attention td { background: #fffaf0; }
+.left-over, .arrivals, .corrections, .plain-list { list-style: none; margin: 0; padding: 0; }
+.banner ul.left-over { padding: 0; }
+.banner h2 { margin: 0; font-size: 1.1rem; }
+.banner > p { margin-block: 0.25rem; }
+.left-over li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding-block: 0.5rem; }
+.arrivals { max-inline-size: 48rem; margin-block-end: var(--space); }
+.arrivals li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem var(--space);
+  padding-block: 0.75rem;
+  border-block-end: 1px solid var(--border);
+}
+.corrections li { display: grid; gap: 0.15rem; padding-block: 0.75rem; border-block-end: 1px solid var(--border); max-inline-size: 48rem; }
+.cell-input--batch, .cell-input--reason { inline-size: 14rem; }
+.receive__order { margin-block: 0 0.5rem; }
+.whole, .table--stack span[dir="ltr"] { display: inline-block; }
+.h-small { font-size: 1.2rem; margin-block: calc(var(--space) * 1.5) 0.75rem; }
+.line-form__hint { margin-block: 0 var(--space); }
+.table p.line-note { margin: 0; }

@@ -2160,6 +2160,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/supplier-returns/batches/{product_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Open Batches
+         * @description What a line of a return can name in `batch_id`, the first to expire first.
+         */
+        get: operations["list_open_batches_api_supplier_returns_batches__product_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/supplier-returns/{return_id}": {
         parameters: {
             query?: never;
@@ -3819,6 +3839,17 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * GoodsReceiptCorrectedOut
+         * @description `replayed_at`: when the correction was made, if this request was a repeat and made none.
+         */
+        GoodsReceiptCorrectedOut: {
+            /** Differences */
+            differences: components["schemas"]["DifferenceOut"][];
+            receipt: components["schemas"]["GoodsReceiptOut"];
+            /** Replayed At */
+            replayed_at?: string | null;
+        };
         /** GoodsReceiptDocumentBody */
         GoodsReceiptDocumentBody: {
             /** Supplier Document */
@@ -4654,6 +4685,23 @@ export interface components {
             till_code: string;
             /** Total Minor */
             total_minor: number;
+        };
+        /** OpenBatchOut */
+        OpenBatchOut: {
+            /**
+             * Expiry Date
+             * Format: date
+             */
+            expiry_date: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Lot Code */
+            lot_code: string | null;
+            /** Quantity Remaining */
+            quantity_remaining: number;
         };
         /** OpenShiftBody */
         OpenShiftBody: {
@@ -7060,6 +7108,63 @@ export interface components {
              */
             unit_type: "each" | "weight";
         };
+        /**
+         * SupplierReturnMadeOut
+         * @description The answer to a request that posts or voids. `replayed_at` is set when it was sent again:
+         *     when it was done the first time.
+         */
+        SupplierReturnMadeOut: {
+            /** Credit Note Number */
+            credit_note_number: string | null;
+            /** Expected Credit Minor */
+            expected_credit_minor: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Line Count */
+            line_count: number;
+            /** Lines */
+            lines: components["schemas"]["SupplierReturnLineOut"][];
+            /** Notes */
+            notes: string | null;
+            /** Number */
+            number: string;
+            /**
+             * Posted At
+             * Format: date-time
+             */
+            posted_at: string;
+            /** Posted By Id */
+            posted_by_id: string | null;
+            /** Posted By Name */
+            posted_by_name: string | null;
+            /** Replayed At */
+            replayed_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "posted" | "voided";
+            /** Supplier Code */
+            supplier_code: string;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /** Void Reason */
+            void_reason: string | null;
+            /** Voided At */
+            voided_at: string | null;
+            /** Voided By Id */
+            voided_by_id: string | null;
+            /** Voided By Name */
+            voided_by_name: string | null;
+        };
         /** SupplierReturnOut */
         SupplierReturnOut: {
             /** Credit Note Number */
@@ -9006,7 +9111,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GoodsReceiptPostedOut"];
+                    "application/json": components["schemas"]["GoodsReceiptCorrectedOut"];
                 };
             };
             /** @description Validation Error */
@@ -11927,7 +12032,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SupplierReturnOut"];
+                    "application/json": components["schemas"]["SupplierReturnMadeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_open_batches_api_supplier_returns_batches__product_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenBatchOut"][];
                 };
             };
             /** @description Validation Error */
@@ -11993,7 +12129,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SupplierReturnOut"];
+                    "application/json": components["schemas"]["SupplierReturnMadeOut"];
                 };
             };
             /** @description Validation Error */

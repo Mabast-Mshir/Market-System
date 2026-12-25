@@ -145,7 +145,7 @@ export function SendDialog({ order, draft, onClose }: {
       {asking && (
         <ConfirmDialog
           title={t("orders.send.mark")}
-          message={t("orders.send.otherWayText", { number: held.number, supplier: held.supplier_name })}
+          message={t(changed ? "orders.send.otherWayChanged" : "orders.send.otherWayText", { number: held.number, supplier: held.supplier_name })}
           confirm={t("orders.send.mark")}
           onConfirm={() => mark.mutate()}
           onClose={() => setAsking(false)}

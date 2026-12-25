@@ -161,6 +161,12 @@ class GoodsReceiptPostedOut(BaseModel):
     differences: list[DifferenceOut]
 
 
+class GoodsReceiptCorrectedOut(GoodsReceiptPostedOut):
+    """`replayed_at`: when the correction was made, if this request was a repeat and made none."""
+
+    replayed_at: datetime | None = None
+
+
 def _summary_values(s: ReceiptSummary) -> dict[str, Any]:
     r = s.receipt
     return {
@@ -378,11 +384,14 @@ def post_receipt(receipt_id: UUID, ctx: ReceiveCtx) -> GoodsReceiptPostedOut:
 @router.post("/{receipt_id}/lines/{line_id}/correct")
 def correct_line(
     receipt_id: UUID, line_id: UUID, body: ReceiptCorrectionIn, ctx: CorrectCtx
-) -> GoodsReceiptPostedOut:
+) -> GoodsReceiptCorrectedOut:
     """Set a line of a posted delivery to what really came; 0 if it never did. It cannot add a
     product: receive that as another delivery, without an order."""
-    corrections.correct_line(ctx, receipt_id, line_id, body)
-    return _posted_out(ctx, receipts.get_receipt(ctx, receipt_id))
+    correction, created = corrections.correct_line(ctx, receipt_id, line_id, body)
+    posted = _posted_out(ctx, receipts.get_receipt(ctx, receipt_id))
+    return GoodsReceiptCorrectedOut(
+        **dict(posted), replayed_at=None if created else correction.corrected_at
+    )
 
 
 @router.post("/{receipt_id}/cancel")

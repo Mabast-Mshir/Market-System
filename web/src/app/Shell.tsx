@@ -6,6 +6,7 @@ import { leaveSafely } from "../components/LeaveGuard";
 import { OpsBanner } from "../features/ops/OpsBanner";
 import { useAuth } from "./auth";
 import { currentEntry, menuFor } from "./menu";
+import { PendingLinesHost } from "./PendingLinesHost";
 
 function Menu() {
   const { t } = useTranslation();
@@ -85,6 +86,7 @@ export function Shell() {
       </div>
       <main id="main" className="shell__main" tabIndex={-1}>
         <OpsBanner />
+        <PendingLinesHost />
         <Outlet />
       </main>
       {open && (

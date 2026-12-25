@@ -71,6 +71,20 @@ class SupplierReturnOut(SupplierReturnSummaryOut):
     lines: list[SupplierReturnLineOut]
 
 
+class SupplierReturnMadeOut(SupplierReturnOut):
+    """The answer to a request that posts or voids. `replayed_at` is set when it was sent again:
+    when it was done the first time."""
+
+    replayed_at: datetime | None = None
+
+
+class OpenBatchOut(BaseModel):
+    id: UUID
+    lot_code: str | None
+    expiry_date: date
+    quantity_remaining: int  # base units
+
+
 class SupplierReturnPage(BaseModel):
     items: list[SupplierReturnSummaryOut]
     next_cursor: str | None
@@ -147,10 +161,22 @@ def list_supplier_returns(
 
 
 @router.post("", status_code=201)
-def create_supplier_return(body: SupplierReturnIn, ctx: ManageCtx) -> SupplierReturnOut:
+def create_supplier_return(body: SupplierReturnIn, ctx: ManageCtx) -> SupplierReturnMadeOut:
     """Posts at once. 409 supplier_return_over_stock lists the products whose recorded stock is
     smaller, in `details.products`: send it again with `allow_negative` to confirm."""
-    return _return_out(ctx, supplier_returns.create_supplier_return(ctx, body))
+    made, created = supplier_returns.create_supplier_return(ctx, body)
+    return SupplierReturnMadeOut(
+        **dict(_return_out(ctx, made)), replayed_at=None if created else made.posted_at
+    )
+
+
+@router.get("/batches/{product_id}")
+def list_open_batches(product_id: UUID, ctx: ManageCtx) -> list[OpenBatchOut]:
+    """What a line of a return can name in `batch_id`, the first to expire first."""
+    return [
+        OpenBatchOut.model_validate(batch, from_attributes=True)
+        for batch in supplier_returns.open_batches(ctx, product_id)
+    ]
 
 
 @router.get("/{return_id}")
@@ -161,5 +187,8 @@ def get_supplier_return(return_id: UUID, ctx: ManageCtx) -> SupplierReturnOut:
 @router.post("/{return_id}/void")
 def void_supplier_return(
     return_id: UUID, body: SupplierReturnVoidBody, ctx: ManageCtx
-) -> SupplierReturnOut:
-    return _return_out(ctx, supplier_returns.void_supplier_return(ctx, return_id, body.reason))
+) -> SupplierReturnMadeOut:
+    made, voided = supplier_returns.void_supplier_return(ctx, return_id, body.reason)
+    return SupplierReturnMadeOut(
+        **dict(_return_out(ctx, made)), replayed_at=None if voided else made.voided_at
+    )
