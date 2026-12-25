@@ -1806,7 +1806,7 @@ def _post_some(ctx: Ctx, count: StockCount) -> tuple[int, int]:
     # mended is read by a later statement, so it has what the locks waited for.
     stock = lock_stock(ctx, product_ids)
     these = _of_count(count) | {"product_ids": product_ids}
-    changed = dict(session.execute(_CHANGED_NOW, these).tuples().all())
+    changed = {row.product_id: row.quantity for row in session.execute(_CHANGED_NOW, these)}
     done = []
     for product_id, found in waiting:
         records_changed = changed.get(product_id, 0)
