@@ -200,7 +200,8 @@ def refresh(session: Session, store_id: UUID, now: datetime) -> Refreshed:
     # reorder_rules.packs_needed and suggest, for a product that is at or below its reorder level
     f = found.c
     expected = _ceil_div(f.sold * (f.lead_time_days + f.cover_days), func.greatest(f.sales_days, 1))
-    units = func.greatest(f.min_level + expected - f.balance - f.on_order, 1)
+    target = func.greatest(f.min_level + expected, f.reorder_level + 1)
+    units = target - f.balance - f.on_order  # at least 1
     needed = _ceil_div(units, f.pack_size)  # NULL without a supplier
     values = {
         "store_id": cast(store_id, PurchaseSuggestion.store_id.type),

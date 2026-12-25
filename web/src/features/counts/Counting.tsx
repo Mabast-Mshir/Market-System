@@ -59,7 +59,7 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
   const [form, setForm] = useState<CountForm | null>(kept?.form ?? null);
   const [opened, setOpened] = useState<CountForm | null>(null);
   // An older page did not note where a tally was scanned, and nobody can tell now.
-  const [placeless] = useState(() => (kept?.tally && !AREAS.includes(kept.tally.area) ? kept.tally : null));
+  const [placeless, setPlaceless] = useState(() => (kept?.tally && !AREAS.includes(kept.tally.area) ? kept.tally : null));
   const [tally, setTally] = useState<Tally | null>(placeless ? null : (kept?.tally ?? null));
   const [restored, setRestored] = useState(Boolean(kept?.form ?? tally));
   const [scans, setScans] = useState<readonly Scanned[]>(kept?.waiting ?? []);
@@ -69,7 +69,7 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
   const dealt = useRef(new WeakSet<Scanned>());
   const scanNote = useScanNote();
   const [doubted, setDoubted] = useState<{ units: number; product: LineProduct; go: () => void } | null>(null);
-  const [said, setSaid] = useState(() => (placeless ? t("counts.placeUnknown", { name: words.name(placeless.product), quantity: words.amount(placeless.units, placeless.product.unit_type) }) : ""));
+  const [said, setSaid] = useState("");
   const [all, setAll] = useState(false);
   const [takingOut, setTakingOut] = useState<LineProduct | null>(null);
   const [finishing, setFinishing] = useState(false);
@@ -294,6 +294,14 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
       {stale && <p role="status" className="form-note">{t("goodsIn.stale")}</p>}
       {area === null && <p className="count-tip">{t("counts.tip")}</p>}
       <PendingNotice pending={pending} />
+      {placeless && (
+        <div role="alert" className="banner banner--warning">
+          <div className="banner__line">
+            <strong>{t("counts.placeUnknown", { name: words.name(placeless.product), quantity: words.amount(placeless.units, placeless.product.unit_type) })}</strong>
+            <button type="button" className="btn" onClick={() => { setPlaceless(null); scanner.current?.focus(); }}>{t("scanBox.dismiss")}</button>
+          </div>
+        </div>
+      )}
 
       <div className="area-choice" role="radiogroup" aria-labelledby="where">
         <strong id="where">{t(area === null ? "counts.whereAreYou" : "counts.youCount")}</strong>

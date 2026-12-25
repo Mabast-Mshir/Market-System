@@ -33,7 +33,7 @@ const LEAD_DAYS = 2;
 /** The shop's business day (UTC, cut-off 04:00) and the days around it. */
 const day = (offset: number) => new Date(Date.now() - 4 * 3_600_000 + offset * 86_400_000).toISOString().slice(0, 10);
 const TOMORROW = day(1);
-const NEXT_MONTH = day(30);
+const NEXT_WEEK = day(6);
 
 // ---- the books, kept by hand -------------------------------------------------------------------
 const MICRO = 1_000_000n;
@@ -270,6 +270,7 @@ let orderPath = "";
 let orderNumber = "";
 /** What went to the supplier: the lines, the sheet as it was printed and as it reads in the PDF, and the text. */
 const sent = { lines: [] as { p: Product; packs: number }[], sheet: { classes: "", html: "", text: "" }, paper: "", message: "" };
+const orderedOf = (product: Product) => sum(sent.lines.filter(({ p }) => p === product).map(({ p, packs }) => packs * p.pack));
 /** What the clerk typed wrong. */
 let mistyped: ReturnType<Book["received"]>;
 
@@ -405,9 +406,9 @@ test("4. the till sells below the reorder level; an order is suggested, made, pr
   const short = [MILK, YOGURT].map((p) => {
     const { quantity } = book.stock(p);
     expect(quantity).toBeLessThanOrEqual(p.reorder);
-    // Nothing is on order, and no day has ended yet, so there are no sales figures: up to the
-    // minimum, in whole packs, and at least one.
-    return { p, packs: Math.max(1, Math.ceil((p.min - quantity) / p.pack)) };
+    // Nothing is on order, and no day has ended yet, so there are no sales figures: to the
+    // minimum, and at least above the reorder level, in whole packs.
+    return { p, packs: Math.ceil((Math.max(p.min, p.reorder + 1) - quantity) / p.pack) };
   });
   for (const p of [RICE, SOAP]) expect(book.stock(p).quantity).toBeGreaterThan(p.reorder);
 
@@ -456,8 +457,14 @@ test("4. the till sells below the reorder level; an order is suggested, made, pr
     .toBe(`sent|${sql("select (now() at time zone 'UTC')::date + " + LEAD_DAYS)}`);
   // What is on order counts: nothing is suggested twice.
   await nav(office, "Reorder suggestions");
-  await office.getByRole("button", { name: "Refresh" }).click();
+  // Ordering took the products off the list already: only what is worked out anew counts.
+  const [again] = await Promise.all([
+    office.waitForResponse((r) => r.url().endsWith("/api/purchase-suggestions/refresh")),
+    office.getByRole("button", { name: "Refresh" }).click(),
+  ]);
+  expect(await again.json()).toMatchObject({ suppliers: [], without_supplier: 0 });
   await expect(office.getByText("Nothing needs to be ordered")).toBeVisible();
+  expect(sql("select count(*) from purchase_suggestions")).toBe("0");
 });
 
 test("5. what the supplier gets names the goods, and no costs", async () => {
@@ -521,22 +528,22 @@ test("6. a clerk receives part of it by scanning a case, with two dates; the con
   await phone.getByRole("button", { name: "New line with another date" }).click();
   await phone.getByRole("radio", { name: "Pieces" }).check();
   await phone.getByLabel("How many pieces").fill("21");
-  await typeDate(phone, NEXT_MONTH);
+  await typeDate(phone, NEXT_WEEK);
   await phone.getByRole("button", { name: "Save line" }).click();
   await expect(lines).toHaveCount(2);
   await expect(lines.filter({ hasText: "21 pieces" })).toContainText("Saved", { timeout: 20_000 });
   await expect(phone.getByText(/not saved yet/i)).toHaveCount(0);
   expect(tries).toHaveLength(2);
   expect(tries[1]).toEqual(tries[0]);
-  mistyped = book.received(MILK, 21, MILK.packCost, NEXT_MONTH);
+  mistyped = book.received(MILK, 21, MILK.packCost, NEXT_WEEK);
 
   await narrow(phone);
   await expect(phone.locator("body")).not.toContainText("$"); // a clerk sees no costs
   await phone.getByRole("link", { name: "Check and finish" }).click();
   await expect(phone.getByRole("heading", { name: "Different from the order" })).toBeVisible();
   const different = phone.getByRole("table").first();
-  await expect(different.getByRole("row", { name: new RegExp(MILK.name) })).toContainText("3 pieces short");
-  await expect(different.getByRole("row", { name: new RegExp(YOGURT.name) })).toContainText("6 pieces short");
+  await expect(different.getByRole("row", { name: new RegExp(MILK.name) })).toContainText(`${orderedOf(MILK) - MILK.pack - 21} pieces short`);
+  await expect(different.getByRole("row", { name: new RegExp(YOGURT.name) })).toContainText(`${orderedOf(YOGURT)} pieces short`);
   await phone.getByRole("button", { name: "Finish delivery" }).click();
   await expect(phone.getByRole("dialog")).toContainText(`Order ${orderNumber} stays open`);
   await phone.getByRole("dialog").getByRole("button", { name: "Finish delivery" }).click();
@@ -570,28 +577,31 @@ test("7. a manager corrects the mistyped line; stock, average cost and order agr
   await narrow(pocket);
   await agrees();
 
-  // ---- the order: 36 and 6 pieces were ordered, 24 and none came
+  // ---- the order: of the milk 12 and 12 came, of the yogurt none
   await office.goto(orderPath);
   await expect(office.getByText("Partly received").first()).toBeVisible();
   const milk = office.getByRole("row", { name: new RegExp(MILK.name) });
-  await expect(milk).toContainText("36 pieces");
+  await expect(milk).toContainText(pieces(orderedOf(MILK)));
   await expect(milk).toContainText("24 pieces");
-  await expect(milk).toContainText("12 pieces still to come");
-  await expect(office.getByRole("row", { name: new RegExp(YOGURT.name) })).toContainText("6 pieces still to come");
+  await expect(milk).toContainText(`${pieces(orderedOf(MILK) - 24)} still to come`);
+  await expect(office.getByRole("row", { name: new RegExp(YOGURT.name) })).toContainText(`${pieces(orderedOf(YOGURT))} still to come`);
 });
 
-test("8. the earliest date is sold first; the expiring goods get stickers and the rest is thrown away", async () => {
+test("8. the earliest date is sold first; goods get stickers of their own date, and expiring ones are thrown away", async () => {
   await sell(MILK, 2);
   // Seven of the twelve that expire tomorrow were sold, none of the others.
   const [first, second] = book.batches(MILK);
-  expect([first, second]).toEqual([[TOMORROW, 5], [NEXT_MONTH, 12]]);
+  expect([first, second]).toEqual([[TOMORROW, 5], [NEXT_WEEK, 12]]);
   await agrees();
 
   await menu(phone, /^Expiry dates/);
   const tomorrow = phone.getByRole("region", { name: "Tomorrow" });
   await expect(tomorrow).toContainText(MILK.name);
   await expect(tomorrow).toContainText("5 pieces left");
-  await tomorrow.getByRole("link", { name: /Reduce/ }).click();
+  // The stickers are for the later goods, so that selling them is not the same as the earliest first.
+  const week = phone.getByRole("region", { name: "This week" });
+  await expect(week).toContainText("12 pieces left");
+  await week.getByRole("link", { name: /Reduce/ }).click();
   await expect(phone.getByText(`Current price: ${usd(MILK.price)} each`)).toBeVisible();
   await phone.getByLabel("Reduced price").fill("0.90");
   await phone.getByLabel("Number of stickers").fill("3");
@@ -602,18 +612,20 @@ test("8. the earliest date is sold first; the expiring goods get stickers and th
 
   for (const code of codes) await ring(code, MILK, 1, 90);
   await pay(3 * 90);
-  book.out(MILK, 3, TOMORROW);
+  book.out(MILK, 3, NEXT_WEEK);
 
   await phone.getByRole("link", { name: "Back to the expiry dates" }).click();
-  await expect(tomorrow).toContainText("2 pieces left");
+  await expect(week).toContainText("9 pieces left");
+  await expect(tomorrow).toContainText("5 pieces left");
   await tomorrow.getByRole("button", { name: /Throw away/ }).click();
   const dialog = phone.getByRole("dialog");
-  await expect(dialog.getByLabel("How many pieces")).toHaveValue("2");
+  await expect(dialog.getByLabel("How many pieces")).toHaveValue("5");
+  await dialog.getByLabel("How many pieces").fill("3");
   await dialog.getByRole("button", { name: "Throw away" }).click();
-  await expect(phone.getByText(`Thrown away: 2 pieces of ${MILK.name}.`)).toBeVisible();
-  book.out(MILK, 2, TOMORROW);
-  await expect(tomorrow).toHaveCount(0);
-  expect(book.batches(MILK)).toEqual([[TOMORROW, 0], [NEXT_MONTH, 12]]);
+  await expect(phone.getByText(`Thrown away: 3 pieces of ${MILK.name}.`)).toBeVisible();
+  book.out(MILK, 3, TOMORROW);
+  await expect(tomorrow).toContainText("2 pieces left");
+  expect(book.batches(MILK)).toEqual([[TOMORROW, 2], [NEXT_WEEK, 9]]);
   await agrees();
 });
 
@@ -628,14 +640,20 @@ test("9. goods go back to the supplier", async () => {
   await scan(office, MILK.code);
   await office.getByLabel(`Pieces: ${MILK.name}`).fill("4");
   await office.getByLabel(`Reason: ${MILK.name}`).fill("Dented packs");
-  await office.getByLabel(`Use by: ${MILK.name}`).selectOption({ index: 1 });
+  // Not the earliest: two dates are there to choose from.
+  const useBy = office.getByLabel(`Use by: ${MILK.name}`);
+  await expect(useBy.locator("option")).toHaveCount(3);
+  await useBy.selectOption({ index: 2 });
+  await expect(useBy.locator("option:checked")).toContainText("9 pieces left");
   await office.getByLabel("Supplier's credit note number").fill("CN-77");
   await office.getByRole("button", { name: "Return to the supplier" }).click();
   await office.getByRole("dialog").getByRole("button", { name: "Return to the supplier" }).click();
   await expect(office.getByText("The return is recorded. The goods are out of the stock.")).toBeVisible();
   await expect(office.getByRole("heading", { name: /SR-/ })).toBeVisible();
+  await expect(office.getByText("CN-77", { exact: true })).toBeVisible();
+  expect(sql("select credit_note_number from supplier_returns")).toBe("CN-77");
   book.out(SOAP, 3);
-  book.out(MILK, 4, NEXT_MONTH);
+  book.out(MILK, 4, NEXT_WEEK);
   await agrees();
 });
 
@@ -757,7 +775,7 @@ test("11. the drawer and the Z report balance, and the stock is worth the sum of
   expect(sum(shown.map(cents))).toBe(book.value());
   await expect(office.getByText(`Value of these ${ALL.length} products: ${usd(book.value())}`)).toBeVisible();
   expect(sql("select p.sku, m.movement_type, sum(m.quantity_delta) from stock_movements m join products p on p.id = m.product_id group by 1, 2 order by 1, 2")).toBe([
-    "W-MILK|count_correction|-1", "W-MILK|expired|-2", "W-MILK|opening_balance|80", "W-MILK|receipt_correction|-9", "W-MILK|received|33", "W-MILK|sold|-59", "W-MILK|supplier_return|-4",
+    "W-MILK|count_correction|-1", "W-MILK|expired|-3", "W-MILK|opening_balance|80", "W-MILK|receipt_correction|-9", "W-MILK|received|33", "W-MILK|sold|-59", "W-MILK|supplier_return|-4",
     "W-RICE|opening_balance|10",
     "W-SOAP|customer_return|4", "W-SOAP|opening_balance|8", "W-SOAP|sold|-2", "W-SOAP|supplier_return|-3",
     "W-YOG|opening_balance|12", "W-YOG|sold|-3",

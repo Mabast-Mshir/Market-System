@@ -128,9 +128,21 @@ user name and password. A scanner is much faster than typing.
 
 **Try it before the first real delivery**, with the phone and the scanner you will really use:
 
-- Open **Stock**, then **Waste**. Scan a product. Its name must appear. Do not press **Record**.
-- Scan ten different products quickly, and a case barcode too.
-- Walk to the far corner of the stockroom and scan there.
+1. Open **Waste** in the menu and scan a product. Its name appears, with 1 piece. (For goods sold
+   by weight the quantity stays empty.)
+2. **Speed:** scan the same product ten times, as fast as you can. The number must go up to 10. If
+   it is less, scans were lost.
+3. Press **Do not record**. Nothing is stored.
+4. Scan another product, press **Do not record**, and scan the next. Try a barcode on a case too:
+   the number is then what one pack holds.
+5. Do the same in the far corner of the stockroom.
+
+If you scan another product before you press **Do not record**, the page says "… is waiting.
+Finish … first." That is not a fault: on this page one product is finished before the next opens.
+
+Managers can also try many different products in a row: open **Returned to suppliers**, press
+**Return goods** and scan. Each product becomes a line. Then go **Back to the list** and choose
+**Leave without saving**. Nothing is stored.
 
 If a scan does nothing:
 
@@ -140,7 +152,7 @@ If a scan does nothing:
   the box **Scan a barcode**. Tap the box, then scan.
 - If the digits appear but nothing happens, **Enter** is missing. See step 2.
 
-You can always type the code in the box, or use **Find a product by name**.
+You can always type the code in the box, or press **Find by name**.
 
 Some pages take no scans, for example **Expiry dates** and **Check the delivery**. They
 say so.
@@ -155,8 +167,11 @@ with the shop closed.
 2. Count as in section 13. Several people can count together, each on their own phone.
 3. The manager checks the result and presses **Update the stock**.
 
-The first time a product is counted, it is recorded as **Opening balance**, at the preferred
-supplier's cost. If no cost is known, the stock has no value until a delivery with a cost comes in.
+The stock now has a value, at the preferred supplier's cost. In the product's list of movements
+(press its SKU on the **Stock** page) the first count is called **Opening balance**. If the shop
+was already using the system and the product was sold before, it is called **Count correction**
+instead. Both are right, and the cost is the same. If no cost is known, the stock has no value
+until a delivery with a cost comes in.
 
 Counting does not ask for dates. So goods you already had, of products that track expiry, are
 listed on the expiry page under **No date known** (section 11). They disappear from there as they
@@ -172,8 +187,9 @@ situation now.
 
 A product is suggested when what you have, plus what is on order, is at or below its reorder
 level. The suggested amount covers the minimum level and the sales until the delivery comes, and
-some days after it. An administrator sets these days in **Checkout settings**, under
-**Stock and ordering**.
+some days after it. It is always enough to bring you above the reorder level, in whole packs, so
+that the same product is not suggested again the next day. An administrator sets these days in
+**Checkout settings**, under **Stock and ordering**.
 
 1. Change the packs, or untick what you do not want.
 2. Press **Create order**. This makes a **draft**. It is not sent yet.
@@ -197,6 +213,10 @@ The system does not send orders by itself. Open the draft, check it, and press *
 
 After that the order cannot be edited. Do mark it: until then the clerks cannot receive it, and the
 products are suggested again.
+
+If you do not want an order at all, open it and press **Cancel order**. If it was already sent, tell
+the supplier too. A cancelled order cannot be opened again. Once something of an order has arrived
+it can no longer be cancelled, only closed.
 
 If the rest of an order will never come, press **Close the order**. It cannot be opened again.
 **Copy to a new order** starts the next order from an old one.
@@ -226,8 +246,12 @@ If something is still missing, the order stays open, and you receive the rest wh
 
 Good to know:
 
-- Two people can work on the same delivery. If a colleague changed the line you are changing, the
-  page says so: press **Compare** and choose.
+- You can stop and go on later. Open **Deliveries** and press **Continue** beside the delivery.
+- Two people can work on the same delivery. The second one also opens **Deliveries** and presses
+  **Continue**. Do not start a second delivery for the same truck. If a colleague changed the line
+  you are changing, the page says so: press **Compare** and choose.
+- If you started a delivery by mistake, press **Cancel this delivery** at the bottom of the page.
+  Nothing goes into stock. It cannot be opened again.
 - A delivery can have at most 1,000 lines. Finish it and start another one.
 - Finish **very large deliveries (hundreds of lines) at a quiet moment**. The tills may wait a few
   seconds.
@@ -289,8 +313,33 @@ warns, in **Checkout settings**.)
    packs. The sticker shows the use-by date. Stickers cannot be made for goods past their date.
 
 The system assumes that the oldest goods are sold first. So put new goods **behind** the old
-ones on the shelf. If the number on the page is not what you find, trust the shelf and the date on
-the pack.
+ones on the shelf.
+
+### When the number on the page is not what you find
+
+Trust the shelf and the date on the pack.
+
+**You find more** than the page says, for example 7 packs and the page says 5. The page takes at
+most the 5.
+
+1. Press **Throw away** and leave the number at 5.
+2. Record the other 2 on the **Waste** page: scan the product, enter 2, choose **Expired**, and
+   **Not sure** if it asks **Which date is on it?**. If it asks whether the number is right, press
+   **Yes**. Customers had taken 2 newer packs and left these. The system had thought it was the
+   other way round. Now it is right again.
+
+**You find fewer**, for example 3 packs and the page says 5.
+
+1. Press **Throw away** and enter 3, the number you really have.
+2. The other 2 stay on the page under **Past its date**. They are missing: stolen, thrown away
+   without being recorded, or never delivered. Have a last look on the shelf and in the stockroom.
+3. Count this product (section 13, **Only what I scan**), on the shelf and in the stockroom, all
+   dates together. When the manager has updated the stock, what was missing is taken from the
+   oldest date first, and the 2 are gone from the page.
+
+Do count it. Without a count the 2 also go from the page with the next sales, because the system
+sells the oldest date first, but the stock then stays 2 too high. If the count finds nothing
+missing, the packs are there with another date, and the rest goes away as the product is sold.
 
 ### No date known
 

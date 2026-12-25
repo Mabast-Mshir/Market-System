@@ -21,11 +21,14 @@ def packs_needed(
 ) -> int:
     """Packs to order, 0 for none. `available` is the balance plus what is on order. `sold` (net
     of returns) in `sales_days` days gives the rate: enough is ordered to still hold the minimum
-    once the goods have come and the days to cover have passed. All quantities in base units."""
+    once the goods have come and the days to cover have passed, and at least so much that stock
+    and order are above the reorder level: otherwise the product would be suggested again the next
+    day. All quantities in base units."""
     if available > reorder_level:
         return 0
     expected = _ceil_div(max(sold, 0) * (lead_time_days + cover_days), max(sales_days, 1))
-    return max(_ceil_div(min_level + expected - available, pack_size), 1)
+    target = max(min_level + expected, reorder_level + 1)
+    return _ceil_div(target - available, pack_size)
 
 
 def suggest(

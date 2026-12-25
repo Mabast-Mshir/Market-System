@@ -493,12 +493,19 @@ describe("what an older version of the page left behind", () => {
   it("scans without the place are dropped, and that is said", async () => {
     leave(MILK_TALLY);
     show();
-    expect(await screen.findByText("Milk: 3 pieces scanned but not saved, and the place is not known. Count Milk again.")).toBeInTheDocument();
+    const LOST = "Milk: 3 pieces scanned but not saved, and the place is not known. Count Milk again.";
+    expect(await screen.findByText(LOST)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Milk" })).toBeNull();
     expect(screen.queryByText("You had not saved this. Check it.")).toBeNull();
     await scan(MILK);
     expect(await screen.findByRole("region", { name: "Milk" })).toHaveTextContent("1 piece");
     expect(puts()).toEqual([]);
+    // the next scans do not take it away: someone has to have read it
+    await press("Save");
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    const notice = screen.getByText(LOST).closest<HTMLElement>("[role=alert]")!;
+    await userEvent.click(within(notice).getByRole("button", { name: "OK" }));
+    expect(screen.queryByText(LOST)).toBeNull();
   });
   it("scans with the place, but not what they came after, are kept", async () => {
     leave({ ...MILK_TALLY, area: "shelf", when: { at: Date.now(), own: 0, page: "before", hidden: 0 } });

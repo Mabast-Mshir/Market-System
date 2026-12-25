@@ -303,7 +303,7 @@ def test_on_order_stock_is_not_ordered_again(world, db):  # noqa: F811
     manager, store, acme, milk, *_ = world
     levels(db, store, milk, 10, 23)
     refresh(manager)
-    assert [p["packs"] for p in products(manager, acme)] == [1]
+    assert [p["packs"] for p in products(manager, acme)] == [2]  # to 24
     first = ok(send(manager, create(manager, acme, line(milk, 1))))
     refresh(manager)
     assert [(p["on_order"], p["packs"]) for p in products(manager, acme)] == [(12, 1)]
@@ -315,9 +315,51 @@ def test_on_order_stock_is_not_ordered_again(world, db):  # noqa: F811
     assert [p["on_order"] for p in products(manager, acme)] == [0]
 
 
+def test_what_was_ordered_is_not_suggested_again(world, db, clock):  # noqa: F811
+    """No sales in between: sent as suggested, stock and order are above the reorder level."""
+    manager, store, *_ = world
+    supplier = new_supplier(manager, "AGAIN", lead_time_days=3)
+    rows = [
+        # unit type, stock, minimum, reorder level, sold in the one day, pack size, packs
+        ("each", 32, 60, 70, 0, 12, 4),  # 71 - 32 = 39
+        ("each", 70, 60, 70, 0, 12, 1),
+        ("each", -15, 0, 10, 0, 1, 26),  # below zero
+        ("each", 5, 5, 30, 1, 6, 5),  # sells 10 in 3 + 7 days, but 31 - 5 = 26
+        ("each", 5, 5, 30, 4, 6, 7),  # sells 40
+        ("each", 0, 0, 0, 0, 1000, 1),
+        ("weight", 2500, 5000, 20000, 0, 5000, 4),  # 17,501 g
+        ("weight", -300, 0, 9700, 0, 10000, 2),  # 10,001 g
+    ]
+    items = {}
+    for n, (unit, stock, minimum, reorder, sold, size, packs) in enumerate(rows):
+        product = make_product(db, clock, store, sku=f"A{n}", unit_type=unit)
+        ok(put_product(manager, supplier, product, pack_size=size, is_preferred=True))
+        levels(db, store, product, minimum, reorder)
+        if stock + sold:
+            kind = MovementType.COUNT_CORRECTION
+            moved(db, clock, store, product, stock + sold, CUT - 9 * DAY, kind)
+        if sold:
+            moved(db, clock, store, product, -sold, CUT - DAY)
+        items[f"A{n}"] = (product, packs)
+
+    def suggested_packs():
+        return {p["sku"]: p["packs"] for p in products(manager, supplier)}
+
+    refresh(manager)  # no day is summed up yet: no sales figures
+    unsold = {sku: packs for sku, (_, packs) in items.items()} | {"A4": 5}
+    assert suggested_packs() == unsold
+    sum_up(db, clock)
+    refresh(manager)
+    assert suggested_packs() == {sku: packs for sku, (_, packs) in items.items()}
+    made = order(manager, supplier, *(line(product, packs) for product, packs in items.values()))
+    assert made.status_code == 201, made.text
+    ok(send(manager, made.json()))
+    assert refresh(manager)["suppliers"] == []
+
+
 def test_new_shop_with_three_days_of_sales(world, db, clock):  # noqa: F811
     manager, store, acme, milk, rice, *_ = world  # ACME brings goods in 1 day
-    levels(db, store, milk, 0, 100)
+    levels(db, store, milk, 0, 0)
     levels(db, store, rice, 0, 100)
     refresh(manager)
     assert [(p["sold"], p["sales_days"], p["packs"]) for p in products(manager, acme)] == [
@@ -338,7 +380,7 @@ def test_new_shop_with_three_days_of_sales(world, db, clock):  # noqa: F811
 
 def test_the_settings_say_which_days_count(world, db, clock):  # noqa: F811
     manager, store, acme, milk, *_ = world
-    levels(db, store, milk, 0, 1000)
+    levels(db, store, milk, 0, 0)
     for n, quantity in ((30, 1000), (8, 100), (7, 14), (1, 7)):
         moved(db, clock, store, milk, -quantity, CUT - n * DAY)
     moved(db, clock, store, milk, 1121, CUT)
@@ -359,7 +401,7 @@ def test_the_settings_say_which_days_count(world, db, clock):  # noqa: F811
 
 def test_more_returned_than_sold_counts_as_none(world, db, clock):  # noqa: F811
     manager, store, acme, milk, *_ = world
-    levels(db, store, milk, 0, 100)
+    levels(db, store, milk, 0, 10)
     moved(db, clock, store, milk, -1, CUT - 2 * DAY)
     moved(db, clock, store, milk, 9, CUT - DAY, MovementType.CUSTOMER_RETURN)
     sum_up(db, clock)
@@ -508,7 +550,7 @@ def test_a_list_with_nothing_to_order_says_when(world, db, clock):  # noqa: F811
 
 def test_a_suggestion_says_which_drafts_hold_its_product(world, db, clock):  # noqa: F811
     manager, store, acme, milk, rice, *_ = world
-    levels(db, store, milk, 500, 1000)
+    levels(db, store, milk, 250, 500)
     levels(db, store, rice, 5, 10)
     refresh(manager)
 
