@@ -176,8 +176,8 @@ class UncountedOut(BaseModel):
 
 
 class SetAsideOut(UncountedOut):
-    """`why`: goods of it arrived since the count began, it is or was counted in `other_count`
-    since, or it came into the category since."""
+    """`why`: goods of it arrived, or were typed in by hand, since the count began; it is or was
+    counted in `other_count` since; or it came into the category since."""
 
     why: Literal["arrived", "counted", "category"]
     other_count: str | None

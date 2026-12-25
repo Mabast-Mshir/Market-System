@@ -10267,7 +10267,7 @@
         "type": "object"
       },
       "SetAsideOut": {
-        "description": "`why`: goods of it arrived since the count began, it is or was counted in `other_count`\nsince, or it came into the category since.",
+        "description": "`why`: goods of it arrived, or were typed in by hand, since the count began; it is or was\ncounted in `other_count` since; or it came into the category since.",
         "properties": {
           "name": {
             "additionalProperties": {

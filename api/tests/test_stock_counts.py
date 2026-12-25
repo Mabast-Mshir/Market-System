@@ -39,7 +39,7 @@ from supermarket.stock.count_models import (
 )
 from supermarket.stock.count_rules import CountEntry, correction, expected
 from supermarket.stock.ledger_check import verify_ledger
-from supermarket.stock.models import StockBalance, StockMovement
+from supermarket.stock.models import StockBalance, StockBatch, StockMovement
 from supermarket.stock.rules import MovementType
 from supermarket.stock.service import record_movement
 from supermarket.stores.models import Store
@@ -228,10 +228,12 @@ def test_what_moves_between_the_two_areas(world, db, clock, order, between):
     sound(db, store)
 
 
-def send_back(client, supplier, product, quantity):
+def send_back(client, supplier, product, quantity, **extra):
     sent = {
         "supplier_id": supplier["id"],
-        "lines": [{"product_id": str(product.id), "quantity": quantity, "reason": "damaged"}],
+        "lines": [
+            {"product_id": str(product.id), "quantity": quantity, "reason": "damaged"} | extra
+        ],
         "idempotency_key": str(uuid4()),
     }
     response = client.post("/api/supplier-returns", json=sent)
@@ -352,7 +354,8 @@ def test_a_recount_replaces_and_nothing_comes_back(world, db, clock):
     ok(enter(clerk, count, milk, 1, "stockroom", entry_id=lost))
     error(redo(clerk, count, milk, old), 409, "entries_changed")
     assert redo(clerk, count, milk, old, lost, late).status_code == 204
-    assert db.scalar(select(func.count()).select_from(StockCountClaim)) == 0
+    # it is still counted here, not in another count
+    error(enter(clerk, start(clerk), milk, 1), 409, "in_other_count")
 
     new = uuid4()
     ok(enter(clerk, count, milk, 8, entry_id=new))
@@ -524,7 +527,8 @@ def test_what_arrived_or_was_counted_since_is_not_set_to_zero(world, db, clock):
     """The count begins; then a delivery, a return at the till, another count that is posted, and
     a delivery line first said to be all damaged. Only what nothing happened to is set to zero."""
     manager, _, store, acme, milk, rice, eggs = world
-    more = {n: make_product(db, clock, store, sku=n) for n in ("BACK", "GONE", "LATE", "SOLD")}
+    names = ("BACK", "GONE", "LATE", "SOLD", "TYPED", "LESS")
+    more = {n: make_product(db, clock, store, sku=n) for n in names}
     for product in (milk, rice, eggs, *more.values()):
         move(db, clock, store, product, 10)
     count = start(manager, "all")
@@ -536,24 +540,48 @@ def test_what_arrived_or_was_counted_since_is_not_set_to_zero(world, db, clock):
     live = start(manager)
     ok(enter(manager, live, eggs, 10))
     move(db, clock, store, more["SOLD"], -1)
+    adjust(manager, more["TYPED"], 4)
+    adjust(manager, more["LESS"], -4)
     reviewed(manager, count)
-    assert [r["sku"] for r in uncounted(manager, count)["items"]] == ["GONE", "SOLD"]
+    assert [r["sku"] for r in uncounted(manager, count)["items"]] == ["GONE", "LESS", "SOLD"]
     expected_aside = [
         ("BACK", "arrived", None),
         ("EGGS-1", "counted", "SC-000003"),
         ("LATE", "arrived", None),
         ("MILK-1", "arrived", None),
         ("RICE-1", "counted", "SC-000002"),
+        ("TYPED", "arrived", None),
     ]
     assert aside(manager, count) == expected_aside
     first = ok(manager.get(f"{URL}/{count['id']}/set-aside", params={"limit": 2}))
-    assert first["count"] == 5
+    assert first["count"] == 6
     assert aside(manager, count, cursor=first["next_cursor"]) == expected_aside[2:]
     done = ok(act(manager, count, "set-to-zero"))
-    assert (done["products"], done["set_aside"]) == (2, 5)
+    assert (done["products"], done["set_aside"]) == (3, 6)
     ok(post(manager, count))
     left = [stock(db, store, p)[0] for p in (milk, rice, eggs, *more.values())]
-    assert left == [15, 8, 10, 11, 0, 12, 0]
+    assert left == [15, 8, 10, 11, 0, 12, 0, 14, 0]
+
+
+def test_a_product_recounted_but_not_counted_again(world, db, clock):
+    """It is not counted: it can be set to zero, unless goods of it arrived."""
+    manager, _, store, acme, milk, rice, eggs = world
+    for product in (milk, rice):
+        move(db, clock, store, product, 10)
+    count = start(manager, "all")
+    for product in (milk, rice):
+        entry = ok(enter(manager, count, product, 4))
+        assert redo(manager, count, product, entry["id"]).status_code == 204
+    delivered(manager, acme, rice, 5)
+    later = start(manager, "all")
+    assert [sku for sku, *_ in aside(manager, later)] == ["MILK-1", "RICE-1"]
+    reviewed(manager, count)
+    assert [r["sku"] for r in uncounted(manager, count)["items"]] == ["MILK-1"]
+    done = ok(act(manager, count, "set-to-zero"))
+    assert (done["products"], done["set_aside"]) == (1, 1)
+    ok(post(manager, count))
+    assert (stock(db, store, milk)[0], stock(db, store, rice)[0]) == (0, 15)
+    assert audits(db, "stock_count.post")[-1].after["products"] == 1
 
 
 def test_a_count_posted_before_this_one_began_does_not_matter(world, db, clock):
@@ -580,7 +608,12 @@ def test_what_came_into_the_category_since_is_not_set_to_zero(world, db, clock):
     ok(enter(clerk, count, rice, 4))
     eggs.category_id, milk.category_id, rice.category_id = fresh.id, fresh.id, other.id
     db.flush()
-    ok(enter(clerk, count, rice, 5, "stockroom"))  # counted here already: it stays in it
+    entry_id = uuid4()  # counted here already: it stays in it
+    ok(enter(clerk, count, rice, 6, "stockroom", entry_id=entry_id))
+    error(redo(clerk, count, rice, entry_id), 409, "entries_changed")
+    known = ok(clerk.get(f"{URL}/{count['id']}/entries"))["items"]
+    assert redo(clerk, count, rice, *(e["id"] for e in known)).status_code == 204
+    ok(enter(clerk, count, rice, 9))  # also after a recount
     reviewed(clerk, count)
     assert aside(manager, count) == [("EGGS-1", "category", None)]
     assert ok(act(manager, count, "set-to-zero"))["products"] == 1
@@ -1127,6 +1160,50 @@ def test_what_a_count_takes_back_has_the_cost_it_was_lost_at(world, db):
     assert [tuple(r) for r in counted] == [(-90, 100 * MICRO), (90, 100 * MICRO)]
 
 
+@pytest.mark.parametrize("void_first", [True, False])
+def test_a_return_on_paper_and_a_mistyped_delivery(world, db, void_first):
+    """10 came, typed as 100, and 3 were sent back on paper only; 10 are counted."""
+    manager, _, store, acme, milk, *_ = world
+    document = delivered(manager, acme, milk, 100, expiry_date=JAN)
+    gone = send_back(manager, acme, milk, 3)
+    count_all(manager, milk, 10)
+
+    def void():
+        ok(manager.post(f"/api/supplier-returns/{gone}/void", json={"reason": "Never left"}))
+
+    def mend():
+        ok(correct(manager, *document, quantity=10))
+
+    for step in (void, mend) if void_first else (mend, void):
+        step()
+        assert stock(db, store, milk)[0] == 10
+        sound(db, store)
+    assert held(db, milk) == [(JAN, 10)]
+
+
+@pytest.mark.parametrize("void_first", [True, False])
+def test_a_named_return_on_paper_and_a_small_correction(world, db, void_first):
+    """5 with an early date; 12 came later, typed as 13, 3 of which were sent back on paper only.
+    15 are counted: 2 are missing, taken to be of the early ones."""
+    manager, _, store, acme, milk, *_ = world
+    delivered(manager, acme, milk, 5, expiry_date=JAN)
+    receipt, row = delivered(manager, acme, milk, 13, expiry_date=FEB)
+    gone = send_back(manager, acme, milk, 3, batch_id=row["batch_id"])
+    count_all(manager, milk, 15)
+
+    def void():
+        ok(manager.post(f"/api/supplier-returns/{gone}/void", json={"reason": "Never left"}))
+
+    def mend():
+        ok(correct(manager, receipt, row, quantity=12))
+
+    for step in (void, mend) if void_first else (mend, void):
+        step()
+        assert stock(db, store, milk)[0] == 15
+        sound(db, store)
+    assert held(db, milk) == [(JAN, 3), (FEB, 12)]
+
+
 def test_what_a_count_did_not_see_is_corrected_as_before(world, db):
     """A delivery that came after the entry, one between stockroom and shelf, and a product
     whose count was cancelled."""
@@ -1184,23 +1261,27 @@ def test_a_document_of_a_posted_count_corrected_during_the_next(world, db, order
     assert stock(db, store, milk)[0] == 10
 
 
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(150))
 def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, clock, seed):
     """Up to three counts, and documents corrected at any moment, also long after them. After
     each step the stock is what is there, but for what is still wrong on documents that no
     posted count has seen. A second product lives through the same with every delivery typed
-    right: in the end, without voided returns and corrections by hand, which are history of
-    their own, both have the same average cost, and the same goods left of each date."""
+    right and without returns that were on paper only: in the end, unless something was corrected
+    by hand, both have the same goods left of each date, and, if nothing was voided, which is
+    history of its own, the same average cost."""
     manager, _, store, acme, milk, _, eggs = world
     put_product(manager, acme, eggs, pack_size=12, pack_cost_minor=600)
     rng, ctx = random.Random(seed), full_ctx(db, clock, store.id)
-    plain = seed % 2 == 0
+    plain = seed % 3 > 0
+    batches_too = seed % 3 == 2
     there = {"shelf": 40, "stockroom": 60}
     # [over, step, how to mend it] of the documents that are wrong
     wrong, step, seen, by_hand = [], 0, 0, 0
-    # Sales after a count, while a document it had seen was still wrong: they took what the
-    # batches held then, which may be other goods than had it been right.
-    astray: list[int] = []
+    # Whether goods went while a document was wrong: they took what the batches held then, which
+    # may be other goods than had it been right, and nobody can tell afterwards.
+    astray = False
+    on_paper: list[list] = []  # those returns, also once voided
+    batches: list[tuple[UUID | None, UUID | None]] = []  # of each delivery, for both products
     for product in (milk, eggs):
         move(db, clock, store, product, 100, unit_cost_micro=40 * MICRO)
 
@@ -1217,14 +1298,15 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
         )
         _, line = receipts.put_line(ctx, receipt.id, uuid4(), data)
         receipts.post_receipt(ctx, receipt.id)
-        return receipt.id, line.id
+        return receipt.id, line.id, line.batch_id
 
     def deliver():
         came, over = rng.randint(1, 30), rng.choice([0, 90, 90, -1])
         cost, expiry = rng.randint(10, 90), rng.choice([None, JAN, FEB])
         there["stockroom"] += came
-        receive(eggs, came, cost, expiry)
-        receipt_id, line_id = receive(milk, came + over, cost, expiry)
+        *_, twin = receive(eggs, came, cost, expiry)
+        receipt_id, line_id, batch = receive(milk, came + over, cost, expiry)
+        batches.append((batch, twin))
 
         def fix():
             first = document[0] == over
@@ -1239,13 +1321,45 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
         if over:
             wrong.append(document)
 
+    def give_back(products):
+        """3 pieces, from a batch that is named if it can be; the twin's is the same delivery."""
+        named = [
+            pair
+            for pair in batches
+            if all(b and db.get(StockBatch, b).quantity_remaining >= 3 for b in pair)
+        ]
+        chosen = rng.choice([None, *named]) or (None, None)
+        lines = [
+            {
+                "product_id": product.id,
+                "quantity": 3,
+                "reason": "damaged",
+                "batch_id": chosen[0 if product is milk else 1],
+            }
+            for product in products
+        ]
+        data = {
+            "supplier_id": acme["id"],
+            "lines": lines,
+            "allow_negative": True,
+            "idempotency_key": uuid4(),
+        }
+        made = supplier_returns.SupplierReturnIn.model_validate(data)
+        return supplier_returns.create_supplier_return(ctx, made).id, chosen[0]
+
+    def goods_go():
+        nonlocal astray
+        astray = astray or bool(wrong)
+
     def happen():
         nonlocal step, by_hand
         step += 1
         kinds = ["sale", "delivery", "fix", "fix"]
         kind = rng.choice(kinds if plain else [*kinds, "return", "by hand"])
+        if batches_too and kind in ("sale", "delivery") and rng.random() < 0.4:
+            kind = rng.choice(["return", "really sent back"])
         if kind == "sale":
-            astray.extend(1 for _, at, _ in wrong if at <= seen)
+            goods_go()
             n = rng.randint(1, 25)
             there["shelf"] -= n
             for product in (milk, eggs):
@@ -1253,21 +1367,18 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
         elif kind == "delivery":
             deliver()
         elif kind == "return":
-            data = {
-                "supplier_id": acme["id"],
-                "lines": [{"product_id": milk.id, "quantity": 3, "reason": "damaged"}],
-                "allow_negative": True,
-                "idempotency_key": uuid4(),
-            }
-            made = supplier_returns.create_supplier_return(
-                ctx, supplier_returns.SupplierReturnIn.model_validate(data)
-            )
+            return_id, _ = give_back([milk])
 
             def void():
-                supplier_returns.void_supplier_return(ctx, made.id, "Never left")
+                supplier_returns.void_supplier_return(ctx, return_id, "Never left")
                 return 0
 
-            wrong.append([-3, step, void])
+            on_paper.append([-3, step, void])
+            wrong.append(on_paper[-1])
+        elif kind == "really sent back":
+            there["stockroom"] -= 3
+            if give_back([milk, eggs])[1] is None:
+                goods_go()
         elif kind == "by hand":
             by_hand += 4
             service.adjust_stock(
@@ -1335,7 +1446,9 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
         mend(wrong[0])
         check()
     if plain:
-        assert stock(db, store, milk) == stock(db, store, eggs)
+        assert stock(db, store, milk)[0] == stock(db, store, eggs)[0]
+        if not on_paper:
+            assert stock(db, store, milk)[1] == stock(db, store, eggs)[1]
         if not astray:
             assert held_by_date(milk) == held_by_date(eggs)
 
@@ -1939,7 +2052,7 @@ def test_setting_to_zero_waits_for_a_mend(two_counts, committed, app_engine, clo
     product = committed["product"]
     with Session(app_engine) as s:
         ctx = full_ctx(s, clock, committed["store"])
-        move(s, clock, s.get(Store, committed["store"]), product, 100, MovementType.OPENING_BALANCE)
+        move(s, clock, s.get(Store, committed["store"]), product, -100)
         counts.to_review(ctx, two_counts[0])
         s.commit()
 
@@ -1958,11 +2071,11 @@ def test_setting_to_zero_waits_for_a_mend(two_counts, committed, app_engine, clo
         )
         assert beside(app_engine, s, zero) == [1]
     with Session(app_engine) as s:
-        assert s.scalar(select(StockCountEntry.balance_at_entry)) == 10
+        assert s.scalar(select(StockCountEntry.balance_at_entry)) == -190
         line = counts.review_lines(
             full_ctx(s, clock, committed["store"]), two_counts[0], cursor=None
         )[0][0]
-        assert (line.records_changed, line.difference) == (0, -10)
+        assert (line.records_changed, line.difference) == (0, 190)
 
 
 def test_a_product_that_fails_does_not_hold_up_the_rest(five, app_engine, clock, chunk_of_2):
@@ -2196,7 +2309,7 @@ def test_a_return_at_the_till_while_products_are_set_to_zero(
         ctx = full_ctx(s, clock, committed["store"])
         store = s.get(Store, committed["store"])
         for product_id in (first, second):
-            move(s, clock, store, product_id, 1, MovementType.OPENING_BALANCE)
+            move(s, clock, store, product_id, -2)
         version = counts.to_review(ctx, two_counts[1]).version
         s.commit()
         # claims are taken in product order: the first is free, the second is waited for

@@ -32,7 +32,7 @@ from supermarket.core.ids import uuid7
 from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.purchasing import orders, receipts
-from supermarket.purchasing.counted import batches_now, keep_as_counted
+from supermarket.purchasing.counted import batches_now, keep_as_counted, room_in
 from supermarket.purchasing.supplier_return_models import SupplierReturn, SupplierReturnLine
 from supermarket.stock.batches import batch_invalid, batch_short, drawn_by
 from supermarket.stock.models import StockBatch
@@ -406,6 +406,13 @@ def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> SupplierRetu
         )
         if since is not None:
             counted.append({"product_id": product_id, "number": since.number})
+        # The delivery may have been corrected to less than was sold and sent back since.
+        for batch in session.scalars(
+            select(StockBatch)
+            .where(StockBatch.id.in_(back))
+            .execution_options(populate_existing=True)
+        ):
+            back[batch.id] = min(back[batch.id], room_in(session, batch, voiding=made.id))
         record_movement(
             ctx,
             product_id=product_id,

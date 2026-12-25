@@ -42,8 +42,8 @@ class StockCountProduct(Base):
 
 
 class StockCountClaim(Base):
-    """The unposted count that has live entries of a product. There is a row exactly while it
-    has, so a product is in one unposted count at most."""
+    """The unposted count that a product is counted in: from its first entry until the count is
+    posted or cancelled, also between a recount and the next entry. So it is in one at most."""
 
     __tablename__ = "stock_count_claims"
 

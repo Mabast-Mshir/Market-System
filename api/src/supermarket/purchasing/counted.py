@@ -17,11 +17,12 @@ from datetime import datetime
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from supermarket.core.context import Ctx
-from supermarket.purchasing.receipt_models import GoodsReceiptCorrection
+from supermarket.purchasing.receipt_models import GoodsReceiptCorrection, GoodsReceiptLine
+from supermarket.purchasing.supplier_return_models import SupplierReturn
 from supermarket.stock.batches import drawn_by
 from supermarket.stock.count_models import (
     StockCount,
@@ -128,9 +129,16 @@ def _settled(session: Session, store_id: UUID, product_id: UUID) -> list[Settled
     return sorted(found.values(), key=lambda settled: settled.place)
 
 
-def _sent_out(session: Session, batch_id: UUID, before: UUID) -> int:
-    """How much sales and the like had taken from a batch by a place in the ledger."""
+def _sent_out(session: Session, batch_id: UUID, before: UUID | None, voiding: UUID | None) -> int:
+    """How much sales, waste and returns to the supplier have taken from a batch, or had by a
+    place in the ledger. A return that is voided by now, or is just being (`voiding`), took
+    nothing, whenever it was voided: its goods never left."""
     entry, movement = StockBatchEntry, StockMovement
+    voided = exists().where(
+        movement.movement_type == "supplier_return",
+        SupplierReturn.id == movement.reference_id,
+        or_(SupplierReturn.status == "voided", SupplierReturn.id == voiding),
+    )
     taken = session.scalar(
         select(func.sum(entry.quantity_delta))
         .join(
@@ -139,12 +147,44 @@ def _sent_out(session: Session, batch_id: UUID, before: UUID) -> int:
         )
         .where(
             entry.batch_id == batch_id,
-            movement.id < before,
-            movement.movement_type.not_in(("received", "count_correction", "opening_balance")),
-            movement.reference_type.is_distinct_from("goods_receipt"),
+            movement.id < before if before is not None else true(),
+            movement.movement_type.not_in(
+                ("received", "receipt_correction", "count_correction", "opening_balance")
+            ),
+            ~voided,
         )
     )
     return max(-int(taken or 0), 0)
+
+
+def _brought(session: Session, batch_id: UUID) -> int | None:
+    """What really came with the delivery whose goods a batch holds, as far as is known now."""
+    line, correction = GoodsReceiptLine, GoodsReceiptCorrection
+    corrected = select(correction.line_id).where(correction.batch_id == batch_id)
+    return session.scalar(
+        select(func.coalesce(correction.quantity, line.quantity))
+        .select_from(line)
+        .outerjoin(correction, correction.line_id == line.id)
+        .where(or_(line.batch_id == batch_id, line.id.in_(corrected)))
+        .order_by(correction.sequence.desc())
+        .limit(1)
+    )
+
+
+def room_in(
+    session: Session,
+    batch: StockBatch,
+    *,
+    before: UUID | None = None,
+    voiding: UUID | None = None,
+) -> int:
+    """How much a batch can get back: it never holds more than came with it, less what has gone
+    out of it (by a place in the ledger, if that is given)."""
+    brought = _brought(session, batch.id)
+    if brought is None:
+        return 0
+    left = brought - _sent_out(session, batch.id, before, voiding)
+    return max(left - batch.quantity_remaining, 0)
 
 
 def _refill(
@@ -163,7 +203,8 @@ def _refill(
     than really came, `brought`, less what had been sold of it by the time of the count: what it
     has beyond that are goods of other batches, which the count drew too much from. They get it
     back, the last to expire first, because what the count really found missing is taken to be the
-    first to expire. A document without a batch had all of its surplus in the others. (What was
+    first to expire, and none of them more than came with it. A document without a batch had all
+    of its surplus in the others. (What was
     sold after the count stays with the batches it was taken from.)"""
     session = ctx.session
     offsets = session.execute(
@@ -190,14 +231,15 @@ def _refill(
     surplus = quantity
     own_batch = session.get(StockBatch, own, populate_existing=True) if own is not None else None
     if own_batch is not None:
-        own_left = max(brought - _sent_out(session, own_batch.id, count.place), 0)
-        surplus = max(own_batch.quantity_remaining - own_left, 0)
+        own_left = max(brought - _sent_out(session, own_batch.id, count.place, None), 0)
+        surplus = min(max(own_batch.quantity_remaining - own_left, 0), quantity)
         back[own_batch.id] = quantity - surplus
     else:
         surplus = min(surplus, max(sum(others.values()) - missing, 0))
     batches = session.scalars(select(StockBatch).where(StockBatch.id.in_(others))).all()
     for batch in sorted(batches, key=lambda b: (b.expiry_date, b.id), reverse=True):
-        back[batch.id] = min(others[batch.id], surplus)
+        room = room_in(session, batch, before=count.place)
+        back[batch.id] = min(others[batch.id], surplus, room)
         surplus -= back[batch.id]
     return {batch_id: given for batch_id, given in back.items() if given > 0}
 

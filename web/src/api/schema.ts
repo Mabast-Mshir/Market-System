@@ -6293,8 +6293,8 @@ export interface components {
         };
         /**
          * SetAsideOut
-         * @description `why`: goods of it arrived since the count began, it is or was counted in `other_count`
-         *     since, or it came into the category since.
+         * @description `why`: goods of it arrived, or were typed in by hand, since the count began; it is or was
+         *     counted in `other_count` since; or it came into the category since.
          */
         SetAsideOut: {
             /** Name */
