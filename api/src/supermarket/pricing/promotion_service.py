@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
 from supermarket.catalogue.models import Category, Product
-from supermarket.catalogue.service import _clean_names, _default_locale
+from supermarket.catalogue.service import _clean_names, _default_locale, lock_product_keys
 from supermarket.checkout import rules
 from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.settings_service import get_checkout_settings
@@ -324,6 +324,7 @@ def _apply(p: Promotion, body: PromotionIn, checked: _Checked) -> None:
 
 
 def _write_targets(session: Session, promotion_id: UUID, checked: _Checked) -> None:
+    lock_product_keys(session, checked.product_ids)
     session.add_all(
         [PromotionTarget(promotion_id=promotion_id, product_id=i) for i in checked.product_ids]
         + [PromotionTarget(promotion_id=promotion_id, category_id=i) for i in checked.category_ids]

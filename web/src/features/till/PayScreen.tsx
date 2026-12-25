@@ -32,6 +32,8 @@ type Entry = { id: number; code: string; cash: boolean; points: boolean; label: 
   card?: { id: string; code: string };
 };
 type Phase = "edit" | "sending" | "checking" | "manual" | "done";
+/** What the server says of a basket that was paid before with other payments. */
+type PaidBefore = { sale_id: string; receipt_code: string };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** Why the entries cannot be sent, or null. Mirrors the server's tender rules so the cashier is told early. */
@@ -51,7 +53,7 @@ function problem(entries: Entry[], total: number, increment: number, loads: numb
 /** The payment screen: tenders in, what is left, then complete the sale and show the change. */
 export function PayScreen({ basket, onPaid, onClose }: {
   basket: BasketOut;
-  onPaid: (sale: SaleOut) => void;
+  onPaid: (saleId: string) => void;
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -70,6 +72,7 @@ export function PayScreen({ basket, onPaid, onClose }: {
   const [phase, setPhase] = useState<Phase>("edit");
   const [error, setError] = useState<string | null>(null);
   const [sale, setSale] = useState<SaleOut | null>(null);
+  const [paidBefore, setPaidBefore] = useState<string | null>(null); // the receipt's code
   const [printNote, setPrintNote] = useState<string | null>(null);
   // The member's points balance; null without a member or while loyalty is off.
   const [balance, setBalance] = useState<number | null>(basket.customer?.points_balance ?? null);
@@ -207,7 +210,7 @@ export function PayScreen({ basket, onPaid, onClose }: {
         const done = await pay.mutateAsync(body);
         dropPaymentKey(basket.id);
         pay.reset(); // drop the card codes from the mutation's state
-        onPaid(done);
+        onPaid(done.id);
         if (alive.current) {
           setEntries([]);
           setSale(done);
@@ -219,6 +222,20 @@ export function PayScreen({ basket, onPaid, onClose }: {
         if (!alive.current) return;
         if (e instanceof ApiError && e.status === 401) {
           setPhase("edit"); // the till locks; the same key is used when the cashier tries again
+          return;
+        }
+        const before = e instanceof ApiError && e.code === "idempotency_conflict" ? (e.details as PaidBefore | null) : null;
+        if (before?.sale_id) {
+          // An earlier payment of this basket was recorded, but its answer was lost, and other
+          // payments were typed since: the basket is done with, and nothing can be paid again.
+          dropPaymentKey(basket.id);
+          queryClient.setQueryData(basketKey, null);
+          pay.reset();
+          setEntries([]);
+          onPaid(before.sale_id);
+          setPaidBefore(before.receipt_code);
+          setPhase("done");
+          void printReceipt(before.sale_id);
           return;
         }
         if (!isUnknownOutcome(e)) {
@@ -287,6 +304,20 @@ export function PayScreen({ basket, onPaid, onClose }: {
             <strong data-testid="pay-change" className="pay-figure--large" dir="ltr">{money(sale.change_minor)}</strong>
           </div>
           {printNote && <p role="alert" className="form-error">{printNote}</p>}
+          <div className="toolbar">
+            <button type="button" data-autofocus className="btn btn--primary till-btn" onClick={onClose}>{t("till.pay.done")}</button>
+          </div>
+        </div>
+      </Dialog>
+    );
+  }
+
+  if (phase === "done" && paidBefore !== null) {
+    return (
+      <Dialog title={t("till.pay.title")} onClose={close}>
+        <div className="till-dialog till-dialog--wide pay">
+          <p role="alert" className="form-error">{t("till.pay.paidBefore", { code: paidBefore })}</p>
+          {printNote && <p className="form-error">{printNote}</p>}
           <div className="toolbar">
             <button type="button" data-autofocus className="btn btn--primary till-btn" onClick={onClose}>{t("till.pay.done")}</button>
           </div>

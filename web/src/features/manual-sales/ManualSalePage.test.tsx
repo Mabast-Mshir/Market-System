@@ -264,6 +264,17 @@ describe("ManualSalePage", () => {
     expect(screen.queryByTestId("manual-code")).toBeNull(); // shown once
   });
 
+  it("a key that recorded another sale is given up: the next attempt has a new one", async () => {
+    failing(new RealApiError(0, "network_error", "x"), new RealApiError(409, "idempotency_conflict", "x"));
+    await fill();
+    await userEvent.click(screen.getByRole("button", { name: "Record sale" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Record sale" }));
+    await screen.findByTestId("manual-code");
+    expect(bodies()[1].idempotency_key).toBe(bodies()[0].idempotency_key);
+    expect(bodies()[2].idempotency_key).not.toBe(bodies()[0].idempotency_key);
+  });
+
   it("a definite error drops the key and unlocks the form", async () => {
     let n = 0;
     postImpl = async () => {

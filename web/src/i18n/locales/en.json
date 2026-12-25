@@ -1078,6 +1078,7 @@
       },
       "cannotComplete": "The payments do not cover the sale yet. Add the missing payment first.",
       "totalChanged": "The total changed to {{amount}} (a promotion started or ended). Check with the customer. If a card was already charged, adjust or cancel it on the card terminal.",
+      "paidBefore": "This sale was already recorded as receipt {{code}}, with other payments than those entered now. Nothing new was recorded. Do not take the money again. The receipt being printed shows how it was paid, and the change. If a card was charged as well, cancel that on the card terminal.",
       "belowMinimum": "At least {{n}} points must be used",
       "pointsAvailable_one": "The member has {{count}} point; points can pay {{amount}}.",
       "pointsAvailable_other": "The member has {{count}} points; points can pay {{amount}}.",
@@ -1122,6 +1123,7 @@
       "removeCol": "Remove",
       "remove": "Remove {{name}}",
       "closeLocked": "The refund may already be recorded. Press Retry; this window closes once the server answers.",
+      "otherRefund": "This refund was not recorded: its request number belongs to another refund. Nothing was paid out now. Check the refund and press Refund again.",
       "printAgain": "Print receipt again"
     },
     "noSale": {

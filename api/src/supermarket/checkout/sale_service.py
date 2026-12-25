@@ -4,10 +4,13 @@ Lock order (ruling L1, extended in Phase 3): the till's shift row, then the bask
 through `basket_service._begin`), then this till's `till_counters` row, then the basket's
 markdown stickers in sorted id order, then the member's `loyalty_accounts` row, then every
 gift card or store credit note the sale loads or is paid with (`stored_value_accounts`,
-sorted id order), then stock inside `record_movement`. The counter is locked and incremented
-only after every check has passed, so a refused completion never consumes a receipt number;
-a sticker already sold, a points balance too small, or a card that cannot take a load or
-pay, is refused right after its lock, before anything is written.
+sorted id order), then the keys of the products sold (`lock_product_keys`, sorted id order: the
+sale lines' foreign keys would lock them in basket order, against a catalogue import), then
+stock inside `record_movement`. A manual sale takes `store_counters`, the products' keys, then
+stock. The counter is locked and incremented only after every check has passed, so a refused
+completion never consumes a receipt number; a sticker already sold, a points balance too small,
+or a card that cannot take a load or pay, is refused right after its lock, before anything is
+written.
 After stock, last of all, queueing an e-mailed receipt share-locks the customer row
 (`mail.outbox.recipient`). This step never waits (SKIP LOCKED; a locked row means no e-mail),
 so taking it out of order cannot deadlock.
@@ -22,7 +25,7 @@ which is also the unit Phase 1 stock balances use, so the SOLD movement is `-lin
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import groupby
 from typing import NamedTuple
 from uuid import UUID
@@ -34,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
 from supermarket.catalogue.models import Product
+from supermarket.catalogue.service import lock_product_keys
 from supermarket.checkout import basket_service, rules
 from supermarket.checkout.basket_models import Basket, BasketLine
 from supermarket.checkout.basket_pricing import PricedBasket, price_lines
@@ -43,6 +47,7 @@ from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.checkout.tills_models import Till, TillCounter
 from supermarket.core.context import Ctx
 from supermarket.core.errors import Conflict, NotFound, ValidationFailed
+from supermarket.core.idempotency import hash_request
 from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.customers import loyalty
 from supermarket.customers.loyalty_rules import points_earned, points_for_amount
@@ -82,10 +87,40 @@ def _by_key(ctx: Ctx, key: UUID) -> Sale | None:
     ).scalar_one_or_none()
 
 
-def _replay_or_conflict(ctx: Ctx, sale: Sale, basket_id: UUID) -> tuple[Sale, bool]:
-    if sale.basket_id == basket_id and sale.store_id == ctx.store_id:
-        return sale, False
-    raise Conflict("This idempotency key was used for another sale", code="idempotency_conflict")
+def _sent_payments(tenders: list[TenderBody]) -> list[list[str | int]]:
+    """How a sale is paid, whatever the order the payments were typed in: the amount per method,
+    reference and card. Of a card's code only the part that receipts show: the hash must not be
+    a way to find the rest."""
+    amounts: dict[tuple[str, str, str], int] = {}
+    for t in tenders:
+        code = (t.code or "").strip().upper()
+        paid_with = (t.method, (t.reference or "").strip(), mask_code(code) if code else "")
+        amounts[paid_with] = amounts.get(paid_with, 0) + t.amount_minor
+    return [[*paid_with, amount] for paid_with, amount in sorted(amounts.items())]
+
+
+def _payments_hash(tenders: list[TenderBody]) -> str | None:
+    """Of a till sale only the payments: its lines are the basket's, which its id names, and the
+    expected total is what the till showed, not what the cashier decided."""
+    return hash_request({"tenders": _sent_payments(tenders)})
+
+
+def _replay_or_conflict(
+    ctx: Ctx, sale: Sale, basket_id: UUID, request_hash: str | None
+) -> tuple[Sale, bool]:
+    if sale.basket_id != basket_id or sale.store_id != ctx.store_id:
+        raise Conflict(
+            "This idempotency key was used for another sale", code="idempotency_conflict"
+        )
+    if sale.request_hash not in (None, request_hash):
+        # The till keeps one key for a basket, so this happens when the answer was lost and the
+        # payments were typed again. The details let the till show how the basket was paid.
+        raise Conflict(
+            "This basket was already paid, in another way",
+            code="idempotency_conflict",
+            details={"sale_id": str(sale.id), "receipt_code": sale.receipt_code},
+        )
+    return sale, False
 
 
 def clean_tender_reference(conf: dict, method: str, reference: str | None) -> str | None:
@@ -222,20 +257,20 @@ def complete_basket(
     """`expected_total_minor` is the total the till showed. The basket is priced again here, at
     this moment, under the locks; if promotions starting or ending since then changed the total,
     nothing is written and the till is told the new total (409 total_changed). A replay of a
-    stored sale is returned as it was, whatever the expected total."""
+    stored sale is returned as it was, whatever the expected total; with other payments it is a
+    409 idempotency_conflict."""
+    request_hash = _payments_hash(tenders)
     # A late retry must get the stored sale even after the shift closed or changed hands, so
     # look before taking any lock (no shift needed). The locked re-check below stays.
     early = _by_key(ctx, idempotency_key)
-    if early is not None and (early.basket_id != basket_id or early.store_id != ctx.store_id):
-        raise Conflict(
-            "This idempotency key was used for another sale", code="idempotency_conflict"
-        )
-    if early is not None and early.till_id == ctx.till_id:
-        return early, False
+    if early is not None:
+        replayed = _replay_or_conflict(ctx, early, basket_id, request_hash)
+        if early.till_id == ctx.till_id:
+            return replayed
     shift, basket = basket_service._begin(ctx)
     existing = _by_key(ctx, idempotency_key)
     if existing is not None:
-        return _replay_or_conflict(ctx, existing, basket_id)
+        return _replay_or_conflict(ctx, existing, basket_id, request_hash)
     if basket is None or basket.id != basket_id:
         raise Conflict("The till's open basket is not that basket", code="basket_changed")
 
@@ -279,7 +314,17 @@ def complete_basket(
     try:
         with ctx.session.begin_nested():
             sale = _write(
-                ctx, shift, basket, priced, loads, settlement, paid, idempotency_key, now, member
+                ctx,
+                shift,
+                basket,
+                priced,
+                loads,
+                settlement,
+                paid,
+                idempotency_key,
+                request_hash,
+                now,
+                member,
             )
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
@@ -288,7 +333,7 @@ def complete_basket(
         found = _by_key(ctx, idempotency_key)
         if found is None:
             raise
-        return _replay_or_conflict(ctx, found, basket_id)
+        return _replay_or_conflict(ctx, found, basket_id, request_hash)
     return sale, True
 
 
@@ -570,6 +615,7 @@ def _write(
     settlement: rules.Settlement,
     paid: Tenders,
     key: UUID,
+    request_hash: str | None,
     now: datetime,
     member: Customer | None,
 ) -> Sale:
@@ -638,6 +684,7 @@ def _write(
         shift_id=shift.id,
         basket_id=basket.id,
         idempotency_key=key,
+        request_hash=request_hash,
         receipt_code=f"{till.code}-{number:06d}",
         receipt_number=number,
         business_day=rules.business_day(now, store.timezone, store.business_day_cutoff),
@@ -656,6 +703,7 @@ def _write(
     )
     session.add(sale)
     session.flush()  # a key collision surfaces here, before any stock or counter change
+    lock_product_keys(session, [sl.product_id for sl in sale_lines])
     for sl in sale_lines:
         sl.sale_id = sale.id
         session.add(sl)
@@ -769,8 +817,21 @@ class ManualSaleBody(BaseModel):
     note: str = Field(max_length=2000)
 
 
-def _manual_replay_or_conflict(ctx: Ctx, sale: Sale) -> tuple[Sale, bool]:
-    if sale.is_manual and sale.store_id == ctx.store_id:
+def _slip_hash(body: ManualSaleBody) -> str | None:
+    return hash_request(
+        {
+            "occurred_at": body.occurred_at.astimezone(UTC).isoformat(),
+            "till_id": str(body.till_id) if body.till_id else None,
+            "lines": [ln.model_dump(mode="json") for ln in body.lines],
+            "tenders": _sent_payments(body.tenders),
+            "note": body.note.strip(),
+        }
+    )
+
+
+def _manual_replay_or_conflict(ctx: Ctx, sale: Sale, request_hash: str | None) -> tuple[Sale, bool]:
+    same = sale.request_hash in (None, request_hash)
+    if sale.is_manual and sale.store_id == ctx.store_id and same:
         return sale, False
     raise Conflict("This idempotency key was used for another sale", code="idempotency_conflict")
 
@@ -790,9 +851,10 @@ def create_manual_sale(ctx: Ctx, body: ManualSaleBody) -> tuple[Sale, bool]:
     """Type in a paper slip after the fact. Same idempotency, tender and stock rules as a till
     sale, but no shift, basket, till counter or drawer entry (the cash was counted on paper)."""
     assert ctx.store_id is not None
+    request_hash = _slip_hash(body)
     early = _by_key(ctx, body.idempotency_key)
     if early is not None:
-        return _manual_replay_or_conflict(ctx, early)
+        return _manual_replay_or_conflict(ctx, early, request_hash)
 
     now = ctx.clock.now()
     if not now - MANUAL_WINDOW <= body.occurred_at <= now:
@@ -855,7 +917,7 @@ def create_manual_sale(ctx: Ctx, body: ManualSaleBody) -> tuple[Sale, bool]:
     try:
         with ctx.session.begin_nested():
             sale = _write_manual(
-                ctx, body, note, planned, totals, settlement, inputs, refs, mode, now
+                ctx, body, request_hash, note, planned, totals, settlement, inputs, refs, mode, now
             )
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
@@ -863,13 +925,14 @@ def create_manual_sale(ctx: Ctx, body: ManualSaleBody) -> tuple[Sale, bool]:
         found = _by_key(ctx, body.idempotency_key)
         if found is None:
             raise
-        return _manual_replay_or_conflict(ctx, found)
+        return _manual_replay_or_conflict(ctx, found, request_hash)
     return sale, True
 
 
 def _write_manual(
     ctx: Ctx,
     body: ManualSaleBody,
+    request_hash: str | None,
     note: str,
     planned: list[tuple[int, ManualLineBody, Product, int, int, int]],
     totals: rules.Totals,
@@ -914,6 +977,7 @@ def _write_manual(
         store_id=store.id,
         till_id=body.till_id,
         idempotency_key=body.idempotency_key,
+        request_hash=request_hash,
         receipt_code=f"M-{number:06d}",
         business_day=rules.business_day(
             body.occurred_at, store.timezone, store.business_day_cutoff
@@ -934,6 +998,7 @@ def _write_manual(
     )
     session.add(sale)
     session.flush()  # a key collision surfaces here, before any stock or counter change
+    lock_product_keys(session, [sl.product_id for sl in sale_lines])
     for sl in sale_lines:
         sl.sale_id = sale.id
         session.add(sl)

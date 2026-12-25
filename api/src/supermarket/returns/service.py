@@ -2,8 +2,9 @@
 
 Lock order (ruling L1, applied to returns): `authorize` first (own session, before any lock),
 then the actor's own shift row, then a per-sale advisory lock (sale lines are insert-only, so
-there is no FOR UPDATE), then this till's `till_counters` row, then stock inside
-`record_movement` in sorted product order. The refund is planned twice: an unlocked preview
+there is no FOR UPDATE), then this till's `till_counters` row, then the keys of the products
+returned in sorted id order (as in a sale), then stock inside `record_movement` in sorted
+product order. The refund is planned twice: an unlocked preview
 decides which approvals to ask for, and the plan under the lock is what gets written. The
 counter is locked and incremented only after every check has passed, so a refused return never
 consumes a receipt number; the write phase runs in a savepoint, so a failure part-way leaves
@@ -41,6 +42,7 @@ from sqlalchemy.exc import IntegrityError
 from supermarket.audit import service as audit
 from supermarket.auth.permissions import Permission
 from supermarket.catalogue.models import Product
+from supermarket.catalogue.service import lock_product_keys
 from supermarket.checkout import basket_service, rules
 from supermarket.checkout.approval import ApprovalIn, authorize
 from supermarket.checkout.free_text import refuse_card_text
@@ -57,6 +59,7 @@ from supermarket.core.errors import (
     PermissionDenied,
     ValidationFailed,
 )
+from supermarket.core.idempotency import hash_request
 from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.customers import loyalty
 from supermarket.customers.loyalty_rules import points_share
@@ -140,8 +143,25 @@ def _by_key(ctx: Ctx, key: UUID) -> Return | None:
     ).scalar_one_or_none()
 
 
-def _replay_or_conflict(ctx: Ctx, ret: Return) -> tuple[Return, bool]:
-    if ret.store_id == ctx.store_id:
+def _request_hash(body: ReturnBody) -> str | None:
+    """What the cashier decided. Not the approval: the same refund is sent without one, with one
+    refused and with a new one. Of a card's code only the part that receipts show: the hash must
+    not be a way to find the rest."""
+    code = (body.code or "").strip().upper()
+    return hash_request(
+        {
+            "sale_id": str(body.sale_id) if body.sale_id else None,
+            "lines": [ln.model_dump(mode="json") for ln in body.lines],
+            "method": body.method,
+            "reference": (body.reference or "").strip(),
+            "code": mask_code(code) if code else "",
+            "reason": (body.reason or "").strip(),
+        }
+    )
+
+
+def _replay_or_conflict(ctx: Ctx, ret: Return, request_hash: str | None) -> tuple[Return, bool]:
+    if ret.store_id == ctx.store_id and ret.request_hash in (None, request_hash):
         return ret, False
     raise Conflict("This idempotency key was used for another return", code="idempotency_conflict")
 
@@ -669,11 +689,12 @@ def _preview_and_authorize(
 
 def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
     assert ctx.store_id is not None
+    request_hash = _request_hash(body)
     # A late retry must get the stored return even after the shift closed, so look before any
     # lock (no shift needed). The locked re-check below stays.
     early = _by_key(ctx, body.idempotency_key)
     if early is not None:
-        return _replay_or_conflict(ctx, early)
+        return _replay_or_conflict(ctx, early, request_hash)
 
     setup = _setup(ctx, body)
     try:
@@ -682,21 +703,23 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
         # The first request may have committed since the look above, leaving nothing to return
         # or using up a limit: its retry gets the stored return, not a refusal.
         if (found := _by_key(ctx, body.idempotency_key)) is not None:
-            return _replay_or_conflict(ctx, found)
+            return _replay_or_conflict(ctx, found, request_hash)
         raise
 
     shift = require_own_shift(ctx, lock=True)
     existing = _by_key(ctx, body.idempotency_key)
     if existing is not None:
-        return _replay_or_conflict(ctx, existing)
+        return _replay_or_conflict(ctx, existing, request_hash)
     try:
         with ctx.session.begin_nested():
-            ret = _write(ctx, body, setup, shift, approved_by, large_cleared, credit_cleared)
+            ret = _write(
+                ctx, body, request_hash, setup, shift, approved_by, large_cleared, credit_cleared
+            )
     except DomainError:
         # Planned under the sale's lock: a request with this key from another till, whose shift
         # lock is not ours, may have committed while we waited for it.
         if (found := _by_key(ctx, body.idempotency_key)) is not None:
-            return _replay_or_conflict(ctx, found)
+            return _replay_or_conflict(ctx, found, request_hash)
         raise
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
@@ -705,13 +728,14 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
         found = _by_key(ctx, body.idempotency_key)
         if found is None:
             raise
-        return _replay_or_conflict(ctx, found)
+        return _replay_or_conflict(ctx, found, request_hash)
     return ret, True
 
 
 def _write(
     ctx: Ctx,
     body: ReturnBody,
+    request_hash: str | None,
     setup: _Setup,
     shift: Any,
     approved_by: UUID | None,
@@ -776,6 +800,7 @@ def _write(
         shift_id=shift.id,
         sale_id=setup.sale.id if setup.sale else None,
         idempotency_key=body.idempotency_key,
+        request_hash=request_hash,
         receipt_code=f"{till.code}-R{number:06d}",
         receipt_number=number,
         business_day=rules.business_day(now, store.timezone, store.business_day_cutoff),
@@ -793,6 +818,7 @@ def _write(
     )
     session.add(ret)
     session.flush()  # a key collision surfaces here, before any stock or counter change
+    lock_product_keys(session, [p.product_id for p in plan.lines])
     for p in plan.lines:
         session.add(
             ReturnLine(

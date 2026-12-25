@@ -24,6 +24,7 @@ from supermarket.stock.models import StockBalance, StockBatch, StockBatchEntry, 
 from supermarket.stock.rules import MovementType
 from supermarket.stock.service import record_movement
 
+KEY_USED = "idempotency_conflict"
 SUE = {"username": "sue", "pin": "4821"}
 MAX = {"username": "max", "pin": "4821"}
 
@@ -459,6 +460,64 @@ def test_retry_that_lost_the_race_gets_the_stored_return(client, db, clock, miss
     err(refund(client, sale, [(0, 1, "sellable")]), 409, "over_return")
     assert len(db.scalars(select(Return)).all()) == 1
     assert next_number(db, till) == 3
+
+
+def test_same_key_with_another_refund_is_a_conflict(client, db, clock):
+    store, till, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "MILK", "2.50")
+    sale = sell(client, p, 3, [cash(750)])
+    key = uuid4()
+    first = refund(client, sale, [(0, 1, "sellable")], key=key, reason="too many")
+    assert first.status_code == 201, first.text
+    for lines, extra in (
+        ([(0, 2, "sellable")], {"reason": "too many"}),
+        ([(0, 1, "waste")], {"reason": "too many"}),
+        ([(0, 1, "sellable")], {"reason": "broken"}),
+        ([(0, 1, "sellable")], {"reason": "too many", "method": "card"}),
+    ):
+        err(refund(client, sale, lines, key=key, **extra), 409, "idempotency_conflict")
+    err(refund(client, None, [(p, 1, "sellable")], key=key, reason="too many"), 409, KEY_USED)
+    # the same refund, with whatever approval the till has now, or none
+    for approval in (SUE, MAX, SUE | {"pin": "0000"}, None):
+        again = refund(
+            client, sale, [(0, 1, "sellable")], key=key, reason=" too many ", approval=approval
+        )
+        assert again.status_code == 200
+        assert_replay(again.json(), first.json())
+    db.expire_all()
+    assert len(db.scalars(select(Return)).all()) == 1 and next_number(db, till) == 3
+
+
+def test_a_refund_refused_first_and_approved_then_is_replayed_without_approval(client, db, clock):
+    """What the till does: it asks without an approval, then with a wrong PIN, then with the
+    right one, whose answer is lost; Retry starts again without one."""
+    store, _, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "MILK", "2.50")
+    sale = sell(client, p, 1, [cash(250)])
+    key, lines = uuid4(), [(0, 1, "sellable")]
+    err(refund(client, sale, lines, key=key, approval=None), 403, "approval_required")
+    wrong = refund(client, sale, lines, key=key, approval=SUE | {"pin": "9999"})
+    assert wrong.status_code == 403
+    first = refund(client, sale, lines, key=key)
+    assert first.status_code == 201, first.text
+    again = refund(client, sale, lines, key=key, approval=None)
+    assert again.status_code == 200
+    assert_replay(again.json(), first.json())
+
+
+def test_a_refund_from_before_the_hash_replays_whatever_is_sent(client, db, clock):
+    store, _, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "MILK", "2.50")
+    sale = sell(client, p, 2, [cash(500)])
+    key = uuid4()
+    with patch.object(return_service, "_request_hash", lambda body: None):
+        first = refund(client, sale, [(0, 1, "sellable")], key=key).json()
+    again = refund(client, sale, [(0, 2, "sellable")], key=key)
+    assert again.status_code == 200
+    assert_replay(again.json(), first)
 
 
 def test_key_from_another_store_is_a_conflict(client, db, clock):

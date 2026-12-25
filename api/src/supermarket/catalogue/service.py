@@ -248,6 +248,18 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
     return product
 
 
+def lock_product_keys(session: Session, product_ids: Collection[UUID]) -> None:
+    """What the foreign keys of lines of these products lock one by one, in the lines' order: here
+    in id order, as the import locks the products it changes, so that neither waits in a ring.
+    Call it just before writing lines of several products."""
+    session.execute(
+        select(Product.id)
+        .where(Product.id.in_(set(product_ids)))
+        .order_by(Product.id)
+        .with_for_update(read=True, key_share=True)
+    )
+
+
 def _ensure_no_movements(session: Session, product_id: UUID) -> None:
     """Quantities already recorded are in the old unit, so the unit type is fixed once stock
     has moved (same rule as the import). Called with the product row locked FOR UPDATE;

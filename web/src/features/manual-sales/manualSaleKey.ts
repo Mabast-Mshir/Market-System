@@ -88,7 +88,10 @@ export async function sendManualSale(storeId: string, sale: ManualSale): Promise
       keys.unanswered(sig, key);
       parked = { sale, key, unanswered: true };
     } else {
-      const kept = keys.refused(sig, key);
+      // The key recorded another sale: this one never was, and needs a new key.
+      const conflict = failure instanceof ApiError && failure.code === "idempotency_conflict";
+      if (conflict) keys.recorded(sig, key);
+      const kept = !conflict && keys.refused(sig, key);
       // The form opens again, unless another attempt may have been recorded and this answer says
       // nothing about it: that one is still on its way, or this one was turned away at the door.
       const access = failure instanceof ApiError && (failure.status === 401 || failure.status === 403);

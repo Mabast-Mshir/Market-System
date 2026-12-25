@@ -14,8 +14,6 @@ The known line costs of an order never add up to more than a JSON number holds e
 A user without costs.view can neither set nor change a cost: the known one is copied for them.
 """
 
-import hashlib
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -41,6 +39,7 @@ from supermarket.core.errors import (
     PermissionDenied,
     ValidationFailed,
 )
+from supermarket.core.idempotency import hash_request
 from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.purchasing.order_models import PurchaseOrder, PurchaseOrderLine
@@ -421,10 +420,6 @@ def _record(
 
 
 # ---- creating ---------------------------------------------------------------------------------
-
-
-def hash_request(request: dict[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
 
 
 def key_used(session: Session, key: UUID) -> bool:

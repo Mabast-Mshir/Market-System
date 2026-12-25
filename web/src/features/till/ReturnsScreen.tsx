@@ -268,8 +268,11 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
         return;
       }
       // Refused, so nothing was paid: forget the key and the card code in its slot. A key whose
-      // earlier attempt went unanswered is kept, as that one may still have been paid.
-      keys.refused(sig);
+      // earlier attempt went unanswered is kept, as that one may still have been paid; not one
+      // that the server knows from another refund, because then this refund was never recorded.
+      const conflict = err instanceof ApiError && err.code === "idempotency_conflict";
+      if (conflict) keys.recorded(sig);
+      else keys.refused(sig);
       sent.current = null;
       if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) {
         setPhase("edit");
@@ -281,7 +284,8 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       setPhase("edit");
       const useCash = err instanceof ApiError && CARD_UNUSABLE.includes(err.code);
       if (err instanceof ApiError && err.code === "refund_over_tender" && core.sale_id) void refresh(core.sale_id);
-      setError(useCash ? `${apiErrorText(err)}. ${t("till.returns.useCash")}` : apiErrorText(err));
+      if (conflict) setError(t("till.returns.otherRefund"));
+      else setError(useCash ? `${apiErrorText(err)}. ${t("till.returns.useCash")}` : apiErrorText(err));
     }
   }
 

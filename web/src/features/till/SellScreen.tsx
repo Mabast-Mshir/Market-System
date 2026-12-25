@@ -294,7 +294,7 @@ export function SellScreen() {
       )}
 
       {panel?.kind === "pay" && panel.basket && (
-        <PayScreen basket={panel.basket} onPaid={(sale) => setLastSaleId(sale.id)} onClose={closePanel} />
+        <PayScreen basket={panel.basket} onPaid={setLastSaleId} onClose={closePanel} />
       )}
       {panel?.kind === "customer" && <CustomerDialog onAttach={(id) => api.attachCustomer.mutateAsync(id)} onClose={closePanel} />}
       {panel?.kind === "giftCard" && <CardLoadDialog onLoad={addLoad} onClose={closePanel} />}

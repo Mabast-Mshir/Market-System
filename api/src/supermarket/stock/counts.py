@@ -310,6 +310,8 @@ def create_count(
     elif category_id is not None:
         listed = select(literal(count_id), Product.id).where(in_category(category_id))
     if listed is not None:
+        # In id order, like everything written for many products: that is how their keys are locked.
+        listed = listed.order_by(listed.selected_columns[1])
         session.execute(insert(StockCountProduct).from_select(["count_id", "product_id"], listed))
     session.flush()
     _record(ctx, "create", count, {"scope": scope, "category_id": category_id})
@@ -1586,14 +1588,16 @@ def _zero_entries(count: StockCount, user_id: UUID | None, now: datetime):
     }
     return insert(StockCountEntry).from_select(
         list(values),
-        select(*values.values()).join_from(
+        select(*values.values())
+        .join_from(
             found,
             StockBalance,
             and_(
                 StockBalance.product_id == found.c.product_id,
                 StockBalance.store_id == count.store_id,
             ),
-        ),
+        )
+        .order_by(found.c.product_id),
         include_defaults=False,
     )
 
@@ -1672,6 +1676,7 @@ _DIFFERENCES = text(
     SELECT :count_id, e.product_id, e.counted, e.expected, coalesce(m.quantity, 0)
     FROM counted e LEFT JOIN mended m ON m.product_id = e.product_id
     WHERE e.counted <> e.expected OR m.quantity <> 0
+    ORDER BY e.product_id
     ON CONFLICT DO NOTHING
     """
 )

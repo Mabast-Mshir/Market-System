@@ -778,6 +778,28 @@ def test_replayed_sale_and_refund_write_no_second_entries(client, db, clock):
     assert len(db.scalars(select(SaleCardLoad)).all()) == 1
 
 
+def test_a_key_sent_again_with_another_card_is_a_conflict_and_no_code_is_kept(client, db, clock):
+    """The card is part of what is compared, by the part of its code that receipts show."""
+    store, _, _ = gifted(db, clock, client)
+    staff(db, clock, store)
+    register(db, clock, store)
+    p = product(db, clock, store, "TOWEL", "3.00")
+    for code in (CARD_A, CARD_B):
+        assert complete(client, loaded(client, code, 1000), [cash(1000)]).status_code == 201
+    b, key = add(client, p, 2), uuid4()
+    sale = complete(client, b, [gift(CARD_A, 300), gift(CARD_B, 300)], key=key)
+    assert sale.status_code == 201, sale.text
+    typed = [gift(CARD_B, 300), gift(f" {CARD_A.lower()} ", 300)]
+    assert complete(client, b, typed, key=key, expected=600).status_code == 200
+    other = [gift(CARD_A, 400), gift(CARD_B, 200)]
+    err(complete(client, b, other, key=key, expected=600), 409, "idempotency_conflict")
+    rkey, lines = uuid4(), [(0, 1, "sellable")]
+    how = {"method": "gift_card", "key": rkey}
+    assert refund(client, sale.json(), lines, code=CARD_A, **how).status_code == 201
+    assert refund(client, sale.json(), lines, code=CARD_A, **how).status_code == 200
+    err(refund(client, sale.json(), lines, code=CARD_B, **how), 409, "idempotency_conflict")
+
+
 def test_manual_sale_refuses_gift_card(db, clock):
     store = make_store(db, clock)
     ctx = system_ctx(db, clock, store.id)

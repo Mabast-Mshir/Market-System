@@ -171,6 +171,22 @@ describe("ReturnsScreen", () => {
     await within(dlg).findByTestId("return-refund");
   });
 
+  it("a key that paid another refund is given up: the next attempt has a new one", async () => {
+    checkout.returnErrors = [new ApiError(0, "network_error", "x"), new ApiError(409, "idempotency_conflict", "x")];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Retry" }));
+    expect(await within(dlg).findByText(/This refund was not recorded/)).toBeInTheDocument();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await within(dlg).findByTestId("return-refund");
+    const [a, b, c] = checkout.returnBodies.map((body) => body.idempotency_key);
+    expect(b).toBe(a);
+    expect(c).not.toBe(a);
+  });
+
   it("a remount and the same no-receipt submit reuse the key", async () => {
     checkout.returnErrors = [new ApiError(0, "network_error", "x")];
     const submitNoReceipt = async () => {
