@@ -1,7 +1,7 @@
 import type { Offer } from "../suppliers/types";
 import type { Product, UnitType } from "../products/types";
-import { formatMajor, parseMoney } from "../../lib/format";
-import { baseUnitsText, parseBaseUnits, toAscii } from "../stock/quantity";
+import { formatMajor, parseMoney, toAscii } from "../../lib/format";
+import { baseUnitsText, parseBaseUnits } from "../stock/quantity";
 import { MAX_PACK_COST_MINOR, MAX_PACK_SIZE, MAX_PACKS, type Order, type OrderLine, type OrderLineIn, type OrderUpdateBody } from "./types";
 
 /** One product of a draft as it is on the form: what is typed stays text until it is sent. */

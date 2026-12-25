@@ -1,12 +1,14 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
 import { ApiError, type ApiInit } from "../../api/client";
 import { initI18n } from "../../i18n";
 import { product, renderAt } from "../products/testUtils";
 import { SupplierListPage } from "./SupplierListPage";
 import { SupplierPage } from "./SupplierPage";
+import { supplyKey } from "../goods-in/receiptData";
 import { offer, supplier, supply } from "./testData";
 import type { Offer } from "./types";
 
@@ -457,5 +459,49 @@ describe("focus and refetches", () => {
     });
     expect(queryClient.getQueryState(["suppliers", "detail", "v1"])?.status).toBe("error");
     expect(screen.getByLabelText("Notes")).toHaveValue("typed");
+  });
+});
+
+describe("what else a save touches", () => {
+  afterEach(() => onlineManager.setOnline(true));
+  const known = (view: ReturnType<typeof renderAt>) => {
+    view.queryClient.setQueryData(supplyKey("p1"), supply());
+    return () => view.queryClient.getQueryState(supplyKey("p1"))!.isInvalidated;
+  };
+
+  it("a changed or removed product is read again by the page that receives goods", async () => {
+    backend((_, init) => (init.method ? offer() : undefined));
+    const view = renderAt("/suppliers/v1", routes, MANAGER);
+    let old = known(view);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit MILK1" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(old()).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    old = known(view);
+    expect(old()).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Remove MILK1" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(old()).toBe(true));
+  });
+
+  it("without a connection a save does not wait in silence, and it has a time limit", async () => {
+    backend((_, init) => {
+      if (init.method) throw new ApiError(0, "network_error", "x");
+    });
+    renderAt("/suppliers/v1", routes, MANAGER);
+    await userEvent.type(await screen.findByLabelText("Notes"), "Closed on Friday");
+    await screen.findByRole("button", { name: "Edit MILK1" });
+    onlineManager.setOnline(false);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/server/i);
+    await userEvent.click(screen.getByRole("button", { name: "Edit MILK1" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(/server/i);
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Back" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove MILK1" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(sent("DELETE")).toHaveLength(1));
+    expect(sent("PUT")).toHaveLength(2);
+    for (const [path, init] of mocked.mock.calls) if (init?.method) expect(init.signal, path).toBeDefined();
   });
 });

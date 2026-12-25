@@ -9,10 +9,13 @@ import { apiErrorText } from "../../lib/errors";
 import { useFocusInvalid } from "../../lib/focus";
 import type { Product } from "../products/types";
 import { ProductPicker } from "../promotions/ProductPicker";
-import { toAscii } from "../stock/quantity";
 import { OfferDialog } from "./OfferDialog";
 import { OfferTable } from "./OfferTable";
 import type { Offer, OfferPage, Supplier, SupplierIn, Supply } from "./types";
+import { timeoutSignal } from "../../lib/timeoutSignal";
+import { ALWAYS, read, WRITE_MS } from "../goods-in/receiptData";
+import { refreshSupply } from "./refreshSupply";
+import { toAscii } from "../../lib/format";
 
 const TEXTS = ["contact_name", "phone", "email", "address", "notes"] as const;
 type Draft = Record<"code" | "name" | "lead_time" | (typeof TEXTS)[number], string> & { active: boolean };
@@ -65,19 +68,17 @@ function SupplierForm({ supplier }: { supplier: Supplier | null }) {
   const unchanged = base !== null && Object.keys(changed).length === 0;
 
   const save = useMutation({
+    ...ALWAYS,
     mutationFn: async () => {
-      if (base === null) return apiFetch<Supplier>("/api/suppliers", { method: "POST", json: body });
+      if (base === null) return apiFetch<Supplier>("/api/suppliers", { method: "POST", json: body, signal: timeoutSignal(WRITE_MS) });
       // PUT replaces every field: send what is stored now with only our own changes on top.
-      const latest = await apiFetch<Supplier>(`/api/suppliers/${base.id}`);
+      const latest = await read<Supplier>(`/api/suppliers/${base.id}`);
       const json = { ...bodyOf(draftOf(latest)), ...changed };
-      return apiFetch<Supplier>(`/api/suppliers/${base.id}`, { method: "PUT", json });
+      return apiFetch<Supplier>(`/api/suppliers/${base.id}`, { method: "PUT", json, signal: timeoutSignal(WRITE_MS) });
     },
     onSuccess: async (saved) => {
       // Whether it is active also decides who is preferred for its products.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["suppliers"] }),
-        queryClient.invalidateQueries({ queryKey: ["products"] }),
-      ]);
+      await refreshSupply(queryClient);
       if (base === null) return navigate(`/suppliers/${saved.id}`, { replace: true });
       setDraft(draftOf(saved));
       setBase(saved);

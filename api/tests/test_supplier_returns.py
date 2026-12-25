@@ -255,6 +255,20 @@ def test_unknown_things_and_the_line_limit(world, monkeypatch):  # noqa: F811
     error(both, 422, "supplier_return_too_many_lines")
 
 
+def test_a_role_for_supplier_returns_alone_can_record_one(world, db, clock, client_as):  # noqa: F811
+    """The page reads the suppliers and scans the goods: no other permission is needed for it."""
+    manager, store, acme, milk, *_ = world
+    delivered(manager, acme, milk, 12)
+    keeper = buyer_with(db, clock, store, client_as, Permission.SUPPLIER_RETURNS_MANAGE)
+    assert acme["id"] in [s["id"] for s in ok(keeper.get("/api/suppliers"))["items"]]
+    found = ok(keeper.post("/api/stock/scan", json={"code": milk.sku}))
+    assert found["product_id"] == str(milk.id)
+    assert keeper.get(f"{RETURNS}/batches/{milk.id}").status_code == 200
+    returned(keeper, acme, item(milk, 1))
+    refused = keeper.post("/api/suppliers", json={"code": "Z", "name": "Z"})
+    error(refused, 403, "forbidden")
+
+
 def test_costs_need_costs_view(world, db, clock, client_as):  # noqa: F811
     manager, store, acme, milk, *_ = world
     delivered(manager, acme, milk, 12, pack_cost_minor=7776)  # 648 each

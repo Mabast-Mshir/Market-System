@@ -13,6 +13,9 @@ import { displayName } from "../products/types";
 import { displayQuantity } from "../stock/display";
 import { OfferDialog } from "./OfferDialog";
 import type { Offer } from "./types";
+import { timeoutSignal } from "../../lib/timeoutSignal";
+import { ALWAYS, WRITE_MS } from "../goods-in/receiptData";
+import { refreshSupply } from "./refreshSupply";
 
 /** Supplier rows, each named by the other side: the products of a supplier, or the suppliers of a
  *  product. Costs are shown only with costs.view. */
@@ -33,13 +36,10 @@ export function OfferTable({ offers, by, onRemoved }: {
   const [removing, setRemoving] = useState<Offer | null>(null);
 
   const remove = useMutation({
-    mutationFn: (o: Offer) => apiFetch(`/api/suppliers/${o.supplier_id}/products/${o.product_id}`, { method: "DELETE" }),
+    ...ALWAYS,
+    mutationFn: (o: Offer) => apiFetch(`/api/suppliers/${o.supplier_id}/products/${o.product_id}`, { method: "DELETE", signal: timeoutSignal(WRITE_MS) }),
     onSuccess: onRemoved,
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["suppliers"] }),
-        queryClient.invalidateQueries({ queryKey: ["products"] }),
-      ]),
+    onSettled: () => refreshSupply(queryClient),
   });
 
   const codeOf = (o: Offer) => (by === "product" ? o.sku : o.supplier_code);

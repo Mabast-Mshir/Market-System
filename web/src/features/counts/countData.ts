@@ -1,6 +1,8 @@
 import { useInfiniteQuery, useQuery, type InfiniteData, type QueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 import { apiFetch } from "../../api/client";
 import { timeoutSignal } from "../../lib/timeoutSignal";
+import { pollHeaders, useTimedReads, type Timed } from "../../lib/useTimedReads";
 import { ALWAYS, read } from "../goods-in/receiptData";
 import type { Count, Entry, EntryPage, ToCount } from "./types";
 
@@ -18,39 +20,46 @@ export const reviewPartKey = (id: string, version: number, part: string) => [...
 const ASK_MS = 6_000;
 
 /** Every page of a list. */
-export async function readAll<T>(path: string, ms?: number, enough: (last: T) => boolean = () => false): Promise<T[]> {
+export async function readAll<T>(path: string, ms?: number, enough: (last: T) => boolean = () => false, timed?: Timed): Promise<T[]> {
   const found: T[] = [];
   let cursor: string | null = null;
   do {
     const at: string = `${path}${path.includes("?") ? "&" : "?"}limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-    const page: { items: T[]; next_cursor: string | null } = ms === undefined ? await read(at) : await apiFetch(at, { signal: timeoutSignal(ms) });
+    const page: { items: T[]; next_cursor: string | null } = ms === undefined ? await read(at, timed) : await apiFetch(at, { signal: timeoutSignal(ms), headers: timed && pollHeaders(timed) });
     found.push(...page.items);
     cursor = page.next_cursor;
   } while (cursor && !enough(found[found.length - 1]));
   return found;
 }
 
+const EVERY: Partial<Record<string, number>> = { open: 20_000, review: 20_000, posting: 2_000 };
 /** Others count too, and somebody ends it: the page follows. */
-export const useCount = (id: string) =>
-  useQuery({
+export function useCount(id: string) {
+  const timed = useRef(false);
+  const query = useQuery({
     queryKey: countKey(id),
-    queryFn: () => read<Count>(`${URL}/${id}`),
-    refetchInterval: (query) => ({ open: 20_000, review: 20_000, posting: 2_000 })[query.state.data?.status as string] ?? false,
+    queryFn: () => read<Count>(`${URL}/${id}`, timed),
     staleTime: 0,
     ...ALWAYS,
   });
+  useTimedReads(timed, query.refetch, EVERY[query.data?.status ?? ""] ?? false);
+  return query;
+}
 
 /** Everyone's entries, the latest first. */
-export const useEntries = (id: string, live: boolean) =>
-  useInfiniteQuery({
+export function useEntries(id: string, live: boolean) {
+  const timed = useRef(false);
+  const query = useInfiniteQuery({
     queryKey: entriesKey(id),
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam }) => read<EntryPage>(`${URL}/${id}/entries${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`),
+    queryFn: ({ pageParam }) => read<EntryPage>(`${URL}/${id}/entries${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ""}`, timed),
     getNextPageParam: (last) => last.next_cursor,
-    refetchInterval: live ? 30_000 : false,
     staleTime: 0,
     ...ALWAYS,
   });
+  useTimedReads(timed, query.refetch, live ? 30_000 : false);
+  return query;
+}
 
 const ofProduct = (id: string, productId: string) => ({
   queryKey: ofProductKey(id, productId),
@@ -66,14 +75,17 @@ export const useOfProduct = (id: string, productId: string | undefined) =>
 export const askOfProduct = (client: QueryClient, id: string, productId: string) => client.fetchQuery(ofProduct(id, productId));
 
 /** The products the count waits for: those below zero, and those to be counted again. */
-export const useToCount = (id: string) =>
-  useQuery({
+export function useToCount(id: string) {
+  const timed = useRef(false);
+  const query = useQuery({
     queryKey: toCountKey(id),
-    queryFn: () => readAll<ToCount>(`${URL}/${id}/products`),
-    refetchInterval: 30_000,
+    queryFn: () => readAll<ToCount>(`${URL}/${id}/products`, undefined, undefined, timed),
     staleTime: 0,
     ...ALWAYS,
   });
+  useTimedReads(timed, query.refetch, 30_000);
+  return query;
+}
 
 type Pages = InfiniteData<EntryPage>;
 /** The best that this browser knows of a product: asked, or from the list on the page. */

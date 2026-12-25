@@ -109,6 +109,18 @@ describe("MarkdownPage", () => {
     expect(posts("/api/markdowns")[0][1]!.json.quantity_grams).toBe(1250);
   });
 
+  it("takes Arabic digits in the price, the weight and the number", async () => {
+    found = product({ unit_type: "weight" });
+    show();
+    await fill("٥٫٢٥");
+    await userEvent.type(screen.getByLabelText("Weight (kg)"), "١٫٢٥");
+    await userEvent.clear(screen.getByLabelText("Number of stickers"));
+    await userEvent.type(screen.getByLabelText("Number of stickers"), "٣");
+    await create();
+    await waitFor(() => expect(posts("/api/markdowns")).toHaveLength(1));
+    expect(posts("/api/markdowns")[0][1]!.json).toMatchObject({ price: "5.25", quantity_grams: 1250, label_count: 3 });
+  });
+
   it("shows field errors and sends nothing for bad input", async () => {
     show();
     await fill("5.001");
@@ -167,6 +179,23 @@ describe("stickers for a batch of the expiry list", () => {
     });
     expect(screen.getByRole("link", { name: "Back to the expiry dates" })).toHaveAttribute("href", "/stock/expiry");
     expect(screen.getByLabelText("Product")).toBeInTheDocument(); // the next ones are chosen by hand
+  });
+
+  it("prints when the answer comes late, but does not take the user back from another page", async () => {
+    const view = await open();
+    await userEvent.type(await screen.findByLabelText("Reduced price"), "5");
+    await screen.findByText(/Current price/);
+    let answer = () => {};
+    const usual = mocked.getMockImplementation()!;
+    mocked.mockImplementation(async (path, init) => {
+      if (path === "/api/markdowns" && init?.method === "POST") await new Promise<void>((r) => (answer = r));
+      return usual(path, init);
+    });
+    await create();
+    await act(() => view.router.navigate("/"));
+    await act(async () => answer());
+    await waitFor(() => expect(print).toHaveBeenCalled());
+    expect(view.router.state.location.pathname).toBe("/");
   });
 
   it("asks the weight of each for weighed goods, and says how many that makes", async () => {

@@ -11,6 +11,12 @@ import { apiErrorText } from "../../lib/errors";
 import { isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
 import { supplyImportKeys } from "./supplyImportKey";
+import { timeoutSignal } from "../../lib/timeoutSignal";
+import { ALWAYS } from "../goods-in/receiptData";
+import { refreshSupply } from "./refreshSupply";
+
+/** The server reads up to 100,000 lines: longer than any other save, but not for ever. */
+const IMPORT_MS = 5 * 60_000;
 
 type Check = components["schemas"]["SupplyCheck"];
 type Result = components["schemas"]["SupplyImportResult"];
@@ -65,21 +71,23 @@ export function SupplyImportPage() {
   const [maybe, setMaybe] = useState(false);
 
   const check = useMutation({
+    ...ALWAYS,
     mutationFn: async (from: File | Picked) => {
       const p = from instanceof File ? await read(from) : from;
       setPicked(p);
       setMaybe(supplyImportKeys.isUnknown(sigOf(p.content)));
-      return apiFetch<Check>("/api/supply/import/check", { method: "POST", body: form(p.copy) });
+      return apiFetch<Check>("/api/supply/import/check", { method: "POST", body: form(p.copy), signal: timeoutSignal(IMPORT_MS) });
     },
     onSuccess: () => setStale(null),
   });
   const apply = useMutation({
+    ...ALWAYS,
     mutationFn: async ({ p, rows }: { p: Picked; rows: number }): Promise<Result | null> => {
       const sig = sigOf(p.content);
       const batchId = keys.send(sig);
       try {
         const body = form(p.copy, { batch_id: batchId, expected_rows: String(rows) });
-        const stored = await apiFetch<Result>("/api/supply/import/apply", { method: "POST", body });
+        const stored = await apiFetch<Result>("/api/supply/import/apply", { method: "POST", body, signal: timeoutSignal(IMPORT_MS) });
         keys.recorded(sig);
         setMaybe(false);
         return stored;
@@ -103,8 +111,7 @@ export function SupplyImportPage() {
     },
     onSuccess: (r) => {
       if (!r) return;
-      void queryClient.invalidateQueries({ queryKey: ["products"] });
-      void queryClient.invalidateQueries({ queryKey: ["suppliers"] });
+      void refreshSupply(queryClient);
     },
   });
 

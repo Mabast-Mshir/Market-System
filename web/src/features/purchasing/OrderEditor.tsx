@@ -27,6 +27,8 @@ import {
 import { orderKeys, sendKeyed } from "./orderKeys";
 import { SendDialog } from "./SendDialog";
 import type { Order, OrderMade } from "./types";
+import { timeoutSignal } from "../../lib/timeoutSignal";
+import { ALWAYS, read, WRITE_MS } from "../goods-in/receiptData";
 
 type Column = "packs" | "pack" | "cost";
 /** What is typed over which version (null: a new order). */
@@ -116,18 +118,19 @@ export function OrderEditor({ order, restored, onDirty, onStored, onProblem }: {
   const name = (row: { name: Record<string, string> }) => displayName(row.name, store.default_locale);
 
   const save = useMutation({
+    ...ALWAYS,
     mutationFn: async ({ body, over }: { body: OrderBody; over: Order | null; sent: string; then?: () => void }): Promise<Saved> => {
       if (over === null) {
         const { replayed_at, ...made } = await sendKeyed(keys, JSON.stringify([store.id, "create", body]), (idempotency_key) =>
-          apiFetch<OrderMade>("/api/purchase-orders", { method: "POST", json: { ...body, idempotency_key } }));
+          apiFetch<OrderMade>("/api/purchase-orders", { method: "POST", json: { ...body, idempotency_key }, signal: timeoutSignal(WRITE_MS) }));
         return { saved: made, replayedAt: replayed_at };
       }
       const path = `/api/purchase-orders/${over.id}`;
       try {
-        return { saved: await apiFetch<Order>(path, { method: "PUT", json: { ...body, expected_updated_at: over.updated_at } }) };
+        return { saved: await apiFetch<Order>(path, { method: "PUT", json: { ...body, expected_updated_at: over.updated_at }, signal: timeoutSignal(WRITE_MS) }) };
       } catch (e) {
         if (!(e instanceof ApiError) || (e.code !== "order_changed" && e.code !== "order_not_draft")) throw e;
-        const now = await apiFetch<Order>(path);
+        const now = await read<Order>(path);
         return now.status === "draft" && holds(now, body) ? { saved: now } : { conflict: now };
       }
     },
@@ -211,7 +214,7 @@ export function OrderEditor({ order, restored, onDirty, onStored, onProblem }: {
 
   /** The draft as it is now, taken over by the form; null if it is no draft any more. */
   async function reread(): Promise<Order | null> {
-    const now = await apiFetch<Order>(`/api/purchase-orders/${base!.id}`);
+    const now = await read<Order>(`/api/purchase-orders/${base!.id}`);
     if (!mounted.current) return null;
     if (now.status !== "draft") {
       onProblem(null, now);
@@ -226,6 +229,7 @@ export function OrderEditor({ order, restored, onDirty, onStored, onProblem }: {
       const sent = await apiFetch<Order>(`/api/purchase-orders/${version.id}/send`, {
         method: "POST",
         json: { expected_updated_at: version.updated_at },
+        signal: timeoutSignal(WRITE_MS),
       });
       onStored(sent);
       return null;

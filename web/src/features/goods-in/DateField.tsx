@@ -1,7 +1,7 @@
 import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { toAscii } from "../stock/quantity";
 import type { DateText } from "./lines";
+import { toAscii } from "../../lib/format";
 
 const PARTS = [["d", "day", 2], ["m", "month", 2], ["y", "year", 4]] as const;
 

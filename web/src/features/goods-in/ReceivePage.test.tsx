@@ -13,6 +13,7 @@ import { offer, supply } from "../suppliers/testData";
 import { fakeTabs } from "../../test/fakeTabs";
 import { DifferencesPage } from "./DifferencesPage";
 import { ReceivePage } from "./ReceivePage";
+import { supplyKey } from "./receiptData";
 import { difference, receipt, receiptLine } from "./testData";
 import type { Difference, Receipt, StockScan } from "./types";
 import { withoutIds } from "../../test/withoutIds";
@@ -1211,5 +1212,56 @@ describe("a finished delivery", () => {
     expect(left).toHaveTextContent(/Milk.*24 pieces/);
     await userEvent.click(within(left).getByRole("button", { name: "I have noted it" }));
     expect(screen.queryByRole("region", { name: "Not in this delivery" })).toBeNull();
+  });
+});
+
+describe("what else a finished or corrected delivery touches", () => {
+  /** Product pages, supplier pages, what is known of packs, and the list of deliveries. */
+  const KEYS = [["products", "detail", "p1"], ["suppliers", "products", "v1"], supplyKey("p7"), ["goods-in", "list"]];
+  const known = ({ queryClient }: ReturnType<typeof renderAt>) => {
+    for (const key of KEYS) queryClient.setQueryData(key, {});
+    return () => KEYS.filter((key) => queryClient.getQueryState(key)!.isInvalidated);
+  };
+
+  it("finishing one: all of them are read again", async () => {
+    stored = receipt({ lines: [receiptLine({ quantity: 24 })] });
+    const posted = receipt({ status: "posted", number: "GR-000001", posted_at: "2026-12-25T10:00:00Z", lines: stored.lines });
+    backend((path, init) => (path === "/api/goods-in/r1/post" && init.method === "POST" ? { receipt: (stored = posted), differences } : undefined));
+    const old = known(renderAt("/goods-in/r1/differences", routes, CLERK));
+    await waitFor(() => expect(button("Finish delivery")).toBeEnabled());
+    await userEvent.click(button("Finish delivery"));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Finish delivery" }));
+    await screen.findByRole("heading", { name: /GR-000001/ });
+    expect(old()).toEqual(KEYS);
+  });
+
+  it("correcting one: likewise", async () => {
+    stored = receipt({ status: "posted", number: "GR-000001", posted_at: "2026-12-25T08:00:00Z", lines: [receiptLine()] });
+    backend((path) => (path.endsWith("/correct") ? { receipt: stored, differences: [], replayed_at: null } : undefined));
+    const old = known(renderAt("/goods-in/r1", routes, [...CLERK, "goods_in.correct", "costs.view"]));
+    await userEvent.click(await screen.findByRole("button", { name: "Correct Milk" }));
+    await typeIn("Pieces that really came, good ones", "10");
+    await typeIn("Reason", "Two were missing");
+    await userEvent.click(button("Save the correction"));
+    await waitFor(() => expect(old()).toEqual(KEYS));
+  });
+});
+
+describe("reads that nobody asked for", () => {
+  it("say that they are a poll; the user's own reads and saves do not", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { queryClient } = renderAt("/goods-in/r1", routes, CLERK);
+    await scan("milk");
+    await typeIn("How many packs", "2");
+    await userEvent.click(button("Save line"));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    const polls = () => mocked.mock.calls.map(([path, init]) => [path, new Headers(init?.headers).get("X-Background-Poll")] as const);
+    expect(polls().filter(([, poll]) => poll !== null)).toEqual([]);
+    mocked.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(polls()).toEqual([["/api/goods-in/r1", "1"]]);
+    await act(() => queryClient.refetchQueries({ queryKey: ["goods-in", "detail"] })); // as after a save
+    expect(polls().at(-1)).toEqual(["/api/goods-in/r1", null]);
   });
 });

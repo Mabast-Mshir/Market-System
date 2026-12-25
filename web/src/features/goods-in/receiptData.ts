@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { apiFetch } from "../../api/client";
 import type { LineQueue, Snapshot } from "../../lib/pendingLines";
 import { timeoutSignal } from "../../lib/timeoutSignal";
+import { pollHeaders, useTimedReads, type Timed } from "../../lib/useTimedReads";
+import { refreshSupply } from "../suppliers/refreshSupply";
 import type { Supply } from "../suppliers/types";
 import type { Order } from "../purchasing/types";
 import type { Receipt, ReceiptLine } from "./types";
@@ -14,16 +16,26 @@ export const ALWAYS = { networkMode: "always" } as const;
 export const READ_MS = 20_000;
 /** Finishing 300 lines takes the server some seconds. No answer by then: it may be done or not. */
 export const WRITE_MS = 60_000;
-export const read = <T,>(path: string) => apiFetch<T>(path, { signal: timeoutSignal(READ_MS) });
+export const read = <T,>(path: string, timed?: Timed) =>
+  apiFetch<T>(path, { signal: timeoutSignal(READ_MS), headers: timed && pollHeaders(timed) });
 
-export const useReceipt = (id: string) =>
-  useQuery({
+export function useReceipt(id: string) {
+  const timed = useRef(false);
+  const query = useQuery({
     queryKey: receiptKey(id),
-    queryFn: () => read<Receipt>(`/api/goods-in/${id}`),
-    refetchInterval: (query) => (query.state.data?.status === "draft" ? 30_000 : false), // what colleagues add
+    queryFn: () => read<Receipt>(`/api/goods-in/${id}`, timed),
     staleTime: 0,
     ...ALWAYS,
   });
+  useTimedReads(timed, query.refetch, query.data?.status === "draft" ? 30_000 : false); // what colleagues add
+  return query;
+}
+
+/** After a delivery was finished or corrected: stock, costs and packs may be others everywhere. */
+export function refreshAfterDelivery(client: QueryClient): void {
+  for (const key of [["orders"], ["stock"], ["suggestions"], ["goods-in", "list"]]) void client.invalidateQueries({ queryKey: key });
+  void refreshSupply(client);
+}
 
 /** A line that a colleague removed, or that was left out, takes its unchecked codes with it. */
 export function useChecksOfLines(id: string, read: { data?: Receipt; isFetchedAfterMount: boolean }, { queue, lines }: Snapshot & { queue: LineQueue }): void {

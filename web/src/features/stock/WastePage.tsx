@@ -202,7 +202,7 @@ export function WastePage() {
   /** Never recorded without a date unless there is none, or the clerk is not sure. */
   const askDate = open.length > 0 || batches.isError || draft?.asked === true || (draft !== null && draft.batch !== null);
   /** Counted by the shop's business day, as the expiry list does. */
-  const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
+  const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff);
   const early = (open.find((b) => b.id === batch)?.expiry_date ?? "") >= today;
   const reason = draft ? reasonOf(draft.why, store, early) : "";
   const units = !draft || looksScanned(draft.quantity) ? null : parseBaseUnits(draft.quantity, draft.product.unit_type);

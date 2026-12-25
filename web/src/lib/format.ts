@@ -31,13 +31,21 @@ export function formatQuantity(q: number, unitType: "each" | "weight", locale: s
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(q);
 }
 
+/** Arabic-Indic and Persian digits and the Arabic decimal separator, as plain ASCII. */
+export function toAscii(input: string): string {
+  return input
+    .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[\u06f0-\u06f9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+    .replace(/\u066b/g, ".");
+}
+
 /**
  * Parses an amount typed in major units ("0.25") into integer minor units (25) for the store's
  * currency exponent. Returns null for anything not exactly representable: signs, thousands
- * separators, too many decimals, non-ASCII digits, or beyond the safe-integer range.
+ * separators, too many decimals, or beyond the safe-integer range.
  */
 export function parseMoney(text: string, exponent: number): number | null {
-  const m = /^([0-9]+)(?:\.([0-9]+))?$/.exec(text.trim());
+  const m = /^([0-9]+)(?:\.([0-9]+))?$/.exec(toAscii(text.trim()));
   if (!m) return null;
   const frac = m[2] ?? "";
   if (frac.length > exponent) return null;

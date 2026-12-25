@@ -7,12 +7,6 @@ export type MovementType =
   | "unknown_loss" | "count_correction" | "transfer_in" | "transfer_out" | "opening_balance"
   | "receipt_correction";
 
-export const MOVEMENT_TYPES: readonly MovementType[] = [
-  "received", "sold", "customer_return", "supplier_return", "damaged", "expired",
-  "unknown_loss", "count_correction", "transfer_in", "transfer_out", "opening_balance",
-  "receipt_correction",
-];
-
 /** Largest allowed size of one quantity change, in base units (pieces or grams). */
 export const MAX_DELTA = 10 ** 12;
 

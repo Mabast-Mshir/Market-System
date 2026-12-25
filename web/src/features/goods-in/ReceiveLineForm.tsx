@@ -47,7 +47,7 @@ export function ReceiveLineForm({ form, onForm, stored, supplierId, orderLine, o
     cost: priced ? { pack: priced.pack_size, minor: priced.pack_cost_minor! } : null,
   };
   const read = readForm(form, known, exponent);
-  const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
+  const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff);
   const doubt = read.quantity === 0 ? null : doubtOf(read.date, today);
 
   const [tried, setTried] = useState<object | null>(null);

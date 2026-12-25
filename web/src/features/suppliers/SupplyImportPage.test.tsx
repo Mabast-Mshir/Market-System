@@ -1,10 +1,12 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
 import { ApiError, type ApiInit } from "../../api/client";
 import { clearSessionKeys } from "../../app/clearKeys";
 import { initI18n } from "../../i18n";
+import { supplyKey } from "../goods-in/receiptData";
 import { renderAt } from "../products/testUtils";
 import { SupplyImportPage } from "./SupplyImportPage";
 import { supplyImportKeys } from "./supplyImportKey";
@@ -235,5 +237,29 @@ describe("SupplyImportPage file", () => {
     await press();
     await screen.findByText("Import complete");
     expect(screen.getByRole("status")).toHaveFocus();
+  });
+});
+
+describe("SupplyImportPage and the rest", () => {
+  afterEach(() => onlineManager.setOnline(true));
+  it("the page that receives goods reads the packs again", async () => {
+    server(good);
+    const { queryClient } = show();
+    queryClient.setQueryData(supplyKey("p1"), {});
+    await pick();
+    await press();
+    await screen.findByText("Import complete");
+    expect(queryClient.getQueryState(supplyKey("p1"))!.isInvalidated).toBe(true);
+  });
+
+  it("without a connection neither the check nor the import waits in silence, and both have a time limit", async () => {
+    server(good, GONE());
+    show();
+    onlineManager.setOnline(false);
+    await pick();
+    await press();
+    expect(await screen.findByText(MAYBE)).toBeInTheDocument();
+    expect(mocked.mock.calls).toHaveLength(2);
+    for (const [path, init] of mocked.mock.calls) expect(init?.signal, path).toBeDefined();
   });
 });

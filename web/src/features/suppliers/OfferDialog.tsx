@@ -9,14 +9,16 @@ import { Field } from "../../components/Field";
 import { formatUnitCost, unitCostMicro } from "../../lib/cost";
 import { apiErrorText } from "../../lib/errors";
 import { useFocusInvalid } from "../../lib/focus";
-import { amountExample, formatMajor, formatMoney, parseMoney } from "../../lib/format";
+import { amountExample, formatMajor, formatMoney, parseMoney, toAscii } from "../../lib/format";
 import { displayName, type Product } from "../products/types";
 import { displayQuantity } from "../stock/display";
-import { baseUnitsText, parseBaseUnits, toAscii } from "../stock/quantity";
+import { baseUnitsText, parseBaseUnits } from "../stock/quantity";
 import type { Offer, OfferIn, Supplier } from "./types";
+import { timeoutSignal } from "../../lib/timeoutSignal";
+import { ALWAYS, WRITE_MS } from "../goods-in/receiptData";
+import { refreshSupply } from "./refreshSupply";
+import { MAX_PACK_COST_MINOR, MAX_PACK_SIZE } from "../purchasing/types";
 
-const MAX_PACK_SIZE = 1_000_000;
-const MAX_PACK_COST_MINOR = 10 ** 12;
 
 /** Why a case barcode was refused, as the 409's details tell it; undefined for another error. */
 function caseProblem(e: unknown): string | undefined {
@@ -82,20 +84,17 @@ export function OfferDialog({ supplier, product, offer, onClose }: {
   const typed = cost.trim() === "" ? null : parseMoney(toAscii(cost), store.currency_exponent);
   const packCost = typed !== null && typed <= MAX_PACK_COST_MINOR ? typed : null;
 
-  const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["suppliers"] }),
-      queryClient.invalidateQueries({ queryKey: ["products"] }),
-    ]);
+  const refresh = () => refreshSupply(queryClient);
   function close() {
     if (met.current) void refresh();
     onClose();
   }
 
   const save = useMutation({
+    ...ALWAYS,
     mutationFn: async (body: OfferIn): Promise<{ current: Offer | null } | null> => {
       try {
-        await apiFetch<Offer>(`/api/suppliers/${supplier.id}/products/${product.id}`, { method: "PUT", json: body });
+        await apiFetch<Offer>(`/api/suppliers/${supplier.id}/products/${product.id}`, { method: "PUT", json: body, signal: timeoutSignal(WRITE_MS) });
       } catch (e) {
         const changed = changedTo(e);
         if (changed === null) throw e;

@@ -6,13 +6,13 @@ import { onSessionExpired } from "../api/queryClient";
 import { useAuth } from "../app/auth";
 import { displayName } from "../features/products/types";
 import { ProductPicker } from "../features/promotions/ProductPicker";
-import { toAscii } from "../features/stock/quantity";
 import { apiErrorText } from "../lib/errors";
 import { lookUp, notAsked } from "../lib/knownCodes";
 import { isUnknownOutcome } from "../lib/outcome";
 import { editable, listenForScans } from "../lib/scanBurst";
 import type { Moment } from "../lib/moment";
 import { useMounted } from "../lib/useMounted";
+import { toAscii } from "../lib/format";
 
 type Scan = components["schemas"]["StockScan"];
 /** An entry of a count that had no answer yet. */

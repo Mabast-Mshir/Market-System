@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
@@ -227,5 +228,23 @@ describe("SuggestionsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await item("Milk")).toBeInTheDocument();
     expect(screen.getByText(/^Calculated/)).toBeInTheDocument();
+  });
+});
+
+describe("without a connection", () => {
+  afterEach(() => onlineManager.setOnline(true));
+  it("neither an order nor a refresh waits in silence, and both have a time limit", async () => {
+    backend((_, init) => {
+      if (init.method === "POST") throw new ApiError(0, "network_error", "x");
+    });
+    renderAt("/", routes, MANAGER);
+    await item("Milk");
+    onlineManager.setOnline(false);
+    await userEvent.click(screen.getByRole("button", { name: /^Create order/ }));
+    await waitFor(() => expect(orders()).toHaveLength(1));
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    const posts = () => mocked.mock.calls.filter(([, i]) => i?.method === "POST");
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    for (const [path, init] of posts()) expect(init!.signal, path).toBeDefined();
   });
 });

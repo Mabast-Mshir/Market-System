@@ -48,10 +48,12 @@ describe("parseMoney", () => {
     expect(parseMoney("12", 2)).toBe(1200);
     expect(parseMoney("12.5", 2)).toBe(1250);
     expect(parseMoney("250", 0)).toBe(250);
+    expect(parseMoney("٢٫٥", 2)).toBe(250);
+    expect(parseMoney("۲۵", 2)).toBe(2500);
     expect(parseMoney(" 1.250 ", 3)).toBe(1250);
   });
   it("rejects anything it cannot read exactly", () => {
-    for (const bad of ["", "abc", "-1", "1,5", "0.255", "1.5", "1e3", "٢٥", ".5", "1."]) {
+    for (const bad of ["", "abc", "-1", "1,5", "0.255", "1.5", "1e3", "٢,٥", ".5", "1."]) {
       expect(parseMoney(bad, bad === "1.5" ? 0 : 2), bad).toBeNull();
     }
     expect(parseMoney("9007199254740992", 0)).toBeNull();

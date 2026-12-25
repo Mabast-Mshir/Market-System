@@ -1,9 +1,9 @@
-import { formatMajor, parseMoney } from "../../lib/format";
+import { formatMajor, parseMoney, toAscii } from "../../lib/format";
 import type { LineProduct, LineRef, LineValues, PendingLine } from "../../lib/pendingLines";
 import type { Remembered } from "../../lib/knownCodes";
 import { unitCostMicro } from "../../lib/cost";
 import { MAX_PACK_COST_MINOR, MAX_PACK_SIZE, type Order } from "../purchasing/types";
-import { baseUnitsText, parseBaseUnits, toAscii } from "../stock/quantity";
+import { baseUnitsText, parseBaseUnits } from "../stock/quantity";
 import type { ReceiptLine } from "./types";
 
 /** A line of the delivery as the page shows it: the clerk's own version while it is pending. */

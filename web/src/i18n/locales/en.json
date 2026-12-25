@@ -2168,7 +2168,6 @@
     "pastDate": "Past its date",
     "notOrdered": "Not on the order",
     "extraNote": "Not on the order. It is recorded as an extra.",
-    "orderedNote": "Still to come: {{quantity}}",
     "moreThanOrdered": "This is {{quantity}} more than ordered",
     "note": "Delivery note number",
     "noteNone": "none",
@@ -2199,7 +2198,6 @@
       "packSize": "Pieces in one pack",
       "equals": "= {{quantity}}",
       "all": "All that is still to come: {{quantity}}",
-      "goodHint": "Good ones only. Damaged ones go below.",
       "addDamaged": "Some are damaged",
       "damaged": {
         "each": "Damaged pieces, not put into stock",

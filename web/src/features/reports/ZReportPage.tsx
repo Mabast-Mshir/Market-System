@@ -22,7 +22,7 @@ export function ZReportPage() {
   const { me, can } = useAuth();
   const store = me!.store;
   const [day, setDay] = useState(() =>
-    businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00"),
+    businessDayAt(new Date(), store.timezone, store.business_day_cutoff),
   );
   const [till, setTill] = useState(WHOLE_STORE);
   const money = (minor: number) => formatMoney(minor, store.currency_exponent, store.currency_code, i18n.language);

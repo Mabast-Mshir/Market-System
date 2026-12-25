@@ -191,7 +191,7 @@ function Draft({ receipt, stale, onUnfinished }: {
     }
     if (form) {
       const { values, date } = readForm(form, knownOf(form.product), exponent);
-      const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
+      const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff);
       const untouched = !typed && form.scans === 0 && form.line !== null;
       const plausible = values !== null && !hardlyRight(values.quantity + values.damaged_quantity, form.product.unit_type, expected(form.product, form.line?.id));
       const complete = !typed && plausible && form.memory.length === 0 && form.counted && form.product.track_expiry !== null && values !== null && doubtOf(date, today) === null;
@@ -262,7 +262,7 @@ function Draft({ receipt, stale, onUnfinished }: {
   });
 
   const open_ = order?.lines.filter((ln) => (waiting.get(ln.product_id) ?? 0) > 0) ?? [];
-  const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
+  const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff);
   const faulty = ({ product, values: v }: Row) => v.quantity > 0 && (v.expiry_date === null ? product.track_expiry === true : v.expiry_date < today);
   const differs = (row: Row) => pending.checks.filter((c) => c.lineId === row.id && c.differs);
   const urgent = (row: Row) => (row.pending?.problem || differs(row).length > 0 ? 0 : faulty(row) ? 1 : row.pending?.state === "unsaved" ? 2 : 3);

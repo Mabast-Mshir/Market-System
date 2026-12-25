@@ -1,18 +1,10 @@
-import { formatMajor } from "../../lib/format";
+import { formatMajor, toAscii } from "../../lib/format";
 import { MAX_DELTA, SIGNS, type MovementType } from "./permissions";
 
 export type QuantityError = "invalid" | "signFixed" | "decimals" | "zero" | "tooLarge";
 export type QuantityResult = { ok: true; delta: number } | { ok: false; error: QuantityError };
 
 const FORMAT = /^(-)?(\d+)(?:\.(\d*))?$/;
-
-/** Arabic-Indic and Persian digits and the Arabic decimal separator, as plain ASCII. */
-export function toAscii(input: string): string {
-  return input
-    .replace(/[\u0660-\u0669]/g, (c) => String(c.charCodeAt(0) - 0x0660))
-    .replace(/[\u06f0-\u06f9]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
-    .replace(/\u066b/g, ".");
-}
 
 /**
  * Turns what the user typed (pieces, or kilograms for weighed goods) into the signed integer

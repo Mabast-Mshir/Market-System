@@ -19,7 +19,7 @@ import { LineChanges, sameLines } from "./LineChanges";
 import { asDamaged, productOf, valuesOf } from "./lines";
 import { PendingNotice } from "./PendingNotice";
 import { OneTab } from "./OneTab";
-import { ALWAYS, read, receiptKey, useChecksOfLines, useOrder, useReceipt, WRITE_MS } from "./receiptData";
+import { ALWAYS, read, receiptKey, refreshAfterDelivery, useChecksOfLines, useOrder, useReceipt, WRITE_MS } from "./receiptData";
 import type { Difference, Posted, ReceiptLine } from "./types";
 import { useWords } from "./words";
 
@@ -74,7 +74,7 @@ function Differences({ id }: { id: string }) {
       queue.setFinishing(false);
       queue.dropChecks();
       queue.retry(); // a line that came too late is refused, and then shown as not in this delivery
-      for (const key of [["orders"], ["stock"], ["suggestions"], ["goods-in", "list"], ["products"]]) void queryClient.invalidateQueries({ queryKey: key });
+      refreshAfterDelivery(queryClient);
       if (!mounted.current) return void queryClient.invalidateQueries({ queryKey: receiptKey(id) });
       queryClient.setQueryData(receiptKey(id), now); // this page then gives way to the finished delivery
     },
@@ -136,7 +136,7 @@ function Differences({ id }: { id: string }) {
 
   const lines = receipt?.lines ?? [];
   const busy = new Set(pending.lines.map((l) => l.id));
-  const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
+  const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff);
   const entering = lines.filter((l) => l.quantity > 0 && !busy.has(l.id));
   const undated = entering.filter((l) => l.expiry_date === null && (l.track_expiry || refused.includes(l.id)));
   const passed = entering.filter((l) => l.expiry_date !== null && (l.expiry_date < today || refused.includes(l.id)));

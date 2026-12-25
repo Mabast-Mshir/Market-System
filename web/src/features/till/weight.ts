@@ -1,3 +1,5 @@
+import { toAscii } from "../../lib/format";
+
 export const MAX_GRAMS = 100_000;
 export const MAX_EACH = 9_999;
 
@@ -12,7 +14,7 @@ export function parseKgToGrams(text: string): number | null {
 
 /** Like parseKgToGrams but accepts 0 and anything above 100 kg (for the "lower than before" check). */
 export function parseKgUnbounded(text: string): number | null {
-  const m = /^([0-9]+)(?:\.([0-9]{1,3}))?$/.exec(text.trim());
+  const m = /^([0-9]+)(?:\.([0-9]{1,3}))?$/.exec(toAscii(text.trim()));
   if (!m) return null;
   const grams = Number(m[1]) * 1000 + Number((m[2] ?? "").padEnd(3, "0"));
   return Number.isSafeInteger(grams) ? grams : null;

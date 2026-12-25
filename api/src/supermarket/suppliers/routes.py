@@ -30,6 +30,7 @@ READ_PERMISSIONS = (
     Permission.SUPPLIERS_MANAGE,
     Permission.PURCHASE_ORDERS_MANAGE,
     Permission.GOODS_IN_RECEIVE,
+    Permission.SUPPLIER_RETURNS_MANAGE,
 )
 _read = require_any(*READ_PERMISSIONS)
 ReadCtx = Annotated[Ctx, Depends(_read, scope="function")]
@@ -45,6 +46,7 @@ ScanCtx = Annotated[
             Permission.GOODS_IN_RECEIVE,
             Permission.STOCK_COUNTS_COUNT,
             Permission.STOCK_RECORD_WASTE,
+            Permission.SUPPLIER_RETURNS_MANAGE,
         ),
         scope="function",
     ),

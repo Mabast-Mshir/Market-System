@@ -13,4 +13,4 @@ export type Supply = Schemas["SupplyOut"];
 export type SupplyIn = Schemas["SupplyIn"];
 
 /** Any of these lets a user read suppliers and a product's supply (suppliers/routes.py). */
-export const SUPPLIER_READ = ["suppliers.manage", "purchase_orders.manage", "goods_in.receive"] as const;
+export const SUPPLIER_READ = ["suppliers.manage", "purchase_orders.manage", "goods_in.receive", "supplier_returns.manage"] as const;

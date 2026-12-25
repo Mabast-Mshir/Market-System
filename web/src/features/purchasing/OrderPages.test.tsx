@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Link, Route } from "react-router-dom";
@@ -729,5 +730,21 @@ describe("an order that was sent", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: /PO-000001/ })).toHaveTextContent("Cancelled"));
     expect(sent("POST")[1][1]).toEqual({ expected_updated_at: LATER });
     expect(screen.queryByText(/changed meanwhile/)).toBeNull();
+  });
+});
+
+describe("without a connection", () => {
+  afterEach(() => onlineManager.setOnline(true));
+  it("a draft does not wait in silence to be saved, and has a time limit", async () => {
+    backend((_, init) => {
+      if (init.method === "PUT") throw new ApiError(0, "network_error", "x");
+    });
+    renderAt("/orders/o1", routes, MANAGER);
+    await type("Packs: Milk", "5");
+    onlineManager.setOnline(false);
+    await userEvent.click(button("Save draft"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/server/i);
+    expect(sent("PUT")).toHaveLength(1);
+    for (const [path, init] of mocked.mock.calls) if (init?.method === "PUT") expect(init.signal, path).toBeDefined();
   });
 });

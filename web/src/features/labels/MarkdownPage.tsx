@@ -11,7 +11,7 @@ import { useLeaveGuard } from "../../components/LeaveGuard";
 import { StackTable } from "../../components/StackTable";
 import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
-import { amountExample, formatDateTime, formatMoney, parseMoney } from "../../lib/format";
+import { amountExample, formatDateTime, formatMoney, parseMoney, toAscii } from "../../lib/format";
 import { isSettled, isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
 import { timeoutSignal } from "../../lib/timeoutSignal";
@@ -26,6 +26,7 @@ import { parseKgToGrams } from "../till/weight";
 import type { Markdown, MarkdownPageData, StickerPrint } from "./api";
 import { markdownKeys } from "./markdownKeys";
 import { printStickers } from "./MarkdownStickers";
+import { useMounted } from "../../lib/useMounted";
 
 type MarkdownIn = Omit<components["schemas"]["MarkdownIn"], "idempotency_key">;
 type Made = components["schemas"]["MarkdownMadeOut"];
@@ -117,7 +118,8 @@ function MarkdownForm({ batch, onLeaveBatch, onStart, onCreated }: {
   // With no room at all the server is asked again: stickers may have been cancelled meanwhile.
   const limit = short && roomFor(short) > 0 ? short : { remaining: short?.remaining || (batch?.quantity_remaining ?? 0), on_stickers: 0 };
   const most = batch ? roomFor(limit) : MAX_STICKERS;
-  const stickers = /^[0-9]+$/.test(count.trim()) ? Number(count) : 0;
+  const number = toAscii(count.trim());
+  const stickers = /^[0-9]+$/.test(number) ? Number(number) : 0;
   const errors = {
     price: parseMoney(price, store.currency_exponent) === null
       ? t("checkout.amountInvalid", { example: amountExample(store.currency_exponent) })
@@ -149,7 +151,7 @@ function MarkdownForm({ batch, onLeaveBatch, onStart, onCreated }: {
     onStart();
     create.mutate({
       product_id: product.id,
-      price: price.trim(),
+      price: toAscii(price.trim()),
       quantity_grams: grams,
       ...(batch ? { batch_id: batch.batch_id } : { use_by: useBy || null }),
       reason: reason.trim(),
@@ -230,7 +232,10 @@ export function MarkdownPage() {
   const batch = (state as { batch?: Expiring } | null)?.batch ?? null;
   const [fromList, setFromList] = useState(false);
   if (batch && !fromList) setFromList(true); // the way back stays when the stickers are made
-  const leaveBatch = () => void navigate(pathname, { replace: true, state: null });
+  const mounted = useMounted();
+  const leaveBatch = () => {
+    if (mounted.current) void navigate(pathname, { replace: true, state: null });
+  };
   const [created, setCreated] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<{ md: Markdown; name: string } | null>(null);
 

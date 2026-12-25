@@ -730,3 +730,28 @@ describe("handing over", () => {
     expect(await counted("Milk")).toHaveTextContent("Saved");
   });
 });
+
+describe("reads that nobody asked for", () => {
+  it("say that they are a poll; the user's own reads and saves do not", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    entries = [entry()];
+    extra = (path) => (path.startsWith("/api/stock-counts/c1/entries") && !path.includes("product_id")
+      ? { items: path.includes("cursor") ? [] : entries, next_cursor: path.includes("cursor") ? null : "more" } : undefined);
+    const { queryClient } = show();
+    await counted("Milk");
+    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    const polls = () => mocked.mock.calls.map(([path, init]) => [path.replace(/^.*c1/, "").replace(/\?limit=200$/, ""), new Headers(init?.headers).get("X-Background-Poll")] as const);
+    await waitFor(() => expect(polls().map(([path]) => path)).toContain("/entries?cursor=more"));
+    expect(polls().filter(([, poll]) => poll !== null)).toEqual([]);
+    mocked.mockClear();
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    // Every page of a list, too.
+    for (const path of ["", "/entries", "/entries?cursor=more", "/products"]) expect(polls(), path).toContainEqual([path, "1"]);
+    expect(polls().filter(([, poll]) => poll === null)).toEqual([]);
+    mocked.mockClear();
+    await act(() => queryClient.refetchQueries({ queryKey: ["counts"] }));
+    expect(polls().length).toBeGreaterThan(2);
+    expect(polls().filter(([, poll]) => poll !== null)).toEqual([]);
+  });
+});

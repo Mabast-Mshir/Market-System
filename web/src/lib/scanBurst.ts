@@ -1,5 +1,5 @@
 import { readDate } from "../features/goods-in/lines";
-import { toAscii } from "../features/stock/quantity";
+import { toAscii } from "./format";
 
 /** A code that is heard outside the scan box: so many digits, and nothing but digits. */
 const LENGTH = 8;

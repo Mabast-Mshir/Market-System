@@ -17,6 +17,8 @@ import { parseBaseUnits } from "../stock/quantity";
 import { orderKeys, sendKeyed } from "./orderKeys";
 import { reasonText } from "./reason";
 import { MAX_PACKS, type OrderMade, type SuggestedSupplier, type Suggestion, type SuggestionPage, type Suggestions } from "./types";
+import { timeoutSignal } from "../../lib/timeoutSignal";
+import { ALWAYS, WRITE_MS } from "../goods-in/receiptData";
 
 const PAGE = 200;
 /** With more suppliers than this only the first is open: each open one loads its products. */
@@ -99,9 +101,10 @@ function SupplierSection({ supplier, startOpen, onOrdered, refresh }: {
   };
 
   const order = useMutation({
+    ...ALWAYS,
     mutationFn: async (lines: { product_id: string; packs: number }[]) =>
       sendKeyed(keys, JSON.stringify([store.id, "suggested", supplier.supplier_id, lines]), (idempotency_key) =>
-        apiFetch<OrderMade>(`/api/purchase-suggestions/${supplier.supplier_id}/order`, { method: "POST", json: { lines, idempotency_key } })),
+        apiFetch<OrderMade>(`/api/purchase-suggestions/${supplier.supplier_id}/order`, { method: "POST", json: { lines, idempotency_key }, signal: timeoutSignal(WRITE_MS) })),
     onSuccess: (_, lines) => {
       onOrdered();
       setUnsure(null);
@@ -273,7 +276,8 @@ export function SuggestionsPage() {
   const mounted = useMounted();
   const query = useQuery({ queryKey: ["suggestions", "groups"], queryFn: () => apiFetch<Suggestions>("/api/purchase-suggestions") });
   const refresh = useMutation({
-    mutationFn: () => apiFetch<Suggestions>("/api/purchase-suggestions/refresh", { method: "POST" }),
+    ...ALWAYS,
+    mutationFn: () => apiFetch<Suggestions>("/api/purchase-suggestions/refresh", { method: "POST", signal: timeoutSignal(WRITE_MS) }),
     onSuccess: (now) => {
       if (mounted.current) queryClient.setQueryData(["suggestions", "groups"], now);
       return queryClient.invalidateQueries({ queryKey: ["suggestions", "products"] });
