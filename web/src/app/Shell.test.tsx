@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../i18n";
 import { AuthContext, type AuthValue, type Me } from "./auth";
+import { MENU } from "./menu";
 import { Shell } from "./Shell";
 
 const store = {
@@ -120,5 +121,85 @@ describe("Shell pricing navigation", () => {
     await initI18n("en");
     renderShell(permissions);
     expect(links()).toEqual(expected);
+  });
+});
+
+describe("Shell menu groups", () => {
+  const all = MENU.flatMap((g) => g.entries.flatMap((e) => e.permission));
+  const headings = () => within(screen.getByRole("navigation")).getAllByRole("list").map((l) => l.getAttribute("aria-labelledby")!)
+    .map((id) => document.getElementById(id)!.textContent);
+
+  it("puts the entries under headed groups, in this order", () => {
+    renderShell(all);
+    expect(headings()).toEqual(["Catalogue", "Prices", "Stock", "Buying", "Customers", "Reports", "Settings"]);
+    const buying = screen.getByRole("list", { name: "Buying" });
+    expect(within(buying).getAllByRole("link").map((l) => l.textContent)).toEqual(["Suppliers", "Supply file"]);
+  });
+
+  it("leaves out a group without a visible entry", () => {
+    renderShell(["stock.view"]);
+    expect(headings()).toEqual(["Stock"]);
+  });
+
+  it.each(["suppliers.manage", "purchase_orders.manage", "goods_in.receive"])("shows Suppliers with %s", (permission) => {
+    renderShell([permission]);
+    expect(screen.getByRole("link", { name: "Suppliers" })).toBeInTheDocument();
+    expect(Boolean(screen.queryByRole("link", { name: "Supply file" }))).toBe(permission === "suppliers.manage");
+  });
+
+  it("has every address once", () => {
+    const to = MENU.flatMap((g) => g.entries.map((e) => e.to));
+    expect(new Set(to).size).toBe(to.length);
+  });
+});
+
+describe("Shell menu drawer", () => {
+  const button = () => screen.getByRole("button", { name: "Menu", hidden: true });
+  const drawer = () => screen.queryByRole("dialog", { name: "Menu" });
+  const permissions = ["catalogue.view", "stock.view"];
+
+  it("opens and closes with the keyboard, and gives the focus back", async () => {
+    renderShell(permissions);
+    button().focus();
+    expect(button()).toHaveAttribute("aria-expanded", "false");
+    await userEvent.keyboard("{Enter}");
+    expect(drawer()).toContainElement(document.activeElement as HTMLElement);
+    expect(button()).toHaveAttribute("aria-expanded", "true");
+    // one menu at a time for a screen reader: the page behind is hidden
+    expect(screen.getAllByRole("navigation")).toHaveLength(1);
+    await userEvent.keyboard("{Escape}");
+    expect(drawer()).toBeNull();
+    expect(button()).toHaveFocus();
+  });
+
+  it("keeps the focus inside, both ways", async () => {
+    renderShell(permissions);
+    await userEvent.click(button());
+    const items = within(drawer()!).getAllByRole("link");
+    const first = within(drawer()!).getByRole("button", { name: "Close" });
+    items[items.length - 1].focus();
+    await userEvent.tab();
+    expect(first).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(items[items.length - 1]).toHaveFocus();
+  });
+
+  it("closes on an entry, also the one of this page", async () => {
+    renderShell(permissions);
+    for (const name of ["Stock", "Stock"]) {
+      await userEvent.click(button());
+      await userEvent.click(within(drawer()!).getByRole("link", { name }));
+      expect(drawer()).toBeNull();
+      expect(button()).toHaveFocus();
+    }
+  });
+
+  it("closes on the backdrop, not on a click inside", async () => {
+    renderShell(permissions);
+    await userEvent.click(button());
+    await userEvent.click(within(drawer()!).getByText("Catalogue"));
+    expect(drawer()).not.toBeNull();
+    await userEvent.click(drawer()!.parentElement!);
+    expect(drawer()).toBeNull();
   });
 });

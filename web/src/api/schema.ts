@@ -7104,6 +7104,8 @@ export interface components {
             offers_added: number;
             /** Offers Changed */
             offers_changed: number;
+            /** Replayed At */
+            replayed_at?: string | null;
             /** Rows */
             rows: number;
         };

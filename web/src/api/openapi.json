@@ -12615,6 +12615,18 @@
             "title": "Offers Changed",
             "type": "integer"
           },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          },
           "rows": {
             "title": "Rows",
             "type": "integer"

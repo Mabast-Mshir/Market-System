@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -107,8 +108,17 @@ function close(entry: Entry) {
  * data-autofocus, else the dialog itself), traps Tab and Shift+Tab, closes the top dialog on
  * Escape from anywhere, and returns focus to the element that opened it. Dialogs may nest.
  * (jsdom has no <dialog>.showModal, so this is built from an overlay.)
+ *
+ * With `side` it is a drawer at the inline start of the page (the right in Arabic), with a close
+ * button, and a click on the backdrop closes it too.
  */
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, onClose, side = false, children }: {
+  title: string;
+  onClose: () => void;
+  side?: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
   const titleId = useId();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -133,9 +143,26 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
 
   if (hostRef.current === null) return null;
   return createPortal(
-    <div className="dialog-backdrop">
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} className="panel dialog">
-        <h2 id={titleId}>{title}</h2>
+    <div
+      className={side ? "dialog-backdrop dialog-backdrop--side" : "dialog-backdrop"}
+      onClick={side ? (e) => e.target === e.currentTarget && onClose() : undefined}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={side ? "panel dialog dialog--side" : "panel dialog"}
+      >
+        {side ? (
+          <div className="dialog__head">
+            <h2 id={titleId}>{title}</h2>
+            <button type="button" className="btn" onClick={onClose}>{t("app.close")}</button>
+          </div>
+        ) : (
+          <h2 id={titleId}>{title}</h2>
+        )}
         {children}
       </div>
     </div>,

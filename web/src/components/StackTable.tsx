@@ -1,0 +1,31 @@
+import type { ReactNode } from "react";
+
+export type StackColumn = { label: string; num?: boolean };
+export type StackRow = { key: string; className?: string; cells: ReactNode[] };
+
+/**
+ * A table that never scrolls sideways: on a phone every row becomes a block with one line per
+ * cell, each beside its column's label. The roles are
+ * spelled out because a browser may drop them from a table that is not laid out as one.
+ */
+export function StackTable({ columns, rows }: { columns: StackColumn[]; rows: StackRow[] }) {
+  const align = (i: number) => (columns[i].num ? "num" : undefined);
+  return (
+    <table className="table table--stack" role="table">
+      <thead role="rowgroup">
+        <tr role="row">
+          {columns.map((c, i) => <th key={i} role="columnheader" className={align(i)}>{c.label}</th>)}
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {rows.map((row) => (
+          <tr key={row.key} role="row" className={row.className}>
+            {row.cells.map((cell, i) => (
+              <td key={i} role="cell" className={align(i)} data-label={columns[i].label || undefined}><div>{cell}</div></td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

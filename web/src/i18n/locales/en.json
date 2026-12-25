@@ -5,7 +5,8 @@
     "loading": "Loading…",
     "comingSoon": "This screen is coming soon.",
     "back": "Back",
-    "loadMore": "Load more"
+    "loadMore": "Load more",
+    "close": "Close"
   },
   "login": {
     "title": "Sign in",
@@ -34,12 +35,25 @@
     "customers": "Customers",
     "giftCards": "Gift cards",
     "cardLookup": "Card lookup",
-    "moneyOwed": "Money owed"
+    "moneyOwed": "Money owed",
+    "categories": "Categories",
+    "suppliers": "Suppliers",
+    "supplyImport": "Supply file",
+    "group": {
+      "catalogue": "Catalogue",
+      "prices": "Prices",
+      "stock": "Stock",
+      "buying": "Buying",
+      "customers": "Customers",
+      "reports": "Reports",
+      "settings": "Settings"
+    }
   },
   "shell": {
     "signOut": "Sign out",
     "skipToContent": "Skip to content",
-    "store": "Store"
+    "store": "Store",
+    "menu": "Menu"
   },
   "errors": {
     "invalid_credentials": "Invalid username or password",
@@ -1641,5 +1655,137 @@
       "pointsCount": "Points",
       "pointsValue": "Value"
     }
+  },
+  "suppliers": {
+    "title": "Suppliers",
+    "new": "New supplier",
+    "none": "No suppliers yet",
+    "back": "Back to suppliers",
+    "inactive": "Inactive",
+    "details": "Supplier details",
+    "readOnly": "You can view this supplier but not change it.",
+    "code": "Code",
+    "codeHint": "1 to 20 letters, digits or dashes. It is used in the import file.",
+    "name": "Name",
+    "contactName": "Contact person",
+    "phone": "Phone",
+    "email": "E-mail",
+    "address": "Address",
+    "notes": "Notes",
+    "leadTime": "Lead time in days",
+    "leadTimeHint": "How many days a delivery takes after you order",
+    "leadTimeShort": "Lead time (days)",
+    "active": "Active",
+    "inactiveNote": "An inactive supplier is kept, but is not the preferred supplier of any product.",
+    "create": "Create supplier",
+    "save": "Save",
+    "saved": "Saved",
+    "products": "Products from this supplier",
+    "noProducts": "No products yet",
+    "addProduct": "Add a product",
+    "offer": {
+      "product": "Product",
+      "supplier": "Supplier",
+      "supplierSku": "Supplier's item code",
+      "packSize": "Pack size",
+      "packCost": "Pack cost",
+      "unitCost": "Unit cost",
+      "caseBarcode": "Case barcode",
+      "preferred": "Preferred",
+      "per": {
+        "each": "{{cost}} each",
+        "weight": "{{cost}} per kg"
+      },
+      "edit": "Edit",
+      "editNamed": "Edit {{name}}",
+      "remove": "Remove",
+      "removeNamed": "Remove {{name}}",
+      "removeTitle": "Remove from supplier",
+      "removeConfirm": "{{supplier}} will no longer be listed for {{product}}. Its pack size and cost are removed too.",
+      "editTitle": "Edit supplier product",
+      "addTitle": "Add supplier product",
+      "packLabel": {
+        "each": "Pieces in one pack",
+        "weight": "Weight of one pack, in kg"
+      },
+      "packHint": {
+        "each": "A whole number, for example 24",
+        "weight": "In kilograms, not grams: 10 for 10 kg, 0.5 for 500 g"
+      },
+      "packInvalid": {
+        "each": "The pack size must be a whole number from 1 to 1,000,000",
+        "weight": "The weight of a pack must be from 0.001 to 1,000 kg, with at most 3 decimals"
+      },
+      "costLabel": "Cost of one pack ({{currency}})",
+      "costHint": "What you pay for the whole pack, for example {{example}}. Leave empty if you do not know it.",
+      "costPer": {
+        "each": "Cost per piece: {{cost}}",
+        "weight": "Cost per kg: {{cost}}"
+      },
+      "supplierSkuLabel": "Supplier's product code",
+      "caseLabel": "Barcode on the case",
+      "caseHint": "Scan the barcode of the whole box, not of one piece. Leave empty if there is none.",
+      "caseOfOther": "This barcode belongs to a case of another product",
+      "caseIsProduct": "This is the barcode of a product. A case needs a barcode of its own.",
+      "preferredLabel": "Preferred supplier for this product",
+      "inactiveNote": "This supplier is inactive, so it cannot be the preferred one."
+    }
+  },
+  "supply": {
+    "title": "Supply",
+    "suppliers": "Suppliers",
+    "noSuppliers": "No suppliers yet",
+    "nonePreferred": "No supplier is preferred. Edit one and tick \"Preferred supplier\".",
+    "addSupplier": "Add a supplier",
+    "chooseSupplier": "Choose a supplier",
+    "noMoreSuppliers": "Every active supplier is already listed.",
+    "levelsTitle": "Stock levels and expiry",
+    "min": {
+      "each": "Minimum level, in pieces",
+      "weight": "Minimum level, in kg"
+    },
+    "reorder": {
+      "each": "Reorder level, in pieces",
+      "weight": "Reorder level, in kg"
+    },
+    "minHint": "The stock you never want to go below",
+    "reorderHint": "Order more when the stock falls to this",
+    "bothLevels": "Give both levels, or leave both empty",
+    "levelInvalid": {
+      "each": "A stock level is a whole number, 0 or more",
+      "weight": "A stock level is 0 kg or more, with at most 3 decimals"
+    },
+    "track": "Track expiry dates",
+    "trackNamed": "Track expiry dates: {{name}}",
+    "trackHint": "If yes, the expiry date is asked for when goods arrive.",
+    "yes": "Yes",
+    "no": "No",
+    "asCategory": "As its category",
+    "asCategoryNow": "As its category (now: {{now}})",
+    "asAbove": "As the category above (now: {{now}})",
+    "notSet": "Not set ({{now}})",
+    "save": "Save",
+    "saveNamed": "Save {{name}}",
+    "saveLevels": "Save levels and expiry",
+    "saved": "Saved",
+    "categoriesTitle": "Categories",
+    "categoriesIntro": "Choose which categories track expiry dates. A product can have its own setting on its page.",
+    "noCategories": "No categories yet"
+  },
+  "supplyImport": {
+    "title": "Import suppliers and stock levels",
+    "intro": "Choose a CSV file with pack sizes, costs, case barcodes, stock levels and expiry settings. It is checked first; nothing changes until you press Import.",
+    "export": "Export current data",
+    "template": "Use the exported file as your template: it has the right columns.",
+    "units": "Pack sizes and stock levels are in pieces, or in grams for goods sold by weight (1 kg is 1000).",
+    "emptyCells": "An empty cell changes nothing.",
+    "closed": "Import large files when the shop is closed: the tills may have to wait while a large import is saved.",
+    "changes": "What will change",
+    "offers_added": "Supplier products added",
+    "offers_changed": "Supplier products changed",
+    "levels_changed": "Products with new stock levels",
+    "expiry_changed": "Products with a new expiry setting",
+    "nothing": "This file changes nothing: everything in it is already recorded.",
+    "maybe": "No answer came back: this file may already have been imported. Press Import again; it is never applied twice."
   }
 }

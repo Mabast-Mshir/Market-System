@@ -12,6 +12,7 @@ import hashlib
 import io
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -84,6 +85,8 @@ class SupplyImportResult:
     offers_changed: int
     levels_changed: int
     expiry_changed: int
+    # When it was first recorded, if this request was a repeat and recorded nothing new.
+    replayed_at: datetime | None = None
 
 
 @dataclass
@@ -467,7 +470,7 @@ def check_supply(ctx: Ctx, data: bytes) -> SupplyCheck:
 def _replay(ctx: Ctx, batch_id: UUID, sha256: str, expected_rows: int) -> SupplyImportResult | None:
     """The stored result if this batch was already applied; None if it has not been."""
     entry = ctx.session.execute(
-        select(AuditLog.after, AuditLog.store_id).where(
+        select(AuditLog.after, AuditLog.store_id, AuditLog.occurred_at).where(
             AuditLog.action == "supply.imported",
             AuditLog.entity_type == "supply_import",
             AuditLog.entity_id == str(batch_id),
@@ -480,7 +483,9 @@ def _replay(ctx: Ctx, batch_id: UUID, sha256: str, expected_rows: int) -> Supply
     if (entry.store_id, done["sha256"], done["rows"]) != asked:
         raise Conflict("This batch id was used for another file", code="idempotency_conflict")
     counts = {name: done[name] for name in Plan().counts()}
-    return SupplyImportResult(batch_id=batch_id, rows=done["rows"], **counts)
+    return SupplyImportResult(
+        batch_id=batch_id, rows=done["rows"], **counts, replayed_at=entry.occurred_at
+    )
 
 
 def apply_supply(

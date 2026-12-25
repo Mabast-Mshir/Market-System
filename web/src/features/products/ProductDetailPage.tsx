@@ -8,6 +8,7 @@ import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { BarcodeEditor } from "./BarcodeEditor";
 import { PricePanel } from "./PricePanel";
+import { SupplyPanel } from "./SupplyPanel";
 import { categoryLabel, type Category, type Product, type ProductStatus, type TaxClass, type UnitType } from "./types";
 
 const EXTRA_LOCALES = ["en", "ar"];
@@ -266,6 +267,7 @@ export function ProductDetailPage() {
       <ProductForm key={product.id} product={product} />
       <BarcodeEditor productId={product.id} barcodes={product.barcodes} canEdit={can("catalogue.edit")} />
       <PricePanel productId={product.id} />
+      <SupplyPanel key={`supply-${product.id}`} product={product} />
     </section>
   );
 }

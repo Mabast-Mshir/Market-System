@@ -10,6 +10,7 @@ import pytest
 from conftest import login
 from factories import (
     assert_purged,
+    assert_replay,
     make_product,
     make_store,
     make_user,
@@ -259,7 +260,8 @@ def test_apply_is_all_or_nothing_and_replays(world, db):
     # the same request again returns the first result, whatever changed since
     put_product(manager, suppliers["ACME"], a, pack_size=99)
     again = apply(manager, good, batch_id=batch_id)
-    assert again.status_code == 200 and again.json() == r.json()
+    assert again.status_code == 200
+    assert_replay(again.json(), r.json())
     assert offers(db)[("A1", "ACME")][1] == 99
     assert len(audits(db, "supply.imported")) == 1
     error(apply(manager, good, batch_id=batch_id, rows=2), 409, "idempotency_conflict")
@@ -679,7 +681,8 @@ def test_a_second_apply_of_a_batch_waits_then_replays(committed, app_engine, clo
         assert len(results) == 1
         s.commit()
     thread.join(timeout=30)
-    assert len(results) == 2 and results[0] == results[1]
+    assert len(results) == 2 and results[0].replayed_at is None
+    assert results[1] == dataclasses.replace(results[0], replayed_at=clock.now())
     assert results[0].offers_changed == 4
 
 
@@ -800,7 +803,8 @@ def test_a_replay_is_for_the_store_not_the_user(world, db, clock, client_as):
     first = apply(manager, file, batch_id=batch_id)
     assert first.status_code == 200, first.text
     again = apply(client_as("manager"), file, batch_id=batch_id)
-    assert again.status_code == 200 and again.json() == first.json()
+    assert again.status_code == 200
+    assert_replay(again.json(), first.json())
 
     elsewhere = make_store(db, clock, code="OTHER")
     user = make_user(db, clock, elsewhere)

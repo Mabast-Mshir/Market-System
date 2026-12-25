@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseQuantity } from "./quantity";
+import { baseUnitsText, parseBaseUnits, parseQuantity } from "./quantity";
 
 describe("parseQuantity", () => {
   it("converts kg strings to grams without float maths", () => {
@@ -37,4 +37,18 @@ describe("parseQuantity", () => {
     expect(parseQuantity("2", "each", "count_correction")).toEqual({ ok: true, delta: 2 });
     expect(parseQuantity("-1.5", "weight", "count_correction")).toEqual({ ok: true, delta: -1500 });
   });
+});
+
+describe("base units", () => {
+  it.each([
+    ["24", "each", 24], ["0", "each", 0], ["٢٤", "each", 24], ["1.5", "each", null], ["-3", "each", null],
+    ["10", "weight", 10_000], ["0.5", "weight", 500], ["٠٫٢٥", "weight", 250], ["0.0005", "weight", null],
+    ["", "weight", null], ["1.", "weight", null], ["99999999999999999999", "each", null],
+  ] as const)("%s (%s) is %s", (text, unit, units) => expect(parseBaseUnits(text, unit)).toBe(units));
+
+  it.each([[10_000, "10"], [500, "0.5"], [1250, "1.25"], [0, "0"], [100_000, "100"]])("%i g is typed %s", (units, text) => {
+    expect(baseUnitsText(units, "weight")).toBe(text);
+    expect(parseBaseUnits(text, "weight")).toBe(units);
+  });
+  it("pieces keep their zeros", () => expect(baseUnitsText(100, "each")).toBe("100"));
 });

@@ -6,6 +6,7 @@ import { stockAdjustKeys } from "../features/stock/stockAdjustKey";
 import { cardAdjustKeys } from "../features/stored-value/cardAdjustKey";
 import { cashMovementKeys, noSaleKeys } from "../features/till/drawerKeys";
 import { paymentKey, resetPaymentKey } from "../features/till/paymentKey";
+import { supplyImportKeys } from "../features/suppliers/supplyImportKey";
 import { returnKeys } from "../features/till/returnKey";
 import { clearSessionKeys } from "./clearKeys";
 
@@ -14,6 +15,7 @@ const SLOTS = [
   ["cash movement", cashMovementKeys],
   ["no-sale", noSaleKeys],
   ["price list", priceListKeys],
+  ["supply import", supplyImportKeys],
   ["points adjustment", adjustKeys],
   ["stock adjustment", stockAdjustKeys],
   ["card balance adjustment", cardAdjustKeys],
