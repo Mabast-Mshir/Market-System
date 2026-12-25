@@ -15,6 +15,7 @@ const job = (name: string, over = {}) => ({
 test("users, roles matrix and the backup banner work in RTL", async ({ page }) => {
   const puts: unknown[] = [];
   await page.route("**/api/auth/me", (r) => r.fulfill({ json: me }));
+  await page.route("**/api/stock/expiring/count", (r) => r.fulfill({ json: { count: 0, days: 3 } }));
   await page.route("**/api/ops/status", (r) =>
     r.fulfill({ json: { jobs: [job("backup", { stale: true }), job("partitions")] } }),
   );

@@ -73,6 +73,25 @@ describe("Shell", () => {
     expect(within(nav).getByRole("link", { name: "Checkout settings" })).toBeInTheDocument();
   });
 
+  it("says beside Expiry dates how many need a look, asking as a background poll", async () => {
+    let count = 7;
+    const fetchMock = vi.fn(async (_path: string, _init?: RequestInit) => new Response(JSON.stringify({ count, days: 3 }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      renderShell(["stock.view"]);
+      expect(await screen.findByRole("link", { name: "Expiry dates 7 batches need a look" })).toBeInTheDocument();
+      expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(["/api/stock/expiring/count"]);
+      expect(new Headers(fetchMock.mock.calls[0][1]!.headers).get("X-Background-Poll")).toBe("1");
+      cleanup();
+      count = 0;
+      renderShell(["stock.view"]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.getByRole("link", { name: "Expiry dates" })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("mounts the ops banner only for settings.manage (no request otherwise)", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ jobs: [] }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);

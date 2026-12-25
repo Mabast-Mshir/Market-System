@@ -16,7 +16,11 @@ import { SuggestionsPage } from "../features/purchasing/SuggestionsPage";
 import { ORDER_READ } from "../features/purchasing/types";
 import { ZReportPage } from "../features/reports/ZReportPage";
 import { OpenShiftsPage } from "../features/shifts/OpenShiftsPage";
+import { EXPIRY, WASTE } from "../features/stock/expiry";
+import { ExpiryBadge } from "../features/stock/ExpiryBadge";
+import { ExpiryPage } from "../features/stock/ExpiryPage";
 import { StockPage } from "../features/stock/StockPage";
+import { WastePage } from "../features/stock/WastePage";
 import { CardLookupPage } from "../features/stored-value/CardLookupPage";
 import { GiftCardBatchesPage } from "../features/stored-value/GiftCardBatchesPage";
 import { StoredValueReportPage } from "../features/stored-value/StoredValueReportPage";
@@ -32,7 +36,10 @@ type Can = (permission: string) => boolean;
 
 /** The permission a page needs, several of which any will do, or `all` of several. */
 export type Need = string | readonly string[] | { all: readonly string[] };
-export type MenuEntry = { to: string; label: string; permission: Need; page: ReactElement };
+export type MenuEntry = { to: string; label: string; permission: Need; page: ReactElement;
+  /** Beside the label: something that needs a look. */
+  badge?: ReactElement;
+};
 export type MenuGroup = { title: string; entries: readonly MenuEntry[] };
 
 /** The back office's menu and the pages it leads to: a line here adds both the link and the route. */
@@ -57,7 +64,11 @@ export const MENU: readonly MenuGroup[] = [
   },
   {
     title: "nav.group.stock",
-    entries: [{ to: "/stock", label: "nav.stock", permission: "stock.view", page: <StockPage /> }],
+    entries: [
+      { to: "/stock", label: "nav.stock", permission: "stock.view", page: <StockPage opens={opens} /> },
+      { to: EXPIRY, label: "nav.expiry", permission: "stock.view", page: <ExpiryPage />, badge: <ExpiryBadge /> },
+      { to: WASTE, label: "nav.waste", permission: "stock.record_waste", page: <WastePage /> },
+    ],
   },
   {
     title: "nav.group.buying",
@@ -101,6 +112,11 @@ export const MENU: readonly MenuGroup[] = [
 export function allowed(can: Can, need: Need): boolean {
   if (typeof need === "string") return can(need);
   return "all" in need ? need.all.every(can) : need.some(can);
+}
+
+/** Whether there is such a page, and this user may open it: for links from one page to another. */
+export function opens(can: Can, to: string): boolean {
+  return MENU.some((g) => g.entries.some((e) => e.to === to && allowed(can, e.permission)));
 }
 
 /** The entry a page belongs to: the longest address that is the page's own or lies above it. */

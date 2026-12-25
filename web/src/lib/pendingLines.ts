@@ -326,8 +326,11 @@ export class LineQueue {
     return again.id;
   }
 
-  /** Forgets what the clerk typed; what the server has stays. */
+  /** Forgets what the clerk typed; what the server has stays, and its codes are still asked about. */
   discard(id: string): void {
+    const line = this.find(id);
+    const there = line && line.problem?.code !== "line_deleted" && (line.version > 0 || line.tries.length > 0);
+    if (!there) this.checks = this.checks.filter((c) => c.lineId !== id);
     this.drop(id);
   }
 
@@ -341,6 +344,15 @@ export class LineQueue {
   dropChecks(lineId?: string): void {
     if (this.checks.length === 0) return;
     this.checks = lineId === undefined ? [] : this.checks.filter((c) => c.lineId !== lineId);
+    this.update();
+  }
+
+  /** The delivery as it was just read has these lines: codes of a line that is neither there nor
+   *  pending concern nobody (a colleague removed it), and must not hold up finishing. */
+  keepChecksOf(lineIds: readonly string[]): void {
+    const kept = this.checks.filter((c) => lineIds.includes(c.lineId) || this.find(c.lineId));
+    if (kept.length === this.checks.length) return;
+    this.checks = kept;
     this.update();
   }
 

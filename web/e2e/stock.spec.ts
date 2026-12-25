@@ -13,6 +13,7 @@ const rice = { product_id: "p1", sku: "RICE", name: "أرز", unit_type: "weight
 test("stock screen works in RTL and a clerk records waste in kilograms", async ({ page }) => {
   const posted: unknown[] = [];
   await page.route("**/api/auth/me", (r) => r.fulfill({ json: me }));
+  await page.route("**/api/stock/expiring/count", (r) => r.fulfill({ json: { count: 0, days: 3 } }));
   await page.route("**/api/stock?*", (r) => r.fulfill({ json: { items: [rice], next_cursor: null } }));
   await page.route("**/api/stock/p1/movements?*", (r) => r.fulfill({ json: { items: [], next_cursor: null } }));
   await page.route("**/api/stock/adjustments", (r) => {

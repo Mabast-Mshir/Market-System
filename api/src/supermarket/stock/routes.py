@@ -62,6 +62,9 @@ class MovementOut(BaseModel):
     created_by_username: str | None = None
     occurred_at: datetime
     unit_cost_micro: int | None  # null without costs.view, or unknown
+    # A count correction that takes part of a posted count's back, since a delivery or a return
+    # it had seen was corrected.
+    offsets_count: bool = False
 
 
 class AdjustmentOut(MovementOut):
@@ -110,6 +113,7 @@ def list_stock(
     ctx: ViewCtx,
     search: str | None = None,
     negative_only: bool = False,
+    product_id: UUID | None = None,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
 ) -> BalancePage:
@@ -118,6 +122,7 @@ def list_stock(
         store_id_of(ctx),
         search=search,
         negative_only=negative_only,
+        product_id=product_id,
         after=cursor,
         limit=limit,
         blind=counts_blind(ctx),
@@ -160,6 +165,8 @@ def list_movements(
     )
     show_cost = shows_costs(ctx)
     items = [movement_out(m, u, show_cost=show_cost) for m, u in page.items]
+    offsets = service.count_offsets(ctx.session, [m for m, _ in page.items])
+    items = [item.model_copy(update={"offsets_count": item.id in offsets}) for item in items]
     hidden = counts_blind(ctx) and bool(
         service.counted_now(ctx.session, store_id_of(ctx), [product_id])
     )

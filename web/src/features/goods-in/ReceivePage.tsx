@@ -26,7 +26,7 @@ import { OneTab } from "./OneTab";
 import { PendingNotice } from "./PendingNotice";
 import { PostedDelivery } from "./PostedDelivery";
 import { LineStateBadge, ReceiptBadge } from "./ReceiptBadge";
-import { ALWAYS, READ_MS, receiptKey, supplyKey, useOrder, useReceipt } from "./receiptData";
+import { ALWAYS, READ_MS, receiptKey, supplyKey, useChecksOfLines, useOrder, useReceipt } from "./receiptData";
 import { CostChange, ReceiveLineForm } from "./ReceiveLineForm";
 import type { Receipt } from "./types";
 import { useWords } from "./words";
@@ -128,7 +128,7 @@ function Draft({ receipt, stale, onUnfinished }: {
     setForm(next);
     setOpened(next);
   }
-  const openRow = (row: Row) => open(formOf(row, exponent));
+  const openRow = (row: Row, memory: Remembered[] = []) => open({ ...formOf(row, exponent), memory });
   /** The box is ready for the next scan. */
   function ready() {
     setForm(null);
@@ -381,7 +381,7 @@ function Draft({ receipt, stale, onUnfinished }: {
                             {t(packs && unit === "each" ? "goodsIn.again.addPacks" : "goodsIn.again.add", { count: steps.length, size: words.amount(more, unit) })}
                           </button>
                         )}
-                        <button type="button" className="btn" onClick={() => openRow(row)}>{t("goodsIn.change")}</button>
+                        <button type="button" className="btn" onClick={() => openRow(row, again.found.reduce<Remembered[]>(remember, []))}>{t("goodsIn.change")}</button>
                       </div>
                     )}
                   </div>
@@ -568,7 +568,9 @@ export function ReceivePage() {
   const unfinished = useRef("");
   const [dropped, setDropped] = useState("");
   const status = receipt?.status;
-  const { queue } = usePending(id);
+  const pending = usePending(id);
+  const { queue } = pending;
+  useChecksOfLines(id, query, pending);
   useEffect(() => {
     if (status !== undefined && status !== "draft") queue.dropChecks(); // too late to ask
   }, [queue, status]);

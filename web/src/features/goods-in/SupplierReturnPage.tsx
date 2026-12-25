@@ -69,7 +69,7 @@ function BatchCell({ line, label, short, onChange }: { line: LineDraft; label: s
         <option value="">{t("supplierReturns.anyBatch")}</option>
         {batches.data.map((b) => (
           <option key={b.id} value={b.id}>
-            {t("supplierReturns.batchOf", { date: [words.day(b.expiry_date), b.lot_code].filter(Boolean).join(" · "), left: words.amount(b.quantity_remaining, line.unit_type) })}
+            {[words.day(b.expiry_date), b.lot_code, b.quantity_remaining !== null && t("supplierReturns.left", { left: words.amount(b.quantity_remaining, line.unit_type) })].filter(Boolean).join(" · ")}
           </option>
         ))}
       </select>
@@ -129,6 +129,7 @@ function NewReturn() {
   /** Scanned again, a product is one more of its last line, unless that names a date by now. */
   function add(found: Scanned): Taken {
     if (save.isPending) return { wait: t("supplierReturns.recording", { name: words.name(found) }) };
+    if (verify.isPending) return { wait: t("supplierReturns.verifying", { name: words.name(found) }) };
     if (unsure) return { wait: t("supplierReturns.unsure", { name: words.name(found) }) };
     const units = found.source === "name" ? null : found.quantity;
     const open = draft.lines.findLast((l) => l.product_id === found.product_id && l.batch_id === "");

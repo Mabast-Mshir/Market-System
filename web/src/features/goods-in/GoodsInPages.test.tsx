@@ -292,6 +292,35 @@ describe("returns to suppliers", () => {
     expect(await screen.findByRole("dialog", { name: "Return to the supplier" })).toBeInTheDocument();
   });
 
+  it("a scan waits while the codes are being checked", async () => {
+    let scans = 0;
+    let answer = (_: unknown) => {};
+    const milk = { product_id: "p1", sku: "MILK1", name: { en: "Milk" }, unit_type: "each", track_expiry: true, quantity: 1, source: "barcode" };
+    backend((path) => {
+      if (path !== "/api/stock/scan") return undefined;
+      scans += 1;
+      if (scans === 2) throw new ApiError(0, "network_error", "x");
+      if (scans === 3) return new Promise((r) => (answer = r));
+      return scans === 4 ? { ...milk, product_id: "p7", sku: "CRM", name: { en: "Cream" } } : milk;
+    });
+    renderAt("/supplier-returns/new", routes, MANAGER);
+    await userEvent.selectOptions(await screen.findByLabelText("Supplier"), await screen.findByRole("option", { name: "Acme Foods" }));
+    const box = screen.getByLabelText("Scan a barcode");
+    await userEvent.type(box, "6001{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Milk" }));
+    await userEvent.type(box, "6001{Enter}");
+    await userEvent.type(await screen.findByLabelText("Reason: Milk"), "Leaking");
+    await userEvent.click(button("Return to the supplier"));
+    await screen.findByText("Checking the codes…");
+    await userEvent.type(box, "7001{Enter}");
+    expect(await screen.findByText("Cream is waiting. The codes are being checked.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Pieces: Cream")).toBeNull();
+    answer(milk);
+    await screen.findByRole("dialog", { name: "Return to the supplier" });
+    await userEvent.click(button("Back"));
+    expect(await screen.findByLabelText("Pieces: Cream")).toBeInTheDocument();
+  });
+
   it("taking it back has a time limit, and keeps its reason until it is answered", async () => {
     let tries = 0;
     backend((path) => {

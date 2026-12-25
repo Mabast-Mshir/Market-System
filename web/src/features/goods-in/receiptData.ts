@@ -1,5 +1,7 @@
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { apiFetch } from "../../api/client";
+import type { LineQueue, Snapshot } from "../../lib/pendingLines";
 import { timeoutSignal } from "../../lib/timeoutSignal";
 import type { Supply } from "../suppliers/types";
 import type { Order } from "../purchasing/types";
@@ -22,6 +24,17 @@ export const useReceipt = (id: string) =>
     staleTime: 0,
     ...ALWAYS,
   });
+
+/** A line that a colleague removed, or that was left out, takes its unchecked codes with it. */
+export function useChecksOfLines(id: string, read: { data?: Receipt; isFetchedAfterMount: boolean }, { queue, lines }: Snapshot & { queue: LineQueue }): void {
+  const client = useQueryClient();
+  const { data, isFetchedAfterMount: fresh } = read;
+  useEffect(() => {
+    // Not `data`: a line that was confirmed a moment ago is in the cache before it is there.
+    const now = client.getQueryData<Receipt>(receiptKey(id));
+    if (fresh && now?.status === "draft") queue.keepChecksOf(now.lines.map((l) => l.id));
+  }, [client, id, queue, lines, data, fresh]);
+}
 
 export const useOrder = (id: string | null | undefined) =>
   useQuery({

@@ -592,7 +592,7 @@ test("8. back office enters a manual sale; the Z report reconciles the day for t
 test("9. stock of each sold product dropped by the quantities sold, net of the return", async () => {
   await nav(office, "Stock").click();
   const qty = (sku: string) =>
-    office.getByRole("row").filter({ has: office.getByRole("button", { name: sku, exact: true }) }).getByRole("cell").last();
+    office.getByRole("row").filter({ has: office.getByRole("button", { name: sku, exact: true }) }).getByRole("cell").nth(2); // the costs come after it
   // Milk: sale 1, sale 2, manual × 2. Rice: sale 1 (the sale 2 line was voided).
   await expect(qty(MILK.sku)).toHaveText("-4");
   await expect(qty(RICE.sku)).toHaveText("-1");

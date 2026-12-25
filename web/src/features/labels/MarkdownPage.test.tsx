@@ -1,10 +1,11 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { initI18n } from "../../i18n";
 import { product, renderAt } from "../products/testUtils";
+import { expiring } from "../stock/testData";
 import { MarkdownPage } from "./MarkdownPage";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
@@ -124,5 +125,70 @@ describe("MarkdownPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Cancel markdown for Milk" }));
     await userEvent.click(screen.getByRole("button", { name: "Cancel stickers" }));
     await waitFor(() => expect(posts("/api/markdowns/m1/cancel")).toHaveLength(1));
+  });
+});
+
+describe("stickers for a batch of the expiry list", () => {
+  function open(batch = expiring()) {
+    const view = renderAt("/", <><Route path="/" element={<p />} /><Route path="/labels/markdowns" element={<MarkdownPage />} /></>, ["markdowns.create", "catalogue.view"]);
+    return act(() => view.router.navigate("/labels/markdowns", { state: { batch } }));
+  }
+
+  it("has the product, the date and all that is left filled in", async () => {
+    await open();
+    expect(await screen.findByText("Current price: $12.50 each")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Use by/)).toBeNull();
+    expect(screen.getByText("26/12/2026")).toBeInTheDocument();
+    const count = screen.getByLabelText("Number of stickers");
+    expect(count).toHaveValue("8");
+    await userEvent.type(screen.getByLabelText("Reduced price"), "5");
+    await userEvent.clear(count);
+    await userEvent.type(count, "9");
+    await create();
+    expect(count).toHaveAccessibleDescription("At most 8 stickers");
+    expect(posts("/api/markdowns")).toEqual([]);
+    await userEvent.clear(count);
+    await userEvent.type(count, "6");
+    await create();
+    await waitFor(() => expect(print).toHaveBeenCalled());
+    expect(posts("/api/markdowns")[0][1]!.json).toEqual({
+      product_id: "p1", batch_id: "b1", price: "5", quantity_grams: null, reason: "Short date", label_count: 6,
+    });
+    expect(screen.getByRole("link", { name: "Back to the expiry dates" })).toHaveAttribute("href", "/stock/expiry");
+    expect(screen.getByLabelText("Product")).toBeInTheDocument(); // the next ones are chosen by hand
+  });
+
+  it("asks the weight of each for weighed goods, and says how many that makes", async () => {
+    found = product({ unit_type: "weight" });
+    await open(expiring({ unit_type: "weight", quantity_remaining: 1500 }));
+    await userEvent.type(await screen.findByLabelText("Weight (kg)"), "0.4");
+    expect(screen.getByLabelText("Number of stickers")).toHaveAccessibleDescription("At most 3 stickers");
+    await userEvent.type(screen.getByLabelText("Reduced price"), "5");
+    await create();
+    await waitFor(() => expect(posts("/api/markdowns")[0][1]!.json).toMatchObject({ quantity_grams: 400, label_count: 1 }));
+  });
+
+  it("explains that some already have stickers", async () => {
+    createError = new ApiError(409, "batch_short", "x", { batch_id: "b1", remaining: 8, on_stickers: 5 });
+    await open();
+    await userEvent.type(await screen.findByLabelText("Reduced price"), "5");
+    await screen.findByText(/Current price/);
+    await create();
+    expect(await screen.findByRole("alert")).toHaveTextContent("5 of 8 already have stickers. Still without a sticker: 3.");
+    expect(screen.getByLabelText("Number of stickers")).toHaveValue("3");
+  });
+
+  it.each([
+    [new ApiError(0, "network_error", "x"), "look at the list below"],
+    [new ApiError(422, "already_expired", "x"), "past their date. Throw them away"],
+  ])("says what to do after %o", async (error, text) => {
+    createError = error;
+    await open();
+    await userEvent.type(await screen.findByLabelText("Reduced price"), "5");
+    await screen.findByText(/Current price/);
+    const before = mocked.mock.calls.filter(([p, i]) => p === "/api/markdowns" && !i?.method).length;
+    await create();
+    expect(await screen.findByRole("alert")).toHaveTextContent(text);
+    await waitFor(() => expect(mocked.mock.calls.filter(([p, i]) => p === "/api/markdowns" && !i?.method).length).toBe(before + 1));
   });
 });

@@ -47,15 +47,27 @@ export type Remembered = {
 /** What the server says of it: null if no product has it. */
 export type Meaning = { product_id: string; name: Record<string, string>; unit_type: "each" | "weight"; quantity: number | null } | null;
 
+/** What the server says of a code replaces what is remembered of it; null: no product has it. */
+function learn(code: string, scan: Scan | null): void {
+  for (const key of [...known.keys()]) {
+    if (!key.endsWith(`\n${code}`)) continue;
+    if (scan) known.set(key, { scan, at: Date.now() });
+    else known.delete(key);
+  }
+}
+
 /** Asks the server about a remembered code. Resolves with null if it still means the same, else
- *  with what it means now; rejects if there is no answer. */
+ *  with what it means now; rejects if there is no answer. What is remembered of it follows. */
 export async function recheck(was: Remembered): Promise<{ now: Meaning } | null> {
   try {
-    const { product_id, name, unit_type, quantity, source } = await ask(was.code);
+    const scan = await ask(was.code);
+    learn(was.code, scan);
+    const { product_id, name, unit_type, quantity, source } = scan;
     const pack = was.source === "case" || source === "case";
     return product_id === was.product_id && (!pack || quantity === was.quantity) ? null : { now: { product_id, name, unit_type, quantity } };
   } catch (e) {
-    if (e instanceof ApiError && e.code === "unknown_barcode") return { now: null };
-    throw e;
+    if (!(e instanceof ApiError) || e.code !== "unknown_barcode") throw e;
+    learn(was.code, null);
+    return { now: null };
   }
 }

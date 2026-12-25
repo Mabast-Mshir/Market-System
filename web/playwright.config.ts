@@ -5,12 +5,12 @@ const executablePath = process.env.PW_CHROMIUM_PATH;
 export default defineConfig({
   testDir: "e2e",
   // The acceptance specs need the real API and database; scripts/e2e.sh provides them and sets
-  // these (phases 1, 2 and 3 each run against their own database, goods-in after phase 3 on its).
+  // these (phases 1, 2 and 3 each run against their own database, those of phase 4 after phase 3 on its).
   testIgnore: [
     ...(process.env.E2E_ADMIN_PASSWORD ? [] : ["phase1.spec.ts"]),
     ...(process.env.E2E_P2_ADMIN_PASSWORD ? [] : ["phase2.spec.ts"]),
     ...(process.env.E2E_P3_ADMIN_PASSWORD ? [] : ["phase3.spec.ts"]),
-    ...(process.env.E2E_P4_ADMIN_PASSWORD ? [] : ["phase4-goods-in.spec.ts"]),
+    ...(process.env.E2E_P4_ADMIN_PASSWORD ? [] : ["phase4-goods-in.spec.ts", "phase4-expiry.spec.ts"]),
   ],
   fullyParallel: true,
   reporter: "list",

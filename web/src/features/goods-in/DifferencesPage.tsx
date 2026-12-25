@@ -19,7 +19,7 @@ import { LineChanges, sameLines } from "./LineChanges";
 import { asDamaged, productOf, valuesOf } from "./lines";
 import { PendingNotice } from "./PendingNotice";
 import { OneTab } from "./OneTab";
-import { ALWAYS, read, receiptKey, useOrder, useReceipt, WRITE_MS } from "./receiptData";
+import { ALWAYS, read, receiptKey, useChecksOfLines, useOrder, useReceipt, WRITE_MS } from "./receiptData";
 import type { Difference, Posted, ReceiptLine } from "./types";
 import { useWords } from "./words";
 
@@ -45,6 +45,7 @@ function Differences({ id }: { id: string }) {
   const { queue } = pending;
   const query = useReceipt(id);
   const receipt = query.data;
+  useChecksOfLines(id, query, pending);
   const order = useOrder(receipt?.order_id);
   const differences = useQuery({
     queryKey: ["goods-in", "differences", id],

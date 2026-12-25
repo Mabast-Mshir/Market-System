@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
 
-from supermarket.auth.deps import require
+from supermarket.auth.deps import require, require_any
 from supermarket.auth.permissions import Permission
 from supermarket.catalogue import service as catalogue
 from supermarket.core.context import Ctx
@@ -17,10 +17,20 @@ from supermarket.purchasing.receipt_routes import CountedSinceOut
 from supermarket.purchasing.receipts import sees_costs
 from supermarket.purchasing.supplier_return_models import SupplierReturn
 from supermarket.purchasing.supplier_returns import ReturnSummary, SupplierReturnIn
+from supermarket.stock.routes import counts_blind, store_id_of
+from supermarket.stock.service import counted_now
 
 router = APIRouter(prefix="/api/supplier-returns", tags=["supplier returns"])
 
 ManageCtx = Annotated[Ctx, Depends(require(Permission.SUPPLIER_RETURNS_MANAGE), scope="function")]
+# Whoever records waste says which date is on it, too.
+BatchesCtx = Annotated[
+    Ctx,
+    Depends(
+        require_any(Permission.SUPPLIER_RETURNS_MANAGE, Permission.STOCK_RECORD_WASTE),
+        scope="function",
+    ),
+]
 Limit = Annotated[int, Query(ge=1, le=catalogue.MAX_PAGE)]
 
 
@@ -82,7 +92,9 @@ class OpenBatchOut(BaseModel):
     id: UUID
     lot_code: str | None
     expiry_date: date
-    quantity_remaining: int  # base units
+    # Base units. Null, as in the stock list, while the product is being counted, without
+    # stock_counts.post.
+    quantity_remaining: int | None
 
 
 class SupplierReturnPage(BaseModel):
@@ -171,11 +183,18 @@ def create_supplier_return(body: SupplierReturnIn, ctx: ManageCtx) -> SupplierRe
 
 
 @router.get("/batches/{product_id}")
-def list_open_batches(product_id: UUID, ctx: ManageCtx) -> list[OpenBatchOut]:
-    """What a line of a return can name in `batch_id`, the first to expire first."""
+def list_open_batches(product_id: UUID, ctx: BatchesCtx) -> list[OpenBatchOut]:
+    """What a line of a return, or waste, can name in `batch_id`, the first to expire first."""
+    batches = supplier_returns.open_batches(ctx, product_id)
+    hidden = counts_blind(ctx) and bool(counted_now(ctx.session, store_id_of(ctx), [product_id]))
     return [
-        OpenBatchOut.model_validate(batch, from_attributes=True)
-        for batch in supplier_returns.open_batches(ctx, product_id)
+        OpenBatchOut(
+            id=batch.id,
+            lot_code=batch.lot_code,
+            expiry_date=batch.expiry_date,
+            quantity_remaining=None if hidden else batch.quantity_remaining,
+        )
+        for batch in batches
     ]
 
 

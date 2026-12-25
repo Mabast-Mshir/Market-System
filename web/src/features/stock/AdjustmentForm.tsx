@@ -1,29 +1,17 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../../api/client";
-import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
 import { Field } from "../../components/Field";
 import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
-import { isUnknownOutcome } from "../../lib/outcome";
-import { useFormKeys } from "../../lib/requestKeys";
 import { adjustableTypes, type AdjustableType } from "./permissions";
 import { parseQuantity, type QuantityError } from "./quantity";
-import { stockAdjustKeys } from "./stockAdjustKey";
 import type { Balance } from "./types";
-
-type Adjustment = Omit<components["schemas"]["AdjustmentBody"], "idempotency_key">;
+import { useAdjustment } from "./useAdjustment";
 
 export function AdjustmentForm({ product }: { product: Balance }) {
   const { t } = useTranslation();
   const { can, me } = useAuth();
-  const store = me!.store;
-  const keys = useFormKeys(stockAdjustKeys);
-  const signature = (a: Adjustment) =>
-    JSON.stringify([store.id, a.product_id, a.movement_type, a.quantity_delta, a.reason]);
-  const qc = useQueryClient();
   const types = adjustableTypes(can);
   const [type, setType] = useState<AdjustableType | "">(types[0] ?? "");
   const [quantity, setQuantity] = useState("");
@@ -31,23 +19,11 @@ export function AdjustmentForm({ product }: { product: Balance }) {
   const [qtyError, setQtyError] = useState<QuantityError | null>(null);
   const [reasonError, setReasonError] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
-
-  const mutation = useMutation({
-    mutationFn: (body: Adjustment) =>
-      apiFetch<components["schemas"]["AdjustmentOut"]>("/api/stock/adjustments", {
-        method: "POST",
-        json: { ...body, idempotency_key: keys.send(signature(body)) },
-      }),
-    onError: (error, body) => {
-      if (isUnknownOutcome(error)) keys.unanswered(signature(body)); // sent again, it reuses the key
-      else keys.refused(signature(body));
-    },
-    onSuccess: (movement, body) => {
-      keys.recorded(signature(body));
+  const { send, unsure, isPending, error } = useAdjustment({
+    onRecorded: ({ replayed_at }) => {
       setQuantity("");
       setReason("");
-      setSaved(movement.replayed_at ? alreadyRecorded(movement.replayed_at, store.timezone) : t("stock.adjust.saved"));
-      void qc.invalidateQueries({ queryKey: ["stock"] });
+      setSaved(replayed_at ? alreadyRecorded(replayed_at, me!.store.timezone) : t("stock.adjust.saved"));
     },
   });
 
@@ -63,7 +39,7 @@ export function AdjustmentForm({ product }: { product: Balance }) {
     setQtyError(parsed.ok ? null : parsed.error);
     setReasonError(cleanReason === "");
     if (!parsed.ok || cleanReason === "") return;
-    mutation.mutate({
+    send({
       product_id: product.product_id,
       movement_type: current,
       quantity_delta: parsed.delta,
@@ -74,6 +50,7 @@ export function AdjustmentForm({ product }: { product: Balance }) {
   return (
     <form onSubmit={submit} noValidate aria-label={t("stock.adjust.title")} className="adjust">
       <h3>{t("stock.adjust.title")}</h3>
+      <fieldset className="plain" disabled={unsure !== null || isPending}>
       <Field label={t("stock.adjust.type")}>
         {(p) => (
           <select {...p} value={current} onChange={(e) => setType(e.target.value as AdjustableType)}>
@@ -102,14 +79,13 @@ export function AdjustmentForm({ product }: { product: Balance }) {
       <Field label={t("stock.adjust.reason")} error={reasonError ? t("errors.reason_required") : undefined}>
         {(p) => <input {...p} dir="auto" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />}
       </Field>
-      {mutation.isError && (
-        <p role="alert" className="form-error">
-          {isUnknownOutcome(mutation.error) ? t("stock.adjust.unknown") : apiErrorText(mutation.error)}
-        </p>
+      </fieldset>
+      {!isPending && (unsure || error) && (
+        <p role="alert" className="form-error">{unsure ? t("stock.adjust.unknown") : apiErrorText(error)}</p>
       )}
       {saved && <p role="status" className="form-note">{saved}</p>}
-      <button type="submit" className="btn btn--primary" disabled={mutation.isPending}>
-        {mutation.isPending ? t("stock.adjust.submitting") : t("stock.adjust.submit")}
+      <button type="submit" className="btn btn--primary" disabled={isPending}>
+        {isPending ? t("stock.adjust.submitting") : t("stock.adjust.submit")}
       </button>
     </form>
   );

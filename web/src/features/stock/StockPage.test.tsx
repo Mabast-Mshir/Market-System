@@ -60,6 +60,80 @@ describe("StockPage", () => {
     expect(within(screen.getAllByRole("table")[0]).getByText("Being counted")).toBeInTheDocument();
   });
 
+  describe("costs", () => {
+    const COSTS = ["stock.view", "costs.view"];
+    const priced = [{ ...rice, avg_cost_micro: 280_000, value_minor: 3500 }, { ...milk, quantity: 4, avg_cost_micro: 50_500_000, value_minor: 202 }];
+    const pages = (...all: { items: unknown[]; next_cursor: string | null }[]) =>
+      mocked.mockImplementation(async (path: string) => {
+        if (path.includes("/movements")) return { items: [{ ...movement, unit_cost_micro: 280_000 }], next_cursor: null };
+        return all[path.includes("cursor=") ? 1 : 0];
+      });
+
+    it("shows the average cost, the value and their total", async () => {
+      pages({ items: priced, next_cursor: null });
+      renderAt("/stock", routes, COSTS);
+      const [, riceRow, milkRow] = await screen.findAllByRole("row");
+      expect(riceRow).toHaveTextContent("$2.80 per kg");
+      expect(riceRow).toHaveTextContent("$35.00");
+      expect(milkRow).toHaveTextContent("$0.505");
+      expect(screen.getByText("Value of these 2 products: $37.02")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "RICE" }));
+      const drawer = await screen.findByRole("region", { name: /RICE/ });
+      expect(await within(drawer).findByText("$2.80 per kg")).toBeInTheDocument();
+    });
+
+    it("never shows a total of a part: not of one page, and not with an unknown value", async () => {
+      pages({ items: priced, next_cursor: "c" }, { items: [{ ...milk, product_id: "p3", sku: "X", quantity: 3 }], next_cursor: null });
+      renderAt("/stock", routes, COSTS);
+      expect(await screen.findByText(/shows once the whole list is loaded/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+      expect(await screen.findByText("No total: the value of 1 product is not known.")).toBeInTheDocument();
+      expect(screen.queryByText(/Value of these/)).toBeNull();
+    });
+
+    it("has no cost columns without costs.view", async () => {
+      renderAt("/stock", routes, ["stock.view"]);
+      await screen.findByText("RICE");
+      expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["SKU", "Name", "Quantity"]);
+      expect(screen.queryByText(/total/i)).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "RICE" }));
+      await screen.findByText("Delivery <b>x</b>");
+      expect(screen.queryByRole("columnheader", { name: "Unit cost" })).toBeNull();
+    });
+  });
+
+  it("offers to count what is below zero, as soon as there is a page for it", async () => {
+    const opens = vi.fn((_can: unknown, to: string) => to === "/stock/counts");
+    renderAt("/stock", <Route path="/stock" element={<StockPage opens={opens} />} />, ["stock.view"]);
+    await screen.findByText("RICE");
+    expect(screen.queryByRole("link", { name: "Count these" })).toBeNull();
+    await userEvent.click(screen.getByLabelText("Negative only"));
+    expect(await screen.findByRole("link", { name: "Count these" })).toHaveAttribute("href", "/stock/counts/new?scope=negative");
+  });
+
+  it("without a page for counts nothing leads there", async () => {
+    renderAt("/stock", routes, ["stock.view", "stock_counts.count"]);
+    await userEvent.click(await screen.findByLabelText("Negative only"));
+    await screen.findByText("RICE");
+    expect(screen.queryByRole("link", { name: "Count these" })).toBeNull();
+  });
+
+  it.each([
+    [{ movement_type: "count_correction", reference_type: "stock_count" }, "Stock count"],
+    [{ movement_type: "count_correction", reference_type: "stock_count", offsets_count: true }, "Stock count adjusted: its delivery was corrected later"],
+    [{ movement_type: "count_correction", reference_type: null }, "Count correction"],
+    [{ movement_type: "receipt_correction", reference_type: "goods_receipt" }, "Delivery corrected"],
+    [{ movement_type: "receipt_correction", reference_type: "supplier_return" }, "Return to supplier taken back"],
+    [{ movement_type: "supplier_return", reference_type: "supplier_return" }, "Supplier return"],
+  ])("says what a movement was: %o", async (over, text) => {
+    mocked.mockImplementation(async (path: string) =>
+      path.includes("/movements") ? { items: [{ ...movement, ...over }], next_cursor: null } : { items: [rice], next_cursor: null });
+    renderAt("/stock", routes, ["stock.view"]);
+    await userEvent.click(await screen.findByRole("button", { name: "RICE" }));
+    const drawer = await screen.findByRole("region", { name: /RICE/ });
+    expect(await within(drawer).findByText(text)).toBeInTheDocument();
+  });
+
   it("adds negative_only=true when the toggle is on", async () => {
     renderAt("/stock", routes, ["stock.view"]);
     await screen.findByText("RICE");
@@ -144,6 +218,7 @@ describe("StockPage", () => {
       await save();
       expect(await screen.findByRole("alert")).toHaveTextContent("it will not be recorded twice");
       expect(screen.getByLabelText("Reason")).toHaveValue("Dropped");
+      expect(screen.getByLabelText("Reason")).toBeDisabled(); // another entry would be another adjustment
       await save();
       await waitFor(() => expect(sent()).toHaveLength(2));
       await screen.findByRole("alert");

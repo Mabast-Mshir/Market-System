@@ -30,6 +30,9 @@ const CREDIT_REFUNDS = ["off", "no_receipt", "always"] as const;
 /** Tender kinds the server knows by one fixed code, with no reference. */
 const FIXED_KINDS = ["points", "gift_card", "store_credit"];
 type CardKey = (typeof CARD_FIELDS)[number][0] | "store_credit_expiry_months";
+/** The stock number fields, in days, with the server's limits. */
+const STOCK_FIELDS = [["expiry_alert_days", 0, 60], ["reorder_sales_days", 7, 90], ["reorder_cover_days", 1, 60]] as const;
+type StockKey = (typeof STOCK_FIELDS)[number][0];
 const STICKER_SIZES = ["58x40", "50x30", "40x30"] as const;
 
 /** JSON with sorted keys, so two equal values compare equal whatever their key order. */
@@ -115,6 +118,11 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
   const [markdownMax, setMarkdownMax] = useState(String(initial.markdown_max_bp));
   const [stickerSize, setStickerSize] = useState(initial.markdown_label_size);
   const [sheet, setSheet] = useState(initial.shelf_label_sheet);
+  const [stock, setStock] = useState<Record<StockKey, string>>(() => ({
+    expiry_alert_days: String(initial.expiry_alert_days),
+    reorder_sales_days: String(initial.reorder_sales_days),
+    reorder_cover_days: String(initial.reorder_cover_days),
+  }));
   const [base, setBase] = useState(initial); // the values as last loaded or saved
   const [showErrors, setShowErrors] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -176,6 +184,11 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
     const v = isMoney ? parseMoney(text, exponent) : WHOLE.test(text) ? Number(text) : null;
     if (v === null) errors[key] = isMoney ? moneyError : wholeError;
     else next[key] = v;
+  }
+  for (const [key, min, max] of STOCK_FIELDS) {
+    const text = stock[key].trim();
+    if (WHOLE.test(text) && Number(text) >= min && Number(text) <= max) next[key] = Number(text);
+    else errors[key] = t("checkout.daysInvalid", { min, max });
   }
   next.gift_card_reload = reload;
   next.store_credit_refunds = creditRefunds;
@@ -285,7 +298,7 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
                   onChange={(e) => setTender(i, { requires_reference: e.target.checked })} />
                 {t("checkout.requiresReference")}
               </label>
-              <button type="button" className="btn btn--link" onClick={() => setTenders((all) => all.filter((_, j) => j !== i))}>
+              <button type="button" className="btn" onClick={() => setTenders((all) => all.filter((_, j) => j !== i))}>
                 {t("checkout.removeTender", { n })}
               </button>
             </div>
@@ -372,7 +385,7 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
                 {(p) => <input {...p} dir="ltr" inputMode="numeric" value={l.sample} onChange={(e) => setLayout(i, { sample: e.target.value })} />}
               </Field>
               <Preview index={i} row={l} exponent={exponent} currency={currency} locale={i18n.language} />
-              <button type="button" className="btn btn--link" onClick={() => setLayouts((all) => all.filter((_, j) => j !== i))}>
+              <button type="button" className="btn" onClick={() => setLayouts((all) => all.filter((_, j) => j !== i))}>
                 {t("checkout.layouts.remove", { n })}
               </button>
             </div>
@@ -430,6 +443,18 @@ function SettingsForm({ initial }: { initial: CheckoutSettings }) {
             </select>
           )}
         </Field>
+      </fieldset>
+
+      <fieldset className="panel">
+        <legend>{t("checkout.stock")}</legend>
+        {STOCK_FIELDS.map(([key]) => (
+          <Field key={key} label={t(`checkout.stockFields.${key}`)} hint={t(`checkout.stockHints.${key}`)} error={shown[key]}>
+            {(p) => (
+              <input {...p} dir="ltr" inputMode="numeric" value={stock[key]}
+                onChange={(e) => setStock((v) => ({ ...v, [key]: e.target.value }))} />
+            )}
+          </Field>
+        ))}
       </fieldset>
 
       {mutation.isError && !prefixClash && <p role="alert" className="form-error">{apiErrorText(mutation.error)}</p>}

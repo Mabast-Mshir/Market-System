@@ -647,6 +647,40 @@ describe("a connection that comes and goes", () => {
       await waitFor(async () => expect(await screen.findByRole("button", { name: "Finish delivery" })).toBeEnabled());
     });
 
+    it("a line that a colleague removed does not hold up finishing", async () => {
+      await offlineAgain("case");
+      await scan("case");
+      await screen.findByRole("form", { name: "Milk" });
+      await userEvent.click(button("Save line"));
+      await row("Milk");
+      backend((path) => {
+        if (path === "/api/stock/scan") throw new ApiError(500, "internal_error", "x"); // not checked yet
+        return undefined;
+      });
+      back();
+      await waitFor(async () => expect(await row("Milk")).toHaveTextContent("Saved"));
+      expect(await row("Milk")).toHaveTextContent("From memory, not checked yet");
+      stored = { ...stored, lines: stored.lines.filter((l) => l.product_id === "p2") };
+      await userEvent.click(screen.getByRole("link", { name: "Check and finish" }));
+      await waitFor(async () => expect(await screen.findByRole("button", { name: "Finish delivery" })).toBeEnabled());
+      expect(lineQueue("u1", "r1").snapshot().checks).toEqual([]);
+    });
+
+    it("changing the line it belongs to does not make it certain", async () => {
+      stored = receipt({ order_id: null, order_number: null, lines: [...stored.lines, receiptLine({ quantity: 24 })] });
+      renderAt("/goods-in/r1", routes, CLERK);
+      await row("Milk");
+      await scan("case");
+      await userEvent.click(await screen.findByRole("button", { name: "Close" }));
+      online = false;
+      await scan("case");
+      const panel = (await screen.findByRole("heading", { name: "Milk is already on this delivery" })).parentElement!;
+      await userEvent.click(within(panel).getByRole("button", { name: "Change" }));
+      expect(await screen.findByRole("form", { name: "Milk" })).toHaveTextContent("From memory: no connection");
+      await userEvent.click(button("Save line"));
+      expect(await row("Milk")).toHaveTextContent("From memory, not checked yet");
+    });
+
     it("is not used when the server answers, and forgotten when it no longer knows the code", async () => {
       const { unmount } = await offlineAgain("case");
       online = true;

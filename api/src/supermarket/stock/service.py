@@ -39,7 +39,12 @@ from supermarket.stock.batches import (
     put_back,
 )
 from supermarket.stock.costing import average_after_receipt
-from supermarket.stock.count_models import StockCount, StockCountClaim, StockCountProduct
+from supermarket.stock.count_models import (
+    StockCount,
+    StockCountClaim,
+    StockCountOffset,
+    StockCountProduct,
+)
 from supermarket.stock.models import StockAdjustmentKey, StockBalance, StockBatch, StockMovement
 from supermarket.stock.rules import ADJUSTMENT_PERMISSIONS, MovementType, validate_delta
 from supermarket.stores.models import Store
@@ -575,6 +580,7 @@ def list_balances(
     after: str | None,
     limit: int = 50,
     blind: bool = False,
+    product_id: UUID | None = None,
 ) -> Page[BalanceRow]:
     """`blind`: for someone who may not see the stock of products that are being counted. A list
     of negative stock leaves them out, because being on it would tell."""
@@ -595,6 +601,8 @@ def list_balances(
         StockBalance,
         (StockBalance.product_id == Product.id) & (StockBalance.store_id == store_id),
     )
+    if product_id is not None:
+        stmt = stmt.where(Product.id == product_id)
     if negative_only:
         stmt = stmt.where(quantity < 0)
         if blind:
@@ -677,6 +685,20 @@ def list_movements(
     more = len(rows) > limit
     items = rows[:limit]
     return Page(items, _encode_movement_cursor(items[-1][0]) if more else None)
+
+
+def count_offsets(session: Session, movements: Collection[StockMovement]) -> set[UUID]:
+    """Those of the movements that take a posted count's correction back."""
+    corrections = [m.id for m in movements if m.movement_type == MovementType.COUNT_CORRECTION]
+    if not corrections:
+        return set()
+    return set(
+        session.scalars(
+            select(StockCountOffset.movement_id).where(
+                StockCountOffset.movement_id.in_(corrections)
+            )
+        )
+    )
 
 
 def _encode_expiry_cursor(row: ExpiringRow) -> str:

@@ -428,4 +428,22 @@ def test_the_open_batches_to_choose_from(world, client_as):  # noqa: F811
     ]
     assert ok(manager.get(f"{RETURNS}/batches/{milk.id}")) == []
     error(manager.get(f"{RETURNS}/batches/{uuid4()}"), 404, "not_found")
-    assert client_as("stock_clerk").get(f"{RETURNS}/batches/{yog.id}").status_code == 403
+    # who records waste says which date is on it
+    clerk = client_as("stock_clerk")
+    assert ok(clerk.get(f"{RETURNS}/batches/{yog.id}")) == batches
+    assert clerk.get(RETURNS).status_code == 403
+    error(client_as("cashier").get(f"{RETURNS}/batches/{yog.id}"), 403, "forbidden")
+
+
+def test_what_open_batches_hold_is_hidden_while_the_product_is_counted(world, client_as):  # noqa: F811
+    manager, _, acme, _, _, yog, _ = world
+    delivered(manager, acme, yog, 4, expiry_date=JAN)
+    clerk = client_as("stock_clerk")
+    ok(clerk.put(f"/api/stock-counts/{uuid4()}", json={"scope": "all"}))
+
+    def held(client):
+        batches = ok(client.get(f"{RETURNS}/batches/{yog.id}"))
+        return [(b["expiry_date"], b["quantity_remaining"]) for b in batches]
+
+    assert held(clerk) == [(JAN, None)]
+    assert held(manager) == [(JAN, 4)]

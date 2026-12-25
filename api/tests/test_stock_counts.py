@@ -1003,6 +1003,13 @@ def test_a_delivery_corrected_after_the_count_was_posted(world, db):
     ).all()[-2:]
     assert (offset.movement_type, offset.quantity_delta) == ("count_correction", 90)
     assert (offset.reference_type, str(offset.reference_id)) == ("stock_count", count["id"])
+    listed = ok(manager.get(f"/api/stock/{milk.id}/movements"))["items"]
+    assert [(m["movement_type"], m["offsets_count"]) for m in listed] == [
+        ("receipt_correction", False),
+        ("count_correction", True),
+        ("count_correction", False),
+        ("received", False),
+    ]
     assert (corrected.movement_type, corrected.quantity_delta) == ("receipt_correction", -90)
     assert audits(db, "goods_in.correct")[-1].after["counted_since"] == count["number"]
     assert only_line(manager, count)["difference"] == -90  # the count shows what it did then
@@ -1648,6 +1655,7 @@ def test_the_stock_of_what_is_being_counted_is_hidden(world, db, clock, client_a
     assert hidden() == set(shown)
     assert stock_seen(clerk, negative_only=True) == {}  # to be on it would tell
     assert stock_seen(manager)["MILK-1"] == (7, None, False)
+    assert stock_seen(clerk, product_id=str(milk.id)) == {"MILK-1": (None, None, True)}
     assert movements(clerk, milk) == (True, [None])
     assert movements(manager, milk) == (False, [7])
     ok(act(clerk, everything, "cancel"))

@@ -1,15 +1,22 @@
-import { useInfiniteQuery, useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../../api/client";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { ApiError, apiFetch } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Field } from "../../components/Field";
+import { StackTable } from "../../components/StackTable";
 import { apiErrorText } from "../../lib/errors";
 import { amountExample, formatDateTime, formatMoney, parseMoney } from "../../lib/format";
+import { isUnknownOutcome } from "../../lib/outcome";
+import { timeoutSignal } from "../../lib/timeoutSignal";
+import { useWords } from "../goods-in/words";
 import { displayName, type Product } from "../products/types";
 import { ProductPicker } from "../promotions/ProductPicker";
+import { displayQuantity } from "../stock/display";
+import { EXPIRY, inDigits, inWords, type Expiring } from "../stock/expiry";
 import { parseKgToGrams } from "../till/weight";
 import type { Markdown, MarkdownPageData, StickerPrint } from "./api";
 import { printStickers } from "./MarkdownStickers";
@@ -19,23 +26,40 @@ type MarkdownIn = components["schemas"]["MarkdownIn"];
 /** The server's limit of stickers for one markdown. */
 const MAX_STICKERS = 200;
 const key = ["markdowns"] as const;
+/** Making 200 stickers takes the server a moment. */
+const CREATE_MS = 30_000;
+/** What a batch holds, and how much of that has a sticker already (batch_short). */
+type Short = { remaining: number; on_stickers: number };
 
-function MarkdownForm({ onStart, onCreated }: {
+/** `batch`: the stickers are for these goods, chosen on the expiry list. */
+function MarkdownForm({ batch, onLeaveBatch, onStart, onCreated }: {
+  batch: Expiring | null;
+  onLeaveBatch: () => void;
   onStart: () => void;
   onCreated: (md: Markdown) => void;
 }) {
   const { t, i18n } = useTranslation();
   const store = useAuth().me!.store;
-  const [product, setProduct] = useState<Product | null>(null);
+  const queryClient = useQueryClient();
+  const words = useWords();
+  const [picked, setProduct] = useState<Product | null>(null);
+  const known = useQuery({
+    queryKey: ["products", "detail", batch?.product_id],
+    queryFn: () => apiFetch<Product>(`/api/products/${batch!.product_id}`),
+    enabled: batch !== null,
+  });
+  const product = batch ? (known.data ?? null) : picked;
   const [price, setPrice] = useState("");
   const [weight, setWeight] = useState("");
   const [useBy, setUseBy] = useState("");
-  const [reason, setReason] = useState("");
-  const [count, setCount] = useState("1");
+  const [reason, setReason] = useState(batch ? t("labels.markdown.shortDate") : "");
+  // Of weighed goods the number depends on the weight of each.
+  const [count, setCount] = useState(batch?.unit_type === "each" ? String(Math.min(batch.quantity_remaining, MAX_STICKERS)) : "1");
   const [showErrors, setShowErrors] = useState(false);
 
   const create = useMutation({
-    mutationFn: (body: MarkdownIn) => apiFetch<Markdown>("/api/markdowns", { method: "POST", json: body }),
+    mutationFn: (body: MarkdownIn) => apiFetch<Markdown>("/api/markdowns", { method: "POST", json: body, signal: timeoutSignal(CREATE_MS) }),
+    networkMode: "always",
     onSuccess: (md) => {
       setProduct(null);
       setPrice("");
@@ -46,10 +70,25 @@ function MarkdownForm({ onStart, onCreated }: {
       setShowErrors(false);
       onCreated(md);
     },
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === "batch_short") {
+        const free = roomFor(e.details as Short);
+        if (free > 0) setCount(String(free));
+      }
+    },
+    // They may have been made all the same: then they stand in the list below.
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: key }),
   });
+  const short = create.error instanceof ApiError && create.error.code === "batch_short" ? (create.error.details as Short) : null;
 
   const weighed = product?.unit_type === "weight";
   const grams = weighed ? parseKgToGrams(weight) : null;
+  /** How many stickers the goods of the batch are still enough for. */
+  function roomFor({ remaining, on_stickers }: Short): number {
+    const left = remaining - on_stickers;
+    return Math.min(MAX_STICKERS, weighed ? (grams ? Math.floor(left / grams) : MAX_STICKERS) : left);
+  }
+  const most = batch ? roomFor(short ?? { remaining: batch.quantity_remaining, on_stickers: 0 }) : MAX_STICKERS;
   const stickers = /^[0-9]+$/.test(count.trim()) ? Number(count) : 0;
   const errors = {
     price: parseMoney(price, store.currency_exponent) === null
@@ -57,9 +96,25 @@ function MarkdownForm({ onStart, onCreated }: {
       : undefined,
     weight: weighed && grams === null ? t("labels.markdown.weightInvalid") : undefined,
     reason: reason.trim() === "" ? t("labels.markdown.required") : undefined,
-    count: stickers < 1 || stickers > MAX_STICKERS ? t("labels.markdown.countInvalid") : undefined,
+    count: stickers >= 1 && stickers <= most ? undefined
+      : batch && most < 1 ? t("labels.markdown.tooHeavy", { left: words.amount(batch.quantity_remaining, batch.unit_type) })
+      : batch ? t("labels.markdown.countMost", { count: most }) : t("labels.markdown.countInvalid"),
   };
   const shown: Partial<typeof errors> = showErrors ? errors : {};
+
+  function failure(e: unknown): string {
+    if (isUnknownOutcome(e)) return t("labels.markdown.maybe");
+    if (short && batch) {
+      const { remaining, on_stickers } = short;
+      const amount = (n: number) => displayQuantity(n, batch.unit_type, i18n.language);
+      if (remaining === 0) return t("expiry.nothingLeft");
+      return [
+        t("labels.markdown.onStickers", { on: amount(on_stickers), of: amount(remaining) }),
+        remaining - on_stickers > 0 ? t("labels.markdown.stillFree", { left: amount(remaining - on_stickers) }) : t("labels.markdown.noneFree"),
+      ].join(" ");
+    }
+    return e instanceof ApiError && e.code === "already_expired" ? t("labels.markdown.pastDate") : apiErrorText(e);
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -70,7 +125,7 @@ function MarkdownForm({ onStart, onCreated }: {
       product_id: product.id,
       price: price.trim(),
       quantity_grams: grams,
-      use_by: useBy || null,
+      ...(batch ? { batch_id: batch.batch_id } : { use_by: useBy || null }),
       reason: reason.trim(),
       label_count: stickers,
     });
@@ -92,8 +147,12 @@ function MarkdownForm({ onStart, onCreated }: {
                   }),
                 })}
           </p>
-          <button type="button" className="btn btn--link" onClick={() => setProduct(null)}>{t("labels.markdown.change")}</button>
+          <p><button type="button" className="btn" onClick={() => (batch ? onLeaveBatch() : setProduct(null))}>{t("labels.markdown.change")}</button></p>
         </>
+      ) : batch ? (
+        known.isError
+          ? <p role="alert" className="form-error">{apiErrorText(known.error)} <button type="button" className="btn" onClick={() => void known.refetch()}>{t("orders.tryAgain")}</button></p>
+          : <p role="status">{t("app.loading")}</p>
       ) : (
         <ProductPicker label={t("labels.markdown.product")} onPick={(p) => { create.reset(); setProduct(p); }} />
       )}
@@ -105,16 +164,24 @@ function MarkdownForm({ onStart, onCreated }: {
           {(p) => <input {...p} dir="ltr" inputMode="decimal" value={weight} onChange={(e) => setWeight(e.target.value)} />}
         </Field>
       )}
-      <Field label={t("labels.markdown.useBy")}>
-        {(p) => <input {...p} type="date" value={useBy} onChange={(e) => setUseBy(e.target.value)} />}
-      </Field>
+      {batch ? (
+        <dl className="facts">
+          <div><dt>{t("labels.markdown.useByColumn")}</dt><dd>{inWords(batch.expiry_date, i18n.language)} · <bdi dir="ltr">{inDigits(batch.expiry_date)}</bdi></dd></div>
+          {batch.lot_code && <div><dt>{t("goodsIn.lot")}</dt><dd><bdi>{batch.lot_code}</bdi></dd></div>}
+          <div><dt>{t("labels.markdown.left")}</dt><dd>{words.amount(batch.quantity_remaining, batch.unit_type)}</dd></div>
+        </dl>
+      ) : (
+        <Field label={t("labels.markdown.useBy")}>
+          {(p) => <input {...p} type="date" value={useBy} onChange={(e) => setUseBy(e.target.value)} />}
+        </Field>
+      )}
       <Field label={t("labels.markdown.reason")} error={shown.reason}>
         {(p) => <input {...p} dir="auto" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />}
       </Field>
-      <Field label={t("labels.markdown.count")} error={shown.count}>
+      <Field label={t("labels.markdown.count")} hint={batch && most > 0 && (!weighed || grams) ? t("labels.markdown.countMost", { count: most }) : undefined} error={shown.count}>
         {(p) => <input {...p} dir="ltr" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value)} />}
       </Field>
-      {create.isError && <p role="alert" className="form-error">{apiErrorText(create.error)}</p>}
+      {create.isError && <p role="alert" className="form-error">{failure(create.error)}</p>}
       <button type="submit" className="btn btn--primary" disabled={!product || create.isPending}>
         {create.isPending ? t("labels.markdown.creating") : t("labels.markdown.create")}
       </button>
@@ -127,6 +194,14 @@ export function MarkdownPage() {
   const { t, i18n } = useTranslation();
   const store = useAuth().me!.store;
   const qc = useQueryClient();
+  const words = useWords();
+  const navigate = useNavigate();
+  // The expiry list sends its batch along; a reload keeps it.
+  const { state, pathname } = useLocation();
+  const batch = (state as { batch?: Expiring } | null)?.batch ?? null;
+  const [fromList, setFromList] = useState(false);
+  if (batch && !fromList) setFromList(true); // the way back stays when the stickers are made
+  const leaveBatch = () => void navigate(pathname, { replace: true, state: null });
   const [created, setCreated] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState<{ md: Markdown; name: string } | null>(null);
 
@@ -163,8 +238,12 @@ export function MarkdownPage() {
 
   return (
     <section aria-labelledby="markdown-title">
+      {fromList && <p><Link to={EXPIRY} className="row-link">{t("labels.markdown.backToExpiry")}</Link></p>}
       <h1 id="markdown-title">{t("labels.markdown.title")}</h1>
       <MarkdownForm
+        key={batch?.batch_id ?? ""}
+        batch={batch}
+        onLeaveBatch={leaveBatch}
         onStart={() => {
           setCreated(null);
           print.reset();
@@ -172,62 +251,59 @@ export function MarkdownPage() {
         onCreated={(md) => {
           setCreated(md.label_count);
           print.mutate(md.id);
-          void qc.invalidateQueries({ queryKey: key });
+          if (batch) leaveBatch();
         }}
       />
       {created !== null && <p role="status" className="form-note">{t("labels.markdown.created", { count: created })}</p>}
-      {print.isError && <p role="alert" className="form-error">{apiErrorText(print.error)}</p>}
+      {print.isError && <p role="alert" className="form-error">{print.error instanceof ApiError && print.error.code === "already_expired" ? t("labels.markdown.pastDate") : apiErrorText(print.error)}</p>}
       {cancel.isError && <p role="alert" className="form-error">{apiErrorText(cancel.error)}</p>}
 
       <h2>{t("labels.markdown.recent")}</h2>
       {list.isError && <p role="alert" className="form-error">{apiErrorText(list.error)}</p>}
-      <div className="table-scroll">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>{t("labels.markdown.product")}</th>
-              <th className="num">{t("labels.markdown.was")}</th>
-              <th className="num">{t("labels.markdown.now")}</th>
-              <th>{t("labels.markdown.useByColumn")}</th>
-              <th>{t("labels.markdown.stickers")}</th>
-              <th>{t("labels.markdown.created")}</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((md) => {
-              const name = names.get(md.product_id) ?? "…";
-              return (
-                <tr key={md.id}>
-                  <td dir="auto">{name}</td>
-                  <td className="num">{money(md.original_minor)}</td>
-                  <td className="num">{money(md.price_minor)}</td>
-                  <td dir="ltr">{md.use_by ?? "—"}</td>
-                  <td>
-                    {t("labels.markdown.counts", { unsold: md.unsold, sold: md.sold, voided: md.voided })}
-                    {md.cancelled_at && <> <span className="badge">{t("labels.markdown.cancelled")}</span></>}
-                  </td>
-                  <td>{formatDateTime(md.created_at, i18n.language, store.timezone)}</td>
-                  <td>
-                    {md.unsold > 0 && (
-                      <button type="button" className="btn btn--quiet" disabled={print.isPending}
-                        aria-label={t("labels.markdown.printFor", { name })} onClick={() => print.mutate(md.id)}>
-                        {t("labels.markdown.print")}
-                      </button>
-                    )}
-                    {!md.cancelled_at && md.unsold > 0 && (
-                      <button type="button" className="btn btn--quiet" disabled={cancel.isPending}
+      {items.length > 0 && (
+        <StackTable
+          columns={[
+            { label: t("labels.markdown.product") },
+            { label: t("labels.markdown.was"), num: true },
+            { label: t("labels.markdown.now"), num: true },
+            { label: t("labels.markdown.useByColumn") },
+            { label: t("labels.markdown.stickers") },
+            { label: t("labels.markdown.created") },
+            { label: t("app.actions"), hidden: true },
+          ]}
+          rows={items.map((md) => {
+            const name = names.get(md.product_id) ?? "…";
+            return {
+              key: md.id,
+              cells: [
+                <strong dir="auto">{name}</strong>,
+                money(md.original_minor),
+                money(md.price_minor),
+                md.use_by === null ? null : <bdi>{words.day(md.use_by)}</bdi>,
+                <>
+                  {t("labels.markdown.counts", { unsold: md.unsold, sold: md.sold, voided: md.voided })}
+                  {md.cancelled_at && <> <span className="badge">{t("labels.markdown.cancelled")}</span></>}
+                </>,
+                formatDateTime(md.created_at, i18n.language, store.timezone),
+                md.unsold > 0 ? (
+                  <div className="row-actions">
+                    <button type="button" className="btn" disabled={print.isPending}
+                      aria-label={t("labels.markdown.printFor", { name })} onClick={() => print.mutate(md.id)}>
+                      {t("labels.markdown.print")}
+                    </button>
+                    {!md.cancelled_at && (
+                      <button type="button" className="btn" disabled={cancel.isPending}
                         aria-label={t("labels.markdown.cancelFor", { name })} onClick={() => setCancelling({ md, name })}>
                         {t("labels.markdown.cancel")}
                       </button>
                     )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                  </div>
+                ) : null,
+              ],
+            };
+          })}
+        />
+      )}
       {list.isPending && <p className="center-note" role="status">{t("app.loading")}</p>}
       {list.isSuccess && items.length === 0 && <p className="center-note">{t("labels.markdown.none")}</p>}
       {list.hasNextPage && (

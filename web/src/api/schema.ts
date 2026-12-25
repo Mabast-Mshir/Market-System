@@ -2174,7 +2174,7 @@ export interface paths {
         };
         /**
          * List Open Batches
-         * @description What a line of a return can name in `batch_id`, the first to expire first.
+         * @description What a line of a return, or waste, can name in `batch_id`, the first to expire first.
          */
         get: operations["list_open_batches_api_supplier_returns_batches__product_id__get"];
         put?: never;
@@ -2695,6 +2695,11 @@ export interface components {
              * Format: date-time
              */
             occurred_at: string;
+            /**
+             * Offsets Count
+             * @default false
+             */
+            offsets_count: boolean;
             /**
              * Product Id
              * Format: uuid
@@ -4591,6 +4596,11 @@ export interface components {
              */
             occurred_at: string;
             /**
+             * Offsets Count
+             * @default false
+             */
+            offsets_count: boolean;
+            /**
              * Product Id
              * Format: uuid
              */
@@ -4714,7 +4724,7 @@ export interface components {
             /** Lot Code */
             lot_code: string | null;
             /** Quantity Remaining */
-            quantity_remaining: number;
+            quantity_remaining: number | null;
         };
         /** OpenShiftBody */
         OpenShiftBody: {
@@ -11291,6 +11301,7 @@ export interface operations {
             query?: {
                 search?: string | null;
                 negative_only?: boolean;
+                product_id?: string | null;
                 cursor?: string | null;
                 limit?: number;
             };

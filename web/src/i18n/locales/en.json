@@ -52,7 +52,9 @@
     "orders": "Purchase orders",
     "suggestions": "Reorder suggestions",
     "goodsIn": "Deliveries",
-    "supplierReturns": "Returned to suppliers"
+    "supplierReturns": "Returned to suppliers",
+    "expiry": "Expiry dates",
+    "waste": "Waste"
   },
   "shell": {
     "signOut": "Sign out",
@@ -482,7 +484,9 @@
     "col": {
       "sku": "SKU",
       "name": "Name",
-      "quantity": "Quantity"
+      "quantity": "Quantity",
+      "averageCost": "Average cost",
+      "value": "Value"
     },
     "drawer": {
       "title": "Movements",
@@ -493,7 +497,8 @@
         "delta": "Change",
         "reason": "Reason",
         "user": "User",
-        "time": "Time"
+        "time": "Time",
+        "cost": "Unit cost"
       }
     },
     "adjust": {
@@ -527,8 +532,17 @@
       "transfer_in": "Transfer in",
       "transfer_out": "Transfer out",
       "opening_balance": "Opening balance",
-      "receipt_correction": "Supply correction"
-    }
+      "receipt_correction": "Delivery corrected"
+    },
+    "countThese": "Count these",
+    "totalWhenLoaded": "The total value shows once the whole list is loaded.",
+    "byCount": "Stock count",
+    "countTakenBack": "Stock count adjusted: its delivery was corrected later",
+    "returnTakenBack": "Return to supplier taken back",
+    "total_one": "Value of this {{count}} product: {{value}}",
+    "total_other": "Value of these {{count}} products: {{value}}",
+    "totalUnknown_one": "No total: the value of {{count}} product is not known.",
+    "totalUnknown_other": "No total: the value of {{count}} products is not known."
   },
   "users": {
     "title": "Users",
@@ -796,6 +810,18 @@
       "gift_card_max_balance_minor": "Largest card balance",
       "gift_card_expiry_months": "Gift cards expire after (months, 0 = never)",
       "store_credit_expiry_months": "Store credit expires after (months, 0 = never)"
+    },
+    "stock": "Stock and ordering",
+    "daysInvalid": "Enter {{min}} to {{max}} days",
+    "stockFields": {
+      "expiry_alert_days": "Warn before expiry (days)",
+      "reorder_sales_days": "Days of sales to look at",
+      "reorder_cover_days": "Days an order should last"
+    },
+    "stockHints": {
+      "expiry_alert_days": "The menu counts goods that expire within so many days. 0 = only today.",
+      "reorder_sales_days": "Order suggestions work out how fast a product sells from these last days. 28 is a good start.",
+      "reorder_cover_days": "A suggested order is large enough for so many days after it arrives."
     }
   },
   "till": {
@@ -1531,7 +1557,18 @@
       "cancelFor": "Cancel markdown for {{name}}",
       "cancelTitle": "Cancel stickers?",
       "cancelMessage": "Stickers not yet sold will be refused at the till. This cannot be undone.",
-      "cancelConfirm": "Cancel stickers"
+      "cancelConfirm": "Cancel stickers",
+      "shortDate": "Short date",
+      "left": "Left",
+      "tooHeavy": "Only {{left}} left: that is not enough for one sticker",
+      "onStickers": "{{on}} of {{of}} already have stickers.",
+      "stillFree": "Still without a sticker: {{left}}.",
+      "noneFree": "Print them again from the list below if they are lost.",
+      "pastDate": "These goods are past their date. Throw them away.",
+      "maybe": "No answer from the server. The stickers may have been made: look at the list below before you try again.",
+      "backToExpiry": "Back to the expiry dates",
+      "countMost_one": "At most {{count}} sticker",
+      "countMost_other": "At most {{count}} stickers"
     }
   },
   "customers": {
@@ -2342,7 +2379,6 @@
     "reason": "Reason",
     "batch": "Use by",
     "anyBatch": "Earliest first",
-    "batchOf": "{{date}} · {{left}} left",
     "cost": "Cost",
     "of": "{{field}}: {{name}}",
     "remove": "Remove",
@@ -2380,11 +2416,96 @@
     "missed": "Not in this return: {{what}}",
     "sendAgain": "Send the same return again",
     "unsure": "{{name}} is waiting. First send this return again, to find out whether it was recorded.",
-    "checking": "Checking the codes…"
+    "checking": "Checking the codes…",
+    "left": "{{left}} left",
+    "verifying": "{{name}} is waiting. The codes are being checked."
   },
   "unreachable": {
     "title": "Cannot reach the shop's server",
     "text": "Check the connection. This page tries again by itself. You are not signed out, and nothing is lost.",
     "retry": "Try again"
+  },
+  "expiry": {
+    "title": "Expiry dates",
+    "group": {
+      "past": "Past its date",
+      "today": "Today",
+      "tomorrow": "Tomorrow",
+      "week": "This week",
+      "later": "Later"
+    },
+    "left": "{{left}} left",
+    "value": "Value: {{value}}",
+    "valueUnknown": "Value not known",
+    "reduce": "Reduce",
+    "reduceNamed": "Reduce: {{name}}, {{date}}",
+    "throwAway": "Throw away",
+    "throwAwayNamed": "Throw away: {{name}}, {{date}}",
+    "throwAwayTitle": "Throw away {{name}}",
+    "leftHint": "{{left}} left. Enter less if some stay.",
+    "quantityInvalid": "Enter more than 0 and at most {{left}}",
+    "onlyLeft": "Nothing was recorded: only {{left}} left now. Check the number and try again.",
+    "nothingLeft": "Nothing was recorded: none of these are left. They were sold or thrown away.",
+    "done": "Thrown away: {{quantity}} of {{name}}.",
+    "maybe": "{{name}}, {{quantity}}: no answer from the server. It may be recorded as thrown away.",
+    "sendAgainNamed": "Send again: {{name}}",
+    "refresh": "Refresh",
+    "print": "Print the list",
+    "old": "The list below may be out of date.",
+    "none": "Nothing to do in these days.",
+    "more": "Show more days",
+    "scanned": "This page takes no scans. To throw away something you scan, use this page:",
+    "sheet": {
+      "printed": "Printed",
+      "product": "Product",
+      "useBy": "Use by",
+      "left": "Left",
+      "reduced": "Reduced",
+      "thrownAway": "Thrown away"
+    },
+    "badge_one": "{{count}} batch needs a look",
+    "badge_other": "{{count}} batches need a look",
+    "ago_one": "{{count}} day ago",
+    "ago_other": "{{count}} days ago",
+    "in_one": "In {{count}} day",
+    "in_other": "In {{count}} days",
+    "shownDays_one": "Up to {{count}} day ahead",
+    "shownDays_other": "Up to {{count}} days ahead"
+  },
+  "waste": {
+    "title": "Waste",
+    "kind": "What happened?",
+    "kindNeeded": "Choose one",
+    "quantity": {
+      "each": "How many pieces",
+      "weight": "How much, in kg"
+    },
+    "which": "Which date is on it?",
+    "whichNeeded": "Choose the date, or Not sure",
+    "notSure": "Not sure",
+    "datesFailed": "The dates could not be read. You can record it without a date.",
+    "batchShort": "Nothing was recorded: only {{left}} left with this date.",
+    "reason": "Reason",
+    "reasonHint": "For example: fell from the shelf",
+    "reasonNeeded": "Say what happened",
+    "expiredReason": "Past its date",
+    "record": "Record",
+    "recording": "Recording…",
+    "sendAgain": "Send again",
+    "discard": "Do not record",
+    "unsure": "No answer from the server. It may be recorded. Send it again to find out: it is not recorded twice.",
+    "maybe": "{{name}}, {{quantity}}: no answer from the server. It may be recorded.",
+    "busy": "{{name}} is waiting. The last one is being recorded.",
+    "first": "{{name}} is waiting. First send the last one again.",
+    "right": "It is right",
+    "moreThanStock": "{{name}}: the stock shows {{stock}}.",
+    "many": "{{name}}: that is very much at once.",
+    "done": {
+      "damaged": "Recorded as damaged: {{quantity}} of {{name}}.",
+      "expired": "Recorded as expired: {{quantity}} of {{name}}."
+    },
+    "visit": "Recorded in this visit",
+    "again": "It had been recorded before",
+    "restored": "You were signed out before this was recorded. What you typed is still here."
   }
 }

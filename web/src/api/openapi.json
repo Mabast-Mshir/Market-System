@@ -201,6 +201,11 @@
             "title": "Occurred At",
             "type": "string"
           },
+          "offsets_count": {
+            "default": false,
+            "title": "Offsets Count",
+            "type": "boolean"
+          },
           "product_id": {
             "format": "uuid",
             "title": "Product Id",
@@ -5440,6 +5445,11 @@
             "title": "Occurred At",
             "type": "string"
           },
+          "offsets_count": {
+            "default": false,
+            "title": "Offsets Count",
+            "type": "boolean"
+          },
           "product_id": {
             "format": "uuid",
             "title": "Product Id",
@@ -5805,8 +5815,15 @@
             "title": "Lot Code"
           },
           "quantity_remaining": {
-            "title": "Quantity Remaining",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Remaining"
           }
         },
         "required": [
@@ -19455,6 +19472,23 @@
           },
           {
             "in": "query",
+            "name": "product_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Product Id"
+            }
+          },
+          {
+            "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
@@ -20862,7 +20896,7 @@
     },
     "/api/supplier-returns/batches/{product_id}": {
       "get": {
-        "description": "What a line of a return can name in `batch_id`, the first to expire first.",
+        "description": "What a line of a return, or waste, can name in `batch_id`, the first to expire first.",
         "operationId": "list_open_batches_api_supplier_returns_batches__product_id__get",
         "parameters": [
           {

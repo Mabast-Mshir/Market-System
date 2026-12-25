@@ -1,0 +1,27 @@
+/* The expiry list for a round through the shop (A4). Print only; hidden on screen. */
+@page expiry { size: A4; margin: 14mm 12mm 16mm }
+
+#expiry-print-root { display: none; }
+
+.expiry-sheet { color: #000; background: #fff; font-family: system-ui, "Noto Sans", "Noto Sans Arabic", sans-serif; font-size: 10pt; line-height: 1.35; }
+.expiry-sheet__shop { font-size: 12pt; font-weight: 600; }
+.expiry-sheet h1 { margin: 1mm 0; font-size: 17pt; line-height: 1.2; }
+.expiry-sheet header p { margin: 0 0 4mm; color: #444; }
+.expiry-sheet table { inline-size: 100%; border-collapse: collapse; }
+.expiry-sheet th, .expiry-sheet td { padding: 1.8mm 2mm; text-align: start; vertical-align: top; border-block-end: 0.2mm solid #999; }
+.expiry-sheet thead th { border-block-end: 0.4mm solid #000; font-size: 9pt; }
+.expiry-sheet .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.expiry-sheet .tick { inline-size: 20mm; text-align: center; }
+.expiry-sheet__group th { padding-block-start: 4mm; border-block-end: 0.4mm solid #000; font-size: 11pt; }
+.expiry-sheet__code { color: #444; font-size: 8.5pt; }
+.expiry-sheet__box { display: inline-block; inline-size: 5mm; block-size: 5mm; border: 0.4mm solid #000; }
+
+/* Every print rule is scoped to the body class that is set only while this list prints. */
+@media print {
+  body.printing-expiry > * { display: none !important; }
+  body.printing-expiry > #expiry-print-root { display: block !important; page: expiry; }
+  body.printing-expiry { margin: 0; padding: 0; background: #fff; }
+  body.printing-expiry .expiry-sheet thead { display: table-header-group; }
+  body.printing-expiry .expiry-sheet tr { break-inside: avoid; }
+  body.printing-expiry .expiry-sheet__group { break-after: avoid; }
+}

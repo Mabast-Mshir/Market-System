@@ -5,8 +5,8 @@
 #
 # Prints PHASE 1 ACCEPTANCE OK, then PHASE 2 ACCEPTANCE OK, then PHASE 3 ACCEPTANCE OK, each
 # only if every step of that phase passed. Phases 2 and 3 each run on their own fresh database
-# (phase 2's store uses currency exponent 0, which is fixed when a store is created); the first
-# spec of phase 4, goods-in, runs on phase 3's after it. Passwords
+# (phase 2's store uses currency exponent 0, which is fixed when a store is created); the
+# specs of phase 4, goods-in and expiry, run on phase 3's after it. Passwords
 # and PINs are generated here, held in shell variables, and handed over through environment
 # variables only; the output of the browser run is filtered so they cannot appear in it. The
 # backup key and backup directory live in a temporary directory that is removed on every exit
@@ -376,6 +376,16 @@ step "run the goods-in spec (phase 4): a delivery on a phone, with the connectio
 )
 grep -Eq '^[[:space:]]+1 passed' "$WORK/phase4.log" \
   || { echo "goods-in spec: expected 1 passed" >&2; exit 1; }
+
+step "run the expiry spec (phase 4): the morning round with a phone, and a sticker sold at the till"
+(
+  cd "$ROOT/web"
+  export E2E_P4_ADMIN_PASSWORD="$P3_ADMIN_PW" E2E_P4_DB="$DB3_NAME"
+  npx playwright test e2e/phase4-expiry.spec.ts --trace off 2>&1 | redact | tee "$WORK/phase4-expiry.log"
+  exit "${PIPESTATUS[0]}"
+)
+grep -Eq '^[[:space:]]+1 passed' "$WORK/phase4-expiry.log" \
+  || { echo "expiry spec: expected 1 passed" >&2; exit 1; }
 
 step "verify the stock ledger (phase 3)"
 cli verify-ledger

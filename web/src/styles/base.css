@@ -426,3 +426,37 @@ fieldset.date-field { margin-block-end: var(--space); }
 .line-form__hint { margin-block: 0 var(--space); }
 .table p.line-note { margin: 0; }
 .field :disabled, .cell-input:disabled { background: #eef1f5; color: var(--muted); }
+
+/* Expiry dates and waste */
+.nav-link:has(.nav-badge) { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.nav-badge { min-inline-size: 1.6rem; padding: 0.05rem 0.45rem; border-radius: 1rem; background: var(--danger); color: #fff; font-size: 0.8rem; text-align: center; font-variant-numeric: tabular-nums; }
+.btn--tall { min-block-size: 52px; }
+.banner--done { background: #dff3e4; border-color: #2e7d46; color: #14532d; font-weight: 600; }
+.expiry-group { max-inline-size: 48rem; margin-block-end: calc(var(--space) * 1.5); }
+.expiry-group h2 { font-size: 1.2rem; margin-block: 0 0.5rem; }
+.expiry-group--past h2 { color: var(--danger); }
+.expiry-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.expiry-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem var(--space);
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-inline-start-width: 5px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.expiry-group--past .expiry-item { border-inline-start-color: var(--danger); }
+.expiry-group--today .expiry-item, .expiry-group--tomorrow .expiry-item { border-inline-start-color: #c27c00; }
+.expiry-item__what { flex: 1 1 18rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.expiry-item__what p { margin: 0.15rem 0 0; }
+.expiry-item__actions { display: flex; gap: 0.5rem; flex: 0 1 20rem; }
+.expiry-item__actions .btn { flex: 1; justify-content: center; }
+.choice--list .choice__option { inline-size: 100%; padding-block: 0.5rem; }
+.choice--list .choice__option input { flex: none; }
+.waste-done li { padding-block: 0.5rem; border-block-end: 1px solid var(--border); }
+/* A product's code is a button on the stock page: large enough for a thumb. */
+.table--stack .btn--link { min-block-size: 44px; }
+.expiry-item .expiry-unsure { flex: 1 1 100%; margin: 0; }

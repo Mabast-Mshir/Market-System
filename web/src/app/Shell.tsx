@@ -33,7 +33,7 @@ function Menu() {
                   className={e.to === current ? "nav-link active" : "nav-link"}
                   aria-current={e.to === current ? "page" : undefined}
                 >
-                  {t(e.label)}
+                  {t(e.label)}{e.badge}
                 </Link>
               </li>
             ))}

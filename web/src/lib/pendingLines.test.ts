@@ -310,6 +310,42 @@ describe("what needs a decision", () => {
   });
 });
 
+describe("codes from memory", () => {
+  const code = { code: "16001018", product_id: "p1", source: "case", quantity: 24 };
+  const checks = () => queue().snapshot().checks.map((c) => c.lineId);
+
+  it("a line that is left out takes its codes along; one the server still has does not", async () => {
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === "/api/stock/scan") throw new ApiError(0, "network_error", "x");
+      throw new ApiError(409, "line_deleted", "x");
+    });
+    queue().addChecks(queue().put(MILK, values(24), { id: "gone", version: 1 }), [code]);
+    await settle();
+    expect(queue().snapshot().lines).toMatchObject([{ problem: { code: "line_deleted" } }]);
+    queue().discard("gone");
+    expect(checks()).toEqual([]);
+
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === "/api/stock/scan") throw new ApiError(0, "network_error", "x");
+      throw new ApiError(422, "quantity_invalid", "x");
+    });
+    queue().addChecks(queue().put(MILK, values(24), { id: "there", version: 1 }), [code]);
+    await settle();
+    queue().discard("there");
+    expect(checks()).toEqual(["there"]);
+  });
+
+  it("only those of lines that are pending or in the delivery stay", async () => {
+    vi.mocked(apiFetch).mockRejectedValue(new ApiError(0, "network_error", "x"));
+    const pending = queue().put(MILK, values(1));
+    queue().addChecks(pending, [code]);
+    queue().addChecks("stored", [code]);
+    queue().addChecks("removed", [code]);
+    queue().keepChecksOf(["stored"]);
+    expect(checks()).toEqual([pending, "stored"]);
+  });
+});
+
 describe("a reload and other users", () => {
   it("loses nothing on a reload, and doubles nothing", async () => {
     fate = (n) => (n === 1 ? "lostAfter" : "lostBefore");
