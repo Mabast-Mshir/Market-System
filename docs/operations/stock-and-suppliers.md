@@ -188,8 +188,8 @@ situation now.
 A product is suggested when what you have, plus what is on order, is at or below its reorder
 level. The suggested amount covers the minimum level and the sales until the delivery comes, and
 some days after it. It is always enough to bring you above the reorder level, in whole packs, so
-that the same product is not suggested again the next day. An administrator sets these days in
-**Checkout settings**, under **Stock and ordering**.
+that the same product is not suggested again until more of it is sold. An administrator sets these
+days in **Checkout settings**, under **Stock and ordering**.
 
 1. Change the packs, or untick what you do not want.
 2. Press **Create order**. This makes a **draft**. It is not sent yet.
@@ -324,9 +324,11 @@ most the 5.
 
 1. Press **Throw away** and leave the number at 5.
 2. Record the other 2 on the **Waste** page: scan the product, enter 2, choose **Expired**, and
-   **Not sure** if it asks **Which date is on it?**. If it asks whether the number is right, press
-   **Yes**. Customers had taken 2 newer packs and left these. The system had thought it was the
-   other way round. Now it is right again.
+   **Not sure** if it asks **Which date is on it?**. Customers had taken 2 newer packs and left
+   these. The system had thought it was the other way round. Now it is right again.
+3. If the page says that the stock shows less than you enter, press **Yes**. Then the extra packs
+   were never in the system, and the stock is now too low. Count this product (section 13,
+   **Only what I scan**) to put it right.
 
 **You find fewer**, for example 3 packs and the page says 5.
 

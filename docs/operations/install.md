@@ -126,8 +126,7 @@ docker compose build
 docker compose up -d      # the migrate service applies database migrations first
 ```
 
-Right after the update that brings suppliers and
-deliveries, run a backup:
+Right after the update that brings suppliers and deliveries, run a backup:
 
 ```bash
 docker compose exec worker supermarket backup
