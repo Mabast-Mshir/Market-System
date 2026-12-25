@@ -425,3 +425,4 @@ fieldset.date-field { margin-block-end: var(--space); }
 .h-small { font-size: 1.2rem; margin-block: calc(var(--space) * 1.5) 0.75rem; }
 .line-form__hint { margin-block: 0 var(--space); }
 .table p.line-note { margin: 0; }
+.field :disabled, .cell-input:disabled { background: #eef1f5; color: var(--muted); }

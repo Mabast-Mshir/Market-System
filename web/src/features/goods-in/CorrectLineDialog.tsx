@@ -4,12 +4,13 @@ import { useTranslation } from "react-i18next";
 import { ApiError, apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { Changed } from "../../components/Changed";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { useFocusInvalid } from "../../lib/focus";
 import { amountExample, formatMajor, parseMoney } from "../../lib/format";
-import { isUnknownOutcome } from "../../lib/outcome";
+import { isSettled, isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
 import { timeoutSignal } from "../../lib/timeoutSignal";
 import { useMounted } from "../../lib/useMounted";
@@ -18,7 +19,7 @@ import { MAX_PACK_COST_MINOR, MAX_PACK_SIZE } from "../purchasing/types";
 import { baseUnitsText, parseBaseUnits, toAscii } from "../stock/quantity";
 import { DateField } from "./DateField";
 import { goodsInKeys } from "./keys";
-import { dateTextOf, looksScanned, readDate } from "./lines";
+import { dateTextOf, hardlyRight, looksScanned, readDate } from "./lines";
 import { ALWAYS, receiptKey, WRITE_MS } from "./receiptData";
 import type { Corrected, CorrectionBody, Receipt, ReceiptLine } from "./types";
 import { useWords } from "./words";
@@ -43,6 +44,9 @@ export function CorrectLineDialog({ receipt, line: opened, onDone, onClose }: {
   const [line, setLine] = useState(opened);
   /** The line as a colleague corrected it meanwhile. */
   const [newer, setNewer] = useState<ReceiptLine | null>(null);
+  /** Sent, and never answered: until it is, exactly this is sent again and nothing can be changed. */
+  const [unsure, setUnsure] = useState<CorrectionBody | null>(null);
+  const [doubted, setDoubted] = useState<CorrectionBody | null>(null);
   const unit = line.unit_type;
   const now = line.effective;
 
@@ -74,6 +78,8 @@ export function CorrectLineDialog({ receipt, line: opened, onDone, onClose }: {
     ...(costChanged ? { pack_cost_minor: minor, pack_size: size ?? undefined } : {}),
   };
   const nothing = Object.keys(changes).length === 0;
+  /** What it was said to be until now, the higher of both. */
+  const before = Math.max(now.quantity, line.quantity);
   const change = (quantity ?? now.quantity) - now.quantity;
 
   const save = useMutation({
@@ -88,7 +94,9 @@ export function CorrectLineDialog({ receipt, line: opened, onDone, onClose }: {
       queryClient.setQueryData(["goods-in", "differences", receipt.id], { items: differences });
       onDone(replayed_at ?? null);
     },
-    onError: (e) => {
+    onError: (e, body) => {
+      if (isUnknownOutcome(e)) setUnsure(body);
+      else if (isSettled(e)) setUnsure(null);
       const stored = e instanceof ApiError && e.code === "line_corrected" ? (e.details as { line?: ReceiptLine } | null)?.line : undefined;
       if (stored) setNewer(stored);
       if (!isUnknownOutcome(e)) void queryClient.invalidateQueries({ queryKey: receiptKey(receipt.id) }); // a colleague may have been first
@@ -105,10 +113,18 @@ export function CorrectLineDialog({ receipt, line: opened, onDone, onClose }: {
   const shown: Partial<typeof faults> = tried ? faults : {};
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (unsure) return save.mutate(unsure);
     if (Object.values(faults).some(Boolean)) return setTried({});
-    if (!nothing) save.mutate({ ...changes, reason: reason.trim(), base_sequence: line.corrections.length });
+    if (nothing) return;
+    const body = { ...changes, reason: reason.trim(), base_sequence: line.corrections.length };
+    if (changes.quantity != null && hardlyRight(changes.quantity, unit, before || null)) setDoubted(body);
+    else save.mutate(body);
   }
 
+  function close() {
+    if (unsure) void queryClient.invalidateQueries({ queryKey: receiptKey(receipt.id) }); // it may be done
+    onClose();
+  }
   /** What was typed stays; what was not touched becomes what is true now. */
   function goOn(stored: ReceiptLine) {
     const v = stored.effective;
@@ -152,8 +168,9 @@ export function CorrectLineDialog({ receipt, line: opened, onDone, onClose }: {
   }
 
   return (
-    <Dialog title={t("goodsIn.correct.title", { name: words.name(line) })} onClose={onClose}>
+    <Dialog title={t("goodsIn.correct.title", { name: words.name(line) })} onClose={close}>
       <form ref={form} onSubmit={submit} noValidate>
+        <fieldset className="plain" disabled={unsure !== null || save.isPending}>
         <Field label={t(`goodsIn.correct.really.${unit}`)} hint={t("goodsIn.correct.zeroHint")} error={shown.quantity}>
           {(p) => <input {...p} data-autofocus dir="ltr" inputMode={unit === "weight" ? "decimal" : "numeric"} autoComplete="off" value={count} onFocus={(e) => e.target.select()} onChange={(e) => setCount(e.target.value)} />}
         </Field>
@@ -174,6 +191,7 @@ export function CorrectLineDialog({ receipt, line: opened, onDone, onClose }: {
         <Field label={t("goodsIn.correct.reason")} error={shown.reason}>
           {(p) => <input {...p} dir="auto" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />}
         </Field>
+        </fieldset>
         <div className="next-step" aria-live="polite">
           <p><strong>{t("goodsIn.correct.effect")}</strong></p>
           {nothing && <p>{t("goodsIn.correct.none")}</p>}
@@ -190,9 +208,20 @@ export function CorrectLineDialog({ receipt, line: opened, onDone, onClose }: {
         {save.isError && <p role="alert" className="form-error">{isUnknownOutcome(save.error) ? t("goodsIn.correct.maybe") : apiErrorText(save.error)}</p>}
         <div className="toolbar">
           <button type="submit" className="btn btn--primary" disabled={save.isPending || (nothing && reason.trim() !== "")}>{t("goodsIn.correct.save")}</button>
-          <button type="button" className="btn" onClick={onClose}>{t("app.back")}</button>
+          <button type="button" className="btn" onClick={close}>{t("app.back")}</button>
         </div>
       </form>
+      {doubted && (
+        <ConfirmDialog
+          title={t("goodsIn.sure.title", { quantity: words.amount(doubted.quantity!, unit) })}
+          message={before > 0
+            ? t("goodsIn.sure.corrected", { name: words.name(line), expected: words.amount(before, unit) })
+            : t("goodsIn.sure.many", { name: words.name(line) })}
+          confirm={t("goodsIn.sure.yes")}
+          onConfirm={() => save.mutate(doubted)}
+          onClose={() => setDoubted(null)}
+        />
+      )}
     </Dialog>
   );
 }

@@ -8,6 +8,7 @@ import { Dialog } from "../../components/Dialog";
 import { StackTable } from "../../components/StackTable";
 import { apiErrorText } from "../../lib/errors";
 import { isUnknownOutcome } from "../../lib/outcome";
+import { retryAll } from "../../lib/pendingLines";
 import { timeoutSignal } from "../../lib/timeoutSignal";
 import { useMounted } from "../../lib/useMounted";
 import { useScansRefused } from "../../lib/useScansRefused";
@@ -70,6 +71,7 @@ function Differences({ id }: { id: string }) {
     onMutate: () => queue.setFinishing(true),
     onSuccess: ({ receipt: now }) => {
       queue.setFinishing(false);
+      queue.dropChecks();
       queue.retry(); // a line that came too late is refused, and then shown as not in this delivery
       for (const key of [["orders"], ["stock"], ["suggestions"], ["goods-in", "list"], ["products"]]) void queryClient.invalidateQueries({ queryKey: key });
       if (!mounted.current) return void queryClient.invalidateQueries({ queryKey: receiptKey(id) });
@@ -197,7 +199,8 @@ function Differences({ id }: { id: string }) {
   const effect = !ordered ? null
     : closed ? t("goodsIn.diff.orderClosed", { number })
     : t(items.some((d) => d.short > 0) ? "goodsIn.diff.orderStays" : "goodsIn.diff.orderDone", { number });
-  const ready = pending.lines.length === 0 && faulty === 0 && lines.length > 0 && seen !== null;
+  const unchecked = new Set(pending.checks.filter((c) => !c.differs).map((c) => c.lineId)).size;
+  const ready = pending.lines.length === 0 && pending.checks.length === 0 && faulty === 0 && lines.length > 0 && seen !== null;
 
   return (
     <section aria-labelledby="diff-title">
@@ -249,6 +252,12 @@ function Differences({ id }: { id: string }) {
       {same.length > 0 && <><h2 className="h-small">{t(ordered ? "goodsIn.diff.same" : "goodsIn.diff.goods")}</h2>{table(same)}</>}
 
       {pending.lines.length > 0 && <p className="form-note">{t("goodsIn.checkWait")}</p>}
+      {unchecked > 0 && (
+        <p className="form-note">
+          {t("goodsIn.diff.unchecked", { count: unchecked })}{" "}
+          <button type="button" className="btn" onClick={retryAll}>{t("pending.retry")}</button>
+        </p>
+      )}
       {look.error && <p role="alert" className="form-error">{apiErrorText(look.error)}</p>}
       {finish.error && refused.length === 0 && !(changes && finish.error instanceof ApiError && finish.error.code === "receipt_lines_changed") && (
         <p role="alert" className="form-error">{isUnknownOutcome(finish.error) ? t("goodsIn.diff.maybe") : apiErrorText(finish.error)}</p>

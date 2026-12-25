@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../../app/auth";
+import type { Meaning, Remembered } from "../../lib/knownCodes";
 import { formatDateTime, formatDay, formatMoney, formatQuantity } from "../../lib/format";
 import { displayName, type UnitType } from "../products/types";
 import { displayQuantity } from "../stock/display";
@@ -15,8 +16,16 @@ export function useWords() {
   const when = (iso: string) => formatDateTime(iso, lang, store.timezone);
   /** Keeps a name or a time in one piece beside text of the other direction. */
   const apart = (text: string) => `\u2068${text}\u2069`;
+  const name = (row: { name: Record<string, string> }) => displayName(row.name, store.default_locale);
   return {
     amount,
+    /** What the server says of a code that was taken from memory. */
+    codeNow: ({ code, product_id, quantity }: Remembered, now: Meaning): string => {
+      if (now === null) return t("scanBox.codeGone", { code });
+      if (now.product_id !== product_id) return t("scanBox.codeOther", { code, name: name(now) });
+      const size = (n: number | null) => (n === null ? "—" : amount(n, now.unit_type));
+      return t("scanBox.codeSize", { code, now: size(now.quantity), was: size(quantity) });
+    },
     /** Who and when: "Layla, 25 Dec 2026, 10:20". For an element without dir="auto". */
     by: (name: string | null, at: string) => t("goodsIn.by", { name: apart(name ?? "—"), time: apart(when(at)) }),
     /** "3 × 12 = 36 pieces" if it is a number of whole packs. */
@@ -28,7 +37,7 @@ export function useWords() {
     when,
     money: (minor: number) => formatMoney(minor, store.currency_exponent, store.currency_code, lang),
     percent: (part: number) => new Intl.NumberFormat(lang, { style: "percent", maximumFractionDigits: 0 }).format(part),
-    name: (row: { name: Record<string, string> }) => displayName(row.name, store.default_locale),
+    name,
   };
 }
 export type Words = ReturnType<typeof useWords>;

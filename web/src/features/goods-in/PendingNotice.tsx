@@ -6,7 +6,10 @@ import { retryAll, type Snapshot } from "../../lib/pendingLines";
 export function PendingNotice({ pending, children }: { pending: Snapshot; children?: React.ReactNode }) {
   const { t } = useTranslation();
   const unsaved = pending.lines.filter((l) => l.state === "unsaved").length;
-  const decide = pending.lines.filter((l) => l.state === "attention").length;
+  const decide = new Set([
+    ...pending.lines.filter((l) => l.state === "attention").map((l) => l.id),
+    ...pending.checks.filter((c) => c.differs).map((c) => c.lineId),
+  ]).size;
   return (
     <div role="status">
       {pending.notKept && pending.lines.length > 0 && <p className="banner banner--warning"><strong>{t("goodsIn.notKept")}</strong></p>}

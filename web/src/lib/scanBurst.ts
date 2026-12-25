@@ -1,14 +1,16 @@
-/**
- * How a scanner types. Bluetooth ones have uneven gaps, so a longer code may have pauses that a
- * person could also make; a short one must come at a speed nobody types at.
- */
+import { readDate } from "../features/goods-in/lines";
+import { toAscii } from "../features/stock/quantity";
+
+/** A code that is heard outside the scan box: so many digits, and nothing but digits. */
+const LENGTH = 8;
+/** The longest pause between its keys, but for one stall, and before Enter. */
 const GAP_MS = 100;
-const TIGHT_GAP_MS = 50;
-const LENGTH = 6;
-const TIGHT_LENGTH = 3;
-const ENTER_MS = 200;
-/** A code may stall once in the middle: its first part, at least this long, belongs to the rest. */
 const STALL_MS = 500;
+/** Fewer digits before a pause are a number someone typed, and not the beginning of the code. */
+const STALL_AFTER = 3;
+const ENTER_MS = 200;
+/** A date in its fields is a scan only at a speed that no fingers reach. */
+const DATE_GAP_MS = 30;
 /** Some scanners end with two Enters. */
 const AFTER_MS = 100;
 
@@ -25,22 +27,29 @@ function setValue(el: Field, value: string) {
   el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
 }
 
-/** Keys that followed each other closely, and what they changed. */
+/** Characters that followed each other closely, and what they changed. */
 type Run = {
   code: string;
-  /** The longest pause in it. */
+  /** The longest pause in it, the stall left out. */
   gap: number;
+  stalled: boolean;
+  /** Not only digits: typing, up to the next pause. */
+  typing: boolean;
   last: number;
   origin: Element | null;
   before: Map<Field, string>;
   undo: (() => void) | undefined;
 };
 
+const isDate = (code: string) =>
+  (code.length === 6 || code.length === 8) && Boolean(readDate({ d: code.slice(0, 2), m: code.slice(2, 4), y: code.slice(4) }));
+
 /**
- * Hears a barcode scanner that works as a keyboard, wherever the focus is: a run of keys as only
- * a scanner makes it, ended by Enter. The fields it was typed into get back what they held before
- * its first key, and its Enter neither submits a form nor presses a button. The times are those
- * of the key events, so a page that is slow to handle them does not matter.
+ * Hears a barcode scanner that works as a keyboard, wherever the focus is: a long run of quick
+ * digits, ended by Enter. The fields it was typed into get back what they held before its first
+ * key, and its Enter neither submits a form nor presses a button. Everything else is typing, and
+ * is left alone: a short code or one with letters is taken only in the scan box. The times are
+ * those of the key events, so a page that is slow to handle them does not matter.
  *
  * `box` is where codes belong: Enter there is left to its form, which takes the whole text
  * whatever the gaps. `onKey` is called for every key, before the character lands; `begin` when a
@@ -62,45 +71,49 @@ export function listenForScans(
     undo?.();
     if (editable(origin) && origin.isConnected && document.activeElement !== origin) origin.focus();
   }
-  function isScan({ code, gap, last }: Run, enter: number): boolean {
-    const wait = enter - last;
-    return (code.length >= LENGTH && gap <= GAP_MS && wait <= ENTER_MS) || (code.length >= TIGHT_LENGTH && gap <= TIGHT_GAP_MS && wait <= TIGHT_GAP_MS);
+  function isScan({ code, gap, stalled, typing, last, origin }: Run, enter: number): boolean {
+    if (typing || code.length < LENGTH || enter - last > ENTER_MS) return false;
+    const typedDate = origin?.closest("[data-date-field]") && isDate(code) && (stalled || gap > DATE_GAP_MS);
+    return !typedDate;
+  }
+  function enter(e: KeyboardEvent) {
+    const at = e.timeStamp;
+    const done = run;
+    run = null;
+    const target = box?.();
+    if (target && document.activeElement === target) return;
+    if (done && isScan(done, at)) {
+      stop(e);
+      ended = at;
+      restore(done);
+      onScan(done.code);
+    } else if (at - ended <= AFTER_MS) stop(e);
   }
   function key(e: KeyboardEvent) {
-    if (e.key === "Shift" || e.key === "CapsLock" || e.isComposing) return;
-    const at = e.timeStamp;
-    if (e.key === "Enter") {
-      const done = run;
-      run = null;
-      const target = box?.();
-      if (target && document.activeElement === target && (!done || [...done.before.keys()].every((el) => el === target))) return;
-      if (done && isScan(done, at)) {
-        stop(e);
-        ended = at;
-        restore(done);
-        onScan(done.code);
-      } else if (at - ended <= AFTER_MS) stop(e);
-      return;
+    if (e.isComposing) return;
+    if (e.key === "Enter") return enter(e);
+    const plain = e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat;
+    if (!plain) run = null;
+    else {
+      const at = e.timeStamp;
+      const pause = run ? at - run.last : Infinity;
+      if (run && (pause <= GAP_MS || (pause <= STALL_MS && !run.stalled && !run.typing && run.code.length >= STALL_AFTER))) {
+        if (pause <= GAP_MS) run.gap = Math.max(run.gap, pause);
+        else run.stalled = true;
+      } else run = { code: "", gap: 0, stalled: false, typing: false, last: at, origin: document.activeElement, before: new Map(), undo: begin?.() };
+      run.code += toAscii(e.key);
+      run.typing ||= !/^\d$/.test(toAscii(e.key));
+      run.last = at;
     }
-    if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.repeat) {
-      run = null;
-      return;
-    }
-    const pause = run ? at - run.last : Infinity;
-    const stalled = run !== null && pause > GAP_MS && pause <= STALL_MS && run.code.length >= TIGHT_LENGTH;
-    if (run && (pause <= GAP_MS || stalled)) {
-      run.code += e.key;
-      if (!stalled) run.gap = Math.max(run.gap, pause);
-    } else {
-      run = { code: e.key, gap: 0, last: at, origin: document.activeElement, before: new Map(), undo: begin?.() };
-    }
-    run.last = at;
-    onKey?.(e); // may move the focus to where the character should land
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) onKey?.(e); // may move the focus to where it should land
     const el = document.activeElement;
-    if (editable(el)) {
-      if (!run.before.has(el)) run.before.set(el, el.value);
-    } else if (e.key === " " && run.code.length > 1) e.preventDefault(); // a space would press the button
+    if (run && editable(el) && !run.before.has(el)) run.before.set(el, el.value);
   }
+  const pointer = () => void (run = null); // the user is about something else
   document.addEventListener("keydown", key, true);
-  return () => document.removeEventListener("keydown", key, true);
+  document.addEventListener("pointerdown", pointer, true);
+  return () => {
+    document.removeEventListener("keydown", key, true);
+    document.removeEventListener("pointerdown", pointer, true);
+  };
 }

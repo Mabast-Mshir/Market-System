@@ -102,6 +102,7 @@ export function ReceiveLineForm({ form, onForm, stored, supplierId, orderLine, o
   return (
     <form ref={box} className="line-form" onSubmit={submit} noValidate aria-label={words.name(product)}>
       <h2><bdi>{words.name(product)}</bdi></h2>
+      {form.memory.length > 0 && <p className="line-note line-note--warn">{t("scanBox.memory")}</p>}
       {ordered && !orderLine && <p className="line-note line-note--warn">{t("goodsIn.extraNote")}</p>}
       {orderLine && missing > 0 && (
         <button

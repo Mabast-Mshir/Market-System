@@ -1,5 +1,6 @@
 import { formatMajor, parseMoney } from "../../lib/format";
 import type { LineProduct, LineRef, LineValues, PendingLine } from "../../lib/pendingLines";
+import type { Remembered } from "../../lib/knownCodes";
 import { unitCostMicro } from "../../lib/cost";
 import { MAX_PACK_COST_MINOR, MAX_PACK_SIZE, type Order } from "../purchasing/types";
 import { baseUnitsText, parseBaseUnits, toAscii } from "../stock/quantity";
@@ -93,10 +94,19 @@ export type LineForm = {
   date: DateText | null;
   lot: string;
   cost: { cost: string; pack: string } | null;
+  /** Codes in it that only this browser says the meaning of. */
+  memory: Remembered[];
 };
 
+/** A scan as far as a form counts it. */
+export type FormScan = { product_id: string; source: string; quantity: number | null; memory?: string };
+/** The codes to be asked about again, each once. */
+export function remember(memory: readonly Remembered[], { memory: code, product_id, source, quantity }: FormScan): Remembered[] {
+  return code === undefined || memory.some((m) => m.code === code) ? [...memory] : [...memory, { code, product_id, source, quantity }];
+}
+
 export const newForm = (product: LineProduct, over: Partial<LineForm> = {}): LineForm => ({
-  line: null, product, scans: 0, counted: false, unit: null, typedIn: false, count: "", pack: null, damaged: null, date: null, lot: "", cost: null, ...over,
+  line: null, product, scans: 0, counted: false, unit: null, typedIn: false, count: "", pack: null, damaged: null, date: null, lot: "", cost: null, memory: [], ...over,
 });
 
 export function formOf(row: Row, exponent: number): LineForm {
@@ -193,7 +203,8 @@ export function readForm(form: LineForm, known: Known, exponent: number): ReadFo
  * The form with one more scan of its product counted in: a case as one pack of its size, a label
  * as its weight, a piece as one more of what is being counted. null if that cannot be known.
  */
-export function addScan(form: LineForm, found: { source: string; quantity: number | null }, known: Known, exponent: number): LineForm | null {
+export function addScan(before: LineForm, found: FormScan, known: Known, exponent: number): LineForm | null {
+  const form = { ...before, memory: remember(before.memory, found) };
   const scans = form.scans + 1;
   const empty = form.count.trim() === "";
   const { quantity: size } = found;
@@ -217,18 +228,18 @@ export function addScan(form: LineForm, found: { source: string; quantity: numbe
 
 /** The form of a product that was scanned. A single piece, or a product without its weight, only
  *  says which one it is: how much came has to be counted, or scanned on. */
-export function scanForm(product: LineProduct, found: { source: string; quantity: number | null }, known: Known, exponent: number): LineForm {
+export function scanForm(product: LineProduct, found: FormScan, known: Known, exponent: number): LineForm {
   const form = newForm(product);
   if (found.source === "name") return form;
   const whole = found.quantity !== null && (product.unit_type === "weight" || found.source === "case");
-  return (whole && addScan(form, found, known, exponent)) || { ...form, scans: 1 };
+  return (whole && addScan(form, found, known, exponent)) || { ...form, scans: 1, memory: remember([], found) };
 }
 
-/** So many pieces (or kg) are asked about, or five times what is expected if that is over 100. */
-const MANY = 10_000;
+/** So many are asked about, or five times what is expected if that is over 100 (pieces or kg). */
+const MANY = { each: 10_000, weight: 1_000_000 };
 export function hardlyRight(units: number, unit: LineProduct["unit_type"], expected: number | null): boolean {
   const size = unit === "weight" ? 1000 : 1;
-  return units > MANY * size || (expected !== null && units > 100 * size && units > 5 * Math.max(expected, 0));
+  return units > MANY[unit] || (expected !== null && units > 100 * size && units > 5 * Math.max(expected, 0));
 }
 
 /** The goods are past their date: none of them goes into stock. */

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, apiFetch } from "../api/client";
+import { ApiError } from "../api/client";
 import type { components } from "../api/schema";
 import { onSessionExpired } from "../api/queryClient";
 import { useAuth } from "../app/auth";
@@ -8,25 +8,23 @@ import { displayName } from "../features/products/types";
 import { ProductPicker } from "../features/promotions/ProductPicker";
 import { toAscii } from "../features/stock/quantity";
 import { apiErrorText } from "../lib/errors";
+import { lookUp, notAsked } from "../lib/knownCodes";
 import { isUnknownOutcome } from "../lib/outcome";
 import { editable, listenForScans } from "../lib/scanBurst";
-import { timeoutSignal } from "../lib/timeoutSignal";
 import { useMounted } from "../lib/useMounted";
 
 type Scan = components["schemas"]["StockScan"];
 /** A product found by a code, or picked by name (then nothing is known but the product). */
-export type Scanned = Omit<Scan, "source" | "track_expiry"> & { source: Scan["source"] | "name"; track_expiry: boolean | null };
+export type Scanned = Omit<Scan, "source" | "track_expiry"> & { source: Scan["source"] | "name"; track_expiry: boolean | null;
+  /** The code, if the server could not be asked and only this browser says what it means. */
+  memory?: string;
+};
 /** What the page did with a scan: took it, cannot yet (and why), or will not. */
 export type Taken = true | { wait: string } | { refused: string };
 
-const LOOK_UP_MS = 15_000;
-/** Nothing opens or moves until the keys have been quiet for so long. */
+/** Nothing opens or moves until the keys have been quiet for so long. A code may stall. */
 const QUIET_MS = 250;
-/** Codes that meant a product still work without a connection, also after another page or signing in
- *  again. In memory only. */
-const known = new Map<string, Scan>();
-/** For tests. */
-export const forgetCodes = () => known.clear();
+const STALL_MS = 500;
 const dialogOpen = () => document.querySelector('[role="dialog"]') !== null;
 
 /**
@@ -60,7 +58,7 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, l
   const input = inputRef ?? own;
   const mounted = useMounted();
   const last = useRef<Promise<void>>(Promise.resolve());
-  const lastKey = useRef(-Infinity);
+  const quietAt = useRef(-Infinity);
   /** Scans the page has dealt with: this may be called again before the list is shorter. */
   const done = useRef(new WeakSet<Scanned>());
   const [text, setText] = useState("");
@@ -79,8 +77,8 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, l
     if (found.length === 0) return setWaits(null);
     const [first] = found;
     if (dialogOpen() || done.current.has(first)) return;
-    const quiet = performance.now() - lastKey.current;
-    if (quiet < QUIET_MS) return void setTimeout(() => mounted.current && latest.current.give(), QUIET_MS - quiet + 5);
+    const wait = quietAt.current - performance.now();
+    if (wait > 0) return void setTimeout(() => mounted.current && latest.current.give(), wait + 5);
     const field = document.activeElement;
     if (text !== "" || (editable(field) && field !== input.current && stillTyping?.(field))) {
       return setWaits(t("scanBox.waitingTyping", { name: name(first) }));
@@ -117,9 +115,9 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, l
       box: () => input.current,
       begin: () => latest.current.snapshot?.(),
       onKey: (e) => {
-        lastKey.current = performance.now();
         // The key lands in the box, and a button that has the focus is not pressed again.
         if (e.key !== " " && !dialogOpen() && !editable(document.activeElement)) input.current?.focus();
+        quietAt.current = performance.now() + (document.activeElement === input.current ? QUIET_MS : STALL_MS);
       },
     });
     const left = () => setTimeout(() => mounted.current && latest.current.give(), 0);
@@ -135,16 +133,15 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, l
 
   async function look(code: string): Promise<void> {
     if (!mounted.current) return; // the session ended with an earlier one
-    let scan: Scan | undefined;
+    let scan: Scanned | undefined;
     let failed: string | null = null;
     try {
-      scan = await apiFetch<Scan>("/api/stock/scan", { method: "POST", json: { code }, signal: timeoutSignal(LOOK_UP_MS) });
-      known.set(code, scan);
+      const found = await lookUp(`${me!.id} ${me!.store.id}`, code);
+      scan = found.memory ? { ...found.scan, memory: code } : found.scan;
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return onSessionExpired();
       if (!(e instanceof ApiError) || isUnknownOutcome(e)) {
-        scan = known.get(code);
-        if (!scan) failed = t("scanBox.offline", { code });
+        failed = t(notAsked(e) ? "scanBox.offline" : "scanBox.failed", { code });
       } else if (e.code === "unknown_barcode") {
         failed = t("scanBox.unknown", { code });
         if (mounted.current && can("catalogue.view")) setSearching(true);

@@ -9,13 +9,14 @@ import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
+import { timeoutSignal } from "../../lib/timeoutSignal";
 import { useMounted } from "../../lib/useMounted";
 import { sendKeyed } from "../purchasing/orderKeys";
 import { StatusBadge } from "../purchasing/StatusBadge";
 import type { OrderPageOut, OrderStatus } from "../purchasing/types";
 import { useAllSuppliers } from "../suppliers/useAllSuppliers";
 import { goodsInKeys } from "./keys";
-import { ALWAYS, receiptKey } from "./receiptData";
+import { ALWAYS, READ_MS, receiptKey } from "./receiptData";
 import type { Receipt, ReceiptPageOut, ReceiptSummary } from "./types";
 import { useWords } from "./words";
 
@@ -64,7 +65,7 @@ export function StartReceiptPage() {
     ...ALWAYS,
     // The delivery's own id is the key: a second try after a lost answer finds the first one.
     mutationFn: (body: { supplier_id: string; order_id: string | null }) =>
-      sendKeyed(keys, JSON.stringify([me!.store.id, "start", body]), (id) => apiFetch<Receipt>(`/api/goods-in/${id}`, { method: "PUT", json: body })),
+      sendKeyed(keys, JSON.stringify([me!.store.id, "start", body]), (id) => apiFetch<Receipt>(`/api/goods-in/${id}`, { method: "PUT", json: body, signal: timeoutSignal(READ_MS) })),
     onSuccess: (receipt) => {
       void queryClient.invalidateQueries({ queryKey: ["goods-in", "list"] });
       if (!mounted.current) return;
@@ -72,6 +73,10 @@ export function StartReceiptPage() {
       void navigate(`/goods-in/${receipt.id}`, { replace: true });
     },
   });
+  /** Nobody knows whether this one was started: only it can be tried until there is an answer. */
+  const unsure = start.isError && isUnknownOutcome(start.error) ? start.variables : null;
+  const blocked = (supplierId: string, orderId: string | null) =>
+    start.isPending || (unsure !== null && (unsure.supplier_id !== supplierId || unsure.order_id !== orderId));
   const receive = (o: OrderRow) => start.mutate({ supplier_id: o.supplier_id, order_id: o.id });
 
   const term = filter.trim().toLowerCase();
@@ -119,10 +124,10 @@ export function StartReceiptPage() {
                     {draft ? (
                       <>
                         <Link className="btn btn--primary" to={`/goods-in/${draft.id}`} aria-label={t("goodsIn.continueNamed", { name: o.number })}>{t("goodsIn.continue")}</Link>
-                        <button type="button" className="btn" disabled={start.isPending} onClick={() => setAnother(o)}>{t("goodsIn.start.another")}</button>
+                        <button type="button" className="btn" disabled={blocked(o.supplier_id, o.id)} onClick={() => setAnother(o)}>{t("goodsIn.start.another")}</button>
                       </>
                     ) : (
-                      <button type="button" className="btn btn--primary" disabled={start.isPending} aria-label={t("goodsIn.start.receiveNamed", { number: o.number })} onClick={() => receive(o)}>
+                      <button type="button" className="btn btn--primary" disabled={blocked(o.supplier_id, o.id)} aria-label={t("goodsIn.start.receiveNamed", { number: o.number })} onClick={() => receive(o)}>
                         {t("goodsIn.start.receive")}
                       </button>
                     )}
@@ -143,13 +148,13 @@ export function StartReceiptPage() {
           <h2 id="no-order" className="h-small">{t("goodsIn.start.noOrderTitle")}</h2>
           <Field label={t("goodsIn.supplier")}>
             {(p) => (
-              <select {...p} value={supplier} onChange={(e) => setSupplier(e.target.value)}>
+              <select {...p} disabled={unsure !== null} value={supplier} onChange={(e) => setSupplier(e.target.value)}>
                 <option value="">{t("goodsIn.start.chooseSupplier")}</option>
                 {suppliers.data?.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             )}
           </Field>
-          <button type="button" className="btn" disabled={supplier === "" || start.isPending} onClick={() => start.mutate({ supplier_id: supplier, order_id: null })}>
+          <button type="button" className="btn" disabled={supplier === "" || blocked(supplier, null)} onClick={() => start.mutate({ supplier_id: supplier, order_id: null })}>
             {t("goodsIn.start.noOrder")}
           </button>
         </section>

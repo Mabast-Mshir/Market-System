@@ -5,6 +5,7 @@ import { Route } from "react-router-dom";
 import { ApiError, type ApiInit } from "../../api/client";
 import type { components } from "../../api/schema";
 import { initI18n } from "../../i18n";
+import { forgetCodes } from "../../lib/knownCodes";
 import { renderAt } from "../products/testUtils";
 import { order } from "../purchasing/testData";
 import { supplier } from "../suppliers/testData";
@@ -70,6 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   goodsInKeys.clear();
   supplierReturnKeys.clear();
+  forgetCodes();
 });
 
 describe("the list of deliveries", () => {
@@ -110,6 +112,20 @@ describe("starting a delivery", () => {
     await userEvent.click(button("Start another delivery"));
     expect(screen.getByRole("dialog")).toHaveTextContent("only if a second truck came");
     expect(calls("PUT", "")).toEqual([]);
+  });
+
+  it("keeps to the delivery it is unsure about until that is answered", async () => {
+    backend((path, init) => {
+      if (init.method === "PUT") throw new ApiError(0, "network_error", "x");
+      return path.includes("status=sent") ? { items: [row(), row(order({ id: "o2", number: "PO-000002", status: "sent" }))], next_cursor: null } : undefined;
+    });
+    renderAt("/goods-in/new", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Receive PO-000001" }));
+    await screen.findByText(/will not be started twice/);
+    expect(button("Receive PO-000001")).toBeEnabled();
+    expect(button("Receive PO-000002")).toBeDisabled();
+    expect(screen.getByLabelText("Supplier")).toBeDisabled();
+    expect(mocked.mock.calls.find(([, i]) => i?.method === "PUT")![1]!.signal).toBeDefined();
   });
 
   it("offers goods without an order only with the permission, and only from active suppliers", async () => {
@@ -161,7 +177,7 @@ describe("returns to suppliers", () => {
     expect(over).toHaveTextContent("Milk: 2 pieces in stock, 3 pieces going back");
     await userEvent.click(within(over).getByRole("button", { name: "Return it all the same" }));
     expect(await screen.findByText(/it is not recorded twice/)).toBeInTheDocument();
-    await send();
+    await userEvent.click(button("Send the same return again"));
     expect(await screen.findByText(/Already recorded at/)).toBeInTheDocument();
     expect(posts()).toHaveLength(3); // confirmed already: not asked again, and under the same key
     const [first, second, third] = posts().map((p) => p.body);
@@ -198,6 +214,104 @@ describe("returns to suppliers", () => {
     done(made());
     expect(await screen.findByRole("heading", { name: /SR-000001/ })).toBeInTheDocument();
     expect(screen.getByText(/Not in this return.*Scanned and waiting: Milk\./)).toBeInTheDocument();
+  });
+
+  it("is frozen after an unknown outcome: the retry sends the same, and scans wait", async () => {
+    let tries = 0;
+    backend((path, init) => {
+      if (path !== "/api/supplier-returns" || init.method !== "POST") return undefined;
+      if (tries++ < 2) throw new ApiError(tries === 1 ? 0 : 504, "network_error", "x");
+      return made();
+    });
+    await fill();
+    await send();
+    expect(await screen.findByText(/it is not recorded twice/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was recorded/)).toBeNull();
+    for (const label of ["Supplier", "Pieces: Milk", "Reason: Milk", "Use by: Milk", "Notes", "Credit expected"]) expect(screen.getByLabelText(label)).toBeDisabled();
+    expect(button("Remove Milk")).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Scan a barcode"), "6001{Enter}");
+    expect(await screen.findByText("Milk is waiting. First send this return again, to find out whether it was recorded.")).toBeInTheDocument();
+    await userEvent.click(button("Send the same return again"));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    await userEvent.click(await screen.findByRole("button", { name: "Send the same return again" }));
+    expect(await screen.findByRole("heading", { name: /SR-000001/ })).toBeInTheDocument();
+    expect(screen.getByText(/Not in this return.*Milk/)).toBeInTheDocument();
+    const [first, second, third] = posts().map((p) => p.body);
+    expect([second, third]).toEqual([first, first]);
+  });
+
+  it("can be changed again once the retry was refused", async () => {
+    let tries = 0;
+    backend((path, init) => {
+      if (path !== "/api/supplier-returns" || init.method !== "POST") return undefined;
+      if (tries++ === 0) throw new ApiError(0, "network_error", "x");
+      throw new ApiError(409, "batch_short", "x", { batch_id: "b1", remaining: 2 });
+    });
+    await fill();
+    await send();
+    await userEvent.click(await screen.findByRole("button", { name: "Send the same return again" }));
+    expect(await screen.findByText("Only 2 pieces left with this date")).toBeInTheDocument();
+    expect(screen.getByLabelText("Pieces: Milk")).toBeEnabled();
+  });
+
+  it("asks about a quantity that can hardly be right", async () => {
+    await fill();
+    await userEvent.clear(screen.getByLabelText("Pieces: Milk"));
+    await userEvent.type(screen.getByLabelText("Pieces: Milk"), "16432");
+    await userEvent.click(button("Return to the supplier"));
+    const question = await screen.findByRole("dialog", { name: "Is 16,432 pieces right?" });
+    await userEvent.click(within(question).getByRole("button", { name: "Yes" }));
+    expect(await screen.findByRole("dialog", { name: "Return to the supplier" })).toBeInTheDocument();
+  });
+
+  it("checks what was found from memory before it is sent", async () => {
+    let gone = false;
+    let now: object = {};
+    backend((path) => {
+      if (path !== "/api/stock/scan") return undefined;
+      if (gone) throw new ApiError(0, "network_error", "x");
+      return { product_id: "p1", sku: "MILK1", name: { en: "Milk" }, unit_type: "each", track_expiry: true, quantity: 1, source: "barcode", ...now };
+    });
+    renderAt("/supplier-returns/new", routes, MANAGER);
+    await userEvent.selectOptions(await screen.findByLabelText("Supplier"), await screen.findByRole("option", { name: "Acme Foods" }));
+    const box = screen.getByLabelText("Scan a barcode");
+    await userEvent.type(box, "6001{Enter}");
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Milk" }));
+    gone = true;
+    await userEvent.type(box, "6001{Enter}");
+    const row = (await screen.findByLabelText("Pieces: Milk")).closest("tr")!;
+    expect(row).toHaveTextContent("From memory: no connection");
+    await userEvent.type(screen.getByLabelText("Reason: Milk"), "Leaking");
+    gone = false;
+    now = { product_id: "p9", name: { en: "Cream" } };
+    await userEvent.click(button("Return to the supplier"));
+    await waitFor(() => expect(row).toHaveTextContent("now means Cream"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    now = {};
+    await userEvent.click(button("Return to the supplier"));
+    expect(await screen.findByRole("dialog", { name: "Return to the supplier" })).toBeInTheDocument();
+  });
+
+  it("taking it back has a time limit, and keeps its reason until it is answered", async () => {
+    let tries = 0;
+    backend((path) => {
+      if (!path.endsWith("/void")) return undefined;
+      if (tries++ === 0) throw new ApiError(0, "network_error", "x");
+      return made({ status: "voided", voided_at: "2026-12-25T10:00:00Z", void_reason: "Not collected" });
+    });
+    renderAt("/supplier-returns/s1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Take the return back" }));
+    const dialog = screen.getByRole("dialog");
+    const again = () => userEvent.click(within(dialog).getByRole("button", { name: "Take the return back" }));
+    await userEvent.type(within(dialog).getByLabelText("Why did they not leave?"), "Not collected");
+    await again();
+    await within(dialog).findByText(/nothing is recorded twice/);
+    expect(within(dialog).getByLabelText("Why did they not leave?")).toBeDisabled();
+    await again();
+    await screen.findByText("Taken back");
+    const sent = mocked.mock.calls.filter(([p]) => p.endsWith("/void")).map(([, i]) => i!);
+    expect(sent.map((i) => i.json)).toEqual([{ reason: "Not collected" }, { reason: "Not collected" }]);
+    expect(sent[0].signal).toBeDefined();
   });
 
   it("says how much a batch still holds", async () => {

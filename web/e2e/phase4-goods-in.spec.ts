@@ -19,7 +19,7 @@ const sql = (query: string) =>
 const MILK = { sku: "G-MILK", name: "Goods-in milk 1 L", case: "16001000009018" };
 const YOG = { sku: "G-YOG", name: "Goods-in yogurt" };
 const RICE = { sku: "G-RICE", name: "Goods-in rice" };
-const SOAP = { sku: "G-SOAP", name: "Goods-in soap" };
+const SOAP = { sku: "G-SOAP", name: "Goods-in soap", code: "6001000009028" };
 const CLERK_PW = randomUUID();
 
 async function call<T>(api: APIRequestContext, method: string, path: string, data?: unknown): Promise<T> {
@@ -36,7 +36,8 @@ async function seed(browser: Browser) {
   const product = (p: { sku: string; name: string }, unit_type: string) =>
     call<{ id: string }>(api, "POST", "/api/products", { sku: p.sku, name: { en: p.name }, unit_type, tax_class_code: "STD" });
   const [milk, yog, rice] = [await product(MILK, "each"), await product(YOG, "each"), await product(RICE, "weight")];
-  await product(SOAP, "each");
+  const soap = await product(SOAP, "each");
+  await call(api, "POST", `/api/products/${soap.id}/barcodes`, { code: SOAP.code });
   await call(api, "PUT", `/api/products/${yog.id}/supply`, { track_expiry: true });
   const supplier = await call<{ id: string }>(api, "POST", "/api/suppliers", { code: "STOCKROOM", name: "Stockroom Foods", lead_time_days: 1, active: true });
   const offer = (id: string, pack_size: number, extra = {}) =>
@@ -64,7 +65,8 @@ async function signIn(page: Page, username: string) {
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 }
-/** A scanner types fast and ends with Enter, wherever the focus is. */
+/** A scanner types fast and ends with Enter, wherever the focus is: outside the scan box only codes
+ *  of eight digits or more are heard. */
 const scan = (page: Page, code: string) => page.keyboard.type(`${code}\n`);
 const row = (page: Page, name: string) => page.getByRole("region", { name: "Received so far" }).getByRole("row", { name: new RegExp(name) });
 
@@ -92,7 +94,7 @@ test("a delivery survives a cut connection, a reload and a colleague, and gets i
   await phone.waitForTimeout(400);
   await scan(phone, MILK.case);
   await phone.waitForTimeout(500); // the first answer comes just before the next scan
-  await scan(phone, SOAP.sku);
+  await scan(phone, SOAP.code);
   await expect(phone.getByRole("form", { name: SOAP.name })).toBeVisible();
   await expect(phone.getByText(`${MILK.name}: 48 pieces added to the delivery`)).toBeVisible();
   await expect(row(phone, MILK.name)).toContainText("48 pieces");
@@ -124,8 +126,15 @@ test("a delivery survives a cut connection, a reload and a colleague, and gets i
   await expect(phone.getByLabel("Scan a barcode")).toBeFocused();
   const receiptId = phone.url().split("/").at(-1)!;
 
+  // ---- what a person types, quickly, with digits and ended by Enter, is not a scan
+  await phone.getByRole("button", { name: "Change Delivery note number" }).click();
+  await phone.getByLabel("Delivery note number").pressSequentially("Leaking 12345678", { delay: 20 });
+  await phone.keyboard.press("Enter");
+  await expect(phone.getByText("Delivery note number: Leaking 12345678")).toBeVisible();
+  await phone.getByLabel("Scan a barcode").click();
+
   // ---- the session ends in the middle of a line: after signing in it is still there
-  await scan(phone, SOAP.sku);
+  await scan(phone, SOAP.code);
   await phone.getByLabel("How many pieces").fill("3");
   await phoneContext.clearCookies();
   await phone.waitForTimeout(600);
@@ -141,6 +150,7 @@ test("a delivery survives a cut connection, a reload and a colleague, and gets i
   // ---- the connection goes: the work goes on
   await phoneContext.setOffline(true);
   await scan(phone, MILK.case);
+  await expect(phone.getByText("From memory: no connection")).toBeVisible();
   await phone.getByRole("button", { name: "Add 1 pack (24 pieces)" }).click();
   await expect(row(phone, MILK.name)).toContainText("Not saved yet");
   await expect(row(phone, MILK.name)).toContainText("72 pieces");
@@ -155,12 +165,17 @@ test("a delivery survives a cut connection, a reload and a colleague, and gets i
   await expect(phone.getByText("2 lines not saved yet")).toBeVisible();
 
   // ---- the page loads again while nothing gets through; a colleague works on the same line
+  // Meanwhile the supplier packs the milk by 12: what the phone remembers of the code is no longer so.
+  sql(`update supplier_products set pack_size = 12 where product_id = '${milk.id}'`);
   const cut = (route: Route) => route.abort("connectionfailed");
   await phone.route("**/lines/**", cut);
   await phoneContext.setOffline(false);
   await phone.reload();
   await expect(phone.getByText("2 lines not saved yet")).toBeVisible();
   await expect(row(phone, YOG.name)).toContainText("24 pieces");
+  await expect(row(phone, MILK.name)).toContainText(`Code ${MILK.case} is a pack of 12 pieces, not 24 pieces.`);
+  await phone.getByRole("button", { name: "The line is right" }).click();
+  await expect(row(phone, MILK.name)).not.toContainText("is a pack of 12");
   expect(await phone.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toMatch(/cost_minor|Stockroom/);
   // a second tab starts with a copy of what is pending, and must not use it
   const [twin] = await Promise.all([phoneContext.waitForEvent("page"), phone.evaluate(() => void window.open(location.href))]);
@@ -222,7 +237,7 @@ test("a delivery survives a cut connection, a reload and a colleague, and gets i
   // meanwhile the clerk goes back and scans on
   await phone.getByRole("link", { name: "Back to receiving" }).click();
   await expect(phone.getByText(/This delivery is being finished/)).toBeVisible();
-  await scan(phone, SOAP.sku);
+  await scan(phone, SOAP.code);
   await expect(phone.getByText(`${SOAP.name} was not taken: the delivery is being finished.`)).toBeVisible();
   answer();
   await expect(phone.getByRole("heading", { name: /Delivery GR-/ })).toBeVisible({ timeout: 15_000 });

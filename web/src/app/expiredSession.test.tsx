@@ -207,7 +207,7 @@ describe("a session that expires while an order is edited", () => {
       await userEvent.type(packs, "7");
       who = null;
       await act(() => new Promise((r) => setTimeout(r, 300)));
-      await userEvent.keyboard("case{Enter}"); // this look-up finds the session gone
+      await userEvent.keyboard("16001018{Enter}"); // this look-up finds the session gone
       await signIn("mona");
       expect(await screen.findByLabelText("How many packs")).toHaveValue("7");
       expect(screen.getByText(/You had not saved this line/)).toBeInTheDocument();

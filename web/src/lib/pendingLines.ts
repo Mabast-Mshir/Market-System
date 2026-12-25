@@ -1,5 +1,6 @@
 import { ApiError, apiFetch } from "../api/client";
 import type { components } from "../api/schema";
+import { recheck, type Meaning, type Remembered } from "./knownCodes";
 import { TabLock, type TabState } from "./tabLock";
 import { timeoutSignal } from "./timeoutSignal";
 
@@ -35,6 +36,9 @@ export type LineValues = {
 export type LineRef = { id: string; version: number };
 /** Why the server did not take a line; `stored` is the line as it is there (line_changed). */
 export type Problem = { code: string; error: ApiError; stored?: StoredLine };
+/** A line that was saved on the word of this browser's memory. Once the server was asked and said
+ *  something else, `differs` has what the code means there. */
+export type Check = Remembered & { lineId: string; differs?: { now: Meaning } };
 export type LineState = "saving" | "unsaved" | "attention";
 
 type Try = { version: number; values: LineValues; deleted: boolean };
@@ -66,6 +70,8 @@ export type Snapshot = {
   costLost: readonly string[];
   /** The browser refuses to store the lines: closing the page loses them. */
   notKept: boolean;
+  /** What is not asked yet, or came out different. A code that means the same leaves the list. */
+  checks: readonly Check[];
   /** Which tab works on the delivery. */
   tab: TabState;
   /** The delivery is being finished: it takes no more lines. */
@@ -86,13 +92,14 @@ export type Sender = {
 
 const PREFIX = "pending-lines:";
 const DRAFT_PREFIX = "line-draft:";
+const CHECK_PREFIX = "code-checks:";
 const PAUSES = [2, 4, 8, 15, 30, 60]; // seconds
 const TIMEOUT_MS = 20_000;
 /** After so many errors of the server itself in a row, a line stops holding up the others. */
 const BROKEN_AFTER = 3;
 /** After so many tries without an answer, a line lets the others go first. */
 const PASS_AFTER = 3;
-const EMPTY: Snapshot = { lines: [], stalled: false, costLost: [], notKept: false, tab: "free", finishing: false, finishProblem: null };
+const EMPTY: Snapshot = { lines: [], stalled: false, costLost: [], notKept: false, checks: [], tab: "free", finishing: false, finishProblem: null };
 
 let sender: Sender | null = null;
 const queues = new Map<string, LineQueue>();
@@ -100,6 +107,7 @@ const listeners = new Set<() => void>();
 let all: readonly (PendingLine & { receiptId: string })[] = [];
 
 const keyOf = (userId: string, receiptId: string) => `${PREFIX}${userId}:${receiptId}`;
+const checkKeyOf = (userId: string, receiptId: string) => `${CHECK_PREFIX}${userId}:${receiptId}`;
 const draftKeyOf = (userId: string, receiptId: string) => `${DRAFT_PREFIX}${userId}:${receiptId}`;
 const unknown = (e: ApiError) =>
   e.status === 0 || e.status >= 500 || e.code === "invalid_response" || e.status === 408 || e.status === 429;
@@ -147,6 +155,10 @@ export class LineQueue {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private shown: Snapshot = EMPTY;
   private notKept = false;
+  private checks: Check[];
+  private checking = false;
+  private checkFailures = 0;
+  private checkTimer: ReturnType<typeof setTimeout> | undefined;
   private finishing = false;
   private finishProblem: string | null = null;
   private holders = 0;
@@ -158,6 +170,7 @@ export class LineQueue {
 
   constructor(readonly userId: string, readonly receiptId: string, private readonly storage: Storage | null = sessionOf()) {
     this.lines = this.load();
+    this.checks = this.loadChecks();
     this.lock = new TabLock(keyOf(userId, receiptId), {
       changed: () => this.update(),
       copy: () => {
@@ -168,23 +181,26 @@ export class LineQueue {
       dropCopy: () => {
         const more = this.lines.filter((l) => !this.copied.some((c) => c.line === l && c.values === l.values && c.deleted === l.deleted));
         this.lines = more;
+        this.checks = [];
         this.store();
         if (more.length === 0) this.keepDraft(null); // the other tab has its own
         return more.length === 0;
       },
       handOver: () => {
-        const all = { lines: this.lines.map((l) => ({ ...l, problem: null })), draft: this.draft(), mine: this.mine, costLost: this.costLost };
+        const all = { lines: this.lines.map((l) => ({ ...l, problem: null })), draft: this.draft(), mine: this.mine, costLost: this.costLost, checks: this.checks };
         this.lines = [];
+        this.checks = [];
         this.costLost = [];
         this.keepDraft(null);
         this.store();
         return all;
       },
       receive: (all) => {
-        const given = all as { lines: Line[]; draft: unknown; mine: Map<string, Set<number>>; costLost: string[] };
+        const given = all as { lines: Line[]; draft: unknown; mine: Map<string, Set<number>>; costLost: string[]; checks?: Check[] };
         this.lines = [...given.lines, ...this.lines];
         this.mine = given.mine;
         this.costLost = given.costLost;
+        this.checks = given.checks ?? [];
         this.keepDraft(given.draft);
         this.store();
       },
@@ -192,7 +208,7 @@ export class LineQueue {
         for (const line of this.lines) line.copied = true;
       },
     });
-    if (this.lines.length > 0) this.lock.claim();
+    this.settleLock();
     this.show();
   }
 
@@ -276,6 +292,7 @@ export class LineQueue {
       if (!line) this.lines.push((line = this.fresh(base.id, this.versionNow(base), product, values)));
       Object.assign(line, { deleted: true, problem: null, broken: 0 });
     }
+    this.checks = this.checks.filter((c) => c.lineId !== base.id);
     this.update();
   }
 
@@ -304,6 +321,7 @@ export class LineQueue {
     const again = this.fresh(crypto.randomUUID(), 0, line.product, line.values);
     again.costLost = line.costLost;
     this.lines[this.lines.indexOf(line)] = again;
+    this.checks = this.checks.map((c) => (c.lineId === id ? { ...c, lineId: again.id } : c));
     this.update();
     return again.id;
   }
@@ -311,6 +329,19 @@ export class LineQueue {
   /** Forgets what the clerk typed; what the server has stays. */
   discard(id: string): void {
     this.drop(id);
+  }
+
+  /** The line stands on these codes from memory: they are asked about as soon as it can be done. */
+  addChecks(lineId: string, codes: readonly Remembered[]): void {
+    if (codes.length === 0) return;
+    this.checks = [...this.checks.filter((c) => c.lineId !== lineId || !codes.some((n) => n.code === c.code)), ...codes.map((c) => ({ ...c, lineId }))];
+    this.update();
+  }
+  /** The user looked at the line and says that it is right; without an id, nothing matters any more. */
+  dropChecks(lineId?: string): void {
+    if (this.checks.length === 0) return;
+    this.checks = lineId === undefined ? [] : this.checks.filter((c) => c.lineId !== lineId);
+    this.update();
   }
 
   /** The user was told that this line's cost was not kept. */
@@ -322,9 +353,10 @@ export class LineQueue {
   /** Another user is here now: nothing more goes out, and nothing stays. */
   close(): void {
     this.closed = true;
-    clearTimeout(this.timer);
+    this.rest();
     this.lines = [];
     this.costLost = [];
+    this.checks = [];
     queues.delete(keyOf(this.userId, this.receiptId));
     this.keepDraft(null);
     this.lock.release();
@@ -338,11 +370,14 @@ export class LineQueue {
     this.failures = 0;
     for (const line of this.lines) line.unanswered = 0;
     this.hurry = this.sending;
+    this.checkFailures = 0;
     this.run(true);
+    this.runChecks();
   }
 
   rest(): void {
     clearTimeout(this.timer);
+    clearTimeout(this.checkTimer);
   }
 
   private find(id: string) {
@@ -364,12 +399,38 @@ export class LineQueue {
     this.show();
     changed();
     this.run();
+    if (this.checkFailures === 0) this.runChecks(); // else its own timer does
+  }
+
+  /** Asks about the remembered codes, one at a time. */
+  private runChecks(): void {
+    clearTimeout(this.checkTimer);
+    if (this.checking || !this.active() || this.lock.state !== "mine") return;
+    const check = this.checks.find((c) => !c.differs);
+    if (!check) return;
+    this.checking = true;
+    void recheck(check).then(
+      (differs) => {
+        this.checking = false;
+        if (this.closed) return;
+        this.checkFailures = 0;
+        this.checks = differs ? this.checks.map((c) => (c === check ? { ...c, differs } : c)) : this.checks.filter((c) => c !== check);
+        this.update();
+      },
+      (e: unknown) => {
+        this.checking = false;
+        if (this.closed || !this.active()) return;
+        if (e instanceof ApiError && e.status === 401) return sender!.onSignedOut();
+        this.checkFailures += 1;
+        this.checkTimer = setTimeout(() => this.runChecks(), pauseAfter(this.checkFailures) * 1000);
+      },
+    );
   }
 
   /** Another tab may have the delivery as soon as nothing is left to do here. */
   private settleLock() {
     if (this.closed) return;
-    if (this.lines.length > 0) this.lock.claim();
+    if (this.lines.length > 0 || this.checks.length > 0) this.lock.claim();
     else if (this.holders === 0) this.lock.release();
   }
 
@@ -505,7 +566,7 @@ export class LineQueue {
     }));
     this.shown = {
       lines, stalled: this.stalled, costLost: [...this.costLost],
-      notKept: this.notKept, tab: this.lock.state, finishing: this.finishing, finishProblem: this.finishProblem,
+      notKept: this.notKept, checks: this.checks, tab: this.lock.state, finishing: this.finishing, finishProblem: this.finishProblem,
     };
   }
 
@@ -523,6 +584,9 @@ export class LineQueue {
     const key = keyOf(this.userId, this.receiptId);
     this.notKept = false;
     try {
+      const checks = checkKeyOf(this.userId, this.receiptId);
+      if (this.checks.length === 0) this.storage?.removeItem(checks);
+      else this.storage?.setItem(checks, JSON.stringify(this.checks));
       if (this.lines.length === 0) this.storage?.removeItem(key);
       else if (this.storage) this.storage.setItem(key, JSON.stringify(this.kept()));
       else this.notKept = true;
@@ -534,6 +598,14 @@ export class LineQueue {
       } catch {
         // nothing can be stored here
       }
+    }
+  }
+
+  private loadChecks(): Check[] {
+    try {
+      return JSON.parse(this.storage?.getItem(checkKeyOf(this.userId, this.receiptId)) ?? "[]") as Check[];
+    } catch {
+      return [];
     }
   }
 
@@ -561,7 +633,7 @@ export function lineQueue(userId: string, receiptId: string): LineQueue {
 
 const storedKeys = () => {
   try {
-    return Object.keys(sessionStorage).filter((k) => k.startsWith(PREFIX) || k.startsWith(DRAFT_PREFIX));
+    return Object.keys(sessionStorage).filter((k) => [PREFIX, DRAFT_PREFIX, CHECK_PREFIX].some((p) => k.startsWith(p)));
   } catch {
     return [];
   }
@@ -575,8 +647,8 @@ export function retryAll(): void {
 export function startSending(to: Sender): () => void {
   sender = to;
   for (const key of storedKeys()) {
-    if (!key.startsWith(PREFIX)) continue;
-    const [userId, receiptId] = key.slice(PREFIX.length).split(":");
+    const [prefix, userId, receiptId] = key.split(":");
+    if (`${prefix}:` === DRAFT_PREFIX) continue;
     if (userId === to.userId) lineQueue(userId, receiptId);
   }
   const visible = () => document.visibilityState === "visible" && retryAll();

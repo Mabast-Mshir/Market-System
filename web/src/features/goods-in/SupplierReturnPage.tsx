@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ApiError, apiFetch } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { useLeaveGuard } from "../../components/LeaveGuard";
@@ -15,7 +16,8 @@ import { formatUnitCost } from "../../lib/cost";
 import { apiErrorText } from "../../lib/errors";
 import { useFocusInvalid } from "../../lib/focus";
 import { amountExample, parseMoney } from "../../lib/format";
-import { isUnknownOutcome } from "../../lib/outcome";
+import { recheck, type Remembered } from "../../lib/knownCodes";
+import { isSettled, isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
 import { forgetUnsavedWork, unsavedWork, useUnsavedWork } from "../../lib/unsavedWork";
 import { useScanNote } from "../../lib/scanNote";
@@ -27,9 +29,9 @@ import { MAX_DELTA } from "../stock/permissions";
 import { baseUnitsText, parseBaseUnits, toAscii } from "../stock/quantity";
 import { useAllSuppliers } from "../suppliers/useAllSuppliers";
 import { supplierReturnKeys } from "./keys";
-import { looksScanned } from "./lines";
+import { hardlyRight, looksScanned, remember } from "./lines";
 import { ReturnBadge } from "./ReturnBadge";
-import { ALWAYS, WRITE_MS } from "./receiptData";
+import { ALWAYS, read as readPage, WRITE_MS } from "./receiptData";
 import { useWords } from "./words";
 
 type Schemas = components["schemas"];
@@ -38,7 +40,10 @@ type Made = Schemas["SupplierReturnMadeOut"];
 type Batch = Schemas["OpenBatchOut"];
 type Body = Omit<Schemas["SupplierReturnIn"], "idempotency_key" | "allow_negative"> & { allow_negative?: true };
 
-type LineDraft = { key: string; product_id: string; sku: string; name: Record<string, string>; unit_type: UnitType; quantity: string; reason: string; batch_id: string };
+type LineDraft = { key: string; product_id: string; sku: string; name: Record<string, string>; unit_type: UnitType; quantity: string; reason: string; batch_id: string;
+  /** Codes of it that only this browser says the meaning of, and what the server says instead. */
+  memory: Remembered[]; differs: string[];
+};
 type Draft = { supplier_id: string; lines: LineDraft[]; credit_note: string; credit: string; notes: string };
 const EMPTY: Draft = { supplier_id: "", lines: [], credit_note: "", credit: "", notes: "" };
 const PAGE = "supplier-return:new";
@@ -52,7 +57,7 @@ function BatchCell({ line, label, short, onChange }: { line: LineDraft; label: s
   const words = useWords();
   const batches = useQuery({
     queryKey: ["supplier-returns", "batches", line.product_id],
-    queryFn: () => apiFetch<Batch[]>(`/api/supplier-returns/batches/${line.product_id}`),
+    queryFn: () => readPage<Batch[]>(`/api/supplier-returns/batches/${line.product_id}`),
     staleTime: 0,
     ...ALWAYS,
   });
@@ -85,7 +90,7 @@ function NewReturn() {
   const keys = useFormKeys(supplierReturnKeys);
   const mounted = useMounted();
   const suppliers = useAllSuppliers();
-  const [kept] = useState(() => unsavedWork(me!.id, store.id, PAGE) as { draft: Draft; lost: number } | null);
+  const [kept] = useState(() => unsavedWork(me!.id, store.id, PAGE) as { draft: Draft; lost: number; unsure: Body | null } | null);
   const restored = kept?.draft;
   const scanNote = useScanNote();
   const [scans, setScans] = useState<{ waiting: readonly Scanned[]; open: number }>({ waiting: [], open: 0 });
@@ -102,15 +107,17 @@ function NewReturn() {
   const [tried, setTried] = useState<object | null>(null);
   const [asking, setAsking] = useState(false);
   const [over, setOver] = useState<{ body: Body; products: Over } | null>(null);
-  /** The return that was confirmed beyond the stock: a retry sends the very same request. */
-  const [confirmed, setConfirmed] = useState<string | null>(null);
+  /** Sent, and never answered: until it is, exactly this is sent again and nothing can be changed. */
+  const [unsure, setUnsure] = useState<Body | null>(kept?.unsure ?? null);
+  /** The line whose quantity is asked about. */
+  const [doubted, setDoubted] = useState<number | null>(null);
   const [short, setShort] = useState<{ batch: string; left: number } | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const scanner = useRef<HTMLInputElement>(null);
   useFocusInvalid(box, tried);
   const typed = JSON.stringify(draft) !== JSON.stringify(EMPTY);
-  const leaving = useLeaveGuard(typed || note !== "", note);
-  useUnsavedWork(typed || note !== "" ? { userId: me!.id, storeId: store.id, page: PAGE, value: { draft, lost: scans.waiting.length + scans.open } } : null);
+  const leaving = useLeaveGuard(typed || note !== "", [...(unsure ? [t("supplierReturns.maybe")] : []), note].join(" ").trim());
+  useUnsavedWork(typed || note !== "" ? { userId: me!.id, storeId: store.id, page: PAGE, value: { draft, lost: scans.waiting.length + scans.open, unsure } } : null);
 
   const edit = (change: Partial<Draft>) => {
     setTried(null);
@@ -122,12 +129,13 @@ function NewReturn() {
   /** Scanned again, a product is one more of its last line, unless that names a date by now. */
   function add(found: Scanned): Taken {
     if (save.isPending) return { wait: t("supplierReturns.recording", { name: words.name(found) }) };
+    if (unsure) return { wait: t("supplierReturns.unsure", { name: words.name(found) }) };
     const units = found.source === "name" ? null : found.quantity;
     const open = draft.lines.findLast((l) => l.product_id === found.product_id && l.batch_id === "");
     const has = open && (open.quantity.trim() === "" ? 0 : parseBaseUnits(open.quantity, open.unit_type));
     if (open && units !== null && has != null) {
       const quantity = has + units;
-      editLine(open.key, { quantity: baseUnitsText(quantity, open.unit_type) });
+      editLine(open.key, { quantity: baseUnitsText(quantity, open.unit_type), memory: remember(open.memory, found) });
       setSaid(t("goodsIn.again.added", { name: words.name(found), quantity: words.amount(quantity, open.unit_type) }));
       return true;
     }
@@ -135,7 +143,7 @@ function NewReturn() {
     const line: LineDraft = {
       key: crypto.randomUUID(), product_id: found.product_id, sku: found.sku, name: found.name, unit_type: found.unit_type,
       quantity: units === null ? "" : baseUnitsText(units, found.unit_type),
-      reason: draft.lines.at(-1)?.reason ?? "", batch_id: "",
+      reason: draft.lines.at(-1)?.reason ?? "", batch_id: "", memory: remember([], found), differs: [],
     };
     edit({ lines: [...draft.lines, line] });
     setSaid(t("supplierReturns.added", { name: words.name(found) }));
@@ -163,6 +171,8 @@ function NewReturn() {
       if (leaving.release()) void navigate(`/supplier-returns/${made.id}`, { replace: true, state: { made: true, replayedAt: replayed_at ?? null, missed: latestNote.current } });
     },
     onError: (e, body) => {
+      if (mounted.current && isUnknownOutcome(e)) setUnsure(body);
+      else if (mounted.current && isSettled(e)) setUnsure(null);
       if (!mounted.current || !(e instanceof ApiError)) return;
       if (e.code === "supplier_return_over_stock") setOver({ body, products: (e.details as { products: Over }).products });
       if (e.code === "batch_short") {
@@ -184,11 +194,48 @@ function NewReturn() {
   function submit(e: FormEvent) {
     e.preventDefault();
     save.reset();
+    if (unsure) return save.mutate(unsure);
     setEarly(note !== "");
     if (note !== "") return; // it may belong to this return
-    if (valid) setAsking(true);
-    else setTried({});
+    if (!valid) return setTried({});
+    if (draft.lines.some((l) => l.memory.length > 0)) verify.mutate(draft.lines);
+    else ask(0);
   }
+  /** Asks about every quantity that can hardly be right, then about the whole. */
+  function ask(from: number) {
+    const next = read.findIndex((r, i) => i >= from && hardlyRight(r.quantity!, draft.lines[i].unit_type, null));
+    if (next === -1) setAsking(true);
+    else setDoubted(next);
+  }
+  /** What was found without a connection is asked about again before it is sent. */
+  const verify = useMutation({
+    ...ALWAYS,
+    mutationFn: async (lines: LineDraft[]) => {
+      const answers = new Map<string, string[]>();
+      for (const line of lines) {
+        const differs: string[] = [];
+        for (const code of line.memory) {
+          const other = await recheck(code);
+          if (other) differs.push(words.codeNow(code, other.now));
+        }
+        answers.set(line.key, differs);
+      }
+      return answers;
+    },
+    onSuccess: (answers) => {
+      if (!mounted.current) return;
+      const wrong = [...answers.values()].some((d) => d.length > 0);
+      setDraft((d) => ({
+        ...d,
+        lines: d.lines.map((l) => {
+          const differs = answers.get(l.key) ?? [];
+          return { ...l, differs, memory: differs.length > 0 ? l.memory : [] };
+        }),
+      }));
+      if (!wrong) ask(0);
+    },
+  });
+  const frozen = unsure !== null || save.isPending || verify.isPending;
   const supplierName = suppliers.data?.find((s) => s.id === draft.supplier_id)?.name ?? "";
   const nameOf = (id: string) => draft.lines.find((l) => l.product_id === id)!;
   const failed = save.error && !(save.error instanceof ApiError && ["supplier_return_over_stock", "batch_short"].includes(save.error.code)) ? save.error : null;
@@ -199,6 +246,7 @@ function NewReturn() {
       {restored && <p role="status" className="banner banner--warning">{t("supplierReturns.restored")}</p>}
       {/* The scan box is a form of its own, so this one does not enclose it. */}
       <form onSubmit={submit} noValidate id="return-form" className="receive">
+        <fieldset className="plain" disabled={frozen}>
         <Field label={t("supplierReturns.supplier")} error={tried && draft.supplier_id === "" ? t("supplierReturns.supplierNeeded") : undefined}>
           {(p) => (
             <select {...p} value={draft.supplier_id} onChange={(e) => edit({ supplier_id: e.target.value })}>
@@ -207,13 +255,14 @@ function NewReturn() {
             </select>
           )}
         </Field>
+        </fieldset>
       </form>
       {suppliers.isError && <p role="alert" className="form-error">{apiErrorText(suppliers.error)}</p>}
       <div className="receive">
         <StockScanBox take={add} inputRef={scanner} lost={kept?.lost} onWaiting={(waiting, open) => setScans({ waiting, open })} />
         <p role="status" className="receive__said">{said}</p>
       </div>
-      <div>
+      <fieldset className="plain" disabled={frozen}>
         {draft.lines.length === 0 && <p className={tried ? "form-error" : undefined}>{t(tried ? "supplierReturns.linesNeeded" : "supplierReturns.noLines")}</p>}
         {draft.lines.length > 0 && (
           <StackTable
@@ -231,7 +280,14 @@ function NewReturn() {
               return {
                 key: l.key,
                 cells: [
-                  <><strong dir="auto">{name}</strong> <span dir="ltr">{l.sku}</span></>,
+                  <>
+                    <strong dir="auto">{name}</strong> <span dir="ltr">{l.sku}</span>
+                    {l.memory.length > 0 && l.differs.length === 0 && <small className="line-note line-note--warn">{t("scanBox.memory")}</small>}
+                    {l.differs.map((text) => <small key={text} className="line-note line-note--warn">⚠ {text}</small>)}
+                    {l.differs.length > 0 && (
+                      <button type="button" className="btn" onClick={() => editLine(l.key, { memory: [], differs: [] })}>{t("scanBox.lineRight")}</button>
+                    )}
+                  </>,
                   <>
                     <input
                       className="cell-input"
@@ -283,8 +339,9 @@ function NewReturn() {
             })}
           />
         )}
-      </div>
+      </fieldset>
       <div className="receive">
+        <fieldset className="plain" disabled={frozen}>
         <Field label={t("supplierReturns.creditNote")}>
           {(p) => <input {...p} form="return-form" dir="auto" autoComplete="off" maxLength={60} value={draft.credit_note} onChange={(e) => edit({ credit_note: e.target.value })} />}
         </Field>
@@ -296,21 +353,34 @@ function NewReturn() {
         <Field label={t("supplierReturns.notes")}>
           {(p) => <textarea {...p} form="return-form" dir="auto" rows={2} maxLength={1000} value={draft.notes} onChange={(e) => edit({ notes: e.target.value })} />}
         </Field>
-        {(tried || short) && (!valid || short) && <p role="alert" className="form-error">{t("supplierReturns.checkFields")}</p>}
+        </fieldset>
+        {!unsure && (tried || short) && (!valid || short) && <p role="alert" className="form-error">{t("supplierReturns.checkFields")}</p>}
         {early && note !== "" && <p role="alert" className="form-error">{note}</p>}
-        {failed && <p role="alert" className="form-error">{isUnknownOutcome(failed) ? t("supplierReturns.maybe") : apiErrorText(failed)}</p>}
+        {unsure && !save.isPending && <p role="alert" className="form-error">{t("supplierReturns.maybe")}</p>}
+        {(failed ?? verify.error) && !(unsure && isUnknownOutcome(failed)) && <p role="alert" className="form-error">{apiErrorText(failed ?? verify.error)}</p>}
+        {verify.isPending && <p role="status" className="form-note">{t("supplierReturns.checking")}</p>}
         <div className="toolbar">
-          <button type="submit" form="return-form" className="btn btn--primary" disabled={save.isPending}>{t("supplierReturns.save")}</button>
+          <button type="submit" form="return-form" className="btn btn--primary" disabled={save.isPending || verify.isPending}>
+            {t(unsure ? "supplierReturns.sendAgain" : "supplierReturns.save")}
+          </button>
         </div>
       </div>
+      {doubted !== null && (
+        <ConfirmDialog
+          title={t("goodsIn.sure.title", { quantity: words.amount(read[doubted].quantity!, draft.lines[doubted].unit_type) })}
+          message={t("goodsIn.sure.many", { name: words.name(draft.lines[doubted]) })}
+          confirm={t("goodsIn.sure.plainYes")}
+          onConfirm={() => ask(doubted + 1)}
+          onClose={() => setDoubted(null)}
+        />
+      )}
       {asking && (
         <Dialog title={t("supplierReturns.save")} onClose={() => setAsking(false)}>
           <p>{t("supplierReturns.confirmText", { count: new Set(draft.lines.map((l) => l.product_id)).size, supplier: supplierName })}</p>
           <div className="toolbar">
             <button type="button" className="btn btn--primary" onClick={() => {
               setAsking(false);
-              const now = body();
-              save.mutate(JSON.stringify(now) === confirmed ? { ...now, allow_negative: true } : now);
+              save.mutate(body());
             }}>{t("supplierReturns.save")}</button>
             <button type="button" className="btn" data-autofocus onClick={() => setAsking(false)}>{t("app.back")}</button>
           </div>
@@ -328,7 +398,6 @@ function NewReturn() {
           <div className="toolbar">
             <button type="button" className="btn btn--primary" onClick={() => {
               setOver(null);
-              setConfirmed(JSON.stringify(over.body));
               save.mutate({ ...over.body, allow_negative: true });
             }}>{t("supplierReturns.overConfirm")}</button>
             <button type="button" className="btn" data-autofocus onClick={() => setOver(null)}>{t("app.back")}</button>
@@ -358,16 +427,18 @@ function StoredReturn({ id }: { id: string }) {
   const [reason, setReason] = useState("");
   const [tried, setTried] = useState<object | null>(null);
   const [said, setSaid] = useState<string | null>(null);
+  /** Another reason would be another request: it stays until this one is answered. */
+  const [unsure, setUnsure] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   useFocusInvalid(form, tried);
-  const query = useQuery({ queryKey: detailKey(id), queryFn: () => apiFetch<Return>(`/api/supplier-returns/${id}`), ...ALWAYS });
+  const query = useQuery({ queryKey: detailKey(id), queryFn: () => readPage<Return>(`/api/supplier-returns/${id}`), ...ALWAYS });
   const back = query.data;
 
   // Sent again with the same reason, it answers what was done the first time.
   const undo = useMutation({
     ...ALWAYS,
-    mutationFn: (why: string) => apiFetch<Made>(`/api/supplier-returns/${id}/void`, { method: "POST", json: { reason: why } }),
+    mutationFn: (why: string) => apiFetch<Made>(`/api/supplier-returns/${id}/void`, { method: "POST", json: { reason: why }, signal: timeoutSignal(WRITE_MS) }),
     onSuccess: ({ replayed_at, ...now }) => {
       void queryClient.invalidateQueries({ queryKey: ["stock"] });
       void queryClient.invalidateQueries({ queryKey: ["supplier-returns", "list"] });
@@ -378,7 +449,9 @@ function StoredReturn({ id }: { id: string }) {
       title.current?.focus();
     },
     onError: (e) => {
-      if (!isUnknownOutcome(e)) void query.refetch();
+      if (isUnknownOutcome(e)) return setUnsure(true);
+      if (isSettled(e)) setUnsure(false);
+      void query.refetch();
     },
   });
 
@@ -447,7 +520,7 @@ function StoredReturn({ id }: { id: string }) {
             }}
           >
             <Field label={t("supplierReturns.voidReason")} error={tried && reason.trim() === "" ? t("errors.reason_required") : undefined}>
-              {(p) => <input {...p} data-autofocus dir="auto" autoComplete="off" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />}
+              {(p) => <input {...p} data-autofocus disabled={unsure || undo.isPending} dir="auto" autoComplete="off" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />}
             </Field>
             {undo.isError && <p role="alert" className="form-error">{isUnknownOutcome(undo.error) ? t("supplierReturns.voidMaybe") : apiErrorText(undo.error)}</p>}
             <div className="toolbar">

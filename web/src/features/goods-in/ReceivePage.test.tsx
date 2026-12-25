@@ -3,11 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
 import { ApiError, type ApiInit } from "../../api/client";
-import { forgetCodes } from "../../components/StockScanBox";
+import { forgetCodes } from "../../lib/knownCodes";
 import { PendingLinesHost } from "../../app/PendingLinesHost";
 import { initI18n } from "../../i18n";
 import { forgetPendingLines, lineQueue } from "../../lib/pendingLines";
-import { renderAt } from "../products/testUtils";
+import { renderAt, STORE } from "../products/testUtils";
 import { order, orderLine, rice } from "../purchasing/testData";
 import { offer, supply } from "../suppliers/testData";
 import { fakeTabs } from "../../test/fakeTabs";
@@ -48,6 +48,10 @@ const SCANS: Record<string, StockScan> = {
   rice: { product_id: "p2", sku: "RICE1", name: { en: "Rice" }, unit_type: "weight", track_expiry: false, quantity: null, source: "plu" },
 };
 
+/** What is printed on them: only digits are heard as a scan outside the scan box. */
+const CODES: Record<string, string> = { milk: "60010018", case: "16001018", yog: "60010032", rice: "20000018" };
+const meant = (code: string): StockScan | undefined => SCANS[Object.keys(CODES).find((k) => CODES[k] === code) ?? code];
+
 let stored: Receipt;
 let differences: Difference[];
 let online: boolean;
@@ -61,7 +65,7 @@ function backend(extra: Extra = () => undefined) {
     if (over !== undefined) return over as never;
     const json = init.json as Record<string, unknown>;
     if (path === "/api/stock/scan") {
-      const found = SCANS[json.code as string];
+      const found = meant(json.code as string);
       if (!found) throw new ApiError(404, "unknown_barcode", "x");
       return found as never;
     }
@@ -87,9 +91,11 @@ function backend(extra: Extra = () => undefined) {
 const puts = () => mocked.mock.calls.filter(([p, i]) => i?.method === "PUT" && p.includes("/lines/")).map(([p, i]) => ({ id: p.split("/").at(-1), body: i!.json as Record<string, unknown> }));
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const scanBox = () => screen.findByLabelText("Scan a barcode");
-async function scan(code: string) {
-  await userEvent.type(await scanBox(), `${code}{Enter}`);
+async function scan(name: string) {
+  await userEvent.type(await scanBox(), `${CODES[name] ?? name}{Enter}`);
 }
+/** The scanner, wherever the focus is. */
+const burst = (name: string) => userEvent.keyboard(`${CODES[name]}{Enter}`);
 const pause = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
 /** As a person does: Enter comes later than a scanner's would. */
 const enter = async () => {
@@ -172,7 +178,7 @@ describe("scanning", () => {
     stored = receipt({ lines: [receiptLine({ quantity: 24 })] });
     renderAt("/goods-in/r1", routes, CLERK);
     (await screen.findByRole("button", { name: "Remove Milk" })).focus();
-    await userEvent.keyboard("yog{Enter}");
+    await burst("yog");
     expect(await screen.findByRole("form", { name: "Yogurt" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -231,13 +237,13 @@ describe("many scans", () => {
   const form = (name: string) => screen.findByRole("form", { name });
   /** Every look-up takes this long. */
   const slow = (ms: number) =>
-    backend((path, init) => (path === "/api/stock/scan" ? new Promise((r) => setTimeout(() => r(SCANS[(init.json as { code: string }).code]), ms)) : undefined));
+    backend((path, init) => (path === "/api/stock/scan" ? new Promise((r) => setTimeout(() => r(meant((init.json as { code: string }).code)), ms)) : undefined));
 
   it("three quick scans of a case on a slow connection are three packs, and never a quantity", async () => {
     slow(150);
     renderAt("/goods-in/r1", routes, CLERK);
     await scanBox();
-    for (let i = 0; i < 3; i++) await userEvent.keyboard("case{Enter}");
+    for (let i = 0; i < 3; i++) await burst("case");
     await waitFor(() => expect(screen.getByLabelText("How many packs")).toHaveValue("3"), { timeout: 3000 });
     expect(screen.getByText("Milk: now 72 pieces")).toBeInTheDocument();
     expect(puts()).toEqual([]);
@@ -250,14 +256,14 @@ describe("many scans", () => {
     await scan("case");
     const packs = await screen.findByLabelText("How many packs");
     await waitFor(() => expect(packs).toHaveFocus());
-    await userEvent.keyboard("case{Enter}");
+    await burst("case");
     await waitFor(() => expect(packs).toHaveValue("2"));
     expect(puts()).toEqual([]);
   });
 
   it("does not open a form over a code that is being typed", async () => {
     const answer = later<StockScan>();
-    backend((path, init) => (path === "/api/stock/scan" && (init.json as { code: string }).code === "case" ? answer.promise : undefined));
+    backend((path, init) => (path === "/api/stock/scan" && (init.json as { code: string }).code === CODES.case ? answer.promise : undefined));
     renderAt("/goods-in/r1", routes, CLERK);
     await scan("case");
     fireEvent.change(await scanBox(), { target: { value: "ri" } });
@@ -275,7 +281,7 @@ describe("many scans", () => {
     renderAt("/goods-in/r1", routes, CLERK);
     await scan("case");
     await form("Milk");
-    await userEvent.keyboard("rice{Enter}");
+    await burst("rice");
     expect(await form("Rice")).toBeInTheDocument();
     expect(puts()).toMatchObject([{ body: { product_id: "p1", quantity: 24 } }]);
     expect(screen.getByText("Milk: 24 pieces added to the delivery")).toBeInTheDocument();
@@ -286,7 +292,7 @@ describe("many scans", () => {
     await scan("yog");
     await typeIn(/^How many (packs|pieces)$/, "2");
     await pause(600);
-    await userEvent.keyboard("case{Enter}");
+    await burst("case");
     expect(await screen.findByText("Milk is waiting. Finish Yogurt first.")).toBeInTheDocument();
     expect(screen.getByLabelText(/^How many/)).toHaveValue("2");
     expect(puts()).toEqual([]);
@@ -301,7 +307,7 @@ describe("many scans", () => {
     await scan("milk");
     await typeIn(/^How many (packs|pieces)$/, "1");
     await pause(600);
-    await userEvent.keyboard("rice{Enter}");
+    await burst("rice");
     expect(await screen.findByText("Rice is waiting. Finish Milk first.")).toBeInTheDocument();
     expect(puts()).toEqual([]);
   });
@@ -329,7 +335,7 @@ describe("many scans", () => {
     stored = receipt({ lines: [receiptLine()] });
     renderAt("/goods-in/r1", routes, CLERK);
     await userEvent.click(await screen.findByRole("button", { name: "Remove Milk" }));
-    await userEvent.keyboard("rice{Enter}");
+    await burst("rice");
     await pause(500);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Rice" })).toBeNull();
@@ -391,7 +397,7 @@ describe("scans that are not finished", () => {
     await scan("yog");
     await scan("case");
     const kept = { ...sessionStorage };
-    expect(JSON.stringify(kept)).not.toMatch(/yog|case/);
+    expect(JSON.stringify(kept)).not.toMatch(/60010032|16001018/);
     unmount();
     forgetPendingLines();
     for (const [k, v] of Object.entries(kept)) sessionStorage.setItem(k, v as string);
@@ -451,8 +457,19 @@ describe("a quantity that can hardly be right", () => {
     await typeIn("Weight in kg", "95{Enter}");
     await waitFor(() => expect(puts()).toHaveLength(1));
     await userEvent.click(await screen.findByRole("button", { name: "Change Rice" }));
-    await typeIn("Weight in kg", "950{Enter}");
-    expect(await question("Is 950.000 kg right?")).toBeInTheDocument();
+    await typeIn("Weight in kg", "101{Enter}");
+    expect(await question("Is 101.000 kg right?")).toBeInTheDocument();
+  });
+
+  it("without an order over 1,000 kg", async () => {
+    stored = receipt({ order_id: null, order_number: null });
+    renderAt("/goods-in/r1", routes, CLERK);
+    await scan("rice");
+    await typeIn("Weight in kg", "1000{Enter}");
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    await userEvent.click(await screen.findByRole("button", { name: "Change Rice" }));
+    await typeIn("Weight in kg", "1000.5{Enter}");
+    expect(await question("Is 1,000.500 kg right?")).toBeInTheDocument();
   });
 });
 
@@ -473,7 +490,7 @@ describe("the scan box", () => {
     await userEvent.click(await within(await screen.findByRole("region", { name: "Still to come" })).findByRole("button", { name: /Milk/ }));
     await screen.findByRole("form", { name: "Milk" });
     await pause(100);
-    await userEvent.keyboard("milk{Enter}");
+    await burst("milk");
     await waitFor(() => expect(screen.getByLabelText("How many packs")).toHaveValue("1"));
     expect(screen.getByText("Milk: now 12 pieces")).toBeInTheDocument();
   });
@@ -561,6 +578,109 @@ describe("a connection that comes and goes", () => {
     expect(screen.queryByText(/not saved yet/i)).toBeNull();
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(puts()).toHaveLength(sent.length);
+  });
+
+  describe("a code from memory", () => {
+    /** Rice was scanned before; now the connection is gone. */
+    async function offlineAgain(name: string, permissions = CLERK) {
+      const first = renderAt("/goods-in/r1", routes, permissions);
+      await scan(name);
+      await screen.findByRole("form");
+      await userEvent.click(button("Close without saving"));
+      first.unmount();
+      const second = renderAt("/goods-in/r1", routes, permissions);
+      await row("Rice");
+      online = false;
+      return second;
+    }
+    const back = () => {
+      online = true;
+      act(() => void window.dispatchEvent(new Event("online")));
+    };
+    const asked = () => mocked.mock.calls.filter(([p]) => p === "/api/stock/scan").length;
+    beforeEach(() => {
+      stored = receipt({ order_id: null, order_number: null, lines: [receiptLine({ id: "g2", product_id: "p2", name: { en: "Rice" }, unit_type: "weight" })] });
+    });
+
+    it("says so, is never saved by itself, and is checked when the connection is back", async () => {
+      await offlineAgain("case");
+      await scan("case");
+      const form = await screen.findByRole("form", { name: "Milk" });
+      expect(form).toHaveTextContent("From memory: no connection");
+      await scan("rice");
+      // Rice was never looked up, so it cannot be found; Milk is still open
+      expect(await screen.findByText(/could not be looked up/)).toBeInTheDocument();
+      await userEvent.click(button("Save line"));
+      expect(await row("Milk")).toHaveTextContent("From memory, not checked yet");
+      await userEvent.click(screen.getByRole("link", { name: "Check and finish" }));
+      expect(await screen.findByText(/Could not reach the server/)).toBeInTheDocument();
+      const before = asked();
+      back();
+      await waitFor(() => expect(asked()).toBe(before + 1));
+      await waitFor(async () => expect(await screen.findByRole("button", { name: "Finish delivery" })).toBeEnabled());
+    });
+
+    it.each([
+      ["another product", { ...SCANS.yog, source: "case" as const, quantity: 24 }, "now means Yogurt"],
+      ["another pack size", { ...SCANS.case, quantity: 12 }, "a pack of 12 pieces, not 24 pieces"],
+      ["nothing any more", null, "no product has it any more"],
+    ])("%s has to be looked at before finishing", async (_, now, text) => {
+      await offlineAgain("case");
+      await scan("case");
+      await screen.findByRole("form", { name: "Milk" });
+      await userEvent.click(button("Save line"));
+      await row("Milk");
+      backend((path) => {
+        if (path !== "/api/stock/scan") return undefined;
+        if (now === null) throw new ApiError(404, "unknown_barcode", "x");
+        return now;
+      });
+      back();
+      await waitFor(async () => expect(await row("Milk")).toHaveTextContent(text));
+      expect(await row("Milk")).toHaveTextContent("Needs your attention");
+      await userEvent.click(screen.getByRole("link", { name: "Check and finish" }));
+      expect(await screen.findByRole("button", { name: "Finish delivery" })).toBeDisabled();
+      expect(screen.getByText(/1 line needs your attention/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("link", { name: "Back to receiving" }));
+      await userEvent.click(await screen.findByRole("button", { name: "The line is right" }));
+      await userEvent.click(screen.getByRole("link", { name: "Check and finish" }));
+      await waitFor(async () => expect(await screen.findByRole("button", { name: "Finish delivery" })).toBeEnabled());
+    });
+
+    it("is not used when the server answers, and forgotten when it no longer knows the code", async () => {
+      const { unmount } = await offlineAgain("case");
+      online = true;
+      let status = 500;
+      backend((path) => {
+        if (path !== "/api/stock/scan") return undefined;
+        throw new ApiError(status, status === 404 ? "unknown_barcode" : "internal_error", "x");
+      });
+      await scan("case");
+      await screen.findByText(/16001018/);
+      expect(screen.queryByRole("form", { name: "Milk" })).toBeNull();
+      status = 404;
+      await scan("case");
+      await screen.findByText(/No product has the code 16001018/);
+      online = false;
+      await scan("case");
+      expect(await screen.findByText(/No connection, so the code 16001018/)).toBeInTheDocument();
+      unmount();
+    });
+
+    it.each([
+      ["another user", { id: "u9" }, 0],
+      ["after eight hours", {}, 8.1],
+    ])("%s: it is not there", async (_, me, hours) => {
+      (await offlineAgain("case")).unmount();
+      online = true;
+      vi.setSystemTime(Date.now() + hours * 3_600_000);
+      const user = { id: "u1", username: "m", display_name: "Mona", role: "manager", permissions: CLERK, store: STORE, ...me };
+      renderAt("/goods-in/r1", routes, CLERK, { me: user });
+      await row("Rice");
+      online = false;
+      await scan("case");
+      expect(await screen.findByText(/No connection, so the code/)).toBeInTheDocument();
+    });
   });
 
   it("finds a code it has seen without a connection, also after another page", async () => {
@@ -965,6 +1085,38 @@ describe("a finished delivery", () => {
     expect(keys[0]).toBe(keys[1]);
   });
 
+  it("after an unknown outcome a correction is frozen until the same request is answered", async () => {
+    stored = done();
+    let answers = 0;
+    backend((path) => {
+      if (!path.endsWith("/correct")) return undefined;
+      if (answers++ === 0) throw new ApiError(0, "network_error", "x");
+      return { receipt: done({ corrections: [correction], effective: { ...correction } }), differences: [], replayed_at: null };
+    });
+    renderAt("/goods-in/r1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Correct Milk" }));
+    await typeIn("Pieces that really came, good ones", "10");
+    await typeIn("Reason", "Two were missing");
+    await userEvent.click(button("Save the correction"));
+    await screen.findByText(/it is not recorded twice/);
+    for (const label of ["Pieces that really came, good ones", "Reason", "Day", "Cost of one pack"]) expect(screen.getByLabelText(label)).toBeDisabled();
+    await userEvent.click(button("Save the correction"));
+    await screen.findByText("The correction is saved.");
+    const sent = mocked.mock.calls.filter(([p]) => p.endsWith("/correct")).map(([, i]) => i!.json);
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  it("a correction to a quantity that can hardly be right is asked about", async () => {
+    stored = done();
+    renderAt("/goods-in/r1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Correct Milk" }));
+    await typeIn("Pieces that really came, good ones", "216");
+    await typeIn("Reason", "Mistyped");
+    await userEvent.click(button("Save the correction"));
+    expect(await screen.findByRole("dialog", { name: "Is 216 pieces right?" })).toBeInTheDocument();
+    expect(mocked.mock.calls.filter(([p]) => p.endsWith("/correct"))).toEqual([]);
+  });
+
   it("a scan on a page that takes none says so, and submits nothing", async () => {
     stored = done();
     renderAt("/goods-in/r1", routes, MANAGER);
@@ -972,7 +1124,7 @@ describe("a finished delivery", () => {
     await typeIn("Pieces that really came, good ones", "10");
     await typeIn("Reason", "Two were missing");
     await pause(600);
-    await userEvent.keyboard("case{Enter}");
+    await burst("case");
     await pause(50);
     expect(mocked.mock.calls.filter(([p]) => p.endsWith("/correct"))).toEqual([]);
     expect(screen.getByLabelText("Reason")).toHaveValue("Two were missing");

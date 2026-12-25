@@ -9,6 +9,7 @@ import { supplyImportKeys } from "../features/suppliers/supplyImportKey";
 import { cashMovementKeys, noSaleKeys } from "../features/till/drawerKeys";
 import { resetPaymentKey } from "../features/till/paymentKey";
 import { returnKeys } from "../features/till/returnKey";
+import { forgetCodes } from "../lib/knownCodes";
 
 /**
  * Forget the idempotency keys this browser holds when a user signs out or the till switches
@@ -19,6 +20,7 @@ import { returnKeys } from "../features/till/returnKey";
  * whatever its state: a basket can be paid only once, so a new key cannot pay it twice.
  */
 export function clearSessionKeys(): void {
+  forgetCodes();
   resetPaymentKey();
   returnKeys.clear({ keepUnknown: true });
   cashMovementKeys.clear({ keepUnknown: true });

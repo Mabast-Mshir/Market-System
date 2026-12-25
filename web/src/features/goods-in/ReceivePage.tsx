@@ -11,6 +11,7 @@ import { StockScanBox, type Scanned, type Taken } from "../../components/StockSc
 import { apiErrorText } from "../../lib/errors";
 import type { LineProduct, LineValues } from "../../lib/pendingLines";
 import { forgetUnsavedWork, isKept, unsavedWork, useUnsavedWork } from "../../lib/unsavedWork";
+import type { Remembered } from "../../lib/knownCodes";
 import { useScanNote } from "../../lib/scanNote";
 import { timeoutSignal } from "../../lib/timeoutSignal";
 import { useMounted } from "../../lib/useMounted";
@@ -20,7 +21,7 @@ import type { Supply } from "../suppliers/types";
 import { businessDayAt } from "../reports/storeTime";
 import { Attention } from "./Attention";
 import { DeliveryNote } from "./DeliveryNote";
-import { addScan, bigChange, doubtOf, formOf, hardlyRight, readForm, rowsOf, scanForm, toCome, type Known, type LineForm, type Row } from "./lines";
+import { addScan, bigChange, doubtOf, formOf, hardlyRight, newForm, readForm, remember, rowsOf, scanForm, toCome, type Known, type LineForm, type Row } from "./lines";
 import { OneTab } from "./OneTab";
 import { PendingNotice } from "./PendingNotice";
 import { PostedDelivery } from "./PostedDelivery";
@@ -70,7 +71,7 @@ function Draft({ receipt, stale, onUnfinished }: {
   const page = `goods-in:${receipt.id}`;
   const [kept] = useState(() => (unsavedWork(me!.id, store.id, page) ?? queue.draft()) as KeptWork | null);
   const [restored, setRestored] = useState(kept?.form != null);
-  const [form, setForm] = useState<LineForm | null>(kept?.form ?? null);
+  const [form, setForm] = useState<LineForm | null>(kept?.form ? { ...newForm(kept.form.product), ...kept.form } : null);
   /** The form as it was opened or as scans made it: anything else was typed. */
   const [opened, setOpened] = useState<LineForm | null>(null);
   const [again, setAgain] = useState<Again | null>(null);
@@ -193,7 +194,7 @@ function Draft({ receipt, stale, onUnfinished }: {
       const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
       const untouched = !typed && form.scans === 0 && form.line !== null;
       const plausible = values !== null && !hardlyRight(values.quantity + values.damaged_quantity, form.product.unit_type, expected(form.product, form.line?.id));
-      const complete = !typed && plausible && form.counted && form.product.track_expiry !== null && values !== null && doubtOf(date, today) === null;
+      const complete = !typed && plausible && form.memory.length === 0 && form.counted && form.product.track_expiry !== null && values !== null && doubtOf(date, today) === null;
       if (!untouched && !complete) return wait(form.product);
       if (complete) {
         queue.put(form.product, values, form.line ?? undefined);
@@ -236,7 +237,7 @@ function Draft({ receipt, stale, onUnfinished }: {
   }
   function save(values: LineValues) {
     ifRight(form!.product, values, form!.line?.id, () => {
-      queue.put(form!.product, values, form!.line ?? undefined);
+      queue.addChecks(queue.put(form!.product, values, form!.line ?? undefined), form!.memory);
       setSaid("");
       ready();
     });
@@ -263,7 +264,8 @@ function Draft({ receipt, stale, onUnfinished }: {
   const open_ = order?.lines.filter((ln) => (waiting.get(ln.product_id) ?? 0) > 0) ?? [];
   const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
   const faulty = ({ product, values: v }: Row) => v.quantity > 0 && (v.expiry_date === null ? product.track_expiry === true : v.expiry_date < today);
-  const urgent = (row: Row) => (row.pending?.problem ? 0 : faulty(row) ? 1 : row.pending?.state === "unsaved" ? 2 : 3);
+  const differs = (row: Row) => pending.checks.filter((c) => c.lineId === row.id && c.differs);
+  const urgent = (row: Row) => (row.pending?.problem || differs(row).length > 0 ? 0 : faulty(row) ? 1 : row.pending?.state === "unsaved" ? 2 : 3);
   const inOrder = [...rows].reverse().sort((a, b) => urgent(a) - urgent(b)); // what needs the clerk, then the newest
   const quantity = (row: Row) => words.packed(row.values.quantity, row.stored?.pack_size ?? orderLine(row.product.id)?.pack_size ?? null, row.product.unit_type);
   const nameOf = (id: string) => words.name(rows.find((r) => r.id === id)?.product ?? { name: {} });
@@ -347,6 +349,7 @@ function Draft({ receipt, stale, onUnfinished }: {
           {again && !finishing && (
             <div className="line-form">
               <h2>{t("goodsIn.again.title", { name: words.name(again.product) })}</h2>
+              {again.found.some((f) => f.memory !== undefined) && <p className="line-note line-note--warn">{t("scanBox.memory")}</p>}
               {rows.filter((r) => r.product.id === again.product.id && !r.pending?.deleted).map((row) => {
                 const steps = again.found.map((f) => step(f, row));
                 const more = steps.includes(null) ? null : (steps as number[]).reduce((x, y) => x + y, 0);
@@ -369,7 +372,7 @@ function Draft({ receipt, stale, onUnfinished }: {
                             onClick={() => {
                               const values = { ...row.values, quantity: row.values.quantity + more };
                               ifRight(row.product, values, row.id, () => {
-                                queue.put(row.product, values, row);
+                                queue.addChecks(queue.put(row.product, values, row), again.found.reduce<Remembered[]>(remember, []));
                                 setSaid(t("goodsIn.again.added", { name: words.name(row.product), quantity: words.amount(values.quantity, unit) }));
                                 ready();
                               });
@@ -445,11 +448,12 @@ function Draft({ receipt, stale, onUnfinished }: {
             rows={inOrder.map((row) => {
               const { values: v, product } = row;
               const problem = row.pending?.problem;
+              const wrong = differs(row);
               const gone = row.pending?.deleted ?? false;
               const name = words.name(product);
               return {
                 key: row.id,
-                className: problem ? "row--attention" : undefined,
+                className: problem || wrong.length > 0 ? "row--attention" : undefined,
                 cells: [
                   <>
                     <strong dir="auto">{name}</strong>
@@ -468,7 +472,10 @@ function Draft({ receipt, stale, onUnfinished }: {
                     ),
                   ...(costs ? [costCell(row)] : []),
                   <>
-                    <LineStateBadge state={row.pending?.state ?? "saved"} />
+                    <LineStateBadge state={wrong.length > 0 ? "attention" : (row.pending?.state ?? "saved")} />
+                    {wrong.length === 0 && pending.checks.some((c) => c.lineId === row.id) && <small className="line-note line-note--warn">{t("scanBox.notChecked")}</small>}
+                    {wrong.map((c) => <small key={c.code} className="line-note line-note--warn">{words.codeNow(c, c.differs!.now)}</small>)}
+                    {wrong.length > 0 && <button type="button" className="btn" onClick={() => queue.dropChecks(row.id)}>{t("scanBox.lineRight")}</button>}
                     {gone && !problem && <small className="line-note">{t("goodsIn.removing")}</small>}
                     {problem && <Attention row={row} queue={queue} onEdit={() => openRow(row)} />}
                   </>,
@@ -561,6 +568,10 @@ export function ReceivePage() {
   const unfinished = useRef("");
   const [dropped, setDropped] = useState("");
   const status = receipt?.status;
+  const { queue } = usePending(id);
+  useEffect(() => {
+    if (status !== undefined && status !== "draft") queue.dropChecks(); // too late to ask
+  }, [queue, status]);
   const before = useRef(status);
   // Finished or cancelled here or by a colleague: the buttons are gone, the heading says so.
   useEffect(() => {

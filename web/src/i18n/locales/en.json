@@ -2027,7 +2027,14 @@
     "unfinishedLooking_one": "1 scan is still being looked up.",
     "unfinishedLooking_other": "{{count}} scans are still being looked up.",
     "lost_one": "1 scan was lost before it was looked up. Scan it again.",
-    "lost_other": "{{count}} scans were lost before they were looked up. Scan them again."
+    "lost_other": "{{count}} scans were lost before they were looked up. Scan them again.",
+    "memory": "From memory: no connection",
+    "notChecked": "From memory, not checked yet",
+    "codeGone": "Code {{code}}: no product has it any more.",
+    "codeOther": "Code {{code}} now means {{name}}.",
+    "codeSize": "Code {{code}} is a pack of {{now}}, not {{was}}.",
+    "lineRight": "The line is right",
+    "failed": "The code {{code}} could not be looked up. Scan it again in a moment."
   },
   "pending": {
     "saving": "Saving…",
@@ -2247,7 +2254,9 @@
       "lineTouched": "{{name}}: changed",
       "lineAdded": "Added: {{name}}, {{quantity}}",
       "lineRemoved": "Removed: {{name}}, {{quantity}}",
-      "scanned": "A scan here is not taken. Go back to receiving to scan."
+      "scanned": "A scan here is not taken. Go back to receiving to scan.",
+      "unchecked_one": "1 line was scanned without a connection. Its code is checked before you can finish.",
+      "unchecked_other": "{{count}} lines were scanned without a connection. Their codes are checked before you can finish."
     },
     "posted": {
       "title": "Delivery",
@@ -2298,7 +2307,9 @@
       "title": "Is {{quantity}} right?",
       "expected": "{{name}}: that is much more than the {{expected}} the order still waits for.",
       "many": "{{name}}: that is very much for one line.",
-      "yes": "Yes, save it"
+      "yes": "Yes, save it",
+      "corrected": "{{name}}: that is much more than the {{expected}} it was until now.",
+      "plainYes": "Yes"
     },
     "maybeElsewhere": "This delivery may be open in another tab of this browser, which does not answer.",
     "useHere": "Use it here"
@@ -2355,7 +2366,7 @@
     "overText": "The stock record shows less than you are returning. Check the quantities. If they are right, the stock goes below zero until it is counted.",
     "overLine": "{{name}}: {{balance}} in stock, {{quantity}} going back",
     "overConfirm": "Return it all the same",
-    "maybe": "No answer from the server. The return may be recorded. Press the button again, before you change anything: it is not recorded twice.",
+    "maybe": "No answer from the server. The return may be recorded. Send the same return again to find out: it is not recorded twice. Until then it cannot be changed.",
     "done": "The return is recorded. The goods are out of the stock.",
     "postedBy": "Returned by",
     "void": "Take the return back",
@@ -2366,7 +2377,10 @@
     "voidedReason": "Reason for taking it back",
     "restored": "You were signed out before this return was recorded. What you typed is still here.",
     "recording": "{{name}} is waiting. The return is being recorded.",
-    "missed": "Not in this return: {{what}}"
+    "missed": "Not in this return: {{what}}",
+    "sendAgain": "Send the same return again",
+    "unsure": "{{name}} is waiting. First send this return again, to find out whether it was recorded.",
+    "checking": "Checking the codes…"
   },
   "unreachable": {
     "title": "Cannot reach the shop's server",

@@ -11,7 +11,7 @@ export function DateField({ value, error, onChange }: { value: DateText; error?:
   const id = useId();
   const boxes = useRef<(HTMLInputElement | null)[]>([]);
   return (
-    <fieldset className="plain date-field">
+    <fieldset className="plain date-field" data-date-field="">
       <legend>{t("goodsIn.form.date")}</legend>
       <div className="date-field__boxes" dir="ltr">
         {PARTS.map(([part, name, size], i) => (
