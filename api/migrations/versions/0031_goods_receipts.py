@@ -110,6 +110,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: all deliveries. The stock they brought stays."""
     op.execute("DROP TABLE goods_receipt_deleted_lines")
     op.execute("DROP TABLE goods_receipt_lines")
     op.execute("DROP TABLE goods_receipts")

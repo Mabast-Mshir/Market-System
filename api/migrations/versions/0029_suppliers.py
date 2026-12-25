@@ -87,6 +87,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: all suppliers, what they sell and cost, and the stock levels."""
     op.execute("DROP TABLE product_stock_levels")
     op.execute("DROP TABLE supplier_products")
     op.execute("DROP TABLE suppliers")

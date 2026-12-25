@@ -183,7 +183,12 @@ are sold.
 
 **Reorder suggestions** lists what runs low, by supplier, and why: how much is left, what is on
 order, and how fast it sells. It is worked out every night at 05:00. Press **Refresh** for the
-situation now.
+situation now. **Refresh** also adds up the sales of days the nightly run missed, for example
+because the server was off; the first time that can take some seconds.
+
+If your business day ends later than 04:00, the day that just ended is not in the 05:00 list yet:
+the sales it uses are one day older. Press **Refresh** one hour after the end of the day, or later,
+to include it.
 
 A product is suggested when what you have, plus what is on order, is at or below its reorder
 level. The suggested amount covers the minimum level and the sales until the delivery comes, and
@@ -408,8 +413,10 @@ and the difference, with its value.
   **Count by hand** are left out, for example because some arrived during the count.
 - **Go on counting** opens the count again.
 
-If all is right, press **Update the stock**. **This cannot be undone.** You may leave the page
-meanwhile. **Print the count** gives you a sheet to sign.
+If all is right, press **Update the stock**. **This cannot be undone.** A few hundred corrections
+take some seconds. A very large count takes longer: allow 5 minutes for 20,000 corrected products,
+and up to 15 minutes for 50,000. The tills go on selling, and you may leave the page meanwhile: the
+server finishes by itself. **Print the count** gives you a sheet to sign.
 
 ## 14. What the average cost is
 

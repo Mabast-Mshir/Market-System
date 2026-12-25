@@ -65,6 +65,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: every batch with its date and lot, and which products track expiry."""
     op.execute("DROP TABLE stock_batch_entries")
     op.execute("DROP TABLE stock_batches")
     op.execute("ALTER TABLE products DROP COLUMN track_expiry")

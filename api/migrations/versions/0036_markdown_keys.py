@@ -27,4 +27,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: the keys by which a markdown that is sent again is known."""
     op.execute("ALTER TABLE markdowns DROP COLUMN request_hash, DROP COLUMN idempotency_key")

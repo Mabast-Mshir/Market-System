@@ -19,9 +19,10 @@ travels is not known, so what a slow one was overtaken by is taken to be before 
 Counting is blind: nothing here tells someone without stock_counts.post what the system expects,
 errors included. The routes leave it out of what they answer.
 
-Lock order: the count's row (shared by entries, exclusive for everything else), `store_counters`,
-the records of the store (stock.service.lock_records), the claims in product order, then stock in
-product order. A product is in one unposted count at
+Lock order: the count's row (shared by entries, exclusive for everything else), the records of the
+store (stock.service.lock_records), the claims in product order, then stock in product order.
+Documents take `store_counters` between the records and stock; a count takes it only when it is
+started, and then nothing else of these. A product is in one unposted count at
 most: `stock_count_claims` has it as its key, so two counts that add it at once meet there.
 Setting products to zero locks no stock: one statement reads every balance at one moment, after
 the claims are taken, because a count that just gave a claim up has corrected the stock. Products

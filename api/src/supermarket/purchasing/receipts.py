@@ -7,7 +7,8 @@ receiver may continue any draft. Nothing moves before posting, which happens onc
 
 Lock order: the receipt's row, its order's row, the supply lock (shared) and those of the
 products whose supplier cost changes, the store's records (shared), `store_counters`, then stock
-in product order. Everything that can be refused or prepared comes before stock, because the tills
+in product order. (Records, counter, stock: the same for every document, and so for the counts,
+stock/counts.py.) Everything that can be refused or prepared comes before stock, because the tills
 wait for it.
 
 Costs. A line takes its pack cost when it is saved: from the order's line, else from what the

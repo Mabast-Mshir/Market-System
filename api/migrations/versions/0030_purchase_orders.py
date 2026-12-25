@@ -88,6 +88,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: all purchase orders, and the counters of the documents' numbers."""
     op.execute("DROP TABLE purchase_order_lines")
     op.execute("DROP TABLE purchase_orders")
     for column in _COUNTERS:

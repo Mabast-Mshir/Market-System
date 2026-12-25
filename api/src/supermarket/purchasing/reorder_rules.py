@@ -1,5 +1,6 @@
 """Pure reorder rule: how many packs to suggest. Whole numbers only, so nothing is lost to
-rounding. suggestions.py says the same in SQL; a test holds the two together."""
+rounding. The shop runs the SQL in suggestions.py, which says the same for all products at once.
+These functions are there to check it: a test holds the two together. Change both."""
 
 
 def _ceil_div(a: int, b: int) -> int:

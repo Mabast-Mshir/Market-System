@@ -107,6 +107,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: suggestions and their settings, and daily sales (an upgrade sums them up again)."""
     op.execute("DROP TABLE suggestion_refreshes")
     op.execute("DROP TABLE purchase_suggestions")
     op.execute("DROP TABLE product_daily_sales")

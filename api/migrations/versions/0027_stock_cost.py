@@ -74,6 +74,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: every average cost, and the cost of each movement."""
     names = sorted({p for ps in NEW_PERMISSIONS.values() for p in ps})
     conn = op.get_bind()
     conn.execute(

@@ -50,6 +50,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: the batch of each markdown, the keys of adjustments, and the expiry setting."""
     op.execute("ALTER TABLE markdowns DROP COLUMN batch_id")
     op.execute("DROP TABLE stock_adjustment_keys")
     op.execute("ALTER TABLE checkout_settings DROP COLUMN expiry_alert_days")

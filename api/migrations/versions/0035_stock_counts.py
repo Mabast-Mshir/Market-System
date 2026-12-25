@@ -205,6 +205,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: all stock counts. What they corrected in the stock stays."""
     op.execute("DROP INDEX stock_movements_mends_idx")
     for table in (
         "stock_count_offsets",

@@ -53,6 +53,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: why count entries were dropped, and what was marked for a recount."""
     op.execute("ALTER TABLE stock_count_dropped_entries DROP COLUMN reason")
     op.execute("ALTER TABLE stock_count_entries DROP COLUMN counted_after")
     op.execute("DROP TABLE stock_count_marks")

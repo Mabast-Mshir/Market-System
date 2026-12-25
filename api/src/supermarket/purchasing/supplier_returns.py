@@ -8,8 +8,8 @@ Voiding, once and with a reason, brings the goods back at the cost they left at 
 batches they left. It never changes the average. If they have been counted since, the stock has
 them already and stays as it is (counted.py).
 
-Lock order: the return's row, the store's records (shared), `store_counters`, then stock in
-product order.
+Lock order, as for deliveries (receipts.py): the return's row, the store's records (shared),
+`store_counters`, then stock in product order.
 """
 
 from collections.abc import Sequence

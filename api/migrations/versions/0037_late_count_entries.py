@@ -30,6 +30,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: how long each count entry waited to be sent."""
     role = context.config.get_main_option("app_role") or "sm_app"
     op.execute(f'REVOKE UPDATE (corrected_at_entry) ON stock_count_entries FROM "{role}"')
     op.execute("ALTER TABLE stock_count_entries DROP COLUMN waited_seconds")

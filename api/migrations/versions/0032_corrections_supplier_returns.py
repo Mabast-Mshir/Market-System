@@ -163,6 +163,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Drops data: all supplier returns and corrections of deliveries. What they moved stays."""
     op.execute("DROP TABLE supplier_return_lines")
     op.execute("DROP TABLE supplier_returns")
     op.execute("DROP INDEX stock_batch_entries_movement_idx")
