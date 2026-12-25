@@ -6023,6 +6023,180 @@
         "title": "OrderLineOut",
         "type": "object"
       },
+      "OrderMadeOut": {
+        "description": "The answer to a request with a key. `replayed_at` is set when it was sent again: when the\norder was made, which is shown as it is now.",
+        "properties": {
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "closed_short": {
+            "title": "Closed Short",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expected_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Date"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOutOut"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/OrderLineOut"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "sent",
+              "partly_received",
+              "received",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "supplier_active": {
+            "title": "Supplier Active",
+            "type": "boolean"
+          },
+          "supplier_code": {
+            "title": "Supplier Code",
+            "type": "string"
+          },
+          "supplier_id": {
+            "format": "uuid",
+            "title": "Supplier Id",
+            "type": "string"
+          },
+          "supplier_name": {
+            "title": "Supplier Name",
+            "type": "string"
+          },
+          "total_cost_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost Minor"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "supplier_id",
+          "supplier_code",
+          "supplier_name",
+          "supplier_active",
+          "status",
+          "expected_date",
+          "notes",
+          "created_at",
+          "updated_at",
+          "sent_at",
+          "closed_at",
+          "closed_short",
+          "cancelled_at",
+          "lines",
+          "left_out",
+          "total_cost_minor"
+        ],
+        "title": "OrderMadeOut",
+        "type": "object"
+      },
       "OrderOut": {
         "properties": {
           "cancelled_at": {
@@ -12563,6 +12737,27 @@
         "title": "SupplierReturnVoidBody",
         "type": "object"
       },
+      "SupplierSearchBody": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 10,
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "search": {
+            "title": "Search",
+            "type": "string"
+          }
+        },
+        "required": [
+          "search"
+        ],
+        "title": "SupplierSearchBody",
+        "type": "object"
+      },
       "SupplyCheck": {
         "description": "What applying the file would change; the counts are 0 while it has errors.",
         "properties": {
@@ -17263,7 +17458,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OrderOut"
+                  "$ref": "#/components/schemas/OrderMadeOut"
                 }
               }
             },
@@ -17496,7 +17691,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OrderOut"
+                  "$ref": "#/components/schemas/OrderMadeOut"
                 }
               }
             },
@@ -17766,7 +17961,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OrderOut"
+                  "$ref": "#/components/schemas/OrderMadeOut"
                 }
               }
             },
@@ -20682,6 +20877,64 @@
           }
         },
         "summary": "List Supplier Products",
+        "tags": [
+          "suppliers"
+        ]
+      }
+    },
+    "/api/suppliers/{supplier_id}/products/search": {
+      "post": {
+        "description": "For ordering: the text is in the body, as a card may be scanned by mistake (a URL is\nlogged).",
+        "operationId": "search_supplier_products_api_suppliers__supplier_id__products_search_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "supplier_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Supplier Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplierSearchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SupplierProductOut"
+                  },
+                  "title": "Response Search Supplier Products Api Suppliers  Supplier Id  Products Search Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Supplier Products",
         "tags": [
           "suppliers"
         ]

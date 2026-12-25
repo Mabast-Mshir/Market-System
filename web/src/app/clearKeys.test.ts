@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { adjustKeys } from "../features/customers/adjustKey";
 import { answerSeen, clearManualSales, manualSaleState, sendManualSale } from "../features/manual-sales/manualSaleKey";
 import { priceListKeys } from "../features/price-lists/priceListKey";
+import { orderKeys } from "../features/purchasing/orderKeys";
 import { stockAdjustKeys } from "../features/stock/stockAdjustKey";
 import { cardAdjustKeys } from "../features/stored-value/cardAdjustKey";
 import { cashMovementKeys, noSaleKeys } from "../features/till/drawerKeys";
@@ -16,6 +17,7 @@ const SLOTS = [
   ["no-sale", noSaleKeys],
   ["price list", priceListKeys],
   ["supply import", supplyImportKeys],
+  ["purchase order", orderKeys],
   ["points adjustment", adjustKeys],
   ["stock adjustment", stockAdjustKeys],
   ["card balance adjustment", cardAdjustKeys],

@@ -456,14 +456,14 @@ def _insert(
     request_hash: str,
     copied_from: str | None = None,
     left_out: list[dict[str, Any]] | None = None,
-) -> PurchaseOrder:
+) -> tuple[PurchaseOrder, bool]:
     store = _store(ctx)
     _check_total(planned)
     # Everything is validated: only now lock the counter.
     counter = lock_counter(ctx.session, store.id)
     raced = _replay(ctx, key, request_hash)  # a retry that committed while we waited
     if raced is not None:
-        return raced
+        return raced, False
     _lock_products(ctx.session, planned)
     now = ctx.clock.now()
     try:
@@ -492,12 +492,12 @@ def _insert(
         found = _replay(ctx, key, request_hash)  # another store committed the key first
         if found is None:
             raise
-        return found
+        return found, False
     extra = None
     if copied_from is not None:
         extra = {"copied_from": copied_from, "left_out": order.left_out}
     _record(ctx, "purchase_order.created", order, None, extra)
-    return order
+    return order, True
 
 
 def create_order(
@@ -508,8 +508,9 @@ def create_order(
     *,
     notes: str | None = None,
     expected_date: date | None = None,
-) -> PurchaseOrder:
-    """A new draft. A retry with the same key returns the order made the first time."""
+) -> tuple[PurchaseOrder, bool]:
+    """A new draft, and whether this request made it: a retry with the same key returns the order
+    made the first time, and False."""
     _store(ctx)
     request_hash = hash_request(
         {
@@ -521,7 +522,7 @@ def create_order(
     )
     early = _replay(ctx, idempotency_key, request_hash)
     if early is not None:
-        return early
+        return early, False
     cleaned = _clean_notes(notes)
     _require_active(_lock_supplier(ctx.session, supplier_id))
     planned = _plan_lines(ctx, supplier_id, lines)
@@ -536,14 +537,15 @@ def create_order(
     )
 
 
-def copy_order(ctx: Ctx, order_id: UUID, idempotency_key: UUID) -> PurchaseOrder:
-    """A new draft with the same products, packs, pack sizes and notes, priced as the supplier
-    sells them now. Discontinued products are left out, and listed in `left_out`."""
+def copy_order(ctx: Ctx, order_id: UUID, idempotency_key: UUID) -> tuple[PurchaseOrder, bool]:
+    """As `create_order`: a new draft with the same products, packs, pack sizes and notes, priced
+    as the supplier sells them now. Discontinued products are left out, and listed in
+    `left_out`."""
     source = get_order(ctx, order_id)
     request_hash = hash_request({"copy": str(order_id)})
     early = _replay(ctx, idempotency_key, request_hash)
     if early is not None:
-        return early
+        return early, False
     _require_active(_lock_supplier(ctx.session, source.supplier_id))
     offers = _supplied(ctx.session, source.supplier_id, [ln.product_id for ln in source.lines])
     planned: list[dict[str, Any]] = []

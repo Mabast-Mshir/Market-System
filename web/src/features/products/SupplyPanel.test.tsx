@@ -183,4 +183,33 @@ describe("categories", () => {
     // the button goes once it is saved: back to the choice it belonged to
     await waitFor(() => expect(milk).toHaveFocus());
   });
+
+  it("keeps a choice made while a save is running, and saves one after the other", async () => {
+    const answers: (() => void)[] = [];
+    let stored: boolean | null = null;
+    backend((path, init) => {
+      if (path === "/api/categories") return CATEGORIES.map((c) => (c.id === "milk" ? { ...c, track_expiry: stored } : c));
+      if (init.method !== "PATCH") return undefined;
+      const value = (init.json as { track_expiry: boolean | null }).track_expiry;
+      return new Promise((done) => answers.push(() => {
+        stored = value;
+        done({ ...CATEGORIES[2], track_expiry: value });
+      }));
+    });
+    const patches = () => mocked.mock.calls.filter((c) => c[1]?.method === "PATCH").map((c) => c[1]!.json);
+    renderAt("/", <Route path="/" element={<CategoriesPage />} />, MANAGER);
+    const milk = await screen.findByLabelText("Track expiry dates: Food › Dairy › Milk");
+    const button = () => screen.getByRole("button", { name: "Save Food › Dairy › Milk" });
+    await userEvent.selectOptions(milk, "No");
+    await userEvent.click(button());
+    await userEvent.selectOptions(milk, "Yes");
+    expect(button()).toBeDisabled();
+    await userEvent.click(button());
+    expect(patches()).toEqual([{ track_expiry: false }]);
+    answers[0]();
+    await waitFor(() => expect(button()).toBeEnabled());
+    expect(milk).toHaveValue("yes");
+    await userEvent.click(button());
+    await waitFor(() => expect(patches()).toEqual([{ track_expiry: false }, { track_expiry: true }]));
+  });
 });

@@ -1,0 +1,27 @@
+/* A purchase order for the supplier (A4). Print only; hidden on screen. */
+@page order { size: A4; margin: 14mm 12mm 16mm }
+
+#order-print-root { display: none; }
+
+.order-sheet { color: #000; background: #fff; font-family: system-ui, "Noto Sans", "Noto Sans Arabic", sans-serif; font-size: 10pt; line-height: 1.35; }
+.order-sheet__shop { font-size: 12pt; font-weight: 600; }
+.order-sheet h1 { margin: 1mm 0 3mm; font-size: 17pt; line-height: 1.2; }
+.order-sheet dl { display: flex; flex-wrap: wrap; gap: 1mm 10mm; margin: 0 0 5mm; }
+.order-sheet dl div { display: flex; gap: 2mm; }
+.order-sheet dt { color: #444; }
+.order-sheet dd { margin: 0; font-weight: 600; }
+.order-sheet table { inline-size: 100%; border-collapse: collapse; }
+.order-sheet th, .order-sheet td { padding: 1.5mm 2mm; text-align: start; vertical-align: top; border-block-end: 0.2mm solid #999; }
+.order-sheet th { border-block-end: 0.4mm solid #000; font-size: 9pt; }
+.order-sheet .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.order-sheet__running td { padding-inline: 0; border: 0; color: #444; font-size: 8.5pt; }
+.order-sheet__total th, .order-sheet__total td { border-block-end: 0; border-block-start: 0.4mm solid #000; font-size: 11pt; font-weight: 700; }
+
+/* Every print rule is scoped to the body class that is set only while an order prints. */
+@media print {
+  body.printing-order > * { display: none !important; }
+  body.printing-order > #order-print-root { display: block !important; page: order; }
+  body.printing-order { margin: 0; padding: 0; background: #fff; }
+  body.printing-order .order-sheet thead { display: table-header-group; }
+  body.printing-order .order-sheet tr { break-inside: avoid; }
+}

@@ -25,7 +25,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, StrictBool, StrictInt
-from sqlalchemy import Row, and_, func, select, text, tuple_
+from sqlalchemy import Row, and_, exists, func, or_, select, text, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -305,6 +305,34 @@ def offers_of_supplier(
     items = offers[:limit]
     more = len(offers) > limit
     return items, catalogue._encode_cursor(items[-1].product) if more else None
+
+
+def search_offers(session: Session, supplier_id: UUID, search: str, *, limit: int) -> list[Offer]:
+    """The active products of a supplier that a text or a scanned code finds: part of the name,
+    SKU, brand or supplier's code, or the whole barcode of the product or its case. By SKU."""
+    get_supplier(session, supplier_id)
+    term = search.strip()
+    if "\x00" in term:
+        raise ValidationFailed("Search text contains an invalid character", code="invalid_search")
+    stmt = _offers_query().where(
+        SupplierProduct.supplier_id == supplier_id, Product.status == "active"
+    )
+    if term:
+        pattern = f"%{catalogue._escape_like(term.lower())}%"
+        found = [
+            Product.search_text.ilike(pattern, escape="\\"),
+            SupplierProduct.supplier_sku.ilike(pattern, escape="\\"),
+        ]
+        try:
+            code = normalise_barcode(term)
+        except InvalidBarcode:
+            pass
+        else:
+            found.append(SupplierProduct.case_barcode == code)
+            found.append(exists().where(Barcode.product_id == Product.id, Barcode.code == code))
+        stmt = stmt.where(or_(*found))
+    rows = session.execute(stmt.order_by(func.lower(Product.sku), Product.id).limit(limit))
+    return [Offer(*row) for row in rows]
 
 
 def lock_all_supply(session: Session) -> None:

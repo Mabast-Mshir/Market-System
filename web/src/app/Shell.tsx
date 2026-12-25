@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { Dialog } from "../components/Dialog";
+import { leaveSafely } from "../components/LeaveGuard";
 import { OpsBanner } from "../features/ops/OpsBanner";
 import { useAuth } from "./auth";
 import { currentEntry, menuFor } from "./menu";
@@ -75,7 +76,7 @@ export function Shell() {
         </span>
         <span className="shell__spacer" />
         <span className="shell__user" dir="auto">{me?.display_name}</span>
-        <button type="button" className="btn btn--quiet" onClick={() => void logout()}>
+        <button type="button" className="btn btn--quiet" onClick={() => leaveSafely(() => void logout())}>
           {t("shell.signOut")}
         </button>
       </header>

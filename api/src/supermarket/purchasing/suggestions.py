@@ -347,9 +347,9 @@ def _refuse_changes(suggested: Offered, current: Offered) -> None:
 
 def order_suggested(
     ctx: Ctx, supplier_id: UUID, lines: Sequence[SuggestedLineIn], idempotency_key: UUID
-) -> PurchaseOrder:
-    """A draft order of the chosen lines, which are then no longer suggested. Sent again with
-    the same key, it returns the order made the first time."""
+) -> tuple[PurchaseOrder, bool]:
+    """A draft order of the chosen lines, which are then no longer suggested, and whether this
+    request made it: sent again with the same key, it returns the first one, and False."""
     store_id = store_of(ctx)
     wanted = [orders.OrderLineIn(product_id=ln.product_id, packs=ln.packs) for ln in lines]
     product_ids = [ln.product_id for ln in lines]
@@ -360,7 +360,7 @@ def order_suggested(
         raise ValidationFailed("The order has no lines", code="order_empty")
     suggested = _suggested(ctx, store_id, product_ids)
     _refuse_changes(suggested, _preferred_now(ctx, supplier_id, product_ids))
-    order = orders.create_order(ctx, supplier_id, wanted, idempotency_key)
+    order, created = orders.create_order(ctx, supplier_id, wanted, idempotency_key)
     # An edit may have come in between: the order must be of what was suggested. The refusal
     # undoes it with the caller's transaction.
     ordered = {ln.product_id: (order.supplier_id, ln.pack_size) for ln in order.lines}
@@ -372,4 +372,4 @@ def order_suggested(
             PurchaseSuggestion.product_id.in_(product_ids),
         )
     )
-    return order
+    return order, created

@@ -600,7 +600,9 @@ def test_draft_from_suggestion(suggested, db):
     refresh(manager)
     assert [p["sku"] for p in products(manager, acme)] == ["MILK-1", "RICE-1", "YOG-1"]
     again = order(manager, acme, line(milk, 7), line(rice, 1), key=key)
-    assert again.status_code == 201 and again.json() == made
+    assert again.status_code == 201
+    assert made["replayed_at"] is None
+    assert again.json() == made | {"replayed_at": made["created_at"]}
     assert len(products(manager, acme)) == 3
     error(order(manager, acme, line(milk, 8), key=key), 409, "idempotency_conflict")
     assert db.scalar(select(func.count()).select_from(PurchaseOrder)) == 1
@@ -712,7 +714,7 @@ def buy(clock, low, *product_ids, key=None):
     def act(session):
         lines = [SuggestedLineIn(product_id=p, packs=1) for p in product_ids]
         ctx = full_ctx(session, clock, low["store"])
-        return suggestions.order_suggested(ctx, low["supplier"], lines, key or uuid4()).number
+        return suggestions.order_suggested(ctx, low["supplier"], lines, key or uuid4())[0].number
 
     return act
 
@@ -972,7 +974,8 @@ def test_suggestions_work_on_the_apps_own_sessions(low, owner_engine, settings, 
         chosen = {"product_id": str(low["product"]), "packs": 3}
         made = order(client, supplier, chosen, key=key)
         assert made.status_code == 201 and made.json()["number"] == "PO-000001"
-        assert order(client, supplier, chosen, key=key).json() == made.json()
+        again = order(client, supplier, chosen, key=key).json()
+        assert again == made.json() | {"replayed_at": made.json()["created_at"]}
         assert [p["product_id"] for p in products(client, supplier)] == [str(low["products"][1])]
 
 

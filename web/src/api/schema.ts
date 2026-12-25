@@ -2247,6 +2247,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/suppliers/{supplier_id}/products/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Supplier Products
+         * @description For ordering: the text is in the body, as a card may be scanned by mistake (a URL is
+         *     logged).
+         */
+        post: operations["search_supplier_products_api_suppliers__supplier_id__products_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/suppliers/{supplier_id}/products/{product_id}": {
         parameters: {
             query?: never;
@@ -4763,6 +4784,66 @@ export interface components {
              */
             unit_type: "each" | "weight";
         };
+        /**
+         * OrderMadeOut
+         * @description The answer to a request with a key. `replayed_at` is set when it was sent again: when the
+         *     order was made, which is shown as it is now.
+         */
+        OrderMadeOut: {
+            /** Cancelled At */
+            cancelled_at: string | null;
+            /** Closed At */
+            closed_at: string | null;
+            /** Closed Short */
+            closed_short: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Expected Date */
+            expected_date: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Left Out */
+            left_out: components["schemas"]["LeftOutOut"][];
+            /** Lines */
+            lines: components["schemas"]["OrderLineOut"][];
+            /** Notes */
+            notes: string | null;
+            /** Number */
+            number: string;
+            /** Replayed At */
+            replayed_at?: string | null;
+            /** Sent At */
+            sent_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "sent" | "partly_received" | "received" | "cancelled";
+            /** Supplier Active */
+            supplier_active: boolean;
+            /** Supplier Code */
+            supplier_code: string;
+            /**
+             * Supplier Id
+             * Format: uuid
+             */
+            supplier_id: string;
+            /** Supplier Name */
+            supplier_name: string;
+            /** Total Cost Minor */
+            total_cost_minor: number | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** OrderOut */
         OrderOut: {
             /** Cancelled At */
@@ -7074,6 +7155,16 @@ export interface components {
         SupplierReturnVoidBody: {
             /** Reason */
             reason: string;
+        };
+        /** SupplierSearchBody */
+        SupplierSearchBody: {
+            /**
+             * Limit
+             * @default 10
+             */
+            limit: number;
+            /** Search */
+            search: string;
         };
         /**
          * SupplyCheck
@@ -9943,7 +10034,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrderOut"];
+                    "application/json": components["schemas"]["OrderMadeOut"];
                 };
             };
             /** @description Validation Error */
@@ -10106,7 +10197,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrderOut"];
+                    "application/json": components["schemas"]["OrderMadeOut"];
                 };
             };
             /** @description Validation Error */
@@ -10280,7 +10371,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrderOut"];
+                    "application/json": components["schemas"]["OrderMadeOut"];
                 };
             };
             /** @description Validation Error */
@@ -12052,6 +12143,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SupplierProductPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_supplier_products_api_suppliers__supplier_id__products_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supplier_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplierSearchBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierProductOut"][];
                 };
             };
             /** @description Validation Error */

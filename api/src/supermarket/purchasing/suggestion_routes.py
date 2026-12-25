@@ -13,7 +13,7 @@ from supermarket.auth.permissions import Permission
 from supermarket.catalogue import service as catalogue
 from supermarket.core.context import Ctx
 from supermarket.purchasing import orders, suggestions
-from supermarket.purchasing.order_routes import OrderOut, order_out
+from supermarket.purchasing.order_routes import OrderMadeOut, order_made_out
 from supermarket.purchasing.suggestions import SuggestedLineIn
 
 router = APIRouter(prefix="/api/purchase-suggestions", tags=["purchase suggestions"])
@@ -147,7 +147,6 @@ def refresh(ctx: ManageCtx) -> SuggestionsOut:
 
 
 @router.post("/{supplier_id}/order", status_code=201)
-def order_suggested(supplier_id: UUID, body: SuggestedOrderBody, ctx: ManageCtx) -> OrderOut:
-    return order_out(
-        ctx, suggestions.order_suggested(ctx, supplier_id, body.lines, body.idempotency_key)
-    )
+def order_suggested(supplier_id: UUID, body: SuggestedOrderBody, ctx: ManageCtx) -> OrderMadeOut:
+    order, created = suggestions.order_suggested(ctx, supplier_id, body.lines, body.idempotency_key)
+    return order_made_out(ctx, order, created)

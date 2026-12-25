@@ -9,6 +9,9 @@ import { UpcomingPricesPage } from "../features/price-lists/UpcomingPricesPage";
 import { CategoriesPage } from "../features/products/CategoriesPage";
 import { ProductListPage } from "../features/products/ProductListPage";
 import { PromotionListPage } from "../features/promotions/PromotionListPage";
+import { OrderListPage } from "../features/purchasing/OrderListPage";
+import { SuggestionsPage } from "../features/purchasing/SuggestionsPage";
+import { ORDER_READ } from "../features/purchasing/types";
 import { ZReportPage } from "../features/reports/ZReportPage";
 import { OpenShiftsPage } from "../features/shifts/OpenShiftsPage";
 import { StockPage } from "../features/stock/StockPage";
@@ -57,6 +60,8 @@ export const MENU: readonly MenuGroup[] = [
   {
     title: "nav.group.buying",
     entries: [
+      { to: "/orders", label: "nav.orders", permission: ORDER_READ, page: <OrderListPage /> },
+      { to: "/suggestions", label: "nav.suggestions", permission: "purchase_orders.manage", page: <SuggestionsPage /> },
       { to: "/suppliers", label: "nav.suppliers", permission: SUPPLIER_READ, page: <SupplierListPage /> },
       { to: "/supply/import", label: "nav.supplyImport", permission: "suppliers.manage", page: <SupplyImportPage /> },
     ],

@@ -66,7 +66,9 @@ def body(supplier, *lines, **extra):
 def create(client, supplier, *lines, **extra):
     response = client.post(ORDERS, json=body(supplier, *lines, **extra))
     assert response.status_code == 201, response.text
-    return response.json()
+    made = response.json()
+    assert made.pop("replayed_at") is None
+    return made
 
 
 def replace(client, order, *lines, **extra):
@@ -330,7 +332,8 @@ def test_replayed_create_makes_one_order(world, db, clock):
     first = manager.post(ORDERS, json=sent)
     again = manager.post(ORDERS, json=sent)
     assert first.status_code == 201 and again.status_code == 201, again.text
-    assert first.json() == again.json()
+    assert first.json()["replayed_at"] is None
+    assert again.json() == first.json() | {"replayed_at": first.json()["created_at"]}
     # still the same order after it moved on, and after the supplier stopped
     ok(send(manager, first.json()))
     manager.put(f"/api/suppliers/{acme['id']}", json={"code": "ACME", "name": "A", "active": False})
@@ -421,8 +424,12 @@ def test_copy_order(world, db, clock):
         for x in copy["lines"]
     ]
     assert got == [("MILK-1", 3, 12, 700, "AC-2"), ("EGGS-1", 1, 30, 450, "EG")]
+    assert copy["replayed_at"] is None
+    clock.advance(timedelta(minutes=5))
     again = act(manager, source, "copy", idempotency_key=key).json()
     assert again["id"] == copy["id"] and again["left_out"] == left_out
+    assert again["replayed_at"] == copy["created_at"]
+    assert "replayed_at" not in fetch(manager, copy)
     error(act(manager, copy, "copy", idempotency_key=key), 409, "idempotency_conflict")
 
 
@@ -559,7 +566,7 @@ def committed(owner_engine, clock):
 def place(session, clock, committed, key=None):
     ctx = system_ctx(session, clock, committed["store"])
     lines = [orders.OrderLineIn(product_id=committed["product"], packs=1)]
-    order = orders.create_order(ctx, committed["supplier"], lines, key or uuid4())
+    order, _ = orders.create_order(ctx, committed["supplier"], lines, key or uuid4())
     return order.number
 
 
@@ -620,9 +627,12 @@ def test_orders_work_on_the_apps_own_sessions(committed, owner_engine, settings,
         edited = ok(replace(client, order, {"product_id": str(committed["product"]), "packs": 3}))
         assert edited["lines"][0]["quantity"] == 18
         assert fetch(client, order) == edited
+        sent = body(supplier, {"product_id": str(committed["product"]), "packs": 1})
+        made = [client.post(ORDERS, json=sent).json() for _ in range(2)]
+        assert [m["replayed_at"] for m in made] == [None, made[0]["created_at"]]
         assert ok(send(client, order))["status"] == "sent"
         assert "3 × 6" in ok(client.get(f"{ORDERS}/{order['id']}/text"))["text"]
-        assert ok(client.get(ORDERS))["items"][0]["number"] == "PO-000001"
+        assert ok(client.get(ORDERS))["items"][-1]["number"] == "PO-000001"
         copy = act(client, order, "copy", idempotency_key=str(uuid4()))
         assert copy.status_code == 201, copy.text
         assert ok(act(client, copy.json(), "cancel"))["status"] == "cancelled"
@@ -656,7 +666,7 @@ def test_one_of_two_moves_on_a_draft_wins(committed, app_engine, clock, first):
     with Session(app_engine) as s:
         ctx = system_ctx(s, clock, committed["store"])
         lines = [orders.OrderLineIn(product_id=committed["product"], packs=1)]
-        order = orders.create_order(ctx, committed["supplier"], lines, uuid4())
+        order, _ = orders.create_order(ctx, committed["supplier"], lines, uuid4())
         order_id, read_at = order.id, order.updated_at
         s.commit()
 
@@ -682,7 +692,7 @@ def test_one_key_in_two_stores_at_once_is_a_conflict(committed, owner_engine, ap
         def place_in(session, store_id):
             ctx = system_ctx(session, clock, store_id)
             lines = [orders.OrderLineIn(product_id=committed["product"], packs=1)]
-            return orders.create_order(ctx, committed["supplier"], lines, key).number
+            return orders.create_order(ctx, committed["supplier"], lines, key)[0].number
 
         with Session(app_engine) as s:
             place_in(s, committed["store"])
@@ -703,14 +713,14 @@ def test_a_unit_type_changed_while_an_order_is_planned_is_refused(
     with Session(app_engine) as s:
         ctx = full_ctx(s, clock, committed["store"])
         suppliers.remove_supplier_product(ctx, committed["supplier"], product_id)
-        draft = orders.create_order(ctx, committed["supplier"], [], uuid4())
+        draft, _ = orders.create_order(ctx, committed["supplier"], [], uuid4())
         draft_id, read_at = draft.id, draft.updated_at
         s.commit()
 
     def write_order(session):
         ctx = full_ctx(session, clock, committed["store"])
         if how == "create":
-            return orders.create_order(ctx, committed["supplier"], typed, uuid4()).number
+            return orders.create_order(ctx, committed["supplier"], typed, uuid4())[0].number
         return orders.update_order(
             ctx, draft_id, committed["supplier"], typed, expected_updated_at=read_at
         ).number
@@ -737,7 +747,7 @@ def test_writing_an_order_does_not_deadlock_with_the_catalogue_import(
     typed = [orders.OrderLineIn(product_id=p, packs=1) for p in (second, first)]
     with Session(app_engine) as s:
         ctx = full_ctx(s, clock, committed["store"])
-        draft = orders.create_order(ctx, committed["supplier"], [], uuid4())
+        draft, _ = orders.create_order(ctx, committed["supplier"], [], uuid4())
         draft_id, read_at = draft.id, draft.updated_at
         s.commit()
     outcome: list[object] = []

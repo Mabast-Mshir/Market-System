@@ -57,6 +57,11 @@ export function amountExample(exponent: number): string {
   return ({ 0: "1500", 2: "12.50", 3: "1.250" } as Record<number, string>)[exponent] ?? "12.50";
 }
 
+/** A calendar day ("2026-12-21") that belongs to no timezone. */
+export function formatDay(day: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
+}
+
 /** An instant as date and time in the given IANA timezone (the store's), never the browser's. */
 export function formatDateTime(iso: string, locale: string, timezone: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(

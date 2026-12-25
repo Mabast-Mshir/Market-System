@@ -78,6 +78,23 @@ describe("OpsBanner", () => {
     expect(banner).not.toHaveTextContent("Partition maintenance");
   });
 
+  it("names two failed jobs and counts the rest", async () => {
+    jobs = [job("partitions", { stale: true }), job("verify_ledger", { last_ok: false }), job("restore_check", { last_ok: false }), job("daily_sales", { last_ok: false })];
+    renderAt("/", routes, ["settings.manage"]);
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("4 system checks need attention: Ledger verification failed on its last run. Restore check failed on its last run. And 2 more.");
+    await userEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(banner).not.toHaveTextContent("And 2 more");
+  });
+
+  it("names a failed job beside a failed backup", async () => {
+    jobs = [job("verify_ledger", { last_ok: false }), job("backup", { last_ok: false })];
+    renderAt("/", routes, ["settings.manage"]);
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent(/Last backup failed.*Ledger verification failed/);
+    expect(banner).not.toHaveTextContent(/more/);
+  });
+
   it("keeps one problem on one line, without a button", async () => {
     jobs = [job("verify_ledger", { stale: true })];
     renderAt("/", routes, ["settings.manage"]);

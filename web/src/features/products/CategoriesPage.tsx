@@ -14,13 +14,16 @@ function CategoryRow({ category, label, inherited }: { category: Category; label
   const [draft, setDraft] = useState<ExpiryChoice | null>(null);
   const stored = choiceOf(category.track_expiry);
   const choice = draft ?? stored;
+  const latest = useRef(choice);
+  latest.current = choice;
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (choice: ExpiryChoice) =>
       apiFetch<Category>(`/api/categories/${category.id}`, { method: "PATCH", json: { track_expiry: settingOf(choice) } }),
-    onSuccess: async () => {
+    onSuccess: async (_, saved) => {
       await queryClient.invalidateQueries({ queryKey: ["products"] });
-      setDraft(null);
-      select.current?.focus(); // the Save button goes
+      // Something else may have been chosen while it was being saved: that is still to be saved.
+      setDraft((now) => (now === saved ? null : now));
+      if (latest.current === saved) select.current?.focus(); // the Save button goes
     },
   });
   const now = t(inherited ? "supply.yes" : "supply.no").toLocaleLowerCase();
@@ -33,7 +36,7 @@ function CategoryRow({ category, label, inherited }: { category: Category; label
           aria-label={t("supply.trackNamed", { name: label })}
           value={choice}
           onChange={(e) => {
-            save.reset();
+            if (!save.isPending) save.reset(); // a running save goes on, and Save waits for it
             setDraft(e.target.value as ExpiryChoice);
           }}
         >
@@ -47,7 +50,7 @@ function CategoryRow({ category, label, inherited }: { category: Category; label
             className="btn btn--primary"
             aria-label={t("supply.saveNamed", { name: label })}
             disabled={save.isPending}
-            onClick={() => save.mutate()}
+            onClick={() => save.mutate(choice)}
           >
             {t("supply.save")}
           </button>

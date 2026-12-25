@@ -3,9 +3,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
+import { Changed, type Difference } from "../../components/Changed";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
-import { StackTable } from "../../components/StackTable";
 import { formatUnitCost, unitCostMicro } from "../../lib/cost";
 import { apiErrorText } from "../../lib/errors";
 import { useFocusInvalid } from "../../lib/focus";
@@ -43,51 +43,6 @@ const holds = (stored: Offer, sent: OfferIn) =>
   stored.case_barcode === sent.case_barcode &&
   (sent.pack_cost_minor === undefined || stored.pack_cost_minor === sent.pack_cost_minor) &&
   (sent.is_preferred === undefined || stored.is_preferred === sent.is_preferred);
-
-type Difference = { field: string; stored: string; mine: string };
-
-/** What someone else stored meanwhile beside what the user typed; the user decides. */
-function Changed({ removed, differences, busy, onUseStored, onSaveMine, onClose }: {
-  removed: boolean;
-  differences: Difference[];
-  busy: boolean;
-  onUseStored: () => void;
-  onSaveMine: () => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const note = useRef<HTMLParagraphElement>(null);
-  useEffect(() => note.current?.focus(), []);
-  return (
-    <>
-      <p ref={note} role="alert" tabIndex={-1} className="form-error">
-        {t(removed ? "suppliers.offer.removedNote" : "suppliers.offer.changedNote")}
-      </p>
-      {!removed && (
-        <StackTable
-          columns={[
-            { label: t("suppliers.offer.field") },
-            { label: t("suppliers.offer.stored") },
-            { label: t("suppliers.offer.mine") },
-          ]}
-          rows={differences.map((d) => ({
-            key: d.field,
-            cells: [<strong>{d.field}</strong>, <bdi>{d.stored}</bdi>, <bdi>{d.mine}</bdi>],
-          }))}
-        />
-      )}
-      <div className="toolbar">
-        {!removed && (
-          <button type="button" className="btn btn--primary" disabled={busy} onClick={onUseStored}>{t("suppliers.offer.useStored")}</button>
-        )}
-        <button type="button" className="btn" disabled={busy} onClick={onSaveMine}>
-          {t(removed ? "suppliers.offer.addAgain" : "suppliers.offer.saveMine")}
-        </button>
-        <button type="button" className="btn" onClick={onClose}>{t("app.back")}</button>
-      </div>
-    </>
-  );
-}
 
 /** Adds a product to a supplier, or edits how that supplier sells it (`offer`). */
 export function OfferDialog({ supplier, product, offer, onClose }: {
@@ -170,7 +125,9 @@ export function OfferDialog({ supplier, product, offer, onClose }: {
       case_barcode: caseCode.trim() || null,
       expected_updated_at: from?.updated_at ?? null,
     };
-    if (costs && packCost !== (from?.pack_cost_minor ?? null)) body.pack_cost_minor = packCost;
+    // The cost is of this pack: with another pack size it is sent also when nobody touched it.
+    const resized = from !== null && from.pack_size !== body.pack_size;
+    if (costs && (resized || packCost !== (from?.pack_cost_minor ?? null))) body.pack_cost_minor = packCost;
     if (preferred !== (from?.is_preferred ?? false)) body.is_preferred = preferred;
     return body;
   }
@@ -219,7 +176,7 @@ export function OfferDialog({ supplier, product, offer, onClose }: {
     if (mayResize(current)) rows.unshift(["packSize", size(current.pack_size), size(packSize!)]);
     return rows
       .filter(([, stored, mine]) => stored !== mine)
-      .map(([field, stored, mine]) => ({ field: t(`suppliers.offer.${field}`), stored, mine }));
+      .map(([field, stored, mine]) => ({ key: field, field: t(`suppliers.offer.${field}`), stored, mine }));
   }
 
   return (
@@ -232,13 +189,23 @@ export function OfferDialog({ supplier, product, offer, onClose }: {
       {conflict && (
         <Changed
           key={conflict.current?.updated_at ?? "removed"}
-          removed={conflict.current === null}
+          note={t(conflict.current ? "suppliers.offer.changedNote" : "suppliers.offer.removedNote")}
           differences={conflict.current ? differences(conflict.current) : []}
           busy={save.isPending}
-          onUseStored={() => conflict.current && useStored(conflict.current)}
+          saveMineLabel={conflict.current ? undefined : t("suppliers.offer.addAgain")}
+          onUseStored={conflict.current ? () => useStored(conflict.current!) : undefined}
           onSaveMine={() => saveMine(conflict)}
           onClose={close}
-        />
+        >
+          {conflict.current && !mayResize(conflict.current) && conflict.current.pack_size !== packSize && (
+            <p>
+              {t("changed.packSizeNow", {
+                size: displayQuantity(conflict.current.pack_size, unit, lang),
+                before: displayQuantity(packSize!, unit, lang),
+              })}
+            </p>
+          )}
+        </Changed>
       )}
       {!conflict && (
         <form ref={form} onSubmit={submit} noValidate>

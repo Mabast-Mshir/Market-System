@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from supermarket.auth.deps import require, require_any
 from supermarket.auth.permissions import Permission
@@ -93,6 +93,13 @@ class SupplierProductOut(BaseModel):
 class SupplierProductPage(BaseModel):
     items: list[SupplierProductOut]
     next_cursor: str | None
+
+
+class SupplierSearchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    search: str
+    limit: Annotated[int, Field(ge=1, le=catalogue.MAX_PAGE)] = 10
 
 
 class RemovedOut(BaseModel):
@@ -195,6 +202,16 @@ def list_supplier_products(
         ctx.session, supplier_id, cursor=cursor, limit=limit
     )
     return SupplierProductPage(items=[_offer_out(ctx, o) for o in offers], next_cursor=next_cursor)
+
+
+@router.post("/suppliers/{supplier_id}/products/search")
+def search_supplier_products(
+    supplier_id: UUID, body: SupplierSearchBody, ctx: ReadCtx
+) -> list[SupplierProductOut]:
+    """For ordering: the text is in the body, as a card may be scanned by mistake (a URL is
+    logged)."""
+    offers = service.search_offers(ctx.session, supplier_id, body.search, limit=body.limit)
+    return [_offer_out(ctx, o) for o in offers]
 
 
 @router.put("/suppliers/{supplier_id}/products/{product_id}")

@@ -9,29 +9,16 @@ import { useFocusInvalid } from "../../lib/focus";
 import { baseUnitsText, parseBaseUnits } from "../stock/quantity";
 import { OfferDialog } from "../suppliers/OfferDialog";
 import { OfferTable } from "../suppliers/OfferTable";
-import { SUPPLIER_READ, type Supplier, type SupplierPageOut, type Supply, type SupplyIn } from "../suppliers/types";
+import { SUPPLIER_READ, type Supplier, type Supply, type SupplyIn } from "../suppliers/types";
+import { useAllSuppliers } from "../suppliers/useAllSuppliers";
 import { choiceOf, inheritedExpiry, settingOf, type ExpiryChoice } from "./expiry";
 import type { Category, Product } from "./types";
-
-/** The active suppliers, every page of them. */
-async function activeSuppliers(): Promise<Supplier[]> {
-  const found: Supplier[] = [];
-  let cursor: string | null = null;
-  do {
-    const params = new URLSearchParams({ limit: "200" });
-    if (cursor) params.set("cursor", cursor);
-    const page: SupplierPageOut = await apiFetch<SupplierPageOut>(`/api/suppliers?${params}`);
-    found.push(...page.items.filter((s) => s.active));
-    cursor = page.next_cursor;
-  } while (cursor);
-  return found;
-}
 
 function AddSupplier({ product, listed }: { product: Product; listed: Set<string> }) {
   const { t } = useTranslation();
   const [picked, setPicked] = useState<Supplier | null>(null);
-  const suppliers = useQuery({ queryKey: ["suppliers", "active"], queryFn: activeSuppliers });
-  const choices = (suppliers.data ?? []).filter((s) => !listed.has(s.id));
+  const suppliers = useAllSuppliers();
+  const choices = (suppliers.data ?? []).filter((s) => s.active && !listed.has(s.id));
   return (
     <>
       {suppliers.isError && <p role="alert" className="form-error">{apiErrorText(suppliers.error)}</p>}

@@ -349,6 +349,20 @@ describe("a supplier product changed by someone else (R65)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("does not take a row for saved whose cost is not the one on the form", async () => {
+    // someone stored the same new pack size, without a cost
+    puts(changed(offer({ pack_size: 12, pack_cost_minor: null, unit_cost_micro: null, updated_at: LATER })), offer());
+    renderAt("/suppliers/v1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit MILK1" }));
+    const pack = screen.getByLabelText("Pieces in one pack");
+    await userEvent.clear(pack);
+    await userEvent.type(pack, "12");
+    await save();
+    await screen.findByText(/changed this while you were editing/);
+    expect(sent("PUT")[0][1]).toMatchObject({ pack_size: 12, pack_cost_minor: 1000 });
+    expect(cell(screen.getByRole("dialog"), /Pack cost/)).toEqual(["Pack cost", "—", "$10.00"]);
+  });
+
   it("says nothing of costs without costs.view, and keeps the stored pack size", async () => {
     const hidden = { pack_cost_minor: null, unit_cost_micro: null };
     let answers = 0;
@@ -365,6 +379,7 @@ describe("a supplier product changed by someone else (R65)", () => {
     await screen.findByText(/changed this while you were editing/);
     expect(document.body).not.toHaveTextContent(/cost/i);
     expect(screen.queryByRole("row", { name: /Pack size/ })).toBeNull();
+    expect(screen.getByText("The pack size is now 12. It was 24.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Save my values" }));
     await waitFor(() => expect(sent("PUT")[1][1]).toEqual({
       supplier_sku: "AC-1x", pack_size: 12, case_barcode: "15000000000010", expected_updated_at: LATER,

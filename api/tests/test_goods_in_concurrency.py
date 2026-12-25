@@ -49,7 +49,7 @@ def sent_order(app_engine, clock, world, packs):
     with Session(app_engine) as s:
         ctx = full_ctx(s, clock, world["store"])
         lines = [orders.OrderLineIn(product_id=world["product"], packs=packs)]
-        order = orders.create_order(ctx, world["supplier"], lines, uuid4())
+        order, _ = orders.create_order(ctx, world["supplier"], lines, uuid4())
         orders.send_order(ctx, order.id, order.updated_at)
         s.commit()
         return order.id

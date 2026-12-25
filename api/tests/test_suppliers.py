@@ -836,3 +836,39 @@ def test_a_supplier_phone_may_look_like_a_card_number(world):
     error(
         manager.post("/api/suppliers", json=body | {"notes": "+9647700000002"}), 422, "card_number"
     )
+
+
+def search(client, supplier, text, **extra):
+    return client.post(
+        f"/api/suppliers/{supplier['id']}/products/search", json={"search": text} | extra
+    )
+
+
+def test_searching_what_a_supplier_sells(world, db, clock, client_as):
+    manager, store, milk = world
+    rice = make_product(db, clock, store, sku="RICE-1", name={"en": "Rice", "ar": "أرز"})
+    old = make_product(db, clock, store, sku="OLD-RICE", name={"en": "Rice"})
+    other = make_product(db, clock, store, sku="RICE-2", name={"en": "Rice"})
+    acme, best = new_supplier(manager), new_supplier(manager, "BEST")
+    put_product(manager, acme, milk, case_barcode=CASE, supplier_sku="AC_9", pack_cost_minor=600)
+    put_product(manager, acme, rice)
+    put_product(manager, acme, old)
+    put_product(manager, best, other)
+    old.status = "discontinued"
+    db.flush()
+
+    def found(text, **extra):
+        response = search(manager, acme, text, **extra)
+        assert response.status_code == 200, response.text
+        return [p["sku"] for p in response.json()]
+
+    assert found("rice") == found("أرز") == ["RICE-1"]  # sold by ACME, and still active
+    assert found(BARCODE) == found(CASE) == found("ac_9") == found(" milk-1 ") == ["MILK-1"]
+    assert found("ACx9") == found("%") == []  # what was typed, not a pattern
+    assert found("") == ["MILK-1", "RICE-1"] and found("", limit=1) == ["MILK-1"]
+    assert search(manager, acme, "milk").json()[0]["pack_cost_minor"] == 600
+    clerk = client_as("stock_clerk")
+    assert search(clerk, acme, "milk").json()[0]["pack_cost_minor"] is None
+    error(search(client_as("cashier"), acme, "milk"), 403, "forbidden")
+    error(search(manager, {"id": uuid4()}, "milk"), 404, "not_found")
+    error(search(manager, acme, "a\x00b"), 422, "invalid_search")

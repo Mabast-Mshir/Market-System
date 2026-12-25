@@ -1,10 +1,13 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from "react-router-dom";
 import { TillApp } from "../features/till/TillApp";
 import { LoginPage } from "../features/auth/LoginPage";
 import { CustomerDetailPage } from "../features/customers/CustomerDetailPage";
 import { PromotionEditor } from "../features/promotions/PromotionEditor";
 import { ProductDetailPage } from "../features/products/ProductDetailPage";
+import { OrderPage } from "../features/purchasing/OrderPage";
+import { ORDER_READ } from "../features/purchasing/types";
 import { SupplierPage } from "../features/suppliers/SupplierPage";
 import { SUPPLIER_READ } from "../features/suppliers/types";
 import { useAuth } from "./auth";
@@ -45,6 +48,13 @@ function BackOffice() {
             element={can("suppliers.manage") ? <SupplierPage /> : <Navigate to="/suppliers" replace />}
           />
         )}
+        {allowed(can, ORDER_READ) && <Route path="/orders/:id" element={<OrderPage />} />}
+        {allowed(can, ORDER_READ) && (
+          <Route
+            path="/orders/new"
+            element={can("purchase_orders.manage") ? <OrderPage /> : <Navigate to="/orders" replace />}
+          />
+        )}
         <Route path="*" element={entries.length > 0 ? <Navigate to={entries[0].to} replace /> : <ComingSoon />} />
       </Route>
     </Routes>
@@ -52,13 +62,17 @@ function BackOffice() {
 }
 
 /** `/till/*` is the till app (its own PIN sign-in, no Shell); everything else is the back office. */
-export function App() {
+function Pages() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/till/*" element={<TillApp />} />
-        <Route path="*" element={<BackOffice />} />
-      </Routes>
-    </BrowserRouter>
+    <Routes>
+      <Route path="/till/*" element={<TillApp />} />
+      <Route path="*" element={<BackOffice />} />
+    </Routes>
   );
+}
+
+/** A data router with one route: only such a router can hold a navigation back (LeaveGuard). */
+export function App() {
+  const [router] = useState(() => createBrowserRouter([{ path: "*", element: <Pages /> }]));
+  return <RouterProvider router={router} />;
 }

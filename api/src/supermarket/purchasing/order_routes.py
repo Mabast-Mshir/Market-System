@@ -108,6 +108,13 @@ class OrderOut(BaseModel):
     total_cost_minor: int | None  # null without costs.view, or a cost is unknown
 
 
+class OrderMadeOut(OrderOut):
+    """The answer to a request with a key. `replayed_at` is set when it was sent again: when the
+    order was made, which is shown as it is now."""
+
+    replayed_at: datetime | None = None
+
+
 class OrderSummaryOut(BaseModel):
     id: UUID
     number: str
@@ -178,6 +185,12 @@ def order_out(ctx: Ctx, order: PurchaseOrder) -> OrderOut:
     )
 
 
+def order_made_out(ctx: Ctx, order: PurchaseOrder, created: bool) -> OrderMadeOut:
+    return OrderMadeOut(
+        **dict(order_out(ctx, order)), replayed_at=None if created else order.created_at
+    )
+
+
 @router.get("")
 def list_orders(
     ctx: ReadCtx,
@@ -212,8 +225,8 @@ def list_orders(
 
 
 @router.post("", status_code=201)
-def create_order(body: OrderCreateBody, ctx: ManageCtx) -> OrderOut:
-    order = orders.create_order(
+def create_order(body: OrderCreateBody, ctx: ManageCtx) -> OrderMadeOut:
+    order, created = orders.create_order(
         ctx,
         body.supplier_id,
         body.lines,
@@ -221,7 +234,7 @@ def create_order(body: OrderCreateBody, ctx: ManageCtx) -> OrderOut:
         notes=body.notes,
         expected_date=body.expected_date,
     )
-    return order_out(ctx, order)
+    return order_made_out(ctx, order, created)
 
 
 @router.get("/{order_id}")
@@ -259,8 +272,9 @@ def close_short(order_id: UUID, ctx: ManageCtx) -> OrderOut:
 
 
 @router.post("/{order_id}/copy", status_code=201)
-def copy_order(order_id: UUID, body: OrderCopyBody, ctx: ManageCtx) -> OrderOut:
-    return order_out(ctx, orders.copy_order(ctx, order_id, body.idempotency_key))
+def copy_order(order_id: UUID, body: OrderCopyBody, ctx: ManageCtx) -> OrderMadeOut:
+    order, created = orders.copy_order(ctx, order_id, body.idempotency_key)
+    return order_made_out(ctx, order, created)
 
 
 @router.get("/{order_id}/text")

@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { MemoryRouter, Routes } from "react-router-dom";
+import { createMemoryRouter, RouterProvider, Routes } from "react-router-dom";
 import { createQueryClient } from "../../api/queryClient";
 import { AuthContext, type AuthValue } from "../../app/auth";
 
@@ -26,16 +26,16 @@ export function renderAt(
   };
   const queryClient = createQueryClient();
   queryClient.setDefaultOptions({ queries: { retry: false } });
+  // A data router, as the app has: LeaveGuard needs one.
+  const router = createMemoryRouter([{ path: "*", element: <Routes>{routes}</Routes> }], { initialEntries: [path] });
   const result = render(
     <QueryClientProvider client={queryClient}>
       <AuthContext.Provider value={value}>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>{routes}</Routes>
-        </MemoryRouter>
+        <RouterProvider router={router} />
       </AuthContext.Provider>
     </QueryClientProvider>,
   );
-  return { ...result, queryClient };
+  return { ...result, queryClient, router };
 }
 
 export const product = (over: Record<string, unknown> = {}) => ({

@@ -26,7 +26,8 @@ function urgency(j: JobStatus): number {
  * Warning for a failed or overdue background job. It is a polite live region (role="status"),
  * not an alert: it is standing state that can sit on every screen for days, and an assertive
  * announcement on every poll would interrupt the work in progress.
- * Several problems take one line: how many, and the most urgent by name; a button shows the rest.
+ * Several problems take one line: how many, and by name the most urgent, or two if two have failed;
+ * a button shows the rest.
  * Fetches only for users who may manage settings; for everyone else no request is made.
  */
 export function OpsBanner() {
@@ -62,13 +63,14 @@ export function OpsBanner() {
   };
 
   const expanded = open && problems.length > 1; // when all but one are solved, that one is named again
-  // A failed backup and a full disk are both named; else only the first.
-  const named = problems.filter((j, i) => i === 0 || urgency(j) <= 1);
+  // What failed, and a missing backup, is named, up to two; what is only late, if nothing else is.
+  const named = problems.filter((j, i) => i === 0 || (i === 1 && urgency(j) <= 3));
+  const rest = problems.length - named.length;
   return (
     <div role="status" className="banner banner--warning">
       <div className="banner__line">
         <span>
-          <strong>{t("ops.title", { count: problems.length })}{!expanded && ":"}</strong> {!expanded && named.map(line).join(" ")}
+          <strong>{t("ops.title", { count: problems.length })}{!expanded && ":"}</strong> {!expanded && [...named.map(line), ...(rest > 0 ? [t("ops.more", { count: rest })] : [])].join(" ")}
         </span>
         {problems.length > 1 && (
           <button type="button" className="btn banner__more" aria-expanded={expanded} aria-controls={listId} onClick={() => setOpen(!expanded)}>
