@@ -1840,7 +1840,8 @@ export interface paths {
         get?: never;
         /**
          * Add Entry
-         * @description Add what was found, under an id the client chose. Sent again, it changes nothing.
+         * @description Add what was found, under an id the client chose, or replace what was counted of the
+         *     product in the area. Sent again, it changes nothing.
          */
         put: operations["add_entry_api_stock_counts__count_id__entries__entry_id__put"];
         post?: never;
@@ -1880,7 +1881,8 @@ export interface paths {
         };
         /**
          * List Products
-         * @description What to count in a count of negative stock; empty for the other scopes.
+         * @description What to count: the products of a count of negative stock, and in every count those that
+         *     have to be counted again.
          */
         get: operations["list_products_api_stock_counts__count_id__products_get"];
         put?: never;
@@ -1984,6 +1986,27 @@ export interface paths {
          * @description Not found: count 0 of every product that `uncounted` lists.
          */
         post: operations["set_to_zero_api_stock_counts__count_id__set_to_zero_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stock-counts/{count_id}/take-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Out
+         * @description Take a product that was scanned by mistake out of the count, with all its entries. Whoever
+         *     may post the count may also do so while reviewing it.
+         */
+        post: operations["take_out_api_stock_counts__count_id__take_out_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3335,6 +3358,8 @@ export interface components {
             product_id: string;
             /** Quantity */
             quantity: number;
+            /** Replaces */
+            replaces?: string[] | null;
         };
         /** CountEntryOut */
         CountEntryOut: {
@@ -3389,6 +3414,8 @@ export interface components {
         };
         /** CountProductOut */
         CountProductOut: {
+            /** Again */
+            again: boolean;
             /** Counted */
             counted: boolean;
             /** Name */
@@ -6528,7 +6555,8 @@ export interface components {
         /**
          * SetAsideOut
          * @description `why`: goods of it arrived, or were typed in by hand, since the count began; it is or was
-         *     counted in `other_count` since; or it came into the category since.
+         *     counted in `other_count` since; it came into the category since; or it was to be counted again
+         *     (`recount`), and is not in the count's scope otherwise.
          */
         SetAsideOut: {
             /** Name */
@@ -6564,7 +6592,7 @@ export interface components {
              * Why
              * @enum {string}
              */
-            why: "arrived" | "counted" | "category";
+            why: "arrived" | "counted" | "category" | "recount";
         };
         /** SetAsidePage */
         SetAsidePage: {
@@ -7589,10 +7617,14 @@ export interface components {
         UncountedPage: {
             /** Count */
             count: number;
+            /** Grams */
+            grams: number;
             /** Items */
             items: components["schemas"]["UncountedOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+            /** Pieces */
+            pieces: number;
             /** Set Aside */
             set_aside: number;
         };
@@ -11818,6 +11850,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SetToZeroOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    take_out_api_stock_counts__count_id__take_out_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecountBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

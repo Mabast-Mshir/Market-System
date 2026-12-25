@@ -1985,6 +1985,22 @@
           "quantity": {
             "title": "Quantity",
             "type": "integer"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces"
           }
         },
         "required": [
@@ -2137,6 +2153,10 @@
       },
       "CountProductOut": {
         "properties": {
+          "again": {
+            "title": "Again",
+            "type": "boolean"
+          },
           "counted": {
             "title": "Counted",
             "type": "boolean"
@@ -2171,7 +2191,8 @@
           "sku",
           "name",
           "unit_type",
-          "counted"
+          "counted",
+          "again"
         ],
         "title": "CountProductOut",
         "type": "object"
@@ -10739,7 +10760,7 @@
         "type": "object"
       },
       "SetAsideOut": {
-        "description": "`why`: goods of it arrived, or were typed in by hand, since the count began; it is or was\ncounted in `other_count` since; or it came into the category since.",
+        "description": "`why`: goods of it arrived, or were typed in by hand, since the count began; it is or was\ncounted in `other_count` since; it came into the category since; or it was to be counted again\n(`recount`), and is not in the count's scope otherwise.",
         "properties": {
           "name": {
             "additionalProperties": {
@@ -10814,7 +10835,8 @@
             "enum": [
               "arrived",
               "counted",
-              "category"
+              "category",
+              "recount"
             ],
             "title": "Why",
             "type": "string"
@@ -13814,6 +13836,10 @@
             "title": "Count",
             "type": "integer"
           },
+          "grams": {
+            "title": "Grams",
+            "type": "integer"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/UncountedOut"
@@ -13832,6 +13858,10 @@
             ],
             "title": "Next Cursor"
           },
+          "pieces": {
+            "title": "Pieces",
+            "type": "integer"
+          },
           "set_aside": {
             "title": "Set Aside",
             "type": "integer"
@@ -13839,6 +13869,8 @@
         },
         "required": [
           "count",
+          "pieces",
+          "grams",
           "set_aside",
           "items",
           "next_cursor"
@@ -20020,7 +20052,7 @@
     },
     "/api/stock-counts/{count_id}/entries/{entry_id}": {
       "put": {
-        "description": "Add what was found, under an id the client chose. Sent again, it changes nothing.",
+        "description": "Add what was found, under an id the client chose, or replace what was counted of the\nproduct in the area. Sent again, it changes nothing.",
         "operationId": "add_entry_api_stock_counts__count_id__entries__entry_id__put",
         "parameters": [
           {
@@ -20138,7 +20170,7 @@
     },
     "/api/stock-counts/{count_id}/products": {
       "get": {
-        "description": "What to count in a count of negative stock; empty for the other scopes.",
+        "description": "What to count: the products of a count of negative stock, and in every count those that\nhave to be counted again.",
         "operationId": "list_products_api_stock_counts__count_id__products_get",
         "parameters": [
           {
@@ -20501,6 +20533,53 @@
           }
         },
         "summary": "Set To Zero",
+        "tags": [
+          "stock counts"
+        ]
+      }
+    },
+    "/api/stock-counts/{count_id}/take-out": {
+      "post": {
+        "description": "Take a product that was scanned by mistake out of the count, with all its entries. Whoever\nmay post the count may also do so while reviewing it.",
+        "operationId": "take_out_api_stock_counts__count_id__take_out_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "count_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Count Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecountBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Take Out",
         "tags": [
           "stock counts"
         ]

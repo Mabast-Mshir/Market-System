@@ -37,6 +37,7 @@ from supermarket.purchasing.supplier_return_models import SupplierReturn
 from supermarket.purchasing.supplier_returns import SupplierReturnIn, SupplierReturnLineIn
 from supermarket.stock.ledger_check import verify_ledger
 from supermarket.stock.models import StockBalance, StockBatchEntry, StockMovement
+from supermarket.stock.rules import MovementType
 from supermarket.stores.models import StoreCounter
 
 RETURNS = "/api/supplier-returns"
@@ -395,6 +396,26 @@ def test_voiding_twice_at_once_brings_the_goods_back_once(
         assert beside(app_engine, s, undo) == ["voided"]
     with Session(app_engine) as s:
         assert s.get(StockBalance, (committed["store"], product)).quantity == 10
+
+
+@pytest.mark.parametrize("dated", [JAN, FEB])
+def test_a_void_after_more_was_sold_and_sent_back_than_came(world, db, clock, dated):  # noqa: F811
+    """10 typed, 6 sold and 4 sent back; then the delivery is corrected to 8, and its date too or
+    not. Voiding the return puts 2 back in the batch, all that can be left of the 8. The other 2
+    have no known batch."""
+    manager, store, acme, _, _, yog, _ = world
+    receipt, row = delivered(manager, acme, yog, 10, expiry_date=JAN)
+    sell(db, clock, store, yog, 6)
+    made = returned(manager, acme, item(yog, 4, row["batch_id"]))
+    sell(db, clock, store, yog, -5, MovementType.CUSTOMER_RETURN)  # no known batch
+    if dated != JAN:
+        ok(correct(manager, receipt, row, expiry_date=dated))
+    ok(correct(manager, receipt, row, quantity=8))
+    ok(void(manager, made))
+    assert [q for d, q in held(db, yog) if d == dated] == [2]
+    assert sum(q for _, q in held(db, yog)) == 2
+    assert balance(db, store, yog)[0] == 7
+    sound(db, store)
 
 
 def test_a_repeated_request_says_when_it_was_recorded(world, db, clock):  # noqa: F811

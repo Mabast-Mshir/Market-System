@@ -49,8 +49,10 @@ from sqlalchemy import (
     insert,
     intersect,
     literal,
+    or_,
     select,
     text,
+    true,
     tuple_,
     union,
     update,
@@ -491,11 +493,109 @@ def _claim(session: Session, count: StockCount, product_id: UUID) -> None:
         return
 
 
+def _of_product(count: StockCount, product_id: UUID):
+    return (
+        StockCountEntry.count_id == count.id,
+        StockCountEntry.product_id == product_id,
+        _LIVE,
+    )
+
+
+def _drop_unseen(
+    ctx: Ctx, count: StockCount, product_id: UUID, entry_ids: Collection[UUID], now: datetime
+) -> None:
+    """Entries that have not arrived yet are refused when they do."""
+    try:
+        with ctx.session.begin_nested():
+            ctx.session.add_all(
+                StockCountDroppedEntry(
+                    entry_id=entry_id,
+                    count_id=count.id,
+                    product_id=product_id,
+                    dropped_by=ctx.actor.user_id,
+                    dropped_at=now,
+                )
+                for entry_id in entry_ids
+            )
+    except IntegrityError as exc:
+        # The count is locked, or the product is, so the twin of the id belongs to another one.
+        if catalogue.constraint_name(exc) != "stock_count_dropped_entries_pkey":
+            raise
+        raise _entry_id_used() from exc
+
+
+class _Named(NamedTuple):
+    live: list[StockCountEntry]  # those that count
+    unseen: set[UUID]  # ids that never arrived
+
+
+def _named(
+    ctx: Ctx, count: StockCount, product_id: UUID, entry_ids: set[UUID], area: Area | None = None
+) -> _Named:
+    """What is known of entries that a client names. Refused if one is of something else."""
+    session, dropped_entry = ctx.session, StockCountDroppedEntry
+    known = session.scalars(
+        select(StockCountEntry)
+        .where(StockCountEntry.id.in_(entry_ids))
+        .execution_options(populate_existing=True)
+    ).all()
+    dropped = session.scalars(
+        select(dropped_entry).where(dropped_entry.entry_id.in_(entry_ids))
+    ).all()
+    if any((e.count_id, e.product_id) != (count.id, product_id) for e in (*known, *dropped)) or (
+        area is not None and any(e.area != area for e in known)
+    ):
+        raise _entry_id_used()
+    return _Named(
+        [e for e in known if e.replaced_at is None],
+        entry_ids - {e.id for e in known} - {e.entry_id for e in dropped},
+    )
+
+
+def _replace(
+    ctx: Ctx,
+    count: StockCount,
+    product_id: UUID,
+    named: _Named,
+    entry_ids: set[UUID],
+    area: Area | None = None,
+) -> list[StockCountEntry]:
+    """The product's entries, or those in one area, count no more. `entry_ids` are all that the
+    client knows of: refused if someone else added another one. A zero of the review goes too:
+    who counts is not told of it. Returns those that counted until now."""
+    others = ctx.session.scalars(
+        select(StockCountEntry).where(
+            *_of_product(count, product_id),
+            StockCountEntry.id.not_in(entry_ids),
+            StockCountEntry.area == area if area is not None else true(),
+        )
+    ).all()
+    if any(not entry.not_found for entry in others):
+        raise Conflict("Someone added another entry of the product", code="entries_changed")
+    now = ctx.clock.now()
+    replaced = [*named.live, *others]
+    for entry in replaced:
+        entry.replaced_by = ctx.actor.user_id
+        entry.replaced_at = now
+    _drop_unseen(ctx, count, product_id, named.unseen, now)
+    return replaced
+
+
 def add_entry(
-    ctx: Ctx, count_id: UUID, entry_id: UUID, *, product_id: UUID, area: Area, quantity: int
+    ctx: Ctx,
+    count_id: UUID,
+    entry_id: UUID,
+    *,
+    product_id: UUID,
+    area: Area,
+    quantity: int,
+    replaces: Collection[UUID] | None = None,
 ) -> StockCountEntry:
     """What someone found of a product, added to its other entries. Sent again, it changes
-    nothing and answers the entry as it is now, replaced or not."""
+    nothing and answers the entry as it is now, replaced or not.
+
+    With `replaces` it takes the place of all entries that the product has in that area, named as
+    in `recount`, in one step. Those of the other area stay as they were counted."""
     if not 0 <= quantity <= MAX_DELTA:
         raise ValidationFailed("Invalid quantity", code="quantity_invalid")
     session = ctx.session
@@ -519,6 +619,14 @@ def add_entry(
         )
     # The tills wait for this product from here to the end of the request.
     balance = lock_stock(ctx, [product_id])[product_id].quantity
+    # Asked again: while this waited, another entry may have replaced it.
+    sent = _sent_before(ctx, count, entry_id, product_id, area, quantity)
+    if sent is not None:
+        return sent
+    if replaces is not None:
+        ids = set(replaces) - {entry_id}
+        _replace(ctx, count, product_id, _named(ctx, count, product_id, ids, area), ids, area)
+        session.flush()
     received, corrected = _arrivals(session, count, product_id, area)
     entry = StockCountEntry(
         id=entry_id,
@@ -553,66 +661,61 @@ def recount(ctx: Ctx, count_id: UUID, product_id: UUID, entry_ids: Collection[UU
     `entry_ids` are all the entries the client knows of, also those it sent without getting an
     answer: one that arrives later is refused. Refused if someone else added another entry.
     Sent again, it changes nothing, whatever was counted since."""
-    session, ids = ctx.session, set(entry_ids)
+    ids = set(entry_ids)
     count = _lock_count(ctx, count_id)
-    known = session.scalars(
-        select(StockCountEntry)
-        .where(StockCountEntry.id.in_(ids))
-        .execution_options(populate_existing=True)
-    ).all()
-    dropped = session.scalars(
-        select(StockCountDroppedEntry).where(StockCountDroppedEntry.entry_id.in_(ids))
-    ).all()
-    if any((e.count_id, e.product_id) != (count.id, product_id) for e in (*known, *dropped)):
-        raise _entry_id_used()
-    live = [e for e in known if e.replaced_at is None]
-    unseen = ids - {e.id for e in known} - {e.entry_id for e in dropped}
-    if ids and not live and not unseen:
+    named = _named(ctx, count, product_id, ids)
+    if ids and not named.live and not named.unseen:
         return
     _require_open(count)
+    catalogue.get_product(ctx.session, product_id)
+    _replace(ctx, count, product_id, named, ids)
+    # the claim stays: the product is still being counted here
+
+
+def take_out(ctx: Ctx, count_id: UUID, product_id: UUID, entry_ids: Collection[UUID]) -> None:
+    """A product that was scanned by mistake is no longer in the count: its entries are replaced
+    by nothing, and its claim goes, so that another count can have it.
+
+    `entry_ids` as in `recount`, and refused as there. While the count is open; whoever may post
+    it may also do so while reviewing. Sent again, it changes nothing."""
+    session, ids = ctx.session, set(entry_ids)
+    count = _lock_count(ctx, count_id)
+    named = _named(ctx, count, product_id, ids)
+    claim = session.get(StockCountClaim, (count.store_id, product_id), populate_existing=True)
+    claimed = claim is not None and claim.count_id == count.id
+    if not claimed and not named.live and not named.unseen:
+        return  # it is not in this count, or no more
+    if ids and not named.live and not named.unseen and _has_entry(session, count, product_id):
+        return  # it was taken out, and scanned again since
+    _refuse_cancelled(count)
+    _refuse_posting(count)
+    if not (count.status == "review" and Permission.STOCK_COUNTS_POST in ctx.permissions):
+        _require_open(count)
     catalogue.get_product(session, product_id)
-    others = session.scalar(
-        select(func.count()).where(
-            StockCountEntry.count_id == count.id,
-            StockCountEntry.product_id == product_id,
-            StockCountEntry.id.not_in(ids),
-            ~StockCountEntry.not_found,
-            _LIVE,
+    gone = _replace(ctx, count, product_id, named, ids)
+    if claimed:
+        session.delete(claim)
+    count.version += 1
+    session.flush()
+    _record(
+        ctx,
+        "take_out",
+        count,
+        {
+            "product_id": product_id,
+            "entries": sum(not entry.not_found for entry in gone),
+            "counted": sum(entry.quantity for entry in gone),
+        },
+    )
+
+
+def _has_entry(session: Session, count: StockCount, product_id: UUID) -> bool:
+    """Whether someone counted it, not only the review's zero."""
+    return bool(
+        session.scalar(
+            select(exists().where(*_of_product(count, product_id), ~StockCountEntry.not_found))
         )
     )
-    if others:
-        raise Conflict("Someone added another entry of the product", code="entries_changed")
-    now = ctx.clock.now()
-    # A zero of the review goes too: who counts is not told of it.
-    live += session.scalars(
-        select(StockCountEntry).where(
-            StockCountEntry.count_id == count.id,
-            StockCountEntry.product_id == product_id,
-            StockCountEntry.id.not_in(ids),
-            StockCountEntry.not_found,
-            _LIVE,
-        )
-    )
-    for entry in live:  # the claim stays: the product is still being counted here
-        entry.replaced_by = ctx.actor.user_id
-        entry.replaced_at = now
-    try:
-        with session.begin_nested():
-            session.add_all(
-                StockCountDroppedEntry(
-                    entry_id=entry_id,
-                    count_id=count.id,
-                    product_id=product_id,
-                    dropped_by=ctx.actor.user_id,
-                    dropped_at=now,
-                )
-                for entry_id in unseen
-            )
-    except IntegrityError as exc:
-        # the count is locked, so the twin of the id belongs to another one
-        if catalogue.constraint_name(exc) != "stock_count_dropped_entries_pkey":
-            raise
-        raise _entry_id_used() from exc
 
 
 def _entries_query():
@@ -659,19 +762,27 @@ def list_entries(
     return items, f"{last.ledger_position}.{last.id}" if last else None
 
 
+class ToCount(NamedTuple):
+    product: Product
+    counted: bool  # by someone: a zero of the review is not told
+    again: bool  # it was counted, and has to be counted again
+
+
 def list_products(
     ctx: Ctx, count_id: UUID, *, cursor: str | None, limit: int = PAGE_SIZE
-) -> tuple[list[tuple[Product, bool]], str | None]:
-    """The fixed products of a count of negative stock, by SKU, and whether each was counted.
-    Other counts have no such list."""
+) -> tuple[list[ToCount], str | None]:
+    """What this count waits for, by SKU: the fixed products of a count of negative stock, counted
+    or not, and in every count those to be counted again."""
     count = get_count(ctx, count_id)
-    stmt = (
-        select(Product, _entry_in(count, Product.id).is_not(None))
-        .join(StockCountProduct, StockCountProduct.product_id == Product.id)
-        .where(StockCountProduct.count_id == count.id, literal(count.scope == "negative"))
-    )
+    again = Product.id.in_(select(_to_recount(count).subquery().c.product_id))
+    asked = again
+    if count.scope == "negative":
+        fixed = select(StockCountProduct.product_id).where(StockCountProduct.count_id == count.id)
+        asked = or_(again, Product.id.in_(fixed))
+    counted = _entry_in(count, Product.id, ~StockCountEntry.not_found).is_not(None)
+    stmt = select(Product, counted, again).where(asked)
     rows = ctx.session.execute(_by_sku(stmt, cursor, limit)).all()
-    items = [(product, counted) for product, counted in rows[:limit]]
+    items = [ToCount(*row) for row in rows[:limit]]
     return items, catalogue._encode_cursor(items[-1][0]) if len(rows) > limit else None
 
 
@@ -941,15 +1052,18 @@ def review_totals(ctx: Ctx, count_id: UUID) -> ReviewTotals:
     )
 
 
-def _entry_in(count: StockCount, product_id):
+def _entry_in(count: StockCount, product_id, *conditions):
     """The id of an entry that the count has of the product, or NULL."""
     return (
         select(StockCountEntry.id)
         .where(
-            StockCountEntry.count_id == count.id, StockCountEntry.product_id == product_id, _LIVE
+            StockCountEntry.count_id == count.id,
+            StockCountEntry.product_id == product_id,
+            _LIVE,
+            *conditions,
         )
         .limit(1)
-        .correlate(Product, StockBalance)
+        .correlate(Product, StockBalance, StockCountClaim)
         .scalar_subquery()
     )
 
@@ -974,6 +1088,14 @@ def _uncounted(count: StockCount):
     elif count.scope == "scanned":
         conditions.append(literal(False))  # only what was scanned is in it
     return select(StockBalance.product_id).select_from(StockBalance, Product).where(*conditions)
+
+
+def _to_recount(count: StockCount):
+    """What was counted, and then nothing: it was to be counted again. The count still has it."""
+    return select(StockCountClaim.product_id).where(
+        StockCountClaim.count_id == count.id,
+        _entry_in(count, StockCountClaim.product_id).is_(None),
+    )
 
 
 # Goods that came into the store since the count began, or were found by whoever typed them in:
@@ -1059,8 +1181,11 @@ def _not_found(count: StockCount):
 
 
 def _set_aside(count: StockCount):
-    """The other uncounted ones: they have to be counted by hand."""
-    return intersect(_uncounted(count), _since(count))
+    """The other uncounted ones: they have to be counted by hand. So does what was to be counted
+    again and is not in the scope any more, or was only in it because it was scanned."""
+    return union(
+        intersect(_uncounted(count), _since(count)), except_(_to_recount(count), _uncounted(count))
+    )
 
 
 def _how_many(ctx: Ctx, products) -> int:
@@ -1074,7 +1199,7 @@ class UncountedProduct:
     unit_cost_micro: int | None  # as in the review
 
 
-Why = Literal["arrived", "counted", "category"]
+Why = Literal["arrived", "counted", "category", "recount"]
 
 
 @dataclass(frozen=True)
@@ -1088,6 +1213,8 @@ class UncountedPage[Row]:
     items: list[Row]
     next_cursor: str | None
     not_found: int  # how many products set_to_zero would set, on all pages
+    pieces: int  # by how much that changes their stock in all, up or down
+    grams: int  # the same of weighed goods
     set_aside: int  # how many it leaves out
 
 
@@ -1119,10 +1246,27 @@ def _uncounted_page(
         )
         for r in rows[:limit]
     ]
+    zeros = _not_found(count).subquery()
+    amount = func.sum(func.abs(StockBalance.quantity))
+    not_found, pieces, grams = ctx.session.execute(
+        select(
+            func.count(),
+            func.coalesce(amount.filter(Product.unit_type == "each"), 0),
+            func.coalesce(amount.filter(Product.unit_type == "weight"), 0),
+        )
+        .select_from(zeros)
+        .join(Product, Product.id == zeros.c.product_id)
+        .join(
+            StockBalance,
+            and_(StockBalance.product_id == Product.id, StockBalance.store_id == count.store_id),
+        )
+    ).one()
     return count, UncountedPage(
         items,
         catalogue._encode_cursor(items[-1].product) if len(rows) > limit else None,
-        _how_many(ctx, _not_found(count)),
+        not_found,
+        int(pieces),
+        int(grams),
         _how_many(ctx, _set_aside(count)),
     )
 
@@ -1138,8 +1282,8 @@ def list_uncounted(
 def list_set_aside(
     ctx: Ctx, count_id: UUID, *, cursor: str | None, limit: int = PAGE_SIZE
 ) -> UncountedPage[SetAsideProduct]:
-    """What was not counted either, but arrived or was counted since the count began, or came
-    into its category."""
+    """What was not counted either, but arrived or was counted since the count began, came into its
+    category, or was to be counted again."""
     count, page = _uncounted_page(ctx, count_id, _set_aside, cursor, limit)
     ids = [item.product.id for item in page.items]
     arrived = _arrived(count).subquery()
@@ -1153,7 +1297,17 @@ def list_set_aside(
     ):
         others |= dict(ctx.session.execute(query.where(product_id.in_(ids))).all())
 
+    recount = set(
+        ctx.session.scalars(
+            _to_recount(count)
+            .where(StockCountClaim.product_id.in_(ids))
+            .except_(_uncounted(count).where(StockBalance.product_id.in_(ids)))
+        )
+    )
+
     def why(product_id: UUID) -> Why:
+        if product_id in recount:
+            return "recount"
         if product_id in others:
             return "counted"
         return "arrived" if product_id in came else "category"
@@ -1168,7 +1322,9 @@ def list_set_aside(
         )
         for item in page.items
     ]
-    return UncountedPage(items, page.next_cursor, page.not_found, page.set_aside)
+    return UncountedPage(
+        items, page.next_cursor, page.not_found, page.pieces, page.grams, page.set_aside
+    )
 
 
 def _zero_entries(count: StockCount, user_id: UUID | None, now: datetime):
@@ -1216,14 +1372,17 @@ def _zero_entries(count: StockCount, user_id: UUID | None, now: datetime):
 
 
 # Claims just taken that led to no entry. Those of products that are being recounted stay.
+# Worked out once, before the claims are looked at: the database takes rows that were just written
+# to be few, and would work it out again for every claim.
 _UNUSED_CLAIMS = text(
     """
-    DELETE FROM stock_count_claims WHERE count_id = :count_id AND product_id IN (
+    WITH unused AS MATERIALIZED (
         SELECT product_id FROM stock_count_claims WHERE count_id = :count_id
         EXCEPT
-        SELECT product_id FROM stock_count_entries
-        WHERE count_id = :count_id
+        SELECT product_id FROM stock_count_entries WHERE count_id = :count_id
     )
+    DELETE FROM stock_count_claims c USING unused u
+    WHERE c.count_id = :count_id AND c.product_id = u.product_id
     """
 )
 
@@ -1248,19 +1407,16 @@ def set_to_zero(ctx: Ctx, count_id: UUID, version: int) -> tuple[StockCount, int
     _refuse_changed(count, version)
     lock_records(ctx, exclusive=True)
     chosen = _not_found(count).subquery()
-    claimed = _rows(
-        session.execute(
-            upsert(StockCountClaim)
-            .from_select(
-                ["store_id", "product_id", "count_id"],
-                # two counts take them in one order
-                select(literal(count.store_id), chosen.c.product_id, literal(count.id)).order_by(
-                    chosen.c.product_id
-                ),
-            )
-            .on_conflict_do_nothing(),
-            execution_options={"preserve_rowcount": True},
+    session.execute(
+        upsert(StockCountClaim)
+        .from_select(
+            ["store_id", "product_id", "count_id"],
+            # two counts take them in one order
+            select(literal(count.store_id), chosen.c.product_id, literal(count.id)).order_by(
+                chosen.c.product_id
+            ),
         )
+        .on_conflict_do_nothing()
     )
     zeroed = _rows(
         session.execute(
@@ -1268,8 +1424,9 @@ def set_to_zero(ctx: Ctx, count_id: UUID, version: int) -> tuple[StockCount, int
             execution_options={"preserve_rowcount": True},
         )
     )
-    if zeroed < claimed:
-        session.execute(_UNUSED_CLAIMS, {"count_id": count.id})
+    # Always: a product that was to be counted again had its claim already, so there can be as many
+    # zeros as new claims and still one claim that led to nothing.
+    session.execute(_UNUSED_CLAIMS, {"count_id": count.id})
     left_out = _how_many(ctx, _set_aside(count))
     if zeroed:
         count.version += 1

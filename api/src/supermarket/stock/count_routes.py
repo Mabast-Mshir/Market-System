@@ -48,6 +48,9 @@ class CountEntryBody(BaseModel):
     product_id: UUID
     area: Area
     quantity: StrictInt  # base units: pieces, or grams for weighed goods
+    # The entries of the product in this area that it replaces: every one the client knows of, as
+    # in RecountBody. Left out: it is added to them.
+    replaces: Annotated[list[UUID], Field(max_length=1000)] | None = None
 
 
 class RecountBody(BaseModel):
@@ -125,6 +128,7 @@ class CountProductOut(BaseModel):
     name: dict[str, str]
     unit_type: UnitType
     counted: bool
+    again: bool  # it was counted, and has to be counted again
 
 
 class CountProductPage(BaseModel):
@@ -177,14 +181,17 @@ class UncountedOut(BaseModel):
 
 class SetAsideOut(UncountedOut):
     """`why`: goods of it arrived, or were typed in by hand, since the count began; it is or was
-    counted in `other_count` since; or it came into the category since."""
+    counted in `other_count` since; it came into the category since; or it was to be counted again
+    (`recount`), and is not in the count's scope otherwise."""
 
-    why: Literal["arrived", "counted", "category"]
+    why: Literal["arrived", "counted", "category", "recount"]
     other_count: str | None
 
 
 class UncountedPage(BaseModel):
     count: int  # on all pages: what set-to-zero would set
+    pieces: int  # by how much that changes their stock in all, up or down; without weighed goods
+    grams: int  # the same of weighed goods
     set_aside: int  # how many are listed by set-aside
     items: list[UncountedOut]
     next_cursor: str | None
@@ -316,14 +323,20 @@ def get_count(count_id: UUID, ctx: ReadCtx) -> StockCountDetailOut:
 def list_products(
     count_id: UUID, ctx: ReadCtx, cursor: str | None = None, limit: Limit = counts.PAGE_SIZE
 ) -> CountProductPage:
-    """What to count in a count of negative stock; empty for the other scopes."""
+    """What to count: the products of a count of negative stock, and in every count those that
+    have to be counted again."""
     items, next_cursor = counts.list_products(ctx, count_id, cursor=cursor, limit=limit)
     return CountProductPage(
         items=[
             CountProductOut(
-                product_id=p.id, sku=p.sku, name=p.name, unit_type=p.unit_type, counted=counted
+                product_id=p.id,
+                sku=p.sku,
+                name=p.name,
+                unit_type=p.unit_type,
+                counted=counted,
+                again=again,
             )
-            for p, counted in items
+            for p, counted, again in items
         ],
         next_cursor=next_cursor,
     )
@@ -346,7 +359,8 @@ def list_entries(
 
 @router.put("/{count_id}/entries/{entry_id}")
 def add_entry(count_id: UUID, entry_id: UUID, body: CountEntryBody, ctx: CountCtx) -> CountEntryOut:
-    """Add what was found, under an id the client chose. Sent again, it changes nothing."""
+    """Add what was found, under an id the client chose, or replace what was counted of the
+    product in the area. Sent again, it changes nothing."""
     entry = counts.add_entry(
         ctx,
         count_id,
@@ -354,6 +368,7 @@ def add_entry(count_id: UUID, entry_id: UUID, body: CountEntryBody, ctx: CountCt
         product_id=body.product_id,
         area=body.area,
         quantity=body.quantity,
+        replaces=body.replaces,
     )
     return _entry_out(ctx, counts.entry_row(ctx, entry))
 
@@ -362,6 +377,13 @@ def add_entry(count_id: UUID, entry_id: UUID, body: CountEntryBody, ctx: CountCt
 def recount(count_id: UUID, body: RecountBody, ctx: CountCtx) -> None:
     """Replace a product's entries, so that it can be counted again from nothing."""
     counts.recount(ctx, count_id, body.product_id, body.entry_ids)
+
+
+@router.post("/{count_id}/take-out", status_code=204)
+def take_out(count_id: UUID, body: RecountBody, ctx: ReadCtx) -> None:
+    """Take a product that was scanned by mistake out of the count, with all its entries. Whoever
+    may post the count may also do so while reviewing it."""
+    counts.take_out(ctx, count_id, body.product_id, body.entry_ids)
 
 
 @router.post("/{count_id}/to-review")
@@ -419,6 +441,8 @@ def list_uncounted(
     page = counts.list_uncounted(ctx, count_id, cursor=cursor, limit=limit)
     return UncountedPage(
         count=page.not_found,
+        pieces=page.pieces,
+        grams=page.grams,
         set_aside=page.set_aside,
         items=[UncountedOut(**_uncounted_values(ctx, row)) for row in page.items],
         next_cursor=page.next_cursor,

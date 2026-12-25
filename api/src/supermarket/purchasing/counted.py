@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import and_, exists, func, or_, select, true
+from sqlalchemy import and_, exists, func, literal, or_, select, true
 from sqlalchemy.orm import Session
 
 from supermarket.core.context import Ctx
@@ -129,10 +129,24 @@ def _settled(session: Session, store_id: UUID, product_id: UUID) -> list[Settled
     return sorted(found.values(), key=lambda settled: settled.place)
 
 
+def _batches_before(session: Session, batch_id: UUID) -> set[UUID]:
+    """The batch, and those that held the same goods until a correction of their date or lot."""
+    link = GoodsReceiptCorrection
+    chain = select(literal(batch_id, link.batch_id.type).label("id")).cte(recursive=True)
+    chain = chain.union(  # not UNION ALL: a corrupt cycle ends
+        select(link.previous_batch_id)
+        .join(chain, link.batch_id == chain.c.id)
+        # null: the goods had no known batch
+        .where(link.previous_batch_id.is_not(None))
+    )
+    return set(session.scalars(select(chain.c.id)))
+
+
 def _sent_out(session: Session, batch_id: UUID, before: UUID | None, voiding: UUID | None) -> int:
-    """How much sales, waste and returns to the supplier have taken from a batch, or had by a
-    place in the ledger. A return that is voided by now, or is just being (`voiding`), took
-    nothing, whenever it was voided: its goods never left."""
+    """How much sales, waste and returns to the supplier have taken of the goods in a batch, or
+    had by a place in the ledger, also while another batch held them, under the date that was
+    typed first. A return that is voided by now, or is just being (`voiding`), took nothing,
+    whenever it was voided: its goods never left."""
     entry, movement = StockBatchEntry, StockMovement
     voided = exists().where(
         movement.movement_type == "supplier_return",
@@ -146,7 +160,7 @@ def _sent_out(session: Session, batch_id: UUID, before: UUID | None, voiding: UU
             and_(movement.id == entry.movement_id, movement.occurred_at == entry.occurred_at),
         )
         .where(
-            entry.batch_id == batch_id,
+            entry.batch_id.in_(_batches_before(session, batch_id)),
             movement.id < before if before is not None else true(),
             movement.movement_type.not_in(
                 ("received", "receipt_correction", "count_correction", "opening_balance")

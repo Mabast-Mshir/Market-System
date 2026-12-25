@@ -386,6 +386,115 @@ def test_a_recount_without_entries(world):
     error(redo(clerk, count, milk), 409, "entries_changed")
 
 
+def take_out(client, count, product, *entries):
+    sent = {"product_id": str(product.id), "entry_ids": [str(e) for e in entries]}
+    return client.post(f"{URL}/{count['id']}/take-out", json=sent)
+
+
+def test_a_product_is_taken_out_of_a_count(world, db, clock):
+    """Its entries and its claim go: another count can have it, and nothing late brings it back."""
+    manager, clerk, store, _, milk, rice, _ = world
+    move(db, clock, store, milk, 10)
+    count, other = start(clerk), start(clerk)
+    ok(enter(clerk, count, rice, 100))
+    old, late = uuid4(), uuid4()
+    ok(enter(clerk, count, milk, 5, entry_id=old))
+    error(take_out(clerk, count, milk), 409, "entries_changed")
+    error(take_out(clerk, count, rice, old), 409, "idempotency_conflict")
+    assert take_out(clerk, count, milk, old, late).status_code == 204
+    assert ok(enter(clerk, count, milk, 5, entry_id=old))["replaced_at"] is not None
+    error(enter(clerk, count, milk, 2, entry_id=late), 409, "entry_replaced")
+    ok(enter(clerk, other, milk, 7))
+    error(enter(clerk, count, milk, 1), 409, "in_other_count")
+    assert take_out(clerk, count, milk, old, late).status_code == 204  # sent again
+    error(enter(clerk, count, milk, 1), 409, "in_other_count")
+    assert [e["sku"] for e in ok(clerk.get(f"{URL}/{count['id']}/entries"))["items"]] == ["RICE-1"]
+    reviewed(clerk, count)
+    assert lines(manager, count) == {"RICE-1": (100, 0, 100)}
+    (audited,) = audits(db, "stock_count.take_out")
+    assert audited.after == {
+        "number": "SC-000001",
+        "product_id": str(milk.id),
+        "entries": 1,
+        "counted": 5,
+    }
+    ok(post(manager, count))
+    assert stock(db, store, milk)[0] == 10
+
+
+def test_who_takes_a_product_out_and_when(world, db, clock, client_as):
+    """Who counts, while it is open; the reviewer too, who may not count; nobody once it is being
+    posted. What was reviewed before is then no longer what would be posted."""
+    manager, clerk, store, _, milk, rice, eggs = world
+    count = start(clerk)
+    entries = {p.id: ok(enter(clerk, count, p, 3))["id"] for p in (milk, rice, eggs)}
+    seen = reviewed(clerk, count)["version"]
+    error(take_out(clerk, count, rice, entries[rice.id]), 409, "count_not_open")
+    reviewer = buyer_with(db, clock, store, client_as, Permission.STOCK_COUNTS_POST)
+    assert take_out(reviewer, count, rice, entries[rice.id]).status_code == 204
+    error(post(manager, count, seen), 409, "count_changed")
+    ok(act(manager, count, "reopen"))
+    assert take_out(reviewer, count, milk, entries[milk.id]).status_code == 204
+    reviewed(manager, count)
+    assert lines(manager, count) == {"EGGS-1": (3, 0, 3)}
+    ok(post(manager, count))
+    for entry in (entries[eggs.id], uuid4()):
+        error(take_out(manager, count, eggs, entry), 409, "count_posted")
+    assert take_out(manager, count, milk, entries[milk.id]).status_code == 204  # late
+    assert stock(db, store, eggs)[0] == 3
+    outsider = buyer_with(db, clock, store, client_as, Permission.STOCK_VIEW)
+    error(take_out(outsider, count, eggs, entries[eggs.id]), 403, "forbidden")
+
+
+def test_a_product_to_be_counted_again_is_taken_out(world, db, clock):
+    """It has a claim and no entry. One that the review set to zero goes with its zero."""
+    manager, clerk, store, _, milk, rice, _ = world
+    for product in (milk, rice):
+        move(db, clock, store, product, 10)
+    count = start(clerk, "all")
+    old = ok(enter(clerk, count, milk, 5))["id"]
+    assert redo(clerk, count, milk, old).status_code == 204
+    reviewed(clerk, count)
+    ok(act(manager, count, "set-to-zero"))
+    for product in (milk, rice):
+        assert take_out(manager, count, product).status_code == 204
+    assert db.scalar(select(func.count()).select_from(StockCountClaim)) == 0
+    assert uncounted(manager, count)["count"] == 2
+
+
+def test_an_entry_replaces_those_of_its_area(world, db, clock):
+    """ "Replace": one step, so that the old figure never goes without the new one. What was
+    counted in the other area stays as it was counted then."""
+    manager, clerk, store, _, milk, rice, _ = world
+    move(db, clock, store, milk, 30)
+    count = start(clerk)
+    back = ok(enter(clerk, count, milk, 20, "stockroom"))["id"]
+    first, lost = ok(enter(clerk, count, milk, 12))["id"], uuid4()
+    foreign = ok(enter(clerk, count, rice, 1))["id"]
+
+    def instead(quantity, *replaces, entry_id=None, area="shelf"):
+        sent = {"product_id": str(milk.id), "area": area, "quantity": quantity}
+        sent["replaces"] = [str(e) for e in replaces]
+        return clerk.put(f"{URL}/{count['id']}/entries/{entry_id or uuid4()}", json=sent)
+
+    for wrong in (back, foreign):
+        error(instead(8, first, wrong), 409, "idempotency_conflict")
+    other = ok(enter(manager, count, milk, 1))["id"]
+    error(instead(8, first, lost), 409, "entries_changed")
+    new = uuid4()
+    move(db, clock, store, milk, -2)
+    for _ in range(2):  # sent again, it changes nothing
+        assert ok(instead(7, first, lost, other, entry_id=new))["replaced_at"] is None
+    error(enter(clerk, count, milk, 2, entry_id=lost), 409, "entry_replaced")
+    listed = ok(clerk.get(f"{URL}/{count['id']}/entries", params={"product_id": str(milk.id)}))
+    assert [(e["area"], e["quantity"]) for e in listed["items"]] == [
+        ("shelf", 7),
+        ("stockroom", 20),
+    ]
+    reviewed(clerk, count)
+    assert lines(manager, count)["MILK-1"] == (27, 28, -1)
+
+
 def test_entries_are_checked(world):
     _, clerk, _, _, milk, *_ = world
     count = start(clerk)
@@ -509,6 +618,7 @@ def test_not_found_sets_zero(world, db, clock):
     before = reviewed(clerk, count)
     listed = uncounted(manager, count)
     assert (listed["count"], listed["set_aside"]) == (1, 1)
+    assert (listed["pieces"], listed["grams"]) == (0, 900)
     assert [(r["sku"], r["status"]) for r in listed["items"]] == [("RICE-1", "discontinued")]
     assert aside(manager, count) == [("EGGS-1", "counted", "SC-000001")]
     error(act(clerk, count, "set-to-zero"), 403, "forbidden")
@@ -628,6 +738,56 @@ def test_what_came_into_the_category_since_is_not_set_to_zero(world, db, clock):
     assert ok(clerk.get(f"{URL}/{count['id']}/products"))["items"] == []
 
 
+def test_a_product_to_be_counted_again_is_never_dropped(world, db, clock):
+    """It left the category, or the count is only of what is scanned, or none is in stock: nothing
+    sets it to zero, and the reviewer sees that it was not counted."""
+    manager, clerk, store, _, milk, rice, eggs = world
+    ctx = system_ctx(db, clock, store.id)
+    food = catalogue.create_category(ctx, parent_id=None, name={"en": "Food"})
+    milk.category_id = eggs.category_id = food.id
+    db.flush()
+    for product in (milk, rice):
+        move(db, clock, store, product, 10)
+    category = start(clerk, "category", category_id=str(food.id))
+    scanned = start(clerk)
+    for count, product in ((category, milk), (category, eggs), (scanned, rice)):
+        entry = ok(enter(clerk, count, product, 4))
+        assert redo(clerk, count, product, entry["id"]).status_code == 204
+    milk.category_id = None
+    db.flush()
+    again = {
+        count["id"]: [
+            (p["sku"], p["counted"], p["again"])
+            for p in ok(clerk.get(f"{URL}/{count['id']}/products"))["items"]
+        ]
+        for count in (category, scanned)
+    }
+    assert again == {
+        category["id"]: [("EGGS-1", False, True), ("MILK-1", False, True)],
+        scanned["id"]: [("RICE-1", False, True)],
+    }
+    reviewed(clerk, category)
+    assert uncounted(manager, category)["set_aside"] == 2
+    assert aside(manager, category) == [("EGGS-1", "recount", None), ("MILK-1", "recount", None)]
+    done = ok(act(manager, category, "set-to-zero"))
+    assert (done["products"], done["set_aside"]) == (0, 2)
+    assert aside(manager, scanned) == [("RICE-1", "recount", None)]
+    ok(enter(clerk, scanned, rice, 9))
+    assert aside(manager, scanned) == []
+    assert ok(clerk.get(f"{URL}/{scanned['id']}/products"))["items"] == []
+
+
+def test_a_zero_of_the_review_is_not_told_as_counted(world, db, clock):
+    manager, clerk, store, _, milk, *_ = world
+    move(db, clock, store, milk, -2)
+    count = start(clerk, "negative")
+    reviewed(clerk, count)
+    ok(act(manager, count, "set-to-zero"))
+    ok(act(clerk, count, "reopen"))
+    (product,) = ok(clerk.get(f"{URL}/{count['id']}/products"))["items"]
+    assert (product["counted"], product["again"]) == (False, False)
+
+
 def test_set_to_zero_is_for_what_was_reviewed(world, db, clock):
     manager, _, store, _, milk, *_ = world
     move(db, clock, store, milk, 10)
@@ -726,6 +886,8 @@ def test_a_scanned_count_lists_nothing_as_uncounted(world, db, clock):
     count = start(clerk)
     assert uncounted(manager, count) == {
         "count": 0,
+        "pieces": 0,
+        "grams": 0,
         "set_aside": 0,
         "items": [],
         "next_cursor": None,
@@ -734,15 +896,17 @@ def test_a_scanned_count_lists_nothing_as_uncounted(world, db, clock):
 
 def test_uncounted_products_page_by_sku(world, db, clock):
     manager, clerk, store, _, milk, rice, eggs = world
-    for product in (milk, rice, eggs):
-        move(db, clock, store, product, 10)
+    for product, quantity in ((milk, 20), (rice, 10), (eggs, -4)):
+        move(db, clock, store, product, quantity)
     count = start(clerk, "all")
     first = uncounted(manager, count, limit=2)
     rest = uncounted(manager, count, cursor=first["next_cursor"])
     assert (first["count"], rest["count"], rest["next_cursor"]) == (3, 3, None)
+    # what setting them to zero takes away, or adds to stock below zero, on all pages
+    assert (first["pieces"], first["grams"]) == (rest["pieces"], rest["grams"]) == (24, 10)
     skus = [r["sku"] for r in first["items"] + rest["items"]]
     assert skus == ["EGGS-1", "MILK-1", "RICE-1"]
-    assert [r["value_minor"] for r in first["items"]] == [None, 500]  # at what ACME asks
+    assert [r["value_minor"] for r in first["items"]] == [None, 1000]  # at what ACME asks
 
 
 # ---- records mended after the count -------------------------------------------------------------
@@ -1220,6 +1384,22 @@ def test_a_named_return_on_paper_and_a_small_correction(world, db, void_first):
     assert held(db, milk) == [(JAN, 3), (FEB, 12)]
 
 
+def test_what_left_a_batch_before_its_date_was_changed(world, db):
+    """12 came, typed as 13 with a wrong date, and 6 of them were sent back; then the date is
+    changed. 5 more have an early date. The count finds 8: 3 of the early ones are missing. Of the
+    12 only 6 are left, so the rest of what the count drew goes back to the others."""
+    manager, _, store, acme, milk, *_ = world
+    receipt, row = delivered(manager, acme, milk, 13, expiry_date=FEB)
+    send_back(manager, acme, milk, 6, batch_id=row["batch_id"])
+    delivered(manager, acme, milk, 5, expiry_date=JAN)
+    ok(correct(manager, receipt, row, expiry_date=MAR))
+    count_all(manager, milk, 8)
+    ok(correct(manager, receipt, row, quantity=12))
+    assert stock(db, store, milk)[0] == 8
+    assert held(db, milk) == [(JAN, 2), (FEB, 0), (MAR, 6)]
+    sound(db, store)
+
+
 def test_what_a_count_did_not_see_is_corrected_as_before(world, db):
     """A delivery that came after the entry, one between stockroom and shelf, and a product
     whose count was cancelled."""
@@ -1277,21 +1457,22 @@ def test_a_document_of_a_posted_count_corrected_during_the_next(world, db, order
     assert stock(db, store, milk)[0] == 10
 
 
-@pytest.mark.parametrize("seed", range(150))
+# In shop 1592 it matters what had left a batch before its date was changed.
+@pytest.mark.parametrize("seed", [*range(150), 1592])
 def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, clock, seed):
     """Up to three counts, and documents corrected at any moment, also long after them. After
     each step the stock is what is there, but for what is still wrong on documents that no
     posted count has seen. A second product lives through the same with every delivery typed
-    right and without returns that were on paper only: in the end, unless something was corrected
-    by hand, both have the same goods left of each date, and, if nothing was voided, which is
-    history of its own, the same average cost."""
+    right, its date too, and without returns that were on paper only: in the end, unless something
+    was corrected by hand, both have the same goods left of each date, and, if nothing was voided,
+    which is history of its own, the same average cost."""
     manager, _, store, acme, milk, _, eggs = world
     put_product(manager, acme, eggs, pack_size=12, pack_cost_minor=600)
     rng, ctx = random.Random(seed), full_ctx(db, clock, store.id)
     plain = seed % 3 > 0
     batches_too = seed % 3 == 2
     there = {"shelf": 40, "stockroom": 60}
-    # [over, step, how to mend it] of the documents that are wrong
+    # [over, step, how to mend it, whether its date is wrong] of the documents that are wrong
     wrong, step, seen, by_hand = [], 0, 0, 0
     # Whether goods went while a document was wrong: they took what the batches held then, which
     # may be other goods than had it been right, and nobody can tell afterwards.
@@ -1320,22 +1501,31 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
         came, over = rng.randint(1, 30), rng.choice([0, 90, 90, -1])
         cost, expiry = rng.randint(10, 90), rng.choice([None, JAN, FEB])
         there["stockroom"] += came
+        typed = expiry
+        if batches_too and expiry is not None and rng.random() < 0.5:
+            typed = rng.choice([d for d in (JAN, FEB, MAR) if d != expiry])
         *_, twin = receive(eggs, came, cost, expiry)
-        receipt_id, line_id, batch = receive(milk, came + over, cost, expiry)
+        receipt_id, line_id, batch = receive(milk, came + over, cost, typed)
         batches.append((batch, twin))
 
         def fix():
+            """Its quantity, in one step or two, and its date: both at once, or in any order."""
             first = document[0] == over
-            left = came + (over // 3 if first and over > 0 and rng.random() < 0.5 else 0)
-            data = {"quantity": left, "reason": "Mistyped", "idempotency_key": uuid4()}
+            data = {"reason": "Mistyped", "idempotency_key": uuid4()}
+            parts = [n for n, off in (("quantity", document[0]), ("date", document[3])) if off]
+            chosen = rng.choice([[part] for part in parts] + [parts])
+            if "quantity" in chosen:
+                left = came + (over // 3 if first and over > 0 and rng.random() < 0.5 else 0)
+                data["quantity"], document[0] = left, left - came
+            if "date" in chosen:
+                data["expiry_date"], document[3] = expiry, False
             data["base_sequence"] = based_on(ctx.session, line_id)
             corrections.correct_line(
                 ctx, receipt_id, line_id, corrections.ReceiptCorrectionIn(**data)
             )
-            return left - came
 
-        document = [over, step, fix]
-        if over:
+        document = [over, step, fix, typed != expiry]
+        if over or typed != expiry:
             wrong.append(document)
 
     def give_back(products):
@@ -1388,9 +1578,10 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
 
             def void():
                 supplier_returns.void_supplier_return(ctx, return_id, "Never left")
-                return 0
+                paper[0] = 0
 
-            on_paper.append([-3, step, void])
+            paper = [-3, step, void, False]
+            on_paper.append(paper)
             wrong.append(on_paper[-1])
         elif kind == "really sent back":
             there["stockroom"] -= 3
@@ -1416,12 +1607,12 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
         return {expiry: quantity for expiry, quantity in total.items() if quantity}
 
     def mend(document):
-        document[0] = document[2]()
-        if document[0] == 0:
+        document[2]()
+        if document[0] == 0 and not document[3]:
             wrong.remove(document)
 
     def check():
-        still = sum(over for over, at, _ in wrong if at > seen)
+        still = sum(over for over, at, *_ in wrong if at > seen)
         assert stock(db, store, milk)[0] == sum(there.values()) + still + by_hand
         assert stock(db, store, eggs)[0] == sum(there.values())
         assert verify_ledger(db.connection(), store.id) == []
@@ -2190,7 +2381,7 @@ def test_two_post_the_same_count_at_once(five, app_engine, clock, chunk_of_2):
 # ---- at the same moment -------------------------------------------------------------------------
 
 
-def adder(clock, world, count_id, product_id, entry_id=None, quantity=1):
+def adder(clock, world, count_id, product_id, entry_id=None, quantity=1, replaces=None):
     def add(session):
         ctx = full_ctx(session, clock, world["store"])
         return counts.add_entry(
@@ -2200,6 +2391,7 @@ def adder(clock, world, count_id, product_id, entry_id=None, quantity=1):
             product_id=product_id,
             area="shelf",
             quantity=quantity,
+            replaces=replaces,
         ).quantity
 
     return add
@@ -2262,6 +2454,33 @@ def test_an_entry_beside_a_recount_that_names_it(
             assert s.scalar(live) == 0
 
 
+def test_an_entry_beside_one_that_replaces_it(
+    two_counts,
+    committed,  # noqa: F811
+    app_engine,
+    clock,
+):
+    """Whichever is first, only the new one counts. One that is not named refuses it."""
+    count_id, product = two_counts[0], committed["product"]
+    kept: list = []
+    for entry_first in (True, False):
+        entry_id, new = uuid4(), uuid4()
+        add = adder(clock, committed, count_id, product, entry_id)
+        instead = adder(clock, committed, count_id, product, new, 5, [entry_id, *kept])
+        first, second = (add, instead) if entry_first else (instead, add)
+        with Session(app_engine) as s:
+            first(s)
+            assert beside(app_engine, s, second) == [5 if entry_first else "entry_replaced"]
+        with Session(app_engine) as s:
+            live = select(StockCountEntry.id).where(StockCountEntry.replaced_at.is_(None))
+            assert s.scalars(live).all() == [new]
+        kept = [new]
+    with Session(app_engine) as s:
+        adder(clock, committed, count_id, product)(s)
+        late = adder(clock, committed, count_id, product, None, 5, kept)
+        assert beside(app_engine, s, late) == ["entries_changed"]
+
+
 def test_an_entry_beside_the_end_of_counting(two_counts, committed, app_engine, clock):  # noqa: F811
     add = adder(clock, committed, two_counts[0], committed["product"])
     with Session(app_engine) as s:
@@ -2320,18 +2539,28 @@ def test_setting_to_zero_after_another_count_posted(
     assert balances(app_engine, committed)[product] == 7
 
 
+@pytest.mark.parametrize("recounted", [False, True])
 def test_a_return_at_the_till_while_products_are_set_to_zero(
     two_counts,
     committed,  # noqa: F811
+    five,
     app_engine,
     clock,
+    recounted,
 ):
     """The other product is being entered in another count, so the claims wait; meanwhile a
-    customer brings one back. It is in the balance by the time the zeros are written."""
+    customer brings one back. It is in the balance by the time the zeros are written. The claim
+    taken for it goes again, also if a third product, which was to be counted again and has its
+    claim already, makes the zeros as many as the new claims."""
     first, second = committed["products"]
     with Session(app_engine) as s:
         ctx = full_ctx(s, clock, committed["store"])
         store = s.get(Store, committed["store"])
+        if recounted:
+            third = next(p for p in five["products"] if p not in (first, second))
+            move(s, clock, store, third, -5)
+            adder(clock, committed, two_counts[1], third, again := uuid4())(s)
+            counts.recount(ctx, two_counts[1], third, [again])
         for product_id in (first, second):
             move(s, clock, store, product_id, -2)
         version = counts.to_review(ctx, two_counts[1]).version
@@ -2357,8 +2586,12 @@ def test_a_return_at_the_till_while_products_are_set_to_zero(
             till.commit()
         s.rollback()
         zero.join(timeout=30)
-    assert outcome == [(1, 1)]
+    assert outcome == [(1 + recounted, 1)]
     with Session(app_engine) as s:
+        if recounted:
+            claims = set(s.scalars(select(StockCountClaim.product_id)))
+            assert claims == set(s.scalars(select(StockCountEntry.product_id)))
+            return
         (claim,) = s.scalars(select(StockCountClaim))
         (entry,) = s.scalars(select(StockCountEntry))
         assert claim.product_id == entry.product_id == max(first, second)
