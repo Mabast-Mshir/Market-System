@@ -14,11 +14,22 @@ export function useWords() {
   const amount = (n: number, unit: UnitType) =>
     unit === "weight" ? displayQuantity(n, unit, lang) : t("orders.pieces", { count: n, amount: displayQuantity(n, unit, lang) });
   const when = (iso: string) => formatDateTime(iso, lang, store.timezone);
+  /** Only the time, if it was today. */
+  const lately = (iso: string) => {
+    const dayOf = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: store.timezone });
+    const at = new Date(iso);
+    return dayOf(at) === dayOf(new Date()) ? new Intl.DateTimeFormat(lang, { timeStyle: "short", timeZone: store.timezone }).format(at) : when(iso);
+  };
   /** Keeps a name or a time in one piece beside text of the other direction. */
   const apart = (text: string) => `\u2068${text}\u2069`;
   const name = (row: { name: Record<string, string> }) => displayName(row.name, store.default_locale);
   return {
     amount,
+    /** A value or a number beside other text of either direction. */
+    apart,
+    /** A document's number in the middle of a sentence: in one piece, and never over two lines. */
+    document: (number: string) => `\u2066${number.replaceAll("-", "\u2011")}\u2069`,
+    number: (n: number) => formatQuantity(n, "each", lang),
     /** What the server says of a code that was taken from memory. */
     codeNow: ({ code, product_id, quantity }: Remembered, now: Meaning): string => {
       if (now === null) return t("scanBox.codeGone", { code });
@@ -27,7 +38,7 @@ export function useWords() {
       return t("scanBox.codeSize", { code, now: size(now.quantity), was: size(quantity) });
     },
     /** Who and when: "Layla, 25 Dec 2026, 10:20". For an element without dir="auto". */
-    by: (name: string | null, at: string) => t("goodsIn.by", { name: apart(name ?? "—"), time: apart(when(at)) }),
+    by: (name: string | null, at: string, short = false) => t("goodsIn.by", { name: apart(name ?? "—"), time: apart((short ? lately : when)(at)) }),
     /** "3 × 12 = 36 pieces" if it is a number of whole packs. */
     packed: (n: number, pack: number | null, unit: UnitType) =>
       pack !== null && pack > 1 && n >= pack && n % pack === 0

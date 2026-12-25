@@ -105,7 +105,7 @@ describe("StockPage", () => {
 
   it("offers to count what is below zero, as soon as there is a page for it", async () => {
     const opens = vi.fn((_can: unknown, to: string) => to === "/stock/counts");
-    renderAt("/stock", <Route path="/stock" element={<StockPage opens={opens} />} />, ["stock.view"]);
+    renderAt("/stock", <Route path="/stock" element={<StockPage opens={opens} />} />, ["stock.view", "stock_counts.count"]);
     await screen.findByText("RICE");
     expect(screen.queryByRole("link", { name: "Count these" })).toBeNull();
     await userEvent.click(screen.getByLabelText("Negative only"));

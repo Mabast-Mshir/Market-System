@@ -28,6 +28,7 @@ let print: ReturnType<typeof vi.fn>;
 let found: Record<string, unknown>;
 let createError: ApiError | null;
 let replayedAt: string | null;
+let unsold: number | null;
 let list: ReturnType<typeof md>[];
 
 beforeAll(() => initI18n("en"));
@@ -35,6 +36,7 @@ beforeEach(() => {
   found = product();
   createError = null;
   replayedAt = null;
+  unsold = null;
   list = [];
   print = vi.fn();
   vi.stubGlobal("print", print);
@@ -45,7 +47,7 @@ beforeEach(() => {
     if (path === "/api/products/p1") return found;
     if (path === "/api/markdowns" && init?.method === "POST") {
       if (createError) throw createError;
-      return { ...md(), replayed_at: replayedAt };
+      return { ...md(), replayed_at: replayedAt, ...(unsold === null ? {} : { unsold }) };
     }
     if (path === "/api/markdowns") return { items: list, next_cursor: null };
     if (path === "/api/markdowns/m1/labels") {
@@ -236,5 +238,20 @@ describe("stickers for a batch of the expiry list", () => {
     await waitFor(() => expect(print).toHaveBeenCalled()); // nobody has them on paper yet
     const [first, second] = posts("/api/markdowns").map(([, i]) => i!.json);
     expect(second).toEqual(first);
+  });
+
+  it("after a repeat prints only what is still unsold, and says how many", async () => {
+    replayedAt = "2026-12-25T08:00:00Z";
+    unsold = 1;
+    show();
+    await fill();
+    await create();
+    expect(await screen.findByText(/Already recorded at Dec 25, 2026.*1 is still unsold\./)).toBeInTheDocument();
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+    unsold = 0;
+    await fill();
+    await create();
+    expect(await screen.findByText(/None is unsold any more, so nothing is printed\./)).toBeInTheDocument();
+    expect(posts("/api/markdowns/m1/labels")).toHaveLength(1);
   });
 });

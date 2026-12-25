@@ -5,12 +5,13 @@ import { Link, useLocation } from "react-router-dom";
 import { onSessionExpired } from "../api/queryClient";
 import { Dialog } from "../components/Dialog";
 import { holdLeaving, type Go } from "../components/LeaveGuard";
+import { refreshCount, takeConfirmedEntry } from "../features/counts/countData";
 import { receiptKey, takeConfirmed } from "../features/goods-in/receiptData";
 import { allPending, startSending, subscribePending } from "../lib/pendingLines";
 import { useAuth } from "./auth";
 
 /**
- * Keeps sending the delivery lines that the server has not confirmed, on whatever page the user
+ * Keeps sending the lines of deliveries and stock counts that the server has not confirmed, on whatever page the user
  * is, and says so there. Signing out, or closing the page, asks first while there are any.
  */
 export function PendingLinesHost() {
@@ -29,6 +30,10 @@ export function PendingLinesHost() {
         onConfirmed: (receiptId, lineId, line) => void takeConfirmed(queryClient, receiptId, lineId, line),
         onRefused: (receiptId) => void queryClient.invalidateQueries({ queryKey: receiptKey(receiptId) }),
         onSignedOut: onSessionExpired,
+        counts: {
+          onConfirmed: (countId, entryId, entry, replaces) => void takeConfirmedEntry(queryClient, countId, entryId, entry, replaces),
+          onRefused: (countId) => void refreshCount(queryClient, countId),
+        },
       }),
     [userId, queryClient],
   );
@@ -43,14 +48,14 @@ export function PendingLinesHost() {
     };
   }, [some]);
 
-  // The delivery's own pages show its lines themselves.
-  const elsewhere = pending.filter((l) => l.state !== "saving" && !pathname.startsWith(`/goods-in/${l.receiptId}`));
+  // The pages of the delivery, or of the count, show its lines themselves.
+  const elsewhere = pending.filter((l) => l.state !== "saving" && !pathname.startsWith(l.page));
   return (
     <>
       {elsewhere.length > 0 && (
         <div role="status" className="banner banner--warning banner__line">
           <strong>{t("pending.count", { count: elsewhere.length })}</strong>
-          <Link className="btn" to={`/goods-in/${elsewhere[0].receiptId}`}>{t("pending.open")}</Link>
+          <Link className="btn" to={elsewhere[0].page}>{t(elsewhere[0].of === "count" ? "pending.openCount" : "pending.open")}</Link>
         </div>
       )}
       {waiting && (

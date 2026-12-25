@@ -5,8 +5,8 @@ import { TabLock, type TabState } from "./tabLock";
 import { timeoutSignal } from "./timeoutSignal";
 
 /**
- * The lines of deliveries that the server has not confirmed yet. A stockroom has poor signal, so
- * a line is shown at once and sent from here until there is an answer: also while the user is on
+ * The lines of deliveries, and the entries of stock counts, that the server has not confirmed yet.
+ * A stockroom has poor signal, so a line is shown at once and sent from here until there is an answer: also while the user is on
  * another page, and after the page was loaded again (they are kept in sessionStorage).
  *
  * Nothing is recorded twice: a line keeps the id it was given here, and every request names the
@@ -20,6 +20,11 @@ import { timeoutSignal } from "./timeoutSignal";
  *
  * Only one tab works on a delivery (tabLock.ts). What another tab had is never sent as if it were
  * the newest: the server's version decides, and then the clerk.
+ *
+ * An entry of a stock count is simpler (`COUNTS` below): it is never edited or removed, only added,
+ * or put in the place of others. So its request is always the same one, and a refusal says for
+ * certain that it is not recorded. But the server takes the stock as it is when the entry comes, so
+ * an entry that had to wait is told about (`late`).
  */
 export type LineProduct = { id: string; name: Record<string, string>; unit_type: "each" | "weight"; track_expiry: boolean | null };
 export type StoredLine = components["schemas"]["GoodsReceiptLineOut"];
@@ -36,20 +41,28 @@ export type LineValues = {
 export type LineRef = { id: string; version: number };
 /** Why the server did not take a line; `stored` is the line as it is there (line_changed). */
 export type Problem = { code: string; error: ApiError; stored?: StoredLine };
+export type StoredEntry = components["schemas"]["CountEntryOut"];
+export type Area = StoredEntry["area"];
+/** What someone found. `replaces`: the entries of the product in this area that it takes the place of. */
+export type EntryValues = { product_id: string; area: Area; quantity: number; replaces?: string[] };
+/** An entry that reached the server only `minutes` after it was counted. */
+export type Late = { id: string; product: LineProduct; values: EntryValues; minutes: number };
 /** A line that was saved on the word of this browser's memory. Once the server was asked and said
  *  something else, `differs` has what the code means there. */
 export type Check = Remembered & { lineId: string; differs?: { now: Meaning } };
 export type LineState = "saving" | "unsaved" | "attention";
 
-type Try = { version: number; values: LineValues; deleted: boolean };
-type Line = {
+type Try<V> = { version: number; values: V; deleted: boolean };
+type Line<V> = {
   id: string;
   version: number;
   deleted: boolean; // to be removed on the server
   product: LineProduct;
-  values: LineValues;
+  values: V;
   problem: Problem | null;
-  tries: Try[];
+  tries: Try<V>[];
+  /** When it was typed, if that matters. */
+  at?: number;
   /** A cost was typed, and the reload dropped it: costs are never stored in the browser. */
   costLost: boolean;
   /** Times in a row that the server failed on this very line. */
@@ -59,15 +72,18 @@ type Line = {
   /** From a tab that was not the one at work: perhaps older than what the server has. */
   copied: boolean;
 };
-export type PendingLine = Readonly<Omit<Line, "broken" | "unanswered" | "copied" | "tries">> & {
+export type PendingLine<V = LineValues> = Readonly<Omit<Line<V>, "broken" | "unanswered" | "copied" | "tries">> & {
   state: LineState;
   /** Whether the server may have it, in some version. */
   maybeStored: boolean;
 };
-export type Snapshot = {
-  lines: readonly PendingLine[];
+export type PendingEntry = PendingLine<EntryValues>;
+export type Snapshot<V = LineValues> = {
+  lines: readonly PendingLine<V>[];
   stalled: boolean;
   costLost: readonly string[];
+  /** Of a stock count only: what was sold meanwhile is wrong in these. */
+  late: readonly Late[];
   /** The browser refuses to store the lines: closing the page loses them. */
   notKept: boolean;
   /** What is not asked yet, or came out different. A code that means the same leaves the list. */
@@ -88,6 +104,70 @@ export type Sender = {
   onRefused: (receiptId: string) => void;
   /** The session ended. What is pending waits until the same user is back. */
   onSignedOut: () => void;
+  /** The same of stock counts. */
+  counts?: {
+    /** `replaces`: what it took the place of. */
+    onConfirmed: (countId: string, entryId: string, entry: StoredEntry | null, replaces: readonly string[]) => void;
+    onRefused: (countId: string) => void;
+  };
+};
+
+/** What the lines belong to, and how they are sent. */
+type Kind<V, S> = {
+  /** In front of the document's id wherever that has to tell the kind. */
+  tag: string;
+  page: (id: string) => string;
+  send: (id: string, lineId: string, attempt: Try<V>, signal: AbortSignal) => Promise<S | undefined>;
+  confirmed: (to: Sender, id: string, lineId: string, line: S | null, sent?: V) => void;
+  refused: (to: Sender, id: string) => void;
+  versionOf: (line: S) => number;
+  /** What of the values may be stored in the browser, and whether that leaves a cost out. */
+  kept: (values: V) => V;
+  costIn: (values: V) => boolean;
+  /** Whether the stored line says what was sent. */
+  says: (line: S, sent: V) => boolean;
+  /** Every refusal means that this very line is not recorded. */
+  final: boolean;
+  /** Refusals that leave nothing to do. */
+  over: readonly string[];
+};
+
+const DELIVERIES: Kind<LineValues, StoredLine> = {
+  tag: "",
+  page: (id) => `/goods-in/${id}`,
+  send: (id, lineId, { version, values, deleted }, signal) => {
+    const path = `/api/goods-in/${id}/lines/${lineId}`;
+    return deleted
+      ? apiFetch<undefined>(`${path}?version=${version}`, { method: "DELETE", signal })
+      : apiFetch<StoredLine>(path, { method: "PUT", json: { version, ...values }, signal });
+  },
+  confirmed: (to, id, lineId, line) => to.onConfirmed(id, lineId, line),
+  refused: (to, id) => to.onRefused(id),
+  versionOf: (line) => line.version,
+  kept: ({ pack_size: _size, pack_cost_minor: _cost, ...rest }) => rest,
+  costIn: (values) => values.pack_cost_minor !== undefined,
+  // A cost dropped by a reload cannot be compared.
+  says: (line, sent) =>
+    line.product_id === sent.product_id && line.quantity === sent.quantity &&
+    line.damaged_quantity === sent.damaged_quantity && line.lot_code === sent.lot_code &&
+    line.expiry_date === sent.expiry_date &&
+    (sent.pack_cost_minor === undefined || (line.pack_cost_minor === sent.pack_cost_minor && line.pack_size === sent.pack_size)),
+  final: false,
+  over: [],
+};
+
+const COUNTS: Kind<EntryValues, StoredEntry> = {
+  tag: "count.",
+  page: (id) => `/stock/counts/${id}`,
+  send: (id, entryId, { values }, signal) => apiFetch<StoredEntry>(`/api/stock-counts/${id}/entries/${entryId}`, { method: "PUT", json: values, signal }),
+  confirmed: (to, id, entryId, entry, sent) => to.counts?.onConfirmed(id, entryId, entry, sent?.replaces ?? []),
+  refused: (to, id) => to.counts?.onRefused(id),
+  versionOf: () => 1,
+  kept: (values) => values,
+  costIn: () => false,
+  says: () => true,
+  final: true,
+  over: ["entry_replaced"], // a recount named it before it arrived
 };
 
 const PREFIX = "pending-lines:";
@@ -99,12 +179,17 @@ const TIMEOUT_MS = 20_000;
 const BROKEN_AFTER = 3;
 /** After so many tries without an answer, a line lets the others go first. */
 const PASS_AFTER = 3;
-const EMPTY: Snapshot = { lines: [], stalled: false, costLost: [], notKept: false, checks: [], tab: "free", finishing: false, finishProblem: null };
+/** An entry of a count that waited longer than this is told about. */
+const LATE_MS = 2 * 60_000;
+const EMPTY: Snapshot<never> = { lines: [], stalled: false, costLost: [], late: [], notKept: false, checks: [], tab: "free", finishing: false, finishProblem: null };
 
 let sender: Sender | null = null;
-const queues = new Map<string, LineQueue>();
+type AnyQueue = LineQueue<LineValues, StoredLine> | LineQueue<EntryValues, StoredEntry>;
+const queues = new Map<string, AnyQueue>();
 const listeners = new Set<() => void>();
-let all: readonly (PendingLine & { receiptId: string })[] = [];
+/** `page`: that of the document it belongs to; `of`: which kind that is. */
+type Somewhere = { id: string; state: LineState; page: string; of: "delivery" | "count" };
+let all: readonly Somewhere[] = [];
 
 const keyOf = (userId: string, receiptId: string) => `${PREFIX}${userId}:${receiptId}`;
 const checkKeyOf = (userId: string, receiptId: string) => `${CHECK_PREFIX}${userId}:${receiptId}`;
@@ -112,26 +197,16 @@ const draftKeyOf = (userId: string, receiptId: string) => `${DRAFT_PREFIX}${user
 const unknown = (e: ApiError) =>
   e.status === 0 || e.status >= 500 || e.code === "invalid_response" || e.status === 408 || e.status === 429;
 
+function gather() {
+  all = [...queues.values()].flatMap((q) =>
+    q.snapshot().lines.map(({ id, state }): Somewhere => ({ id, state, page: q.page, of: q.receiptId.startsWith(COUNTS.tag) ? "count" : "delivery" })));
+}
 function changed() {
-  all = [...queues.values()].flatMap((q) => q.snapshot().lines.map((l) => ({ ...l, receiptId: q.receiptId })));
+  gather();
   for (const tell of [...listeners]) tell();
 }
 
-/** Whether the stored line says what was sent. A cost dropped by a reload cannot be compared. */
-function says(line: StoredLine, sent: LineValues): boolean {
-  return (
-    line.product_id === sent.product_id && line.quantity === sent.quantity &&
-    line.damaged_quantity === sent.damaged_quantity && line.lot_code === sent.lot_code &&
-    line.expiry_date === sent.expiry_date &&
-    (sent.pack_cost_minor === undefined || (line.pack_cost_minor === sent.pack_cost_minor && line.pack_size === sent.pack_size))
-  );
-}
-
-type Kept = Omit<Line, "problem" | "broken" | "unanswered" | "copied">;
-
-function withoutCost({ pack_size: _size, pack_cost_minor: _cost, ...rest }: LineValues): LineValues {
-  return rest;
-}
+type Kept<V> = Omit<Line<V>, "problem" | "broken" | "unanswered" | "copied">;
 
 const pauseAfter = (failures: number) => PAUSES[Math.min(failures, PAUSES.length) - 1];
 
@@ -143,8 +218,9 @@ function sessionOf(): Storage | null {
   }
 }
 
-export class LineQueue {
-  private lines: Line[];
+export class LineQueue<V extends { product_id: string } = LineValues, S = StoredLine> {
+  private lines: Line<V>[];
+  private late: Late[] = [];
   private costLost: string[] = [];
   private sending = false;
   private closed = false;
@@ -153,7 +229,7 @@ export class LineQueue {
   /** The connection came back during a request, which may be lost all the same. */
   private hurry = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private shown: Snapshot = EMPTY;
+  private shown: Snapshot<V> = EMPTY;
   private notKept = false;
   private checks: Check[];
   private checking = false;
@@ -166,9 +242,15 @@ export class LineQueue {
   private mine = new Map<string, Set<number>>();
   private lock: TabLock;
   /** The lines of the last `copy()`, to be given up once the other tab has them. */
-  private copied: readonly { line: Line; values: LineValues; deleted: boolean }[] = [];
+  private copied: readonly { line: Line<V>; values: V; deleted: boolean }[] = [];
 
-  constructor(readonly userId: string, readonly receiptId: string, private readonly storage: Storage | null = sessionOf()) {
+  /** `receiptId`: the document's id, with the tag of its kind. */
+  constructor(
+    readonly userId: string,
+    readonly receiptId: string,
+    private readonly storage: Storage | null = sessionOf(),
+    private readonly kind: Kind<V, S> = DELIVERIES as unknown as Kind<V, S>,
+  ) {
     this.lines = this.load();
     this.checks = this.loadChecks();
     this.lock = new TabLock(keyOf(userId, receiptId), {
@@ -177,7 +259,7 @@ export class LineQueue {
         this.copied = this.lines.map((line) => ({ line, values: line.values, deleted: line.deleted }));
         return this.kept();
       },
-      adopt: (copy) => this.adopt(copy as Kept[]),
+      adopt: (copy) => this.adopt(copy as Kept<V>[]),
       dropCopy: () => {
         const more = this.lines.filter((l) => !this.copied.some((c) => c.line === l && c.values === l.values && c.deleted === l.deleted));
         this.lines = more;
@@ -187,19 +269,21 @@ export class LineQueue {
         return more.length === 0;
       },
       handOver: () => {
-        const all = { lines: this.lines.map((l) => ({ ...l, problem: null })), draft: this.draft(), mine: this.mine, costLost: this.costLost, checks: this.checks };
+        const all = { lines: this.lines.map((l) => ({ ...l, problem: null })), draft: this.draft(), mine: this.mine, costLost: this.costLost, late: this.late, checks: this.checks };
         this.lines = [];
         this.checks = [];
         this.costLost = [];
+        this.late = [];
         this.keepDraft(null);
         this.store();
         return all;
       },
       receive: (all) => {
-        const given = all as { lines: Line[]; draft: unknown; mine: Map<string, Set<number>>; costLost: string[]; checks?: Check[] };
+        const given = all as { lines: Line<V>[]; draft: unknown; mine: Map<string, Set<number>>; costLost: string[]; late?: Late[]; checks?: Check[] };
         this.lines = [...given.lines, ...this.lines];
         this.mine = given.mine;
         this.costLost = given.costLost;
+        this.late = given.late ?? [];
         this.checks = given.checks ?? [];
         this.keepDraft(given.draft);
         this.store();
@@ -268,12 +352,19 @@ export class LineQueue {
     return now;
   }
 
-  snapshot(): Snapshot {
+  snapshot(): Snapshot<V> {
     return this.shown;
   }
 
+  get docId(): string {
+    return this.receiptId.slice(this.kind.tag.length);
+  }
+  get page(): string {
+    return this.kind.page(this.docId);
+  }
+
   /** Saves a line: a new one, or with `base` an edit of the one read or shown as that version. */
-  put(product: LineProduct, values: LineValues, base?: LineRef): string {
+  put(product: LineProduct, values: V, base?: LineRef): string {
     const id = base?.id ?? crypto.randomUUID();
     const line = this.lines.find((l) => l.id === id);
     if (line) Object.assign(line, { product, values, deleted: false, problem: null, broken: 0, costLost: false });
@@ -284,7 +375,7 @@ export class LineQueue {
   }
 
   /** Removes a line of the delivery, or gives up one that is still pending. */
-  remove(product: LineProduct, base: LineRef, values: LineValues): void {
+  remove(product: LineProduct, base: LineRef, values: V): void {
     let line = this.lines.find((l) => l.id === base.id);
     if (line && line.version === 0 && line.tries.length === 0) {
       this.lines = this.lines.filter((l) => l !== line);
@@ -310,7 +401,7 @@ export class LineQueue {
   useTheirs(id: string): void {
     const stored = this.find(id)?.problem?.stored;
     if (!stored) return;
-    this.confirm(id, stored);
+    this.confirm(id, stored as S);
     this.drop(id);
   }
 
@@ -320,6 +411,7 @@ export class LineQueue {
     if (!line) return id;
     const again = this.fresh(crypto.randomUUID(), 0, line.product, line.values);
     again.costLost = line.costLost;
+    if (line.at !== undefined) again.at = line.at;
     this.lines[this.lines.indexOf(line)] = again;
     this.checks = this.checks.map((c) => (c.lineId === id ? { ...c, lineId: again.id } : c));
     this.update();
@@ -362,12 +454,19 @@ export class LineQueue {
     this.update();
   }
 
+  /** The user was told that these entries came late. */
+  lateSeen(ids: readonly string[]): void {
+    this.late = this.late.filter((l) => !ids.includes(l.id));
+    this.update();
+  }
+
   /** Another user is here now: nothing more goes out, and nothing stays. */
   close(): void {
     this.closed = true;
     this.rest();
     this.lines = [];
     this.costLost = [];
+    this.late = [];
     this.checks = [];
     queues.delete(keyOf(this.userId, this.receiptId));
     this.keepDraft(null);
@@ -396,8 +495,9 @@ export class LineQueue {
     return this.lines.find((l) => l.id === id);
   }
 
-  private fresh(id: string, version: number, product: LineProduct, values: LineValues): Line {
-    return { id, version, deleted: false, product, values, problem: null, tries: [], costLost: false, broken: 0, unanswered: 0, copied: false };
+  private fresh(id: string, version: number, product: LineProduct, values: V): Line<V> {
+    const at = this.kind.final ? { at: Date.now() } : {};
+    return { id, version, deleted: false, product, values, problem: null, tries: [], costLost: false, broken: 0, unanswered: 0, copied: false, ...at };
   }
 
   private drop(id: string) {
@@ -447,7 +547,7 @@ export class LineQueue {
   }
 
   /** Lines that only a duplicated tab has. They may be older than what was saved from here. */
-  private adopt(copies: Kept[]) {
+  private adopt(copies: Kept<V>[]) {
     const added = copies.filter((c) => !this.find(c.id) && !this.mine.has(c.id));
     if (added.length === 0) return;
     this.lines.push(...added.map((l) => ({ ...l, problem: null, broken: 0, unanswered: 0, copied: true })));
@@ -462,15 +562,15 @@ export class LineQueue {
     return !this.closed && sender?.userId === this.userId;
   }
 
-  private confirm(id: string, line: StoredLine | null) {
-    if (this.active()) sender!.onConfirmed(this.receiptId, id, line);
+  private confirm(id: string, line: S | null, sent?: V) {
+    if (this.active()) this.kind.confirmed(sender!, this.docId, id, line, sent);
   }
 
   private run(now = false): void {
     if (this.sending || !this.active() || this.lock.state !== "mine") return;
     const waiting = this.lines.filter((l) => !l.problem);
     // In order; but one that got no answer several times goes after the others.
-    const line = waiting.find((l) => l.unanswered < PASS_AFTER) ?? waiting.reduce<Line | undefined>((a, b) => (a && a.unanswered <= b.unanswered ? a : b), undefined);
+    const line = waiting.find((l) => l.unanswered < PASS_AFTER) ?? waiting.reduce<Line<V> | undefined>((a, b) => (a && a.unanswered <= b.unanswered ? a : b), undefined);
     clearTimeout(this.timer);
     if (!line) return;
     if (!now && line.unanswered >= PASS_AFTER) {
@@ -480,20 +580,17 @@ export class LineQueue {
     void this.send(line);
   }
 
-  private async send(line: Line): Promise<void> {
-    const attempt: Try = { version: line.version, values: line.values, deleted: line.deleted };
+  private async send(line: Line<V>): Promise<void> {
+    const attempt: Try<V> = { version: line.version, values: line.values, deleted: line.deleted };
     line.tries.push(attempt); // stored before it leaves: the page may close before the answer
     this.sending = true;
     this.store();
     this.show();
-    const path = `/api/goods-in/${this.receiptId}/lines/${line.id}`;
-    let answer: StoredLine | undefined;
+    let answer: S | undefined;
     let error: ApiError | null = null;
     try {
-      const signal = timeoutSignal(TIMEOUT_MS); // a weak signal can leave a request hanging
-      answer = attempt.deleted
-        ? await apiFetch<undefined>(`${path}?version=${attempt.version}`, { method: "DELETE", signal })
-        : await apiFetch<StoredLine>(path, { method: "PUT", json: { version: attempt.version, ...attempt.values }, signal });
+      // A weak signal can leave a request hanging.
+      answer = await this.kind.send(this.docId, line.id, attempt, timeoutSignal(TIMEOUT_MS));
     } catch (e) {
       error = e instanceof ApiError ? e : new ApiError(0, "network_error", String(e));
     }
@@ -505,25 +602,28 @@ export class LineQueue {
     else this.saved(line, attempt, answer ?? null);
   }
 
-  private saved(line: Line, attempt: Try, answer: StoredLine | null): void {
+  private saved(line: Line<V>, attempt: Try<V>, answer: S | null): void {
     this.stalled = false;
     this.failures = 0;
     // It had failed before: the connection is back, for the others too.
     if (line.unanswered > 0) for (const other of this.lines) other.unanswered = 0;
     line.copied = false;
-    if (answer) this.own(line.id, answer.version);
-    this.confirm(line.id, answer);
+    if (answer) this.own(line.id, this.kind.versionOf(answer));
+    if (line.at !== undefined && Date.now() - line.at > LATE_MS) {
+      this.late.push({ id: line.id, product: line.product, values: line.values as unknown as EntryValues, minutes: Math.round((Date.now() - line.at) / 60_000) });
+    }
+    this.confirm(line.id, answer, attempt.values);
     if (line.values === attempt.values && line.deleted === attempt.deleted) {
       if (line.costLost && !line.deleted) this.costLost.push(line.id);
       this.lines = this.lines.filter((l) => l !== line);
     } else if (answer) {
-      line.version = answer.version; // edited meanwhile: that goes out next
+      line.version = this.kind.versionOf(answer); // edited meanwhile: that goes out next
       line.tries = [];
     }
     this.update();
   }
 
-  private failed(line: Line, attempt: Try, error: ApiError, hurry: boolean): void {
+  private failed(line: Line<V>, attempt: Try<V>, error: ApiError, hurry: boolean): void {
     if (unknown(error)) {
       line.broken = error.status === 500 ? line.broken + 1 : 0;
       if (line.broken >= BROKEN_AFTER) {
@@ -556,39 +656,41 @@ export class LineQueue {
       // The first version of a line is always from here, as its id is.
       // (But a duplicated tab may have gone on from the same one.)
       const own = line.tries.some((t) =>
-        !t.deleted && stored.version === t.version + 1 && ((t.version === 0 && !line.copied) || says(stored, t.values)));
+        !t.deleted && stored.version === t.version + 1 && ((t.version === 0 && !line.copied) || this.kind.says(stored as S, t.values)));
       if (own) {
         this.own(line.id, stored.version);
         line.version = stored.version;
         line.tries = [];
       } else line.problem = { code: error.code, error, stored };
-    } else if (error.code === "line_deleted" && line.deleted) {
+    } else if ((error.code === "line_deleted" && line.deleted) || this.kind.over.includes(error.code)) {
       this.confirm(line.id, null);
       this.lines = this.lines.filter((l) => l !== line);
     } else line.problem = { code: error.code, error };
-    if (line.problem && this.active()) sender!.onRefused(this.receiptId);
+    if (this.kind.final && error.status !== 403) line.tries = []; // no earlier try was recorded either
+    if (line.problem && this.active()) this.kind.refused(sender!, this.docId);
     this.update();
   }
 
   private show(): void {
-    const lines = this.lines.map(({ broken: _broken, copied: _copied, unanswered, tries, ...line }): PendingLine => ({
+    const lines = this.lines.map(({ broken: _broken, copied: _copied, unanswered, tries, ...line }): PendingLine<V> => ({
       ...line,
       maybeStored: line.version > 0 || tries.length > 0,
       state: line.problem ? "attention" : this.stalled || unanswered > 0 ? "unsaved" : "saving",
     }));
     this.shown = {
-      lines, stalled: this.stalled, costLost: [...this.costLost],
+      lines, stalled: this.stalled, costLost: [...this.costLost], late: [...this.late],
       notKept: this.notKept, checks: this.checks, tab: this.lock.state, finishing: this.finishing, finishProblem: this.finishProblem,
     };
   }
 
   /** The lines as they may be stored: no costs, and of the product only what is shown. */
-  private kept(): Kept[] {
-    return this.lines.map(({ id, version, deleted, product, values, tries, costLost }) => ({
-      id, version, deleted, values: withoutCost(values),
+  private kept(): Kept<V>[] {
+    const { kept, costIn } = this.kind;
+    return this.lines.map(({ id, version, deleted, product, values, tries, costLost, at }) => ({
+      id, version, deleted, values: kept(values), ...(at === undefined ? {} : { at }),
       product: { id: product.id, name: product.name, unit_type: product.unit_type, track_expiry: product.track_expiry },
-      tries: tries.map((t) => ({ ...t, values: withoutCost(t.values) })),
-      costLost: costLost || values.pack_cost_minor !== undefined,
+      tries: tries.map((t) => ({ ...t, values: kept(t.values) })),
+      costLost: costLost || costIn(values),
     }));
   }
 
@@ -621,9 +723,9 @@ export class LineQueue {
     }
   }
 
-  private load(): Line[] {
+  private load(): Line<V>[] {
     try {
-      const kept = JSON.parse(this.storage?.getItem(keyOf(this.userId, this.receiptId)) ?? "[]") as Kept[];
+      const kept = JSON.parse(this.storage?.getItem(keyOf(this.userId, this.receiptId)) ?? "[]") as Kept<V>[];
       return kept.map((l) => ({ ...l, problem: null, broken: 0, unanswered: 0, copied: false }));
     } catch {
       return [];
@@ -631,16 +733,24 @@ export class LineQueue {
   }
 }
 
-/** The queue of one delivery for this user, with what a reload left in the browser. */
-export function lineQueue(userId: string, receiptId: string): LineQueue {
+function queueOf<Q extends AnyQueue>(userId: string, receiptId: string, make: () => Q): Q {
   const key = keyOf(userId, receiptId);
-  let queue = queues.get(key);
+  let queue = queues.get(key) as Q | undefined;
   if (!queue) {
-    queue = new LineQueue(userId, receiptId);
+    queue = make();
     queues.set(key, queue);
-    all = [...queues.values()].flatMap((q) => q.snapshot().lines.map((l) => ({ ...l, receiptId: q.receiptId })));
+    gather();
   }
   return queue;
+}
+/** The queue of one delivery for this user, with what a reload left in the browser. */
+export const lineQueue = (userId: string, receiptId: string): LineQueue =>
+  queueOf(userId, receiptId, () => new LineQueue(userId, receiptId));
+export type EntryQueue = LineQueue<EntryValues, StoredEntry>;
+/** The same of a stock count. */
+export function entryQueue(userId: string, countId: string): EntryQueue {
+  const tagged = COUNTS.tag + countId;
+  return queueOf(userId, tagged, () => new LineQueue(userId, tagged, undefined, COUNTS));
 }
 
 const storedKeys = () => {
@@ -661,7 +771,9 @@ export function startSending(to: Sender): () => void {
   for (const key of storedKeys()) {
     const [prefix, userId, receiptId] = key.split(":");
     if (`${prefix}:` === DRAFT_PREFIX) continue;
-    if (userId === to.userId) lineQueue(userId, receiptId);
+    if (userId !== to.userId) continue;
+    if (receiptId.startsWith(COUNTS.tag)) entryQueue(userId, receiptId.slice(COUNTS.tag.length));
+    else lineQueue(userId, receiptId);
   }
   const visible = () => document.visibilityState === "visible" && retryAll();
   window.addEventListener("online", retryAll);

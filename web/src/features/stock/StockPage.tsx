@@ -78,7 +78,7 @@ export function StockPage({ opens = () => false }: { opens?: (can: (permission: 
       </div>
 
       {query.isError && <p role="alert" className="form-error">{apiErrorText(query.error)}</p>}
-      {negativeOnly && items.length > 0 && opens(can, COUNTS) && (
+      {negativeOnly && items.length > 0 && can("stock_counts.count") && opens(can, COUNTS) && (
         <p><Link className="btn btn--primary" to={`${COUNTS}/new?scope=negative`}>{t("stock.countThese")}</Link></p>
       )}
       {items.length > 0 && (

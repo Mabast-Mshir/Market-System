@@ -121,7 +121,7 @@ test("manager records opening balance +24 then damaged -2: stock shows 22", asyn
 test("stock clerk does not see Import and cannot open /import", async ({ page }) => {
   await login(page, "clerk", secret("E2E_CLERK_PASSWORD"));
   const nav = page.getByRole("navigation", { name: "Main" });
-  await expect(nav.getByRole("link", { name: "Stock" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Stock", exact: true })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Import" })).toHaveCount(0);
 
   await page.goto("/import");

@@ -3,7 +3,7 @@ import { retryAll, type Snapshot } from "../../lib/pendingLines";
 
 /** How many lines are not safe yet. Lines on their way are not mentioned: they say so themselves,
  *  and a screen reader is not interrupted for each one. */
-export function PendingNotice({ pending, children }: { pending: Snapshot; children?: React.ReactNode }) {
+export function PendingNotice({ pending, children }: { pending: Pick<Snapshot<unknown>, "lines" | "checks" | "notKept">; children?: React.ReactNode }) {
   const { t } = useTranslation();
   const unsaved = pending.lines.filter((l) => l.state === "unsaved").length;
   const decide = new Set([

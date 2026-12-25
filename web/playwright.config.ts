@@ -10,7 +10,7 @@ export default defineConfig({
     ...(process.env.E2E_ADMIN_PASSWORD ? [] : ["phase1.spec.ts"]),
     ...(process.env.E2E_P2_ADMIN_PASSWORD ? [] : ["phase2.spec.ts"]),
     ...(process.env.E2E_P3_ADMIN_PASSWORD ? [] : ["phase3.spec.ts"]),
-    ...(process.env.E2E_P4_ADMIN_PASSWORD ? [] : ["phase4-goods-in.spec.ts", "phase4-expiry.spec.ts"]),
+    ...(process.env.E2E_P4_ADMIN_PASSWORD ? [] : ["phase4-goods-in.spec.ts", "phase4-expiry.spec.ts", "phase4-count.spec.ts"]),
   ],
   fullyParallel: true,
   reporter: "list",

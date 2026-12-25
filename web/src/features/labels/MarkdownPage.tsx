@@ -279,8 +279,9 @@ export function MarkdownPage() {
         }}
         onCreated={(md) => {
           const made = t("labels.markdown.created", { count: md.label_count });
-          setCreated(md.replayed_at ? `${made}. ${alreadyRecorded(md.replayed_at, store.timezone)}` : made);
-          print.mutate(md.id);
+          setCreated(md.replayed_at ? `${made}. ${alreadyRecorded(md.replayed_at, store.timezone)} ${t("labels.markdown.stillUnsold", { count: md.unsold })}` : made);
+          // Made before, so some may have been sold, or cancelled, since.
+          if (!md.replayed_at || md.unsold > 0) print.mutate(md.id);
           if (batch) leaveBatch();
         }}
       />

@@ -1,0 +1,30 @@
+/* A posted stock count for the files (A4). Print only; hidden on screen. */
+@page count { size: A4; margin: 14mm 12mm 16mm }
+
+#count-print-root { display: none; }
+
+.count-sheet { color: #000; background: #fff; font-family: system-ui, "Noto Sans", "Noto Sans Arabic", sans-serif; font-size: 10pt; line-height: 1.35; }
+.count-sheet__shop { font-size: 12pt; font-weight: 600; }
+.count-sheet h1 { margin: 1mm 0; font-size: 17pt; line-height: 1.2; }
+.count-sheet header p { margin: 0 0 2mm; }
+.count-sheet dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1mm 6mm; margin: 0 0 4mm; }
+.count-sheet dl div { display: flex; gap: 2mm; }
+.count-sheet dt { color: #444; }
+.count-sheet dd { margin: 0; font-weight: 600; }
+.count-sheet table { inline-size: 100%; border-collapse: collapse; }
+.count-sheet th, .count-sheet td { padding: 1.8mm 2mm; text-align: start; vertical-align: top; border-block-end: 0.2mm solid #999; }
+.count-sheet thead th { border-block-end: 0.4mm solid #000; font-size: 9pt; }
+.count-sheet .num { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.count-sheet__code { color: #444; font-size: 8.5pt; }
+.count-sheet footer { margin-block-start: 6mm; }
+.count-sheet__sign { margin-block-start: 14mm; padding-block-start: 1.5mm; inline-size: 70mm; border-block-start: 0.3mm solid #000; }
+
+/* Every print rule is scoped to the body class that is set only while this count prints. */
+@media print {
+  body.printing-count > * { display: none !important; }
+  body.printing-count > #count-print-root { display: block !important; page: count; }
+  body.printing-count { margin: 0; padding: 0; background: #fff; }
+  body.printing-count .count-sheet thead { display: table-header-group; }
+  body.printing-count .count-sheet tr { break-inside: avoid; }
+  body.printing-count .count-sheet footer { break-inside: avoid; }
+}

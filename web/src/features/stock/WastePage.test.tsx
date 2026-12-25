@@ -97,12 +97,41 @@ describe("recording waste", () => {
     await record();
     expect(await screen.findByText("Recorded as expired: 2 pieces of Yogurt.")).toBeInTheDocument();
     expect(sent()).toEqual([{
-      product_id: "p1", movement_type: "expired", quantity_delta: -2, reason: "Past its date", batch_id: "b2",
+      product_id: "p1", movement_type: "expired", quantity_delta: -2, reason: "Short date", batch_id: "b2",
       idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
     }]);
     expect(screen.queryByRole("form", { name: "Yogurt" })).toBeNull();
     expect(screen.getByLabelText("Scan a barcode")).toHaveFocus();
     expect(screen.getByRole("region", { name: "Recorded in this visit" })).toHaveTextContent("Yogurt · 2 pieces · Expired · 05/01/2027");
+  });
+
+  it("says that goods are past their date only if they are, on the shop's day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-27T01:30:00Z") });
+    try {
+      show();
+      for (const [date, reason] of [["Lot code L1", "Short date"], ["40 pieces", "Short date"], ["Not sure", "Past its date"]] as const) {
+        await scan("1001");
+        await form("Yogurt");
+        await userEvent.click(screen.getByLabelText("Expired"));
+        await userEvent.click(await screen.findByLabelText(new RegExp(date)));
+        await userEvent.clear(screen.getByLabelText("How many pieces"));
+        await userEvent.type(screen.getByLabelText("How many pieces"), "1");
+        await record();
+        await screen.findByText(/Recorded as expired/);
+        expect(sent().at(-1)!.reason).toBe(reason);
+      }
+      // the business day of the 26th is over at its cut-off
+      vi.setSystemTime(new Date("2026-12-27T09:00:00Z"));
+      await scan("1001");
+      await form("Yogurt");
+      await userEvent.click(await screen.findByLabelText(/Lot code L1/));
+      await userEvent.type(screen.getByLabelText("How many pieces"), "1");
+      await record();
+      await waitFor(() => expect(sent()).toHaveLength(4));
+      expect(sent().at(-1)!.reason).toBe("Past its date");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("asks for no date if there is none, and names no batch if the clerk is not sure", async () => {

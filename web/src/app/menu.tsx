@@ -1,4 +1,6 @@
 import type { ReactElement } from "react";
+import { CountListPage } from "../features/counts/CountListPage";
+import { COUNT_READ } from "../features/counts/types";
 import { CustomerListPage } from "../features/customers/CustomerListPage";
 import { GoodsInListPage } from "../features/goods-in/GoodsInListPage";
 import { SupplierReturnListPage } from "../features/goods-in/SupplierReturnListPage";
@@ -19,7 +21,7 @@ import { OpenShiftsPage } from "../features/shifts/OpenShiftsPage";
 import { EXPIRY, WASTE } from "../features/stock/expiry";
 import { ExpiryBadge } from "../features/stock/ExpiryBadge";
 import { ExpiryPage } from "../features/stock/ExpiryPage";
-import { StockPage } from "../features/stock/StockPage";
+import { COUNTS, StockPage } from "../features/stock/StockPage";
 import { WastePage } from "../features/stock/WastePage";
 import { CardLookupPage } from "../features/stored-value/CardLookupPage";
 import { GiftCardBatchesPage } from "../features/stored-value/GiftCardBatchesPage";
@@ -67,6 +69,7 @@ export const MENU: readonly MenuGroup[] = [
     entries: [
       { to: "/stock", label: "nav.stock", permission: "stock.view", page: <StockPage opens={opens} /> },
       { to: EXPIRY, label: "nav.expiry", permission: "stock.view", page: <ExpiryPage />, badge: <ExpiryBadge /> },
+      { to: COUNTS, label: "nav.counts", permission: COUNT_READ, page: <CountListPage /> },
       { to: WASTE, label: "nav.waste", permission: "stock.record_waste", page: <WastePage /> },
     ],
   },

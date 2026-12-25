@@ -3,6 +3,9 @@ import { useTranslation } from "react-i18next";
 import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from "react-router-dom";
 import { TillApp } from "../features/till/TillApp";
 import { LoginPage } from "../features/auth/LoginPage";
+import { CountPage } from "../features/counts/CountPage";
+import { NewCountPage } from "../features/counts/NewCountPage";
+import { COUNT, COUNT_READ } from "../features/counts/types";
 import { CustomerDetailPage } from "../features/customers/CustomerDetailPage";
 import { DifferencesPage } from "../features/goods-in/DifferencesPage";
 import { ReceivePage } from "../features/goods-in/ReceivePage";
@@ -12,6 +15,7 @@ import { PromotionEditor } from "../features/promotions/PromotionEditor";
 import { ProductDetailPage } from "../features/products/ProductDetailPage";
 import { OrderPage } from "../features/purchasing/OrderPage";
 import { ORDER_READ } from "../features/purchasing/types";
+import { COUNTS } from "../features/stock/StockPage";
 import { SupplierPage } from "../features/suppliers/SupplierPage";
 import { SUPPLIER_READ } from "../features/suppliers/types";
 import { useAuth } from "./auth";
@@ -80,6 +84,8 @@ function BackOffice() {
         {can("goods_in.receive") && <Route path="/goods-in/:id/differences" element={<DifferencesPage />} />}
         {can("supplier_returns.manage") && <Route path="/supplier-returns/:id" element={<SupplierReturnPage />} />}
         {can("supplier_returns.manage") && <Route path="/supplier-returns/new" element={<SupplierReturnPage />} />}
+        {allowed(can, COUNT_READ) && <Route path={`${COUNTS}/:id`} element={<CountPage />} />}
+        {allowed(can, COUNT_READ) && <Route path={`${COUNTS}/new`} element={can(COUNT) ? <NewCountPage /> : <Navigate to={COUNTS} replace />} />}
         <Route path="*" element={entries.length > 0 ? <Navigate to={entries[0].to} replace /> : <ComingSoon />} />
       </Route>
     </Routes>
