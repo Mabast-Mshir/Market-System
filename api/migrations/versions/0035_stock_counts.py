@@ -31,6 +31,7 @@ def upgrade() -> None:
             version integer NOT NULL DEFAULT 1,
             created_by uuid REFERENCES users (id),
             created_at timestamptz NOT NULL,
+            start_position uuid NOT NULL,
             posted_by uuid REFERENCES users (id),
             posted_at timestamptz,
             ledger_position uuid,
@@ -52,7 +53,7 @@ def upgrade() -> None:
         "WHERE status = 'posting'"
     )
     grant_app("stock_counts", "SELECT, INSERT, UPDATE")  # cancelled, never deleted
-    # The products of a count of negative stock, as they were when it was created.
+    # The products of a count of a category or of negative stock, as they were when it was created.
     op.execute(
         """
         CREATE TABLE stock_count_products (
@@ -191,6 +192,7 @@ def upgrade() -> None:
             count_id uuid NOT NULL,
             quantity bigint NOT NULL,
             document_id uuid NOT NULL,
+            first_count_id uuid NOT NULL,
             history_place uuid
         )
         """

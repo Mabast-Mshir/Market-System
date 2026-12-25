@@ -8,7 +8,7 @@ Voiding, once and with a reason, brings the goods back at the cost they left at 
 batches they left. It never changes the average. If they have been counted since, the stock has
 them already and stays as it is (counted.py).
 
-Lock order: the return's row, `store_counters`, the store's records (shared), then stock in
+Lock order: the return's row, the store's records (shared), `store_counters`, then stock in
 product order.
 """
 
@@ -258,11 +258,11 @@ def create_supplier_return(ctx: Ctx, data: SupplierReturnIn) -> SupplierReturn:
     credit_note, notes = receipts.clean_text(data.credit_note_number), _clean_notes(data.notes)
     supplier = suppliers.get_supplier(session, data.supplier_id)
 
+    lock_records(ctx)
     counter = lock_counter(session, store_id)
     raced = _replay(ctx, data.idempotency_key, request_hash)  # committed while we waited
     if raced is not None:
         return raced
-    lock_records(ctx)
     now = ctx.clock.now()
     made = SupplierReturn(
         id=uuid7(),
@@ -374,7 +374,7 @@ def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> SupplierRetu
         raise Conflict("The return was already voided", code="supplier_return_voided")
     lines = lines_of(session, made.id)
     lock_records(ctx)
-    lock_stock(ctx, [ln.product_id for ln in lines])
+    stock = lock_stock(ctx, [ln.product_id for ln in lines])
     # Read under the locks: a correction may just have moved a batch to its right date.
     drawn = drawn_by(session, [ln.movement_id for ln in lines])
     kept_in = batches_now(session, {b for taken in drawn.values() for b in taken})
@@ -397,6 +397,7 @@ def void_supplier_return(ctx: Ctx, return_id: UUID, reason: str) -> SupplierRetu
             ctx,
             product_id,
             quantity,
+            stock[product_id].average,
             document_place=min(ln.movement_id for ln in its_lines),
             document_id=made.id,
             in_history=False,  # the return and its void are both in it

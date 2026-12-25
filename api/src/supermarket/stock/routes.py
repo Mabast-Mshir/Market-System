@@ -36,7 +36,10 @@ class BalanceOut(BaseModel):
     name: str
     unit_type: Literal["each", "weight"]
     unit: Literal["piece", "g"]
-    quantity: int
+    # Null, like the value, while the product is being counted, without stock_counts.post: whoever
+    # counts must not know what to expect.
+    quantity: int | None
+    being_counted: bool  # only told without stock_counts.post
     # Null without costs.view; the average is also null while unknown.
     avg_cost_micro: int | None
     value_minor: int | None
@@ -51,7 +54,7 @@ class MovementOut(BaseModel):
     id: UUID
     product_id: UUID
     movement_type: str
-    quantity_delta: int
+    quantity_delta: int | None  # null when the page says `being_counted`
     reason: str | None
     reference_type: str | None
     reference_id: UUID | None
@@ -67,6 +70,7 @@ class AdjustmentOut(MovementOut):
 
 
 class MovementPage(BaseModel):
+    being_counted: bool  # the quantities are left out, as in BalanceOut
     items: list[MovementOut]
     next_cursor: str | None
 
@@ -91,6 +95,10 @@ def shows_costs(ctx: Ctx) -> bool:
     return Permission.COSTS_VIEW in ctx.permissions
 
 
+def counts_blind(ctx: Ctx) -> bool:
+    return Permission.STOCK_COUNTS_POST not in ctx.permissions
+
+
 def store_id_of(ctx: Ctx) -> UUID:
     if ctx.store_id is None:
         raise ValidationFailed("A store is required", code="store_required")
@@ -112,8 +120,13 @@ def list_stock(
         negative_only=negative_only,
         after=cursor,
         limit=limit,
+        blind=counts_blind(ctx),
     )
     show_cost = shows_costs(ctx)
+    hidden: set[UUID] = set()
+    if counts_blind(ctx):
+        ids = [r.product_id for r in page.items]
+        hidden = service.counted_now(ctx.session, store_id_of(ctx), ids)
     items = [
         BalanceOut(
             product_id=r.product_id,
@@ -121,9 +134,14 @@ def list_stock(
             name=r.name,
             unit_type=r.unit_type,
             unit="g" if r.unit_type == "weight" else "piece",
-            quantity=r.quantity,
+            quantity=None if r.product_id in hidden else r.quantity,
+            being_counted=r.product_id in hidden,
             avg_cost_micro=r.avg_cost_micro if show_cost else None,
-            value_minor=value_minor(r.quantity, r.avg_cost_micro) if show_cost else None,
+            value_minor=(
+                value_minor(r.quantity, r.avg_cost_micro)
+                if show_cost and r.product_id not in hidden
+                else None
+            ),
         )
         for r in page.items
     ]
@@ -142,7 +160,12 @@ def list_movements(
     )
     show_cost = shows_costs(ctx)
     items = [movement_out(m, u, show_cost=show_cost) for m, u in page.items]
-    return MovementPage(items=items, next_cursor=page.next_cursor)
+    hidden = counts_blind(ctx) and bool(
+        service.counted_now(ctx.session, store_id_of(ctx), [product_id])
+    )
+    if hidden:
+        items = [item.model_copy(update={"quantity_delta": None}) for item in items]
+    return MovementPage(items=items, next_cursor=page.next_cursor, being_counted=hidden)
 
 
 @router.post("/adjustments", status_code=201)

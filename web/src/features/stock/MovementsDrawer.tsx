@@ -58,9 +58,13 @@ export function MovementsDrawer({ product, onClose }: { product: Balance; onClos
           {items.map((m) => (
             <tr key={m.id}>
               <td>{t(`stock.type.${m.movement_type}`, { defaultValue: m.movement_type })}</td>
-              <td className={`num${m.quantity_delta < 0 ? " qty--negative" : ""}`} dir="ltr">
-                {(m.quantity_delta > 0 ? "+" : "") + displayQuantity(m.quantity_delta, product.unit_type, lang)}
-              </td>
+              {m.quantity_delta === null ? (
+                <td className="num">{t("stock.beingCounted")}</td>
+              ) : (
+                <td className={`num${m.quantity_delta < 0 ? " qty--negative" : ""}`} dir="ltr">
+                  {(m.quantity_delta > 0 ? "+" : "") + displayQuantity(m.quantity_delta, product.unit_type, lang)}
+                </td>
+              )}
               <td dir="auto">{m.reason ?? "—"}</td>
               <td dir="auto">{m.created_by_username ?? "—"}</td>
               <td dir="ltr">{time.format(new Date(m.occurred_at))}</td>

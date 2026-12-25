@@ -19,10 +19,12 @@ the records of the store (stock.service.lock_records), the claims in product ord
 product order. A product is in one unposted count at
 most: `stock_count_claims` has it as its key, so two counts that add it at once meet there.
 Setting products to zero locks no stock: one statement reads every balance at one moment, after
-the claims are taken, because a count that just gave a claim up has corrected the stock. It keeps
+the claims are taken, because a count that just gave a claim up has corrected the stock. Products
+that arrived or were counted elsewhere since the count began are left out of it. It keeps
 out every document and mend while it runs, so that each is clearly before or after the entries.
 
-More than CHUNK products are posted by the worker, CHUNK a transaction. What is to be done is
+Products are posted CHUNK a transaction, by the request if there are at most INLINE, else by the
+worker. What is to be done is
 written down when posting starts, and each transaction holds the count's row, so it does not
 matter who posts, how many at once, or where the last one stopped.
 """
@@ -38,7 +40,22 @@ from datetime import timedelta
 from typing import Any, Literal, NamedTuple
 from uuid import UUID
 
-from sqlalchemy import CursorResult, exists, func, insert, literal, select, text, tuple_, update
+from sqlalchemy import (
+    CursorResult,
+    and_,
+    except_,
+    exists,
+    func,
+    insert,
+    intersect,
+    literal,
+    or_,
+    select,
+    text,
+    tuple_,
+    union,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.exc import DBAPIError, IntegrityError, InterfaceError, OperationalError
 from sqlalchemy.orm import Session, aliased
@@ -77,7 +94,8 @@ from supermarket.suppliers import service as suppliers
 logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 50
-CHUNK = 200  # products corrected in one transaction, and at most in the request itself
+CHUNK = 50  # products corrected in one transaction: a till may wait for all of them
+INLINE = 200  # at most this many differing products are posted by the request itself
 
 Scope = Literal["all", "category", "negative", "scanned"]
 
@@ -263,6 +281,7 @@ def create_count(
         status="open",
         created_by=ctx.actor.user_id,
         created_at=ctx.clock.now(),
+        start_position=uuid7(),
     )
     try:
         with session.begin_nested():
@@ -273,15 +292,15 @@ def create_count(
             raise
         raise _count_id_used() from exc
     counter.next_sc_number += 1
+    listed = None
     if scope == "negative":
-        session.execute(
-            insert(StockCountProduct).from_select(
-                ["count_id", "product_id"],
-                select(literal(count_id), StockBalance.product_id).where(
-                    StockBalance.store_id == store_id, StockBalance.quantity < 0
-                ),
-            )
+        listed = select(literal(count_id), StockBalance.product_id).where(
+            StockBalance.store_id == store_id, StockBalance.quantity < 0
         )
+    elif category_id is not None:
+        listed = select(literal(count_id), Product.id).where(in_category(category_id))
+    if listed is not None:
+        session.execute(insert(StockCountProduct).from_select(["count_id", "product_id"], listed))
     session.flush()
     _record(ctx, "create", count, {"scope": scope, "category_id": category_id})
     return count
@@ -429,6 +448,9 @@ def _sent_before(
 
 def _in_scope(session: Session, count: StockCount, product_id: UUID) -> bool:
     if count.category_id is not None:
+        claim = session.get(StockCountClaim, (count.store_id, product_id), populate_existing=True)
+        if claim is not None and claim.count_id == count.id:
+            return True  # it was counted before it left the category
         return bool(
             session.scalar(
                 select(exists().where(Product.id == product_id, in_category(count.category_id)))
@@ -555,12 +577,23 @@ def recount(ctx: Ctx, count_id: UUID, product_id: UUID, entry_ids: Collection[UU
             StockCountEntry.count_id == count.id,
             StockCountEntry.product_id == product_id,
             StockCountEntry.id.not_in(ids),
+            ~StockCountEntry.not_found,
             _LIVE,
         )
     )
     if others:
         raise Conflict("Someone added another entry of the product", code="entries_changed")
     now = ctx.clock.now()
+    # A zero of the review goes too: who counts is not told of it.
+    live += session.scalars(
+        select(StockCountEntry).where(
+            StockCountEntry.count_id == count.id,
+            StockCountEntry.product_id == product_id,
+            StockCountEntry.id.not_in(ids),
+            StockCountEntry.not_found,
+            _LIVE,
+        )
+    )
     if live:
         for entry in live:
             entry.replaced_by = ctx.actor.user_id
@@ -612,10 +645,13 @@ def list_entries(
     cursor: str | None,
     limit: int = PAGE_SIZE,
 ) -> tuple[list[EntryRow], str | None]:
-    """The entries that count, the latest first."""
+    """The entries that count, the latest first. The zeros of the review are left out without
+    stock_counts.post: one says that the system has stock of the product."""
     count = get_count(ctx, count_id)
     place = StockCountEntry.ledger_position
     stmt = _entries_query().where(StockCountEntry.count_id == count.id, _LIVE)
+    if Permission.STOCK_COUNTS_POST not in ctx.permissions:
+        stmt = stmt.where(~StockCountEntry.not_found)
     if product_id is not None:
         stmt = stmt.where(StockCountEntry.product_id == product_id)
     if cursor:
@@ -641,7 +677,7 @@ def list_products(
     stmt = (
         select(Product, _entry_in(count, Product.id).is_not(None))
         .join(StockCountProduct, StockCountProduct.product_id == Product.id)
-        .where(StockCountProduct.count_id == count.id)
+        .where(StockCountProduct.count_id == count.id, literal(count.scope == "negative"))
     )
     rows = ctx.session.execute(_by_sku(stmt, cursor, limit)).all()
     items = [(product, counted) for product, counted in rows[:limit]]
@@ -928,8 +964,7 @@ def _entry_in(count: StockCount, product_id):
 
 
 def _uncounted(count: StockCount):
-    """The conditions, on Product and StockBalance, of the products in the count's scope that
-    have stock (more or less than 0) and no entry."""
+    """The products in the count's scope that have stock (more or less than 0) and no entry."""
     conditions = [
         StockBalance.store_id == count.store_id,
         StockBalance.quantity != 0,
@@ -947,16 +982,85 @@ def _uncounted(count: StockCount):
         )
     elif count.scope == "scanned":
         conditions.append(literal(False))  # only what was scanned is in it
-    return conditions
+    return select(StockBalance.product_id).select_from(StockBalance, Product).where(*conditions)
 
 
-def count_uncounted(ctx: Ctx, count: StockCount) -> int:
-    return (
-        ctx.session.scalar(
-            select(func.count()).select_from(StockBalance, Product).where(*_uncounted(count))
-        )
-        or 0
+# Goods that came into the store since the count began: who counts may have passed their place.
+_ARRIVED = f"""
+    SELECT c.product_id FROM stock_movements c
+    WHERE c.store_id = :store_id AND c.occurred_at >= :since AND c.id > :start
+      AND (c.movement_type IN ('received', 'customer_return', 'transfer_in')
+           OR c.movement_type = 'receipt_correction' AND c.quantity_delta > 0
+              AND {_posted_after(":start")})
+"""
+
+
+def _with_start(count: StockCount) -> dict[str, Any]:
+    return _of_count(count) | {"start": count.start_position}
+
+
+def _arrived(count: StockCount):
+    where = _with_start(count)
+    del where["count_id"]
+    return select(
+        text(_ARRIVED)
+        .bindparams(**where)
+        .columns(StockBalance.product_id)
+        .subquery("arrived")
+        .c.product_id
     )
+
+
+def _counted_elsewhere(count: StockCount):
+    """What another count has entries of, unless it was posted before this one began."""
+    other = StockCount
+    return (
+        select(StockCountEntry.product_id)
+        .join(other, other.id == StockCountEntry.count_id)
+        .where(
+            other.store_id == count.store_id,
+            other.id != count.id,
+            _LIVE,
+            or_(
+                other.status.in_(("open", "review", "posting")),
+                and_(other.status == "posted", other.ledger_position > count.start_position),
+            ),
+        )
+    )
+
+
+def _moved_in(count: StockCount):
+    """What came into the count's category since it began, new products too."""
+    assert count.category_id is not None
+    return (
+        select(Product.id)
+        .where(in_category(count.category_id))
+        .except_(select(StockCountProduct.product_id).where(StockCountProduct.count_id == count.id))
+    )
+
+
+def _since(count: StockCount):
+    """The products of which something happened since the count began that makes "not counted"
+    say nothing about whether they are there."""
+    found = [_arrived(count), _counted_elsewhere(count)]
+    if count.category_id is not None:
+        found.append(select(_moved_in(count).subquery().c.id))
+    return union(*found)
+
+
+def _not_found(count: StockCount):
+    """The uncounted products that can be taken to be gone. Set operations, because they cost the
+    same whatever the database believes about rows that were just written."""
+    return except_(_uncounted(count), _since(count))
+
+
+def _set_aside(count: StockCount):
+    """The other uncounted ones: they have to be counted by hand."""
+    return intersect(_uncounted(count), _since(count))
+
+
+def _how_many(ctx: Ctx, products) -> int:
+    return ctx.session.scalar(select(func.count()).select_from(products.subquery())) or 0
 
 
 @dataclass(frozen=True)
@@ -964,34 +1068,43 @@ class UncountedProduct:
     product: Product
     quantity: int
     unit_cost_micro: int | None  # as in the review
-    other_count: str | None  # the number of the unposted count that has it
 
 
-def list_uncounted(
-    ctx: Ctx, count_id: UUID, *, cursor: str | None, limit: int = PAGE_SIZE
-) -> tuple[list[UncountedProduct], str | None, int]:
-    """What is in scope, has stock and was not counted, by SKU, as it is now; and how many
-    products that is. Once posting starts, what was left out can no longer be told."""
+Why = Literal["arrived", "counted", "category"]
+
+
+@dataclass(frozen=True)
+class SetAsideProduct(UncountedProduct):
+    why: Why
+    other_count: str | None  # the number of the other count that has it, or had it last
+
+
+@dataclass(frozen=True)
+class UncountedPage[Row]:
+    items: list[Row]
+    next_cursor: str | None
+    not_found: int  # how many products set_to_zero would set, on all pages
+    set_aside: int  # how many it leaves out
+
+
+def _uncounted_page(
+    ctx: Ctx, count_id: UUID, group, cursor: str | None, limit: int
+) -> tuple[StockCount, UncountedPage[UncountedProduct]]:
     count = get_count(ctx, count_id)
     _refuse_cancelled(count)
     _refuse_posting(count)
+    # Compiling these statements takes PostgreSQL longer than running them.
+    ctx.session.execute(text("SET LOCAL jit = off"))
+    listed = group(count).subquery()
     stmt = (
         select(Product, StockBalance.quantity, StockBalance.avg_cost_micro)
-        .join(StockBalance, StockBalance.product_id == Product.id)
-        .where(*_uncounted(count))
+        .join(listed, listed.c.product_id == Product.id)
+        .join(
+            StockBalance,
+            and_(StockBalance.product_id == Product.id, StockBalance.store_id == count.store_id),
+        )
     )
     rows = ctx.session.execute(_by_sku(stmt, cursor, limit)).all()
-    others = {
-        product_id: number
-        for product_id, number in ctx.session.execute(
-            select(StockCountClaim.product_id, StockCount.number)
-            .join(StockCount, StockCount.id == StockCountClaim.count_id)
-            .where(
-                StockCountClaim.store_id == count.store_id,
-                StockCountClaim.product_id.in_([r.Product.id for r in rows[:limit]]),
-            )
-        )
-    }
     unknown = [r.Product.id for r in rows[:limit] if r.avg_cost_micro is None]
     offers = suppliers.preferred_costs(ctx.session, unknown) if unknown else {}
     items = [
@@ -999,14 +1112,66 @@ def list_uncounted(
             r.Product,
             r.quantity,
             offers.get(r.Product.id) if r.avg_cost_micro is None else r.avg_cost_micro,
-            others.get(r.Product.id),
         )
         for r in rows[:limit]
     ]
-    after = catalogue._encode_cursor(items[-1].product) if len(rows) > limit else None
-    return items, after, count_uncounted(ctx, count)
+    return count, UncountedPage(
+        items,
+        catalogue._encode_cursor(items[-1].product) if len(rows) > limit else None,
+        _how_many(ctx, _not_found(count)),
+        _how_many(ctx, _set_aside(count)),
+    )
 
 
+def list_uncounted(
+    ctx: Ctx, count_id: UUID, *, cursor: str | None, limit: int = PAGE_SIZE
+) -> UncountedPage[UncountedProduct]:
+    """What is in scope, has stock and was not counted, by SKU, as it is now: what set_to_zero
+    sets. Once posting starts, what was left out can no longer be told."""
+    return _uncounted_page(ctx, count_id, _not_found, cursor, limit)[1]
+
+
+def list_set_aside(
+    ctx: Ctx, count_id: UUID, *, cursor: str | None, limit: int = PAGE_SIZE
+) -> UncountedPage[SetAsideProduct]:
+    """What was not counted either, but arrived or was counted since the count began, or came
+    into its category."""
+    count, page = _uncounted_page(ctx, count_id, _set_aside, cursor, limit)
+    ids = [item.product.id for item in page.items]
+    arrived = _arrived(count).subquery()
+    came = set(
+        ctx.session.scalars(select(arrived.c.product_id).where(arrived.c.product_id.in_(ids)))
+    )
+    elsewhere = _counted_elsewhere(count).add_columns(StockCount.number)
+    others = {
+        product_id: number
+        for product_id, number in ctx.session.execute(
+            elsewhere.where(StockCountEntry.product_id.in_(ids)).order_by(
+                StockCountEntry.ledger_position
+            )
+        )
+    }
+
+    def why(product_id: UUID) -> Why:
+        if product_id in others:
+            return "counted"
+        return "arrived" if product_id in came else "category"
+
+    items = [
+        SetAsideProduct(
+            item.product,
+            item.quantity,
+            item.unit_cost_micro,
+            why(item.product.id),
+            others.get(item.product.id),
+        )
+        for item in page.items
+    ]
+    return UncountedPage(items, page.next_cursor, page.not_found, page.set_aside)
+
+
+# Of the products just claimed, those that still have not arrived: a till may have taken one back
+# since the claims were chosen.
 _ZERO_ENTRIES = text(
     f"""
     INSERT INTO stock_count_entries (
@@ -1016,19 +1181,32 @@ _ZERO_ENTRIES = text(
     SELECT uuidv7(), :count_id, c.product_id, 'shelf', 0, true, coalesce(b.quantity, 0),
            (
                SELECT coalesce(sum(m.quantity_delta), 0) FROM stock_movements m
-               WHERE m.store_id = c.store_id AND m.product_id = c.product_id
+               WHERE m.store_id = :store_id AND m.product_id = c.product_id
                  AND m.occurred_at >= :since AND m.movement_type IN {_ARRIVALS}
            ) + (
                SELECT coalesce(sum(o.quantity), 0) FROM stock_count_offsets o
-               WHERE o.store_id = c.store_id AND o.product_id = c.product_id
+               WHERE o.store_id = :store_id AND o.product_id = c.product_id
            ), 0, :place, :counted_by, :counted_at
-    FROM stock_count_claims c
-    LEFT JOIN stock_balances b ON b.store_id = c.store_id AND b.product_id = c.product_id
-    WHERE c.count_id = :count_id AND (
-        SELECT e.id FROM stock_count_entries e
-        WHERE e.count_id = :count_id AND e.product_id = c.product_id AND e.replaced_at IS NULL
-        LIMIT 1
-    ) IS NULL
+    FROM (
+        SELECT product_id FROM stock_count_claims WHERE count_id = :count_id
+        EXCEPT
+        SELECT product_id FROM stock_count_entries
+        WHERE count_id = :count_id AND replaced_at IS NULL
+        EXCEPT
+        ({_ARRIVED})
+    ) c
+    LEFT JOIN stock_balances b ON b.store_id = :store_id AND b.product_id = c.product_id
+    """
+)
+
+_UNUSED_CLAIMS = text(
+    """
+    DELETE FROM stock_count_claims WHERE count_id = :count_id AND product_id IN (
+        SELECT product_id FROM stock_count_claims WHERE count_id = :count_id
+        EXCEPT
+        SELECT product_id FROM stock_count_entries
+        WHERE count_id = :count_id AND replaced_at IS NULL
+    )
     """
 )
 
@@ -1038,41 +1216,53 @@ def _rows(result) -> int:
     return result.rowcount
 
 
-def set_to_zero(ctx: Ctx, count_id: UUID) -> tuple[StockCount, int, int]:
-    """Not found: count 0 of every product in scope that was not counted. Returns how many
-    entries that made, and how many products were left out because another count has them."""
+def _refuse_changed(count: StockCount, version: int) -> None:
+    if count.version != version:
+        raise Conflict("The count was changed since you reviewed it", code="count_changed")
+
+
+def set_to_zero(ctx: Ctx, count_id: UUID, version: int) -> tuple[StockCount, int, int]:
+    """Not found: count 0 of every product in scope that was not counted, except those that
+    arrived or were counted elsewhere since the count began. `version` is that of the count when
+    it was reviewed. Returns how many entries that made, and how many products it left out."""
     session = ctx.session
     count = _lock_count(ctx, count_id)
     _require_review(count)
+    _refuse_changed(count, version)
     lock_records(ctx, exclusive=True)
-    session.execute(
-        upsert(StockCountClaim)
-        .from_select(
-            ["store_id", "product_id", "count_id"],
-            select(StockBalance.store_id, StockBalance.product_id, literal(count.id))
-            .select_from(StockBalance, Product)
-            .where(*_uncounted(count))
-            .order_by(StockBalance.product_id),  # two counts take them in one order
+    chosen = _not_found(count).subquery()
+    claimed = _rows(
+        session.execute(
+            upsert(StockCountClaim)
+            .from_select(
+                ["store_id", "product_id", "count_id"],
+                # two counts take them in one order
+                select(literal(count.store_id), chosen.c.product_id, literal(count.id)).order_by(
+                    chosen.c.product_id
+                ),
+            )
+            .on_conflict_do_nothing(),
+            execution_options={"preserve_rowcount": True},
         )
-        .on_conflict_do_nothing()
     )
     zeroed = _rows(
         session.execute(
             _ZERO_ENTRIES,
-            {
-                "count_id": count.id,
-                "since": count.created_at - _MARGIN,
+            _with_start(count)
+            | {
                 "place": uuid7(),
                 "counted_by": ctx.actor.user_id,
                 "counted_at": ctx.clock.now(),
             },
         )
     )
-    left_out = count_uncounted(ctx, count)
+    if zeroed < claimed:
+        session.execute(_UNUSED_CLAIMS, {"count_id": count.id})
+    left_out = _how_many(ctx, _set_aside(count))
     if zeroed:
         count.version += 1
         session.flush()
-        _record(ctx, "set_to_zero", count, {"products": zeroed, "in_other_count": left_out})
+        _record(ctx, "set_to_zero", count, {"products": zeroed, "set_aside": left_out})
     return count, zeroed, left_out
 
 
@@ -1118,27 +1308,34 @@ def progress(session: Session, count_id: UUID) -> Progress:
     )
 
 
-def post_count(ctx: Ctx, count_id: UUID, version: int) -> StockCount:
-    """Correct the stock: at once if at most CHUNK products differ, else the worker does it.
-    `version` is that of the count when it was reviewed. A count that is being posted, or is,
-    is returned as it is."""
-    session = ctx.session
+def start_posting(ctx: Ctx, count_id: UUID, version: int) -> tuple[StockCount, int | None]:
+    """Write down what is to be corrected. `version` is that of the count when it was reviewed.
+    Returns the count, and how many products that is; a count that is being posted already, or
+    is, is returned as it is, with None."""
     count = _lock_count(ctx, count_id)
     if count.status in ("posting", "posted"):
-        return count
+        return count, None
     _require_review(count)
-    if count.version != version:
-        raise Conflict("The count was changed since you reviewed it", code="count_changed")
-    lock_records(ctx, exclusive=True)  # it may be closed at once: see _close
-    different = _rows(session.execute(_DIFFERENCES, _of_count(count)))
+    _refuse_changed(count, version)
+    different = _rows(ctx.session.execute(_DIFFERENCES, _of_count(count)))
     count.status = "posting"
     count.posted_by = ctx.actor.user_id
-    session.flush()
-    if different <= CHUNK:
-        _post_some(ctx, count)
-    else:
+    ctx.session.flush()
+    if different > INLINE:
         _record(ctx, "post_started", count, {"different": different})
-    return count
+    return count, different
+
+
+def post_count(ctx: Ctx, count_id: UUID, version: int) -> StockCount:
+    """Correct the stock: here if at most INLINE products differ, else the worker does it. This
+    commits, first the start and then every CHUNK products, so that no till waits for more than
+    those. If it is interrupted, the worker goes on where it stopped."""
+    count, different = start_posting(ctx, count_id, version)
+    if different is not None and different <= INLINE:
+        ctx.session.commit()
+        while not post_some(ctx, count_id).finished:
+            ctx.session.commit()
+    return get_count(ctx, count_id)
 
 
 def _is_the_connections_fault(exc: Exception) -> bool:
@@ -1301,26 +1498,32 @@ class Posted(NamedTuple):
     finished: bool
 
 
+def post_some(ctx: Ctx, count_id: UUID) -> Posted:
+    """The next CHUNK products of a count. The caller commits, and goes on until it is
+    finished."""
+    count = _lock_count(ctx, count_id)
+    if count.status != "posting":  # someone else finished it
+        return Posted(0, 0, True)
+    waiting = ctx.session.scalar(
+        select(func.count()).where(
+            StockCountResult.count_id == count.id, StockCountResult.done_at.is_(None)
+        )
+    )
+    if (waiting or 0) <= CHUNK:
+        # It may be closed now. The records of a product that agreed when posting started may
+        # have changed since.
+        lock_records(ctx, exclusive=True)
+        ctx.session.execute(_DIFFERENCES, _of_count(count))
+    products, failed = _post_some(ctx, count)
+    return Posted(products, failed, count.status == "posted")
+
+
 def post_next(session: Session, clock: Clock, waiting: Waiting) -> Posted:
-    """The worker's step: the next CHUNK products of a count, in the name of who posted it. The
-    caller commits, and goes on until it is finished."""
+    """The worker's step: `post_some`, in the name of who posted the count."""
     ctx = Ctx(
         session=session,
         clock=clock,
         actor=Actor(waiting.posted_by, waiting.username or "worker", "worker"),
         store_id=waiting.store_id,
     )
-    count = _lock_count(ctx, waiting.count_id)
-    if count.status != "posting":  # someone else finished it
-        return Posted(0, 0, True)
-    waiting_now = session.scalar(
-        select(func.count()).where(
-            StockCountResult.count_id == count.id, StockCountResult.done_at.is_(None)
-        )
-    )
-    if (waiting_now or 0) <= CHUNK:
-        # The records of a product that agreed when posting started may have changed since.
-        lock_records(ctx, exclusive=True)
-        session.execute(_DIFFERENCES, _of_count(count))
-    products, failed = _post_some(ctx, count)
-    return Posted(products, failed, count.status == "posted")
+    return post_some(ctx, waiting.count_id)

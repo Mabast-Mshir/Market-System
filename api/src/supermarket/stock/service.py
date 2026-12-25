@@ -8,7 +8,7 @@ from datetime import date, datetime
 from typing import NamedTuple
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, exists, func, select, text, tuple_, update
+from sqlalchemy import ColumnElement, exists, func, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -39,6 +39,7 @@ from supermarket.stock.batches import (
     put_back,
 )
 from supermarket.stock.costing import average_after_receipt
+from supermarket.stock.count_models import StockCount, StockCountClaim, StockCountProduct
 from supermarket.stock.models import StockAdjustmentKey, StockBalance, StockBatch, StockMovement
 from supermarket.stock.rules import ADJUSTMENT_PERMISSIONS, MovementType, validate_delta
 from supermarket.stores.models import Store
@@ -274,7 +275,7 @@ def record_movement(
     batch_id: UUID | None = None,
     wasted_return: StockMovement | None = None,
     batches_back: Mapping[UUID, int] | None = None,
-    unbatched_first: bool = False,
+    gives_way: bool = False,
     cost_if_unknown: int | None = None,
     occurred_at: datetime | None = None,
 ) -> StockMovement:
@@ -297,23 +298,27 @@ def record_movement(
     `batches_back` is what an undone movement drew from each batch; only for the movement that
     brings those goods back: a `receipt_correction`, or a `count_correction` that gives way.
 
-    `unbatched_first`, for a count correction that gives way downwards: the goods leave the stock
-    with no known batch, and the batches only what that does not cover.
+    `gives_way`: a stock count's correction is taken back by this one (purchasing/counted.py). It
+    is recorded at the `unit_cost_micro` of that one. Goods going out leave the stock with no
+    known batch, which is where the count had put them, and the batches only what that does not
+    cover.
 
     `occurred_at` is the moment of the document the movement belongs to; left out, it is now.
     """
     received = movement_type == MovementType.RECEIVED
     corrects = movement_type == MovementType.RECEIPT_CORRECTION
-    if unit_cost_micro is not None and not (received or corrects):
+    if gives_way and movement_type != MovementType.COUNT_CORRECTION:
+        raise ValueError(f"gives_way is not accepted for {movement_type.value}")
+    given_cost = received or corrects or gives_way
+    if unit_cost_micro is not None and not given_cost:
         raise ValueError(f"unit_cost_micro is not accepted for {movement_type.value}")
     if cost_if_unknown is not None and movement_type not in _COUNTED:
         raise ValueError(f"cost_if_unknown is not accepted for {movement_type.value}")
     if new_batch is not None and not received:
         raise ValueError(f"new_batch is not accepted for {movement_type.value}")
-    counts = movement_type == MovementType.COUNT_CORRECTION
-    if unbatched_first and not (counts and quantity_delta < 0):
-        raise ValueError("unbatched_first is only accepted for a count correction going out")
-    if batches_back and not ((corrects or counts) and sum(batches_back.values()) <= quantity_delta):
+    if batches_back and not (
+        (corrects or gives_way) and sum(batches_back.values()) <= quantity_delta
+    ):
         raise ValueError("batches_back is only accepted for goods brought back by a correction")
     if batch_id is not None and quantity_delta > 0:
         raise ValueError("batch_id is only accepted for stock going out")
@@ -333,7 +338,7 @@ def record_movement(
         product_id=product_id,
         movement_type=movement_type,
         quantity_delta=quantity_delta,
-        unit_cost_micro=unit_cost_micro if received or corrects else average,
+        unit_cost_micro=unit_cost_micro if given_cost else average,
         reason=reason,
         reference=reference,
         occurred_at=now,
@@ -345,7 +350,7 @@ def record_movement(
     if new_batch is not None:
         open_batch(ctx.session, movement, new_batch, quantity)
     elif quantity_delta < 0 and has_open_batches and wasted_return is None:
-        draw_down(ctx.session, movement, batch_id, balance if unbatched_first else None)
+        draw_down(ctx.session, movement, batch_id, balance if gives_way else None)
     elif batches_back:
         put_back(ctx.session, movement, batches_back, balance)
     ctx.session.info[_LAST_MOVEMENT] = (movement, ctx.session.get_transaction())
@@ -528,6 +533,39 @@ def _display_name(names: dict[str, str], locale: str) -> str:
     return next((v for _, v in sorted(names.items()) if v), "")
 
 
+def being_counted(store_id: UUID, product_id) -> ColumnElement[bool]:
+    """Whether an unposted stock count covers the product: it is in the count's scope, or, in a
+    count of what is scanned, was counted."""
+    covering = select(StockCount.id).where(
+        StockCount.store_id == store_id, StockCount.status.in_(("open", "review", "posting"))
+    )
+    roots = covering.with_only_columns(StockCount.category_id).where(StockCount.scope == "category")
+    tree = select(Category.id).where(Category.id.in_(roots)).cte("counted_tree", recursive=True)
+    tree = tree.union(select(Category.id).join(tree, Category.parent_id == tree.c.id))
+    in_tree = select(Product.id).where(Product.category_id.in_(select(tree.c.id)))
+    listed = select(StockCountProduct.product_id).where(
+        StockCountProduct.count_id.in_(covering.where(StockCount.scope == "negative"))
+    )
+    claimed = select(StockCountClaim.product_id).where(StockCountClaim.store_id == store_id)
+    return or_(
+        covering.where(StockCount.scope == "all").exists(),
+        product_id.in_(in_tree),
+        product_id.in_(listed),
+        product_id.in_(claimed),
+    )
+
+
+def counted_now(session: Session, store_id: UUID, product_ids: Collection[UUID]) -> set[UUID]:
+    """Those of the products that are being counted."""
+    return set(
+        session.scalars(
+            select(Product.id).where(
+                Product.id.in_(product_ids), being_counted(store_id, Product.id)
+            )
+        )
+    )
+
+
 def list_balances(
     session: Session,
     store_id: UUID,
@@ -536,7 +574,10 @@ def list_balances(
     negative_only: bool,
     after: str | None,
     limit: int = 50,
+    blind: bool = False,
 ) -> Page[BalanceRow]:
+    """`blind`: for someone who may not see the stock of products that are being counted. A list
+    of negative stock leaves them out, because being on it would tell."""
     _check_limit(limit)
     term = (search or "").strip()
     if "\x00" in term:
@@ -556,6 +597,8 @@ def list_balances(
     )
     if negative_only:
         stmt = stmt.where(quantity < 0)
+        if blind:
+            stmt = stmt.where(~being_counted(store_id, Product.id))
     if term:
         pattern = _escape_like(term.lower())
         stmt = stmt.where(Product.search_text.ilike(f"%{pattern}%", escape="\\"))
@@ -656,7 +699,7 @@ def _decode_expiry_cursor(cursor: str) -> tuple[date, UUID, UUID]:
 
 def in_category(category_id: UUID) -> ColumnElement[bool]:
     """The condition that a product is in this category or one below it."""
-    tree = select(Category.id).where(Category.id == category_id).cte("tree", recursive=True)
+    tree = select(Category.id).where(Category.id == category_id).cte(recursive=True)
     # UNION, not UNION ALL: a corrupt cycle ends
     tree = tree.union(select(Category.id).join(tree, Category.parent_id == tree.c.id))
     return Product.category_id.in_(select(tree.c.id))

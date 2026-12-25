@@ -207,8 +207,15 @@
             "type": "string"
           },
           "quantity_delta": {
-            "title": "Quantity Delta",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Delta"
           },
           "reason": {
             "anyOf": [
@@ -382,6 +389,10 @@
             ],
             "title": "Avg Cost Micro"
           },
+          "being_counted": {
+            "title": "Being Counted",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -392,8 +403,15 @@
             "type": "string"
           },
           "quantity": {
-            "title": "Quantity",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
           },
           "sku": {
             "title": "Sku",
@@ -434,6 +452,7 @@
           "unit_type",
           "unit",
           "quantity",
+          "being_counted",
           "avg_cost_micro",
           "value_minor"
         ],
@@ -2111,20 +2130,6 @@
         "title": "CountEntryPage",
         "type": "object"
       },
-      "CountPostBody": {
-        "additionalProperties": false,
-        "properties": {
-          "version": {
-            "title": "Version",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "version"
-        ],
-        "title": "CountPostBody",
-        "type": "object"
-      },
       "CountProductOut": {
         "properties": {
           "counted": {
@@ -2216,6 +2221,20 @@
           "failed"
         ],
         "title": "CountProgressOut",
+        "type": "object"
+      },
+      "CountVersionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "CountVersionBody",
         "type": "object"
       },
       "CountedSinceOut": {
@@ -5376,8 +5395,15 @@
             "type": "string"
           },
           "quantity_delta": {
-            "title": "Quantity Delta",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Delta"
           },
           "reason": {
             "anyOf": [
@@ -5442,6 +5468,10 @@
       },
       "MovementPage": {
         "properties": {
+          "being_counted": {
+            "title": "Being Counted",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/MovementOut"
@@ -5462,6 +5492,7 @@
           }
         },
         "required": [
+          "being_counted",
           "items",
           "next_cursor"
         ],
@@ -10235,24 +10266,154 @@
         "title": "SearchBody",
         "type": "object"
       },
+      "SetAsideOut": {
+        "description": "`why`: goods of it arrived since the count began, it is or was counted in `other_count`\nsince, or it came into the category since.",
+        "properties": {
+          "name": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Name",
+            "type": "object"
+          },
+          "other_count": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Count"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "discontinued"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unit_cost_micro": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Cost Micro"
+          },
+          "unit_type": {
+            "enum": [
+              "each",
+              "weight"
+            ],
+            "title": "Unit Type",
+            "type": "string"
+          },
+          "value_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Minor"
+          },
+          "why": {
+            "enum": [
+              "arrived",
+              "counted",
+              "category"
+            ],
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "sku",
+          "name",
+          "unit_type",
+          "status",
+          "quantity",
+          "unit_cost_micro",
+          "value_minor",
+          "why",
+          "other_count"
+        ],
+        "title": "SetAsideOut",
+        "type": "object"
+      },
+      "SetAsidePage": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SetAsideOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "count",
+          "items",
+          "next_cursor"
+        ],
+        "title": "SetAsidePage",
+        "type": "object"
+      },
       "SetToZeroOut": {
         "properties": {
           "count": {
             "$ref": "#/components/schemas/StockCountDetailOut"
           },
-          "in_other_count": {
-            "title": "In Other Count",
-            "type": "integer"
-          },
           "products": {
             "title": "Products",
+            "type": "integer"
+          },
+          "set_aside": {
+            "title": "Set Aside",
             "type": "integer"
           }
         },
         "required": [
           "count",
           "products",
-          "in_other_count"
+          "set_aside"
         ],
         "title": "SetToZeroOut",
         "type": "object"
@@ -12877,17 +13038,6 @@
             "title": "Name",
             "type": "object"
           },
-          "other_count": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Other Count"
-          },
           "product_id": {
             "format": "uuid",
             "title": "Product Id",
@@ -12948,8 +13098,7 @@
           "status",
           "quantity",
           "unit_cost_micro",
-          "value_minor",
-          "other_count"
+          "value_minor"
         ],
         "title": "UncountedOut",
         "type": "object"
@@ -12977,10 +13126,15 @@
               }
             ],
             "title": "Next Cursor"
+          },
+          "set_aside": {
+            "title": "Set Aside",
+            "type": "integer"
           }
         },
         "required": [
           "count",
+          "set_aside",
           "items",
           "next_cursor"
         ],
@@ -19194,7 +19348,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CountPostBody"
+                "$ref": "#/components/schemas/CountVersionBody"
               }
             }
           },
@@ -19472,9 +19626,81 @@
         ]
       }
     },
+    "/api/stock-counts/{count_id}/set-aside": {
+      "get": {
+        "description": "The products that were not counted either, but arrived or were counted since the count\nbegan: set-to-zero leaves them alone, count them by hand.",
+        "operationId": "list_set_aside_api_stock_counts__count_id__set_aside_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "count_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Count Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetAsidePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Set Aside",
+        "tags": [
+          "stock counts"
+        ]
+      }
+    },
     "/api/stock-counts/{count_id}/set-to-zero": {
       "post": {
-        "description": "Not found: count 0 of every product that is listed as not counted.",
+        "description": "Not found: count 0 of every product that `uncounted` lists.",
         "operationId": "set_to_zero_api_stock_counts__count_id__set_to_zero_post",
         "parameters": [
           {
@@ -19488,6 +19714,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountVersionBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -19562,7 +19798,7 @@
     },
     "/api/stock-counts/{count_id}/uncounted": {
       "get": {
-        "description": "The products in the count's scope that have stock and were not counted, by SKU.",
+        "description": "The products in the count's scope that have stock and were not counted, by SKU, without\nthose that set-aside lists.",
         "operationId": "list_uncounted_api_stock_counts__count_id__uncounted_get",
         "parameters": [
           {

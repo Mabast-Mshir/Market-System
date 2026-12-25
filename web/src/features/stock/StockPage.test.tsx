@@ -47,6 +47,19 @@ describe("StockPage", () => {
     expect(within(rows[1]).getByText("12.500 kg")).not.toHaveClass("qty--negative");
   });
 
+  it("says that a product is being counted instead of its quantities", async () => {
+    mocked.mockImplementation(async (path: string) =>
+      path.includes("/movements")
+        ? { items: [{ ...movement, quantity_delta: null }], next_cursor: null, being_counted: true }
+        : { items: [{ ...milk, quantity: null, being_counted: true }], next_cursor: null },
+    );
+    renderAt("/stock", routes, ["stock.view"]);
+    await userEvent.click(await screen.findByRole("button", { name: "MILK1" }));
+    const dialog = await screen.findByRole("region", { name: /MILK1/ });
+    expect(await within(dialog).findByText("Being counted")).toBeInTheDocument();
+    expect(within(screen.getAllByRole("table")[0]).getByText("Being counted")).toBeInTheDocument();
+  });
+
   it("adds negative_only=true when the toggle is on", async () => {
     renderAt("/stock", routes, ["stock.view"]);
     await screen.findByText("RICE");

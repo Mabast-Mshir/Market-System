@@ -24,13 +24,16 @@ class StockCount(Base):
     version: Mapped[int] = mapped_column(default=1)
     created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    start_position: Mapped[UUID]  # the same, among the movements
     posted_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))  # who started it
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # when it ended
     ledger_position: Mapped[UUID | None]  # the same, among the movements
 
 
 class StockCountProduct(Base):
-    """Insert-only: the products of a count of negative stock, fixed when it is created."""
+    """Insert-only: the products of a count of a category or of negative stock, as they were when it
+    was created. Negative stock is counted by this list. A category's products are those it has
+    now; the list tells which of them came into it since."""
 
     __tablename__ = "stock_count_products"
 
@@ -120,5 +123,8 @@ class StockCountOffset(Base):
     count_id: Mapped[UUID]
     quantity: Mapped[int] = mapped_column(BigInteger)
     document_id: Mapped[UUID]  # the correction of a delivery, or the voided supplier return
+    # The first count that had seen the document, whose correction this takes back. Not a foreign
+    # key either.
+    first_count_id: Mapped[UUID]
     # Where the cost history replays it: in the place of the count's own correction.
     history_place: Mapped[UUID | None]

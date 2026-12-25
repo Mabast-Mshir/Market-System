@@ -1941,6 +1941,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stock-counts/{count_id}/set-aside": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Set Aside
+         * @description The products that were not counted either, but arrived or were counted since the count
+         *     began: set-to-zero leaves them alone, count them by hand.
+         */
+        get: operations["list_set_aside_api_stock_counts__count_id__set_aside_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stock-counts/{count_id}/set-to-zero": {
         parameters: {
             query?: never;
@@ -1952,7 +1973,7 @@ export interface paths {
         put?: never;
         /**
          * Set To Zero
-         * @description Not found: count 0 of every product that is listed as not counted.
+         * @description Not found: count 0 of every product that `uncounted` lists.
          */
         post: operations["set_to_zero_api_stock_counts__count_id__set_to_zero_post"];
         delete?: never;
@@ -1990,7 +2011,8 @@ export interface paths {
         };
         /**
          * List Uncounted
-         * @description The products in the count's scope that have stock and were not counted, by SKU.
+         * @description The products in the count's scope that have stock and were not counted, by SKU, without
+         *     those that set-aside lists.
          */
         get: operations["list_uncounted_api_stock_counts__count_id__uncounted_get"];
         put?: never;
@@ -2633,7 +2655,7 @@ export interface components {
              */
             product_id: string;
             /** Quantity Delta */
-            quantity_delta: number;
+            quantity_delta: number | null;
             /** Reason */
             reason: string | null;
             /** Reference Id */
@@ -2690,6 +2712,8 @@ export interface components {
         BalanceOut: {
             /** Avg Cost Micro */
             avg_cost_micro: number | null;
+            /** Being Counted */
+            being_counted: boolean;
             /** Name */
             name: string;
             /**
@@ -2698,7 +2722,7 @@ export interface components {
              */
             product_id: string;
             /** Quantity */
-            quantity: number;
+            quantity: number | null;
             /** Sku */
             sku: string;
             /**
@@ -3309,11 +3333,6 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
-        /** CountPostBody */
-        CountPostBody: {
-            /** Version */
-            version: number;
-        };
         /** CountProductOut */
         CountProductOut: {
             /** Counted */
@@ -3353,6 +3372,11 @@ export interface components {
             failed: number;
             /** Total */
             total: number;
+        };
+        /** CountVersionBody */
+        CountVersionBody: {
+            /** Version */
+            version: number;
         };
         /**
          * CountedSinceOut
@@ -4507,7 +4531,7 @@ export interface components {
              */
             product_id: string;
             /** Quantity Delta */
-            quantity_delta: number;
+            quantity_delta: number | null;
             /** Reason */
             reason: string | null;
             /** Reference Id */
@@ -4519,6 +4543,8 @@ export interface components {
         };
         /** MovementPage */
         MovementPage: {
+            /** Being Counted */
+            being_counted: boolean;
             /** Items */
             items: components["schemas"]["MovementOut"][];
             /** Next Cursor */
@@ -6265,13 +6291,63 @@ export interface components {
             /** Q */
             q?: string | null;
         };
+        /**
+         * SetAsideOut
+         * @description `why`: goods of it arrived since the count began, it is or was counted in `other_count`
+         *     since, or it came into the category since.
+         */
+        SetAsideOut: {
+            /** Name */
+            name: {
+                [key: string]: string;
+            };
+            /** Other Count */
+            other_count: string | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "discontinued";
+            /** Unit Cost Micro */
+            unit_cost_micro: number | null;
+            /**
+             * Unit Type
+             * @enum {string}
+             */
+            unit_type: "each" | "weight";
+            /** Value Minor */
+            value_minor: number | null;
+            /**
+             * Why
+             * @enum {string}
+             */
+            why: "arrived" | "counted" | "category";
+        };
+        /** SetAsidePage */
+        SetAsidePage: {
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["SetAsideOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** SetToZeroOut */
         SetToZeroOut: {
             count: components["schemas"]["StockCountDetailOut"];
-            /** In Other Count */
-            in_other_count: number;
             /** Products */
             products: number;
+            /** Set Aside */
+            set_aside: number;
         };
         /** ShiftOut */
         ShiftOut: {
@@ -7178,8 +7254,6 @@ export interface components {
             name: {
                 [key: string]: string;
             };
-            /** Other Count */
-            other_count: string | null;
             /**
              * Product Id
              * Format: uuid
@@ -7212,6 +7286,8 @@ export interface components {
             items: components["schemas"]["UncountedOut"][];
             /** Next Cursor */
             next_cursor: string | null;
+            /** Set Aside */
+            set_aside: number;
         };
         /** UpcomingPage */
         UpcomingPage: {
@@ -11208,7 +11284,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CountPostBody"];
+                "application/json": components["schemas"]["CountVersionBody"];
             };
         };
         responses: {
@@ -11365,6 +11441,40 @@ export interface operations {
             };
         };
     };
+    list_set_aside_api_stock_counts__count_id__set_aside_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetAsidePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_to_zero_api_stock_counts__count_id__set_to_zero_post: {
         parameters: {
             query?: never;
@@ -11374,7 +11484,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CountVersionBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

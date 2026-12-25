@@ -74,9 +74,13 @@ export function StockPage() {
               </td>
               <td dir="auto">{b.name}</td>
               <td className="num">
-                <span dir="ltr" className={b.quantity < 0 ? "qty--negative" : undefined}>
-                  {displayQuantity(b.quantity, b.unit_type, lang)}
-                </span>
+                {b.quantity === null ? (
+                  t("stock.beingCounted")
+                ) : (
+                  <span dir="ltr" className={b.quantity < 0 ? "qty--negative" : undefined}>
+                    {displayQuantity(b.quantity, b.unit_type, lang)}
+                  </span>
+                )}
               </td>
             </tr>
           ))}

@@ -3,7 +3,7 @@ the answers of the routes that need stock_counts.post; elsewhere the fields that
 them are null without it. Costs and values are null without costs.view."""
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -17,7 +17,7 @@ from supermarket.core.context import Ctx
 from supermarket.stock import counts
 from supermarket.stock.costing import MICRO
 from supermarket.stock.count_models import StockCount
-from supermarket.stock.counts import CountSummary, EntryRow, ReviewLine, Scope
+from supermarket.stock.counts import CountSummary, EntryRow, ReviewLine, Scope, UncountedProduct
 
 router = APIRouter(prefix="/api/stock-counts", tags=["stock counts"])
 
@@ -60,7 +60,7 @@ class RecountBody(BaseModel):
     entry_ids: Annotated[list[UUID], Field(max_length=1000)]
 
 
-class CountPostBody(BaseModel):
+class CountVersionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: StrictInt  # the count's, as it was reviewed
@@ -173,19 +173,33 @@ class UncountedOut(BaseModel):
     quantity: int  # what the system says there is
     unit_cost_micro: int | None  # null without costs.view, or unknown, like the value
     value_minor: int | None
-    other_count: str | None  # the count that has it: it cannot be set to zero in this one
+
+
+class SetAsideOut(UncountedOut):
+    """`why`: goods of it arrived since the count began, it is or was counted in `other_count`
+    since, or it came into the category since."""
+
+    why: Literal["arrived", "counted", "category"]
+    other_count: str | None
 
 
 class UncountedPage(BaseModel):
-    count: int  # on all pages
+    count: int  # on all pages: what set-to-zero would set
+    set_aside: int  # how many are listed by set-aside
     items: list[UncountedOut]
+    next_cursor: str | None
+
+
+class SetAsidePage(BaseModel):
+    count: int  # on all pages
+    items: list[SetAsideOut]
     next_cursor: str | None
 
 
 class SetToZeroOut(BaseModel):
     count: StockCountDetailOut
     products: int  # set to zero by this request
-    in_other_count: int  # left out, because another count has them
+    set_aside: int  # left out: to be counted by hand, see set-aside
 
 
 def _summary_out(s: CountSummary) -> StockCountOut:
@@ -241,6 +255,20 @@ def _entry_out(ctx: Ctx, row: EntryRow) -> CountEntryOut:
 def _value(quantity: int, cost: int | None) -> int | None:
     """Of a difference or a balance: below 0 like the quantity, unlike the value of stock."""
     return None if cost is None else divide_round(quantity * cost, MICRO)
+
+
+def _uncounted_values(ctx: Ctx, row: UncountedProduct) -> dict[str, Any]:
+    costs = Permission.COSTS_VIEW in ctx.permissions
+    return {
+        "product_id": row.product.id,
+        "sku": row.product.sku,
+        "name": row.product.name,
+        "unit_type": row.product.unit_type,
+        "status": row.product.status,
+        "quantity": row.quantity,
+        "unit_cost_micro": row.unit_cost_micro if costs else None,
+        "value_minor": _value(row.quantity, row.unit_cost_micro) if costs else None,
+    }
 
 
 def _line_out(line: ReviewLine, costs: bool) -> ReviewLineOut:
@@ -386,38 +414,43 @@ def review(
 def list_uncounted(
     count_id: UUID, ctx: PostCtx, cursor: str | None = None, limit: Limit = counts.PAGE_SIZE
 ) -> UncountedPage:
-    """The products in the count's scope that have stock and were not counted, by SKU."""
-    costs = Permission.COSTS_VIEW in ctx.permissions
-    items, next_cursor, total = counts.list_uncounted(ctx, count_id, cursor=cursor, limit=limit)
+    """The products in the count's scope that have stock and were not counted, by SKU, without
+    those that set-aside lists."""
+    page = counts.list_uncounted(ctx, count_id, cursor=cursor, limit=limit)
     return UncountedPage(
-        count=total,
+        count=page.not_found,
+        set_aside=page.set_aside,
+        items=[UncountedOut(**_uncounted_values(ctx, row)) for row in page.items],
+        next_cursor=page.next_cursor,
+    )
+
+
+@router.get("/{count_id}/set-aside")
+def list_set_aside(
+    count_id: UUID, ctx: PostCtx, cursor: str | None = None, limit: Limit = counts.PAGE_SIZE
+) -> SetAsidePage:
+    """The products that were not counted either, but arrived or were counted since the count
+    began: set-to-zero leaves them alone, count them by hand."""
+    page = counts.list_set_aside(ctx, count_id, cursor=cursor, limit=limit)
+    return SetAsidePage(
+        count=page.set_aside,
         items=[
-            UncountedOut(
-                product_id=row.product.id,
-                sku=row.product.sku,
-                name=row.product.name,
-                unit_type=row.product.unit_type,
-                status=row.product.status,
-                quantity=row.quantity,
-                unit_cost_micro=row.unit_cost_micro if costs else None,
-                value_minor=_value(row.quantity, row.unit_cost_micro) if costs else None,
-                other_count=row.other_count,
-            )
-            for row in items
+            SetAsideOut(**_uncounted_values(ctx, row), why=row.why, other_count=row.other_count)
+            for row in page.items
         ],
-        next_cursor=next_cursor,
+        next_cursor=page.next_cursor,
     )
 
 
 @router.post("/{count_id}/set-to-zero")
-def set_to_zero(count_id: UUID, ctx: PostCtx) -> SetToZeroOut:
-    """Not found: count 0 of every product that is listed as not counted."""
-    count, products, left_out = counts.set_to_zero(ctx, count_id)
-    return SetToZeroOut(count=_count_out(ctx, count), products=products, in_other_count=left_out)
+def set_to_zero(count_id: UUID, body: CountVersionBody, ctx: PostCtx) -> SetToZeroOut:
+    """Not found: count 0 of every product that `uncounted` lists."""
+    count, products, left_out = counts.set_to_zero(ctx, count_id, body.version)
+    return SetToZeroOut(count=_count_out(ctx, count), products=products, set_aside=left_out)
 
 
 @router.post("/{count_id}/post")
-def post_count(count_id: UUID, body: CountPostBody, ctx: PostCtx) -> StockCountDetailOut:
+def post_count(count_id: UUID, body: CountVersionBody, ctx: PostCtx) -> StockCountDetailOut:
     """Correct the stock. A large count is then `posting`: the worker does it, and `progress`
     tells how far it is."""
     return _count_out(ctx, counts.post_count(ctx, count_id, body.version))

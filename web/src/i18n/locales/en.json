@@ -453,6 +453,7 @@
     "title": "Stock",
     "search": "Search by SKU, name or barcode",
     "negativeOnly": "Negative only",
+    "beingCounted": "Being counted",
     "loading": "Loading…",
     "empty": "No stock found",
     "loadMore": "Load more",

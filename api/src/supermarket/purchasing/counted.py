@@ -30,7 +30,7 @@ from supermarket.stock.count_models import (
     StockCountResult,
 )
 from supermarket.stock.count_rules import goods_seen
-from supermarket.stock.models import StockBatch
+from supermarket.stock.models import StockBatch, StockBatchEntry, StockMovement
 from supermarket.stock.rules import MovementType
 from supermarket.stock.service import record_movement
 
@@ -42,6 +42,8 @@ class Settled(NamedTuple):
     number: str
     place: UUID  # when it did, among the product's movements
     movement_id: UUID | None  # None: there was nothing to correct
+    correction: int
+    unit_cost_micro: int | None  # of that movement
     goods_seen: UUID  # documents posted before this place were counted
 
 
@@ -88,6 +90,8 @@ def _settled(session: Session, store_id: UUID, product_id: UUID) -> list[Settled
             StockCount.number,
             func.coalesce(result.ledger_position, StockCount.ledger_position).label("place"),
             result.movement_id,
+            func.coalesce(result.correction, 0).label("correction"),
+            result.unit_cost_micro,
             entry.area,
             entry.ledger_position,
         )
@@ -110,28 +114,68 @@ def _settled(session: Session, store_id: UUID, product_id: UUID) -> list[Settled
     for row in rows:
         entries.setdefault(row.id, []).append((row.area, row.ledger_position))
     found = {
-        row.id: Settled(row.id, row.number, row.place, row.movement_id, goods_seen(entries[row.id]))
+        row.id: Settled(
+            row.id,
+            row.number,
+            row.place,
+            row.movement_id,
+            row.correction,
+            row.unit_cost_micro,
+            goods_seen(entries[row.id]),
+        )
         for row in rows
     }
     return sorted(found.values(), key=lambda settled: settled.place)
 
 
-def _refill(
-    ctx: Ctx, product_id: UUID, counts: list[Settled], quantity: int, own: UUID | None
-) -> dict[UUID, int]:
-    """Up to `quantity` of what the counts drew from batches, and have not given back yet, for
-    the batches that hold those goods now. The document's own batch comes first, as it held what
-    never came; of the others, the last to expire, because what was really lost is taken to be
-    the first to expire."""
-    session = ctx.session
-    movements = [c.movement_id for c in counts if c.movement_id is not None]
-    movements += session.scalars(
-        select(StockCountOffset.movement_id).where(
-            StockCountOffset.store_id == ctx.store_id,
-            StockCountOffset.product_id == product_id,
-            StockCountOffset.count_id.in_([c.count_id for c in counts]),
+def _sent_out(session: Session, batch_id: UUID, before: UUID) -> int:
+    """How much sales and the like had taken from a batch by a place in the ledger."""
+    entry, movement = StockBatchEntry, StockMovement
+    taken = session.scalar(
+        select(func.sum(entry.quantity_delta))
+        .join(
+            movement,
+            and_(movement.id == entry.movement_id, movement.occurred_at == entry.occurred_at),
+        )
+        .where(
+            entry.batch_id == batch_id,
+            movement.id < before,
+            movement.movement_type.not_in(("received", "count_correction", "opening_balance")),
+            movement.reference_type.is_distinct_from("goods_receipt"),
         )
     )
+    return max(-int(taken or 0), 0)
+
+
+def _refill(
+    ctx: Ctx,
+    product_id: UUID,
+    count: Settled,
+    quantity: int,
+    own: UUID | None,
+    brought: int,
+) -> dict[UUID, int]:
+    """What each batch gets back when `count`, the first that saw a document, is taken back by
+    `quantity`, because that much of the document never came. The document's correction then takes
+    `quantity` out of its own batch, so what is given back here decides what the batches hold.
+
+    The aim is what they would hold had the document been typed right. Its own batch holds no more
+    than really came, `brought`, less what had been sold of it by the time of the count: what it
+    has beyond that are goods of other batches, which the count drew too much from. They get it
+    back, the last to expire first, because what the count really found missing is taken to be the
+    first to expire. A document without a batch had all of its surplus in the others. (What was
+    sold after the count stays with the batches it was taken from.)"""
+    session = ctx.session
+    offsets = session.execute(
+        select(StockCountOffset.movement_id, StockCountOffset.quantity).where(
+            StockCountOffset.store_id == ctx.store_id,
+            StockCountOffset.product_id == product_id,
+            StockCountOffset.first_count_id == count.count_id,
+        )
+    ).all()
+    movements = [o.movement_id for o in offsets]
+    if count.movement_id is not None:
+        movements.append(count.movement_id)
     drawn = drawn_by(session, movements)
     kept_in = batches_now(session, {b for taken in drawn.values() for b in taken})
     left: dict[UUID, int] = {}
@@ -140,24 +184,34 @@ def _refill(
             now = kept_in[batch_id]
             if now is not None:
                 left[now] = left.get(now, 0) + taken_quantity
-    batches = session.scalars(select(StockBatch).where(StockBatch.id.in_(left))).all()
+    missing = max(-(count.correction + sum(o.quantity for o in offsets) + quantity), 0)
+    others = {b: n for b, n in left.items() if n > 0 and b != own}
     back = {}
-    for batch in sorted(batches, key=lambda b: (b.id == own, b.expiry_date, b.id), reverse=True):
-        given = min(left[batch.id], quantity)
-        if given > 0:
-            back[batch.id] = given
-            quantity -= given
-    return back
+    surplus = quantity
+    own_batch = session.get(StockBatch, own, populate_existing=True) if own is not None else None
+    if own_batch is not None:
+        own_left = max(brought - _sent_out(session, own_batch.id, count.place), 0)
+        surplus = max(own_batch.quantity_remaining - own_left, 0)
+        back[own_batch.id] = quantity - surplus
+    else:
+        surplus = min(surplus, max(sum(others.values()) - missing, 0))
+    batches = session.scalars(select(StockBatch).where(StockBatch.id.in_(others))).all()
+    for batch in sorted(batches, key=lambda b: (b.expiry_date, b.id), reverse=True):
+        back[batch.id] = min(others[batch.id], surplus)
+        surplus -= back[batch.id]
+    return {batch_id: given for batch_id, given in back.items() if given > 0}
 
 
 def keep_as_counted(
     ctx: Ctx,
     product_id: UUID,
     change: int,
+    average: int | None,
     *,
     document_place: UUID | None,
     document_id: UUID,
     batch_id: UUID | None = None,
+    brought: int = 0,
     in_history: bool,
     reason: str,
     occurred_at: datetime,
@@ -167,7 +221,9 @@ def keep_as_counted(
 
     `document_place` is where the document is among the product's movements (None: before the
     ledger kept places), `document_id` the correction or the voided return, `batch_id` the
-    document's own batch. `in_history`: the cost history has the document corrected in its place,
+    document's own batch and `brought` what really came of it. `average` is the product's, for a
+    count that had nothing to correct: else its correction is taken back at its own unit cost.
+    `in_history`: the cost history has the document corrected in its place,
     so the count's correction gives way in its place too, that of the first count that saw it."""
     assert ctx.store_id is not None
     counts = [
@@ -178,7 +234,7 @@ def keep_as_counted(
     if not change or not counts:
         return None
     first, latest = counts[0], counts[-1]
-    back = _refill(ctx, product_id, counts, -change, batch_id) if change < 0 else {}
+    back = _refill(ctx, product_id, first, -change, batch_id, brought) if change < 0 else {}
     movement = record_movement(
         ctx,
         product_id=product_id,
@@ -187,7 +243,8 @@ def keep_as_counted(
         reason=reason,
         reference=("stock_count", latest.count_id),
         batches_back=back,
-        unbatched_first=change > 0,  # what a count adds has no known batch
+        gives_way=True,
+        unit_cost_micro=first.unit_cost_micro if first.movement_id else average,
         occurred_at=occurred_at,
     )
     place = first.place if in_history else None
@@ -199,6 +256,7 @@ def keep_as_counted(
             count_id=latest.count_id,
             quantity=-change,
             document_id=document_id,
+            first_count_id=first.count_id,
             history_place=place,
         )
     )

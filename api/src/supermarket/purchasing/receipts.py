@@ -6,7 +6,7 @@ a request that arrives late can neither undo a colleague's edit nor bring a line
 receiver may continue any draft. Nothing moves before posting, which happens once.
 
 Lock order: the receipt's row, its order's row, the supply lock (shared) and those of the
-products whose supplier cost changes, `store_counters`, the store's records (shared), then stock
+products whose supplier cost changes, the store's records (shared), `store_counters`, then stock
 in product order. Everything that can be refused or prepared comes before stock, because the tills
 wait for it.
 
@@ -729,8 +729,8 @@ def post_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
         if line.cost_source == "typed" and line.pack_cost_minor is not None:
             typed.setdefault(line.product_id, []).append((line.pack_size, line.pack_cost_minor))
     suppliers.record_delivery_costs(ctx, receipt.supplier_id, typed)
-    counter = lock_counter(session, store.id)
     lock_records(ctx)
+    counter = lock_counter(session, store.id)
     # The delivery is judged and recorded at one moment, read once nothing is waited for but stock.
     now = ctx.clock.now()
     _refuse_expiry_dates(ctx, store, lines, now)
