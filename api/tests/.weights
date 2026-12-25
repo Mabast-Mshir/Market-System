@@ -3,6 +3,7 @@
 86.9 tests/test_stock_counts_mended.py
 63.5 tests/test_backup.py
 52.2 tests/test_delivery_corrections.py
+52.0 tests/test_shop_simulation.py
 40.4 tests/test_suggestions.py
 34.3 tests/test_import.py
 28.8 tests/test_expiry.py
@@ -47,6 +48,7 @@
 3.2 tests/test_approval.py
 2.8 tests/test_cash_idempotency.py
 2.5 tests/test_liability_report.py
+2.5 tests/test_import_and_tills.py
 2.3 tests/test_sale_concurrency.py
 1.7 tests/test_force_close.py
 1.6 tests/test_basket_promotions.py
