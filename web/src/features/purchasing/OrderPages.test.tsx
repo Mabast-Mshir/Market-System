@@ -36,7 +36,7 @@ function backend(extra: Extra = () => undefined) {
     const over = extra(path, init);
     if (over !== undefined) return over as never;
     if (path === "/api/purchase-orders/o1") return stored as never;
-    if (path === "/api/purchase-orders/o1/text") return { text: TEXT } as never;
+    if (path === "/api/purchase-orders/o1/text") return { text: TEXT, updated_at: stored.updated_at } as never;
     if (path.startsWith("/api/suppliers?")) return { items: [supplier(), supplier({ id: "v2", code: "OLD", name: "Old Co", active: false })], next_cursor: null } as never;
     if (path === "/api/suppliers/v1/products/search") return [offer({ product_id: "p3", sku: "TEA1", name: { en: "Tea" }, pack_size: 6 })] as never;
     if (path === "/api/products/search") return { items: [product({ id: "p3", sku: "TEA1", name: { en: "Tea" } }), product({ id: "p4", sku: "CUP1", name: { en: "Tea cup" } })], next_cursor: null } as never;
@@ -340,6 +340,64 @@ describe("leaving with unsaved changes", () => {
     expect(await screen.findByText("Elsewhere")).toBeInTheDocument();
   });
 
+  /** The answer to a request, given when the test says so. */
+  const slow = (method: string, end: string) => {
+    let answer = (_: unknown) => {};
+    backend((path, init) => (init.method === method && path.endsWith(end) ? new Promise((done) => (answer = done)) : undefined));
+    return (value: unknown) => act(async () => answer(value));
+  };
+  const saved = order({ updated_at: LATER, lines: [orderLine({ packs: 5, quantity: 60 }), rice()] });
+
+  it("goes on to where the user was heading when the save succeeds meanwhile", async () => {
+    const answer = slow("PUT", "/o1");
+    renderAt("/orders/o1", routes, MANAGER);
+    await type("Packs: Milk", "5");
+    await userEvent.click(button("Save draft"));
+    await userEvent.click(screen.getByRole("link", { name: "Away" }));
+    await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await answer(saved);
+    expect(await screen.findByText("Elsewhere")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("does so for signing out, and for a new order", async () => {
+    const answer = slow("POST", "/purchase-orders");
+    const out = vi.fn();
+    const { router } = renderAt("/orders/new", routes, MANAGER);
+    await userEvent.selectOptions(screen.getByLabelText("Supplier"), await screen.findByRole("option", { name: "Acme Foods" }));
+    await userEvent.click(button("Save draft"));
+    act(() => leaveSafely(out));
+    await screen.findByRole("dialog", { name: "Leave without saving?" });
+    await answer({ ...saved, replayed_at: null });
+    expect(out).toHaveBeenCalledOnce();
+    expect(router.state.location.pathname).toBe("/orders/new"); // signing out decides what comes next
+  });
+
+  it("an answer that comes after the form is gone neither moves the user nor fills the cache", async () => {
+    for (const [at, method, end, start] of [
+      ["/orders/o1", "PUT", "/o1", "Save draft"],
+      ["/orders/new", "POST", "/purchase-orders", "Save draft"],
+      ["/orders/o1", "POST", "/copy", "Copy to a new order"],
+      ["/orders/o1", "POST", "/cancel", "Cancel order"],
+    ]) {
+      stored = order();
+      const answer = slow(method, end);
+      const { queryClient, unmount } = renderAt(at, routes, MANAGER);
+      if (method === "PUT") await type("Packs: Milk", "5");
+      if (at === "/orders/new") await userEvent.selectOptions(screen.getByLabelText("Supplier"), await screen.findByRole("option", { name: "Acme Foods" }));
+      await userEvent.click(await screen.findByRole("button", { name: start }));
+      if (start === "Cancel order") await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: start }));
+      await userEvent.click(screen.getByRole("link", { name: "Away" }));
+      if (start === "Save draft") await userEvent.click(await screen.findByRole("button", { name: "Leave without saving" }));
+      await screen.findByText("Elsewhere");
+      queryClient.clear();
+      await answer({ ...saved, id: "o1", replayed_at: null });
+      expect(queryClient.getQueryCache().getAll().map((q) => q.queryKey), `${end}`).toEqual([]);
+      expect(screen.getByText("Elsewhere")).toBeInTheDocument();
+      unmount();
+    }
+  });
+
   it("guards the tab and signing out, and only while something is unsaved", async () => {
     const unload = () => {
       const e = new Event("beforeunload", { cancelable: true });
@@ -437,19 +495,92 @@ describe("sending", () => {
     expect(sent("PUT")).toHaveLength(1);
   });
 
-  it("does not mark a version nobody saw: it shows the order as it is now", async () => {
+  /** Refuses to mark any version but the stored one, as the server does. */
+  const marks = () =>
+    backend((path, init) => {
+      if (!path.endsWith("/send")) return undefined;
+      if ((init.json as { expected_updated_at: string }).expected_updated_at !== stored.updated_at) throw new ApiError(409, "order_changed", "x");
+      return (stored = { ...stored, status: "sent", updated_at: "2026-12-20T10:00:00Z", sent_at: LATER });
+    });
+  const newer = () => order({ updated_at: LATER, lines: [orderLine({ packs: 9, quantity: 108 })] });
+
+  it("marks the version that was printed, not one that arrived since, and asks to print that one", async () => {
+    const sheets: string[] = [];
+    vi.spyOn(window, "print").mockImplementation(() => {
+      sheets.push(document.getElementById("order-print-root")!.textContent!);
+      window.dispatchEvent(new Event("afterprint"));
+    });
+    marks();
+    const { queryClient } = renderAt("/orders/o1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Send…" }));
+    await userEvent.click(button("Print or save as PDF"));
+    stored = newer();
+    await act(() => queryClient.invalidateQueries({ queryKey: ["orders", "detail"] })); // as when the window gets the focus back
+    await userEvent.click(button("Mark as sent"));
+    expect(await screen.findByText(/printed or copied before is out of date/)).toBeInTheDocument();
+    expect(sent("POST").map(([, body]) => body.expected_updated_at)).toEqual(["2026-12-20T08:00:00Z"]);
+    expect(stored.status).toBe("draft");
+    expect(screen.queryByRole("button", { name: "Mark as sent" })).toBeNull();
+    await userEvent.click(button("Print or save as PDF"));
+    expect(sheets[0]).toContain("3 × 12");
+    expect(sheets[1]).toContain("9 × 12");
+    expect(screen.queryByText(/printed or copied before is out of date/)).toBeNull();
+    await userEvent.click(button("Mark as sent"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent("POST")[1][1]).toEqual({ expected_updated_at: LATER });
+  });
+
+  it("does not copy the text of another version than the one shown", async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(navigator.clipboard, "writeText");
+    marks();
+    renderAt("/orders/o1", routes, MANAGER);
+    const send = await screen.findByRole("button", { name: "Send…" });
+    stored = newer();
+    await user.click(send);
+    await waitFor(() => expect(button("Copy as text")).toBeEnabled());
+    await user.click(button("Copy as text"));
+    expect(await screen.findByText(/printed or copied before is out of date/)).toBeInTheDocument();
+    expect(write).not.toHaveBeenCalled();
+    await waitFor(() => expect(button("Copy as text")).toBeEnabled());
+    await user.click(button("Copy as text"));
+    expect(await screen.findByText(/^Copied/)).toBeInTheDocument();
+    await user.click(button("Mark as sent"));
+    await waitFor(() => expect(sent("POST")).toEqual([["/api/purchase-orders/o1/send", { expected_updated_at: LATER }]]));
+  });
+
+  it("marks an order given by phone without printing or copying, after asking", async () => {
+    marks();
+    await open();
+    await userEvent.click(button("I already sent it another way"));
+    expect(sent("POST")).toEqual([]);
+    const ask = screen.getByRole("dialog", { name: "Mark as sent" });
+    expect(ask).toHaveTextContent("PO-000001");
+    await userEvent.click(within(ask).getByRole("button", { name: "Mark as sent" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("heading", { name: /PO-000001/ })).toHaveTextContent("Sent");
+  });
+
+  it("warns before printing with costs when one is unknown", async () => {
+    stored = order({ total_cost_minor: null, lines: [orderLine(), rice({ pack_cost_minor: null })] });
+    await open();
+    expect(screen.queryByText(/Some costs are unknown/)).toBeNull();
+    await userEvent.click(screen.getByLabelText("Show costs on the printed order"));
+    expect(screen.getByText(/Some costs are unknown/)).toBeInTheDocument();
+  });
+
+  it("says so when the order turns out to be sent or cancelled already", async () => {
     vi.spyOn(window, "print").mockImplementation(() => {});
     backend((path) => {
       if (!path.endsWith("/send")) return undefined;
-      stored = order({ updated_at: LATER, lines: [orderLine({ packs: 9, quantity: 108 })] });
-      throw new ApiError(409, "order_changed", "x");
+      stored = order({ status: "cancelled", updated_at: LATER });
+      throw new ApiError(409, "order_not_draft", "x");
     });
     const dialog = await open();
     await userEvent.click(within(dialog).getByRole("button", { name: "Print or save as PDF" }));
     await userEvent.click(button("Mark as sent"));
-    expect(await screen.findByText(/changed before it was marked as sent/)).toBeInTheDocument();
+    expect(await screen.findByText("The order changed meanwhile. It is now: Cancelled.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(await packs()).toHaveValue("9");
   });
 });
 
@@ -508,5 +639,33 @@ describe("an order that was sent", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("tell the supplier too");
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel order" }));
     await waitFor(() => expect(screen.getByRole("heading", { name: /PO-000001/ })).toHaveTextContent("Cancelled"));
+    expect(sent("POST")).toEqual([["/api/purchase-orders/o1/cancel", { expected_updated_at: "2026-12-20T08:00:00Z" }]]);
+  });
+
+  it("does not cancel as a draft what was sent meanwhile: it says so, and then asks as for a sent order", async () => {
+    let tries = 0;
+    backend((path) => {
+      if (!path.endsWith("/cancel")) return undefined;
+      if (tries++ === 0) {
+        stored = order({ status: "sent", updated_at: LATER, sent_at: LATER });
+        throw new ApiError(409, "order_changed", "x");
+      }
+      return (stored = { ...stored, status: "cancelled", cancelled_at: LATER });
+    });
+    renderAt("/orders/o1", routes, MANAGER);
+    const cancel = async () => {
+      await userEvent.click(await screen.findByRole("button", { name: "Cancel order" }));
+      return screen.getByRole("dialog");
+    };
+    const first = await cancel();
+    expect(first).not.toHaveTextContent("tell the supplier");
+    await userEvent.click(within(first).getByRole("button", { name: "Cancel order" }));
+    expect(await screen.findByText("The order changed meanwhile. It is now: Sent.")).toBeInTheDocument();
+    const second = await cancel();
+    expect(second).toHaveTextContent("tell the supplier too");
+    await userEvent.click(within(second).getByRole("button", { name: "Cancel order" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: /PO-000001/ })).toHaveTextContent("Cancelled"));
+    expect(sent("POST")[1][1]).toEqual({ expected_updated_at: LATER });
+    expect(screen.queryByText(/changed meanwhile/)).toBeNull();
   });
 });

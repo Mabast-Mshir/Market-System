@@ -6386,21 +6386,6 @@
         "title": "OrderPage",
         "type": "object"
       },
-      "OrderSendBody": {
-        "additionalProperties": false,
-        "properties": {
-          "expected_updated_at": {
-            "format": "date-time",
-            "title": "Expected Updated At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "expected_updated_at"
-        ],
-        "title": "OrderSendBody",
-        "type": "object"
-      },
       "OrderSummaryOut": {
         "properties": {
           "closed_short": {
@@ -6494,10 +6479,16 @@
           "text": {
             "title": "Text",
             "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
           }
         },
         "required": [
-          "text"
+          "text",
+          "updated_at"
         ],
         "title": "OrderTextOut",
         "type": "object"
@@ -6554,6 +6545,22 @@
           "expected_updated_at"
         ],
         "title": "OrderUpdateBody",
+        "type": "object"
+      },
+      "OrderVersionBody": {
+        "additionalProperties": false,
+        "description": "The version the caller read: another one is refused with order_changed.",
+        "properties": {
+          "expected_updated_at": {
+            "format": "date-time",
+            "title": "Expected Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_updated_at"
+        ],
+        "title": "OrderVersionBody",
         "type": "object"
       },
       "Outstanding": {
@@ -17590,6 +17597,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderVersionBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -17633,6 +17650,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderVersionBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -17733,7 +17760,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OrderSendBody"
+                "$ref": "#/components/schemas/OrderVersionBody"
               }
             }
           },

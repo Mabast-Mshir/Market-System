@@ -112,22 +112,62 @@ describe("SuggestionsPage", () => {
     expect(screen.getByRole("link", { name: "PO-000009" })).toBeInTheDocument();
   });
 
-  it("sends the same key after a lost answer, and says it was recorded already", async () => {
-    let tries = 0;
-    backend((path) => {
+  /** Takes the ordered lines off the list, as the server does, also when its answer is lost. */
+  function losesAnswer(...answers: (ApiError | object)[]) {
+    backend((path, init) => {
       if (!path.endsWith("/order")) return undefined;
-      if (tries++ === 0) throw new ApiError(503, "http_503", "x");
-      return { ...made, replayed_at: "2026-12-20T08:00:00Z" };
+      const ordered = new Set((init.json as { lines: { product_id: string }[] }).lines.map((ln) => ln.product_id));
+      lines = lines.filter((ln) => !ordered.has(ln.product_id));
+      const next = answers.shift()!;
+      if (next instanceof ApiError) throw next;
+      return next;
+    });
+  }
+
+  it("keeps the lines after a lost answer, sends them again under the same key, and names the order", async () => {
+    lines = [milk, rice]; // nothing else keeps the supplier on the list
+    losesAnswer(new ApiError(503, "http_503", "x"), { ...made, replayed_at: "2026-12-20T08:00:00Z" });
+    renderAt("/", routes, MANAGER);
+    await item("Milk");
+    await userEvent.clear(screen.getByLabelText("Packs: Milk"));
+    await userEvent.type(screen.getByLabelText("Packs: Milk"), "5");
+    await userEvent.click(screen.getByRole("button", { name: /Create order/ }));
+    expect(await screen.findByText(/may have been made already/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
+    expect(screen.getByRole("heading", { name: /Acme Foods/ })).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(expect.arrayContaining(["Milk: 5 packs", "Rice: 2 packs"]));
+    await userEvent.click(screen.getByRole("button", { name: "Send the same order again" }));
+    expect(await screen.findByText(/Already recorded at Dec 20, 2026/)).toHaveTextContent("PO-000009");
+    expect(orders()[0]).toEqual(orders()[1]);
+    expect(screen.queryByRole("button", { name: "Send the same order again" })).toBeNull();
+  });
+
+  it("offers no second order of the same lines while the first is unsure", async () => {
+    // it was not recorded: the lines are still on the list
+    backend((path) => {
+      if (path.endsWith("/order")) throw new ApiError(0, "network_error", "x");
     });
     renderAt("/", routes, MANAGER);
     await item("Milk");
-    const create = () => screen.getByRole("button", { name: /Create order/ });
-    await userEvent.click(create());
-    expect(await screen.findByText(/may have been made all the same/)).toBeInTheDocument();
-    await waitFor(() => expect(create()).toBeEnabled());
-    await userEvent.click(create());
-    expect(await screen.findByText(/Already recorded at Dec 20, 2026/)).toHaveTextContent("PO-000009");
-    expect(orders()[0]).toEqual(orders()[1]);
+    await userEvent.click(screen.getByRole("button", { name: /Create order/ }));
+    await screen.findByRole("button", { name: "Send the same order again" });
+    expect(screen.queryByRole("button", { name: /Create order/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Milk/ })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /Eggs/ })).toBeInTheDocument();
+  });
+
+  it("goes back to the list when the second try is refused", async () => {
+    let tries = 0;
+    backend((path) => {
+      if (!path.endsWith("/order")) return undefined;
+      throw tries++ === 0 ? new ApiError(0, "network_error", "x") : new ApiError(409, "suggestion_outdated", "x", { product_ids: ["p1"] });
+    });
+    renderAt("/", routes, MANAGER);
+    await item("Milk");
+    await userEvent.click(screen.getByRole("button", { name: /Create order/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Send the same order again" }));
+    expect(await screen.findByText(/^Milk/, { selector: "bdi" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Create order/ })).toBeEnabled();
   });
 
   it("marks wrong packs and sends nothing; those of an unticked product do not matter", async () => {

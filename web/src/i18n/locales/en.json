@@ -1904,7 +1904,6 @@
     "notOn": "not on the order",
     "packsFromStored": "Some pack sizes changed. Your packs will be counted in the new sizes.",
     "newer": "Someone else changed this order meanwhile. When you save, you can compare the two.",
-    "moved": "The order changed before it was marked as sent. This is how it is now: check it, and send it again.",
     "add": {
       "label": "Add a product",
       "hint": "Type a name or code, or scan a barcode",
@@ -1931,7 +1930,11 @@
       "refused": "The browser does not allow copying. Copy this text yourself:",
       "printFailed": "Printing could not be started",
       "markHint": "Has the order gone to the supplier? Then mark it. After that it cannot be edited.",
-      "mark": "Mark as sent"
+      "mark": "Mark as sent",
+      "changed": "The order changed meanwhile. Anything printed or copied before is out of date: print or copy it again.",
+      "costsUnknown": "Some costs are unknown. They are left empty on the sheet, and there is no total.",
+      "otherWay": "I already sent it another way",
+      "otherWayText": "Does {{supplier}} already have order {{number}}, by phone for example? After this it cannot be edited."
     },
     "sheet": {
       "title": "Purchase order",
@@ -1949,7 +1952,14 @@
     "unit": {
       "each": "pieces",
       "weight": "kg"
-    }
+    },
+    "expired": {
+      "text": "You were signed out before your changes to this order were saved.",
+      "restore": "Restore what I typed",
+      "forget": "Forget it"
+    },
+    "nowIs": "The order changed meanwhile. It is now: {{status}}.",
+    "dropsTyped": "What you typed and did not save is dropped."
   },
   "suggestions": {
     "title": "Reorder suggestions",
@@ -1963,7 +1973,7 @@
     "capped": "More is needed than one order line can hold. Check the packs and the pack size.",
     "shown": "Showing {{shown}} of {{all}}. Only products shown here are ordered.",
     "created": "The draft is ready. Check it and send it:",
-    "maybe": "The order may have been made all the same. Look for it here:",
+    "maybe": "No answer came, so this order may have been made already. Send the same lines again to find out: no second order is made.",
     "withoutSupplier": "Products without a supplier",
     "withoutSupplierText": "These run low, but have no preferred supplier to order from.",
     "setSupplier": "Set a supplier",
@@ -1985,6 +1995,14 @@
     "products_one": "{{count}} product",
     "products_other": "{{count}} products",
     "create_one": "Create order ({{count}} product)",
-    "create_other": "Create order ({{count}} products)"
+    "create_other": "Create order ({{count}} products)",
+    "sendAgain": "Send the same order again",
+    "unsureLine_one": "{{name}}: {{count}} pack",
+    "unsureLine_other": "{{name}}: {{count}} packs"
+  },
+  "pageFailed": {
+    "title": "Something went wrong on this page",
+    "text": "Reload it to go on. If this happens again, tell the person who looks after the system.",
+    "reload": "Reload"
   }
 }

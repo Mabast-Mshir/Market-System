@@ -81,6 +81,9 @@ def replace(client, order, *lines, **extra):
 
 
 def act(client, order, action, **sent):
+    """Cancelling and closing name the version they are for: the newest one, unless given."""
+    if action in ("cancel", "close-short") and not sent:
+        sent = {"expected_updated_at": fetch(client, order)["updated_at"]}
     return client.post(f"{ORDERS}/{order['id']}/{action}", json=sent or None)
 
 
@@ -221,6 +224,35 @@ def test_cancel_refused_once_received(world, db, clock):
     assert len(audits(db, "purchase_order.cancelled")) == 2
 
 
+def test_cancel_and_close_short_are_for_the_version_that_was_read(world, db, clock):
+    manager, store, acme, milk, *_ = world
+
+    def refused(order, action, code="order_changed"):
+        stale = act(manager, order, action, expected_updated_at=order["updated_at"])
+        error(stale, 409, code)
+
+    draft = create(manager, acme, line(milk))
+    clock.advance(timedelta(minutes=1))
+    edited = ok(replace(manager, draft, line(milk, 5)))
+    refused(draft, "cancel")
+    clock.advance(timedelta(minutes=1))
+    sent = ok(send(manager, edited))
+    refused(edited, "cancel")  # a draft when it was read, and the supplier has it now
+    assert fetch(manager, draft)["status"] == "sent"
+
+    clock.advance(timedelta(minutes=1))
+    receive(db, clock, store, sent, {milk.id: 12})
+    partly = fetch(manager, sent)
+    refused(sent, "cancel", "order_has_receipts")
+    clock.advance(timedelta(minutes=1))
+    receive(db, clock, store, sent, {milk.id: 12})  # still partly received, but more came
+    refused(partly, "close-short")
+    now = fetch(manager, sent)
+    closed = act(manager, now, "close-short", expected_updated_at=now["updated_at"])
+    assert ok(closed)["closed_short"] is True
+    error(manager.post(f"{ORDERS}/{draft['id']}/cancel", json={}), 422, "invalid_request")
+
+
 def test_on_order_counts_open_orders_only(world, db, clock):
     manager, store, acme, milk, rice, eggs = world
 
@@ -323,7 +355,9 @@ def test_order_text_has_no_costs(world, db, clock):
     arabic = orders.order_text(db.get(PurchaseOrder, UUID(order["id"])), "ar")
     assert "أمر شراء PO-000001" in arabic and "التاريخ المتوقع: 2026-12-21" in arabic
     assert "AC-MILK – حليب – 3 × 12" in arabic and "Rice" in arabic
-    assert ok(manager.get(f"{ORDERS}/{order['id']}/text"))["text"] == arabic
+    read = ok(manager.get(f"{ORDERS}/{order['id']}/text"))
+    assert read["text"] == arabic
+    assert read["updated_at"] == fetch(manager, order)["updated_at"]  # of which version it is
 
 
 def test_replayed_create_makes_one_order(world, db, clock):
@@ -678,7 +712,7 @@ def test_one_of_two_moves_on_a_draft_wins(committed, app_engine, clock, first):
         if first == "send":
             send_it(s)
         else:
-            orders.cancel_order(system_ctx(s, clock, committed["store"]), order_id)
+            orders.cancel_order(system_ctx(s, clock, committed["store"]), order_id, read_at)
         assert beside(app_engine, s, send_it) == ["order_not_draft"]
 
 

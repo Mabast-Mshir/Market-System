@@ -8,10 +8,12 @@ import { StackTable } from "../../components/StackTable";
 import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
 import { formatDateTime, formatDay, formatMoney, formatQuantity } from "../../lib/format";
+import { forgetUnsavedWork, unsavedWork } from "../../lib/unsavedWork";
+import { useMounted } from "../../lib/useMounted";
 import { displayName, type UnitType } from "../products/types";
 import { displayQuantity } from "../stock/display";
 import { OrderActions } from "./OrderActions";
-import { OrderEditor } from "./OrderEditor";
+import { OrderEditor, pageOf, type Typed } from "./OrderEditor";
 import { lineTotal } from "./orderForm";
 import { SendDialog } from "./SendDialog";
 import { StatusBadge } from "./StatusBadge";
@@ -87,6 +89,66 @@ function OrderView({ order }: { order: Order }) {
   );
 }
 
+/** What this user typed on this page before the session expired. */
+function useExpiredWork(id: string | undefined) {
+  const me = useAuth().me!;
+  const [offered, setOffered] = useState(() => unsavedWork(me.id, me.store.id, pageOf(id)) as Typed | null);
+  const [restored, setRestored] = useState<Typed>();
+  return {
+    offered,
+    restored,
+    take(restore: boolean) {
+      if (restore && offered) setRestored(offered);
+      setOffered(null);
+      forgetUnsavedWork();
+    },
+  };
+}
+
+function ExpiredWork({ work, onRestore }: { work: ReturnType<typeof useExpiredWork>; onRestore?: () => void }) {
+  const { t } = useTranslation();
+  if (!work.offered) return null;
+  return (
+    <div role="status" className="banner banner--warning">
+      <p>{t("orders.expired.text")}</p>
+      <div className="row-actions">
+        <button
+          type="button"
+          className="btn btn--primary"
+          onClick={() => {
+            work.take(true);
+            onRestore?.();
+          }}
+        >
+          {t("orders.expired.restore")}
+        </button>
+        <button type="button" className="btn" onClick={() => work.take(false)}>{t("orders.expired.forget")}</button>
+      </div>
+    </div>
+  );
+}
+
+function NewOrder() {
+  const { t } = useTranslation();
+  const [dirty, setDirty] = useState(false);
+  const expired = useExpiredWork(undefined);
+  return (
+    <>
+      <h1>{t("orders.new")}</h1>
+      {!dirty && <ExpiredWork work={expired} />}
+      <OrderEditor
+        key={expired.restored ? "restored" : "new"}
+        order={null}
+        restored={expired.restored}
+        onDirty={setDirty}
+        onStored={ignore}
+        onProblem={ignore}
+      />
+    </>
+  );
+}
+const ignore = () => {};
+
 function StoredOrder({ id }: { id: string }) {
   const { t } = useTranslation();
   const { me, can } = useAuth();
@@ -102,6 +164,10 @@ function StoredOrder({ id }: { id: string }) {
   }, []);
   const [dirty, setDirty] = useState(false);
   const [sheet, setSheet] = useState(false);
+  /** Why something was not done, and the version it is about: with another one it goes. */
+  const [problem, setProblem] = useState<{ text: string; version?: string } | null>(null);
+  const mounted = useMounted();
+  const expired = useExpiredWork(id);
   const title = useRef<HTMLHeadingElement>(null);
 
   const query = useQuery({
@@ -110,11 +176,22 @@ function StoredOrder({ id }: { id: string }) {
   });
   const order = query.data;
   const onStored = useCallback((now: Order) => {
-    setDirty(false);
-    queryClient.setQueryData(["orders", "detail", now.id], now);
     void queryClient.invalidateQueries({ queryKey: ["orders", "list"] });
     void queryClient.invalidateQueries({ queryKey: ["suggestions"] });
-  }, [queryClient]);
+    if (!mounted.current) return void queryClient.invalidateQueries({ queryKey: ["orders", "detail", now.id] });
+    setProblem(null);
+    setDirty(false);
+    queryClient.setQueryData(["orders", "detail", now.id], now);
+  }, [queryClient, mounted]);
+  // What is typed stays, also when the order moved on: only the order as read is replaced.
+  const onProblem = useCallback((e: unknown, now: Order | null) => {
+    if (!mounted.current) return;
+    if (now) queryClient.setQueryData(["orders", "detail", now.id], now);
+    setProblem({
+      text: now ? t("orders.nowIs", { status: t(`orders.statuses.${now.closed_short ? "closed_short" : now.status}`) }) : apiErrorText(e),
+      version: (now ?? queryClient.getQueryData<Order>(["orders", "detail", id]))?.updated_at,
+    });
+  }, [queryClient, mounted, t, id]);
 
   // The buttons that moved the order on are gone: back to its heading, which says where it stands.
   const status = order?.status;
@@ -149,15 +226,24 @@ function StoredOrder({ id }: { id: string }) {
           </ul>
         </div>
       )}
+      {problem?.version === order.updated_at && <p role="alert" className="banner banner--warning">{problem.text}</p>}
+      {manage && !dirty && <ExpiredWork work={expired} onRestore={() => setDirty(true)} />}
       {editing ? (
-        <OrderEditor order={order} onDirty={setDirty} onStored={onStored} />
+        <OrderEditor
+          key={expired.restored ? "restored" : "stored"}
+          order={order}
+          restored={expired.restored}
+          onDirty={setDirty}
+          onStored={onStored}
+          onProblem={onProblem}
+        />
       ) : (
         <>
           <OrderView order={order} />
           {manage && (order.status === "sent" || order.status === "partly_received") && (
             <p><button type="button" className="btn" onClick={() => setSheet(true)}>{t("orders.send.again")}</button></p>
           )}
-          {manage && <OrderActions order={order} dirty={false} onChanged={onStored} />}
+          {manage && <OrderActions order={order} dirty={false} onChanged={onStored} onProblem={onProblem} />}
           {sheet && <SendDialog order={order} onClose={() => setSheet(false)} />}
         </>
       )}
@@ -172,14 +258,10 @@ export function OrderPage() {
     <section>
       <p><Link to="/orders" className="row-link">{t("orders.back")}</Link></p>
       {id === undefined ? (
-        <>
-          <h1>{t("orders.new")}</h1>
-          <OrderEditor key="new" order={null} onDirty={ignore} onStored={ignore} />
-        </>
+        <NewOrder key="new" />
       ) : (
         <StoredOrder key={id} id={id} />
       )}
     </section>
   );
 }
-const ignore = () => {};

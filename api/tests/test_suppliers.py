@@ -866,6 +866,11 @@ def test_searching_what_a_supplier_sells(world, db, clock, client_as):
     assert found(BARCODE) == found(CASE) == found("ac_9") == found(" milk-1 ") == ["MILK-1"]
     assert found("ACx9") == found("%") == []  # what was typed, not a pattern
     assert found("") == ["MILK-1", "RICE-1"] and found("", limit=1) == ["MILK-1"]
+    # a code that is some product's comes first and alone, whatever else has it in its name
+    named = make_product(db, clock, store, sku="A-1", name={"en": f"Box {BARCODE} {CASE}"})
+    put_product(manager, acme, named)
+    assert found(BARCODE) == found(CASE) == ["MILK-1"]
+    assert found("box") == ["A-1"]
     assert search(manager, acme, "milk").json()[0]["pack_cost_minor"] == 600
     clerk = client_as("stock_clerk")
     assert search(clerk, acme, "milk").json()[0]["pack_cost_minor"] is None

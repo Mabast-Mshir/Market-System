@@ -12,6 +12,7 @@ import { SupplierPage } from "../features/suppliers/SupplierPage";
 import { SUPPLIER_READ } from "../features/suppliers/types";
 import { useAuth } from "./auth";
 import { allowed, menuFor } from "./menu";
+import { PageFailed } from "./PageFailed";
 import { Shell } from "./Shell";
 
 /** Fallback for a signed-in user whose role has no screens. */
@@ -73,6 +74,6 @@ function Pages() {
 
 /** A data router with one route: only such a router can hold a navigation back (LeaveGuard). */
 export function App() {
-  const [router] = useState(() => createBrowserRouter([{ path: "*", element: <Pages /> }]));
+  const [router] = useState(() => createBrowserRouter([{ path: "*", element: <Pages />, errorElement: <PageFailed /> }]));
   return <RouterProvider router={router} />;
 }

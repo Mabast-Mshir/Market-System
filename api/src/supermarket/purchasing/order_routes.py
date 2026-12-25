@@ -54,7 +54,9 @@ class OrderUpdateBody(BaseModel):
     expected_updated_at: AwareDatetime
 
 
-class OrderSendBody(BaseModel):
+class OrderVersionBody(BaseModel):
+    """The version the caller read: another one is refused with order_changed."""
+
     model_config = ConfigDict(extra="forbid")
 
     expected_updated_at: AwareDatetime
@@ -136,6 +138,7 @@ class OrderPage(BaseModel):
 
 class OrderTextOut(BaseModel):
     text: str
+    updated_at: datetime  # of the version the text is of
 
 
 def _sees_costs(ctx: Ctx) -> bool:
@@ -257,18 +260,18 @@ def update_order(order_id: UUID, body: OrderUpdateBody, ctx: ManageCtx) -> Order
 
 
 @router.post("/{order_id}/send")
-def send_order(order_id: UUID, body: OrderSendBody, ctx: ManageCtx) -> OrderOut:
+def send_order(order_id: UUID, body: OrderVersionBody, ctx: ManageCtx) -> OrderOut:
     return order_out(ctx, orders.send_order(ctx, order_id, body.expected_updated_at))
 
 
 @router.post("/{order_id}/cancel")
-def cancel_order(order_id: UUID, ctx: ManageCtx) -> OrderOut:
-    return order_out(ctx, orders.cancel_order(ctx, order_id))
+def cancel_order(order_id: UUID, body: OrderVersionBody, ctx: ManageCtx) -> OrderOut:
+    return order_out(ctx, orders.cancel_order(ctx, order_id, body.expected_updated_at))
 
 
 @router.post("/{order_id}/close-short")
-def close_short(order_id: UUID, ctx: ManageCtx) -> OrderOut:
-    return order_out(ctx, orders.close_short(ctx, order_id))
+def close_short(order_id: UUID, body: OrderVersionBody, ctx: ManageCtx) -> OrderOut:
+    return order_out(ctx, orders.close_short(ctx, order_id, body.expected_updated_at))
 
 
 @router.post("/{order_id}/copy", status_code=201)
@@ -281,4 +284,4 @@ def copy_order(order_id: UUID, body: OrderCopyBody, ctx: ManageCtx) -> OrderMade
 def order_text(order_id: UUID, ctx: ManageCtx) -> OrderTextOut:
     order = orders.get_order(ctx, order_id)
     locale = get_store(ctx.session, order.store_id).default_locale
-    return OrderTextOut(text=orders.order_text(order, locale))
+    return OrderTextOut(text=orders.order_text(order, locale), updated_at=order.updated_at)

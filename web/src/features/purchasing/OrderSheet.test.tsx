@@ -29,10 +29,11 @@ describe("OrderSheet", () => {
     expect(screen.getByRole("row", { name: /Order total/ })).toHaveTextContent("$38.00");
   });
 
-  it("says that a cost is missing, and gives no sum of the others", () => {
-    show({ costs: true, order: order({ lines: [orderLine(), rice({ pack_cost_minor: null })], total_cost_minor: null }) });
-    expect(screen.getByRole("row", { name: /Order total/ })).toHaveTextContent("cost missing");
-    expect(screen.getByRole("row", { name: /Order total/ })).not.toHaveTextContent("$");
+  it("leaves an unknown cost empty and gives no total (R67)", () => {
+    const { container } = show({ costs: true, order: order({ lines: [orderLine(), rice({ pack_cost_minor: null })], total_cost_minor: null }) });
+    expect(cells(/Milk/).slice(-2)).toEqual(["$6.00", "$18.00"]);
+    expect(cells(/Rice/).slice(-2)).toEqual(["—", "—"]);
+    expect(container).not.toHaveTextContent(/missing|Order total/);
   });
 
   it("is in the shop's language, whatever the user's is", () => {

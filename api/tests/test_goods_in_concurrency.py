@@ -55,6 +55,11 @@ def sent_order(app_engine, clock, world, packs):
         return order.id
 
 
+def version_of(app_engine, order_id):
+    with Session(app_engine) as s:
+        return s.get(PurchaseOrder, order_id).updated_at
+
+
 def together(app_engine, *actions):
     """Each action on its own connection, all at once: their answers, or what they raised."""
     barrier = threading.Barrier(len(actions), timeout=10)
@@ -203,7 +208,12 @@ def test_cancelling_an_order_and_posting_its_delivery(
         order_id = sent_order(app_engine, clock, committed, 2)
         line = (committed["product"], 6, {})
         receipt_id = draft(app_engine, clock, committed, line, order_id=order_id)
-        cancel = acting(clock, committed, lambda c, o=order_id: orders.cancel_order(c, o).status)
+        read_at = version_of(app_engine, order_id)
+        cancel = acting(
+            clock,
+            committed,
+            lambda c, o=order_id, at=read_at: orders.cancel_order(c, o, at).status,
+        )
         post = poster(clock, committed, receipt_id)
         first, second = (cancel, post) if cancel_first else (post, cancel)
         with Session(app_engine) as s:
@@ -228,7 +238,8 @@ def test_closing_an_order_short_and_posting_its_delivery(
         draft(app_engine, clock, committed, (product, 6, {}), order_id=order_id) for _ in range(2)
     )
     assert together(app_engine, poster(clock, committed, begun))[0][0] == "GR-000001"
-    close = acting(clock, committed, lambda c: orders.close_short(c, order_id).status)
+    read_at = version_of(app_engine, order_id)
+    close = acting(clock, committed, lambda c: orders.close_short(c, order_id, read_at).status)
     post = poster(clock, committed, rest)
     with Session(app_engine) as s:
         if close_first:

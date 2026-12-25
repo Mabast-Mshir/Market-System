@@ -15,17 +15,19 @@ type Props = { order: Order; store: Store; costs: boolean; now: Date };
 
 /**
  * The order as the supplier gets it, on A4 and in the shop's language. The number is in the head
- * of the table, which every page repeats. Notes are for the shop only and stay off it. Rendered to
+ * of the table, which every page repeats. Notes are for the shop only and stay off it, and an
+ * unknown cost is an empty cell: that it is missing is no business of the supplier. Rendered to
  * static markup for printing, so it holds no state and uses no context.
  */
 export function OrderSheet({ order, store, costs, now }: Props) {
   const locale = usableLocale(store.default_locale);
   const t = i18next.getFixedT(locale);
   const money = (minor: number | null) =>
-    minor === null ? t("orders.costMissing") : formatMoney(minor, store.currency_exponent, store.currency_code, locale);
+    minor === null ? "—" : formatMoney(minor, store.currency_exponent, store.currency_code, locale);
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: store.timezone })
     .format(order.sent_at ? new Date(order.sent_at) : now);
   const priced = order.lines.map((ln) => ({ packs: ln.packs, cost: ln.pack_cost_minor }));
+  const total = costs ? orderTotal(priced) : null; // left out when a cost is unknown
   const columns = costs ? 7 : 5;
   return (
     <article className="order-sheet" dir={isRtl(locale) ? "rtl" : "ltr"} lang={locale}>
@@ -71,10 +73,10 @@ export function OrderSheet({ order, store, costs, now }: Props) {
               </tr>
             );
           })}
-          {costs && (
+          {total !== null && (
             <tr className="order-sheet__total">
               <th colSpan={columns - 1} scope="row">{t("orders.total")}</th>
-              <td className="num">{money(orderTotal(priced))}</td>
+              <td className="num">{money(total)}</td>
             </tr>
           )}
         </tbody>

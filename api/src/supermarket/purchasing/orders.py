@@ -674,12 +674,14 @@ def send_order(ctx: Ctx, order_id: UUID, expected_updated_at: datetime) -> Purch
     )
 
 
-def cancel_order(ctx: Ctx, order_id: UUID) -> PurchaseOrder:
+def cancel_order(ctx: Ctx, order_id: UUID, expected_updated_at: datetime) -> PurchaseOrder:
+    """Cancel an order, as the caller read it: a draft that was sent meanwhile is another case."""
     order = lock_order(ctx, order_id)
     if order.status == "cancelled":
         raise Conflict("The order is already cancelled", code="order_not_open")
     if order.status not in ("draft", "sent") or any(ln.quantity_received for ln in order.lines):
         raise Conflict("Goods were received on this order", code="order_has_receipts")
+    _require_unchanged(order, expected_updated_at)
     now = ctx.clock.now()
     return _move(
         ctx,
@@ -692,11 +694,12 @@ def cancel_order(ctx: Ctx, order_id: UUID) -> PurchaseOrder:
     )
 
 
-def close_short(ctx: Ctx, order_id: UUID) -> PurchaseOrder:
-    """Stop waiting for the rest of a partly received order."""
+def close_short(ctx: Ctx, order_id: UUID, expected_updated_at: datetime) -> PurchaseOrder:
+    """Stop waiting for the rest of a partly received order, as the caller read it."""
     order = lock_order(ctx, order_id)
     if order.status != "partly_received":
         raise Conflict("The order is not partly received", code="order_not_partly_received")
+    _require_unchanged(order, expected_updated_at)
     now = ctx.clock.now()
     return _move(
         ctx,
@@ -712,7 +715,8 @@ def close_short(ctx: Ctx, order_id: UUID) -> PurchaseOrder:
 
 def refresh_status(order: PurchaseOrder, now: datetime) -> None:
     """Sent, partly received or received, as the lines of a locked order say. A draft, a
-    cancelled order and one closed short stay as they are."""
+    cancelled order and one closed short stay as they are. What was received changed, so the
+    order is another version also when its status is the same."""
     if order.status in ("draft", "cancelled") or order.closed_short:
         return
     if all(ln.quantity_received >= ln.quantity_ordered for ln in order.lines):
@@ -724,7 +728,7 @@ def refresh_status(order: PurchaseOrder, now: datetime) -> None:
     if status != order.status:
         order.status = status
         order.closed_at = now if status == "received" else None
-        order.updated_at = now
+    order.updated_at = now
 
 
 # ---- the message to the supplier --------------------------------------------------------------

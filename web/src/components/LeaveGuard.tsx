@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useBlocker } from "react-router-dom";
 import { Dialog } from "./Dialog";
@@ -13,43 +13,60 @@ export function leaveSafely(go: Go): void {
 }
 
 /**
- * While `when` holds, leaving the page asks first: following a link, the browser's Back button,
- * signing out, and (in the browser's own words) closing or reloading the tab.
- * `passes` lets the page itself move on, once what was typed is saved.
+ * While `unsaved` holds, leaving the page asks first: following a link, the browser's Back button,
+ * signing out, and (in the browser's own words) closing or reloading the tab. When all is saved
+ * while it asks, the user goes on to where they were heading. `question` belongs on the page.
  */
-export function LeaveGuard({ when, passes }: { when: boolean; passes: { current: boolean } }) {
+export function useLeaveGuard(unsaved: boolean): {
+  question: ReactNode;
+  /** All is saved and the page itself wants to move on. False if the user is already leaving. */
+  release: () => boolean;
+} {
   const { t } = useTranslation();
   const [waiting, setWaiting] = useState<{ go: Go } | null>(null);
-  const on = useRef(when);
-  on.current = when;
+  const released = useRef(false);
+  const on = useRef(unsaved);
+  on.current = unsaved;
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      on.current && !passes.current && currentLocation.pathname !== nextLocation.pathname,
+      on.current && !released.current && currentLocation.pathname !== nextLocation.pathname,
   );
+  const asking = blocker.state === "blocked" || waiting !== null;
 
   useEffect(() => {
-    if (!when) return;
+    if (!unsaved) return;
     const unload = (e: BeforeUnloadEvent) => e.preventDefault();
-    const ask = (go: Go) => setWaiting({ go });
+    const ask = (go: Go) => (released.current ? go() : setWaiting({ go }));
     window.addEventListener("beforeunload", unload);
     guard = ask;
     return () => {
       window.removeEventListener("beforeunload", unload);
       if (guard === ask) guard = null;
     };
-  }, [when]);
+  }, [unsaved]);
 
-  if (blocker.state !== "blocked" && !waiting) return null;
+  const leave = () => {
+    setWaiting(null);
+    if (waiting) waiting.go();
+    else if (blocker.state === "blocked") blocker.proceed();
+  };
   const stay = () => {
     setWaiting(null);
     if (blocker.state === "blocked") blocker.reset();
   };
-  const leave = () => {
-    setWaiting(null);
-    if (blocker.state === "blocked") blocker.proceed();
-    else waiting?.go();
-  };
-  return (
+  const now = useRef({ asking, leave });
+  now.current = { asking, leave };
+  useEffect(() => {
+    if (!unsaved && asking) now.current.leave();
+  }, [unsaved, asking]);
+  const release = useCallback(() => {
+    released.current = true;
+    if (!now.current.asking) return true;
+    now.current.leave();
+    return false;
+  }, []);
+
+  const question = asking && unsaved ? (
     <Dialog title={t("leave.title")} onClose={stay}>
       <p>{t("leave.text")}</p>
       <div className="toolbar">
@@ -57,5 +74,6 @@ export function LeaveGuard({ when, passes }: { when: boolean; passes: { current:
         <button type="button" className="btn" onClick={leave}>{t("leave.go")}</button>
       </div>
     </Dialog>
-  );
+  ) : null;
+  return { question, release };
 }

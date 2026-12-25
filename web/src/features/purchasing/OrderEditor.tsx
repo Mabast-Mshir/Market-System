@@ -6,13 +6,15 @@ import { ApiError, apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { Changed, type Difference } from "../../components/Changed";
 import { Field } from "../../components/Field";
-import { LeaveGuard } from "../../components/LeaveGuard";
+import { useLeaveGuard } from "../../components/LeaveGuard";
 import { StackTable } from "../../components/StackTable";
 import { apiErrorText } from "../../lib/errors";
 import { useFocusInvalid } from "../../lib/focus";
 import { amountExample, formatDay, formatMoney, formatQuantity } from "../../lib/format";
 import { isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
+import { useUnsavedWork } from "../../lib/unsavedWork";
+import { useMounted } from "../../lib/useMounted";
 import { displayName, type UnitType } from "../products/types";
 import { displayQuantity } from "../stock/display";
 import { useAllSuppliers } from "../suppliers/useAllSuppliers";
@@ -27,6 +29,10 @@ import { SendDialog } from "./SendDialog";
 import type { Order, OrderMade } from "./types";
 
 type Column = "packs" | "pack" | "cost";
+/** What is typed over which version (null: a new order). */
+export type Typed = { base: Order | null; draft: OrderDraft };
+/** The name of an order's page in unsavedWork.ts. */
+export const pageOf = (orderId: string | undefined) => `order:${orderId ?? "new"}`;
 type Saved = { saved: Order; replayedAt?: string | null } | { conflict: Order };
 
 const Cell = memo(function Cell({ id, column, value, unit, label, error, onEdit }: {
@@ -65,11 +71,15 @@ const Cell = memo(function Cell({ id, column, value, unit, label, error, onEdit 
  * A new order (`order` null) or a draft. `order` is the newest version read: the form takes it
  * over while nothing is typed. What is typed is given up only when the user says so.
  */
-export function OrderEditor({ order, onDirty, onStored }: {
+export function OrderEditor({ order, restored, onDirty, onStored, onProblem }: {
   order: Order | null;
+  /** What was typed before the session expired: the form goes on from it. */
+  restored?: Typed;
   onDirty: (dirty: boolean) => void;
   /** The stored order changed, and nothing typed is left over. */
   onStored: (order: Order) => void;
+  /** Something was not done; `now` is the order as it is, if it was read again. */
+  onProblem: (problem: unknown, now: Order | null) => void;
 }) {
   const { t, i18n } = useTranslation();
   const { me, can } = useAuth();
@@ -83,22 +93,24 @@ export function OrderEditor({ order, onDirty, onStored }: {
   const suppliers = useAllSuppliers();
 
   /** The version the form started from. */
-  const [base, setBase] = useState(order);
-  const [draft, setDraft] = useState<OrderDraft>(() => draftOf(order));
+  const [base, setBase] = useState(restored ? restored.base : order);
+  const [draft, setDraft] = useState<OrderDraft>(() => restored?.draft ?? draftOf(order));
   const latest = useRef(draft);
   latest.current = draft;
   const [conflict, setConflict] = useState<Order | null>(null);
   const [invalid, setInvalid] = useState<{ supplier: boolean } | null>(null);
   const [sending, setSending] = useState(false);
-  /** The order changed between giving it out and marking it as sent. */
-  const [moved, setMoved] = useState(false);
-  const passes = useRef(false);
+  const mounted = useMounted();
   const form = useRef<HTMLFormElement>(null);
   const linesTitle = useRef<HTMLHeadingElement>(null);
 
   const baseShown = useMemo(() => shownAs(draftOf(base), exponent), [base, exponent]);
   const dirty = shownAs(draft, exponent) !== baseShown;
   useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  const leaving = useLeaveGuard(dirty);
+  useUnsavedWork(
+    dirty ? { userId: me!.id, storeId: store.id, page: pageOf(base?.id), value: { base, draft } satisfies Typed } : null,
+  );
 
   const values = draft.lines.map((ln) => readLine(ln, exponent));
   const name = (row: { name: Record<string, string> }) => displayName(row.name, store.default_locale);
@@ -122,12 +134,13 @@ export function OrderEditor({ order, onDirty, onStored }: {
     onSuccess: (result, { over, sent, then }) => {
       if ("conflict" in result) return setConflict(result.conflict);
       const { saved, replayedAt } = result;
+      // The form is gone, perhaps with the user: whoever is here now reads the order afresh.
+      if (!mounted.current) return void queryClient.invalidateQueries({ queryKey: ["orders"] });
       queryClient.setQueryData(["orders", "detail", saved.id], saved);
       void queryClient.invalidateQueries({ queryKey: ["orders", "list"] });
       void queryClient.invalidateQueries({ queryKey: ["suggestions"] });
       if (over === null) {
-        passes.current = true;
-        void navigate(`/orders/${saved.id}`, { replace: true, state: { made: "created", replayedAt: replayedAt ?? null } });
+        if (leaving.release()) void navigate(`/orders/${saved.id}`, { replace: true, state: { made: "created", replayedAt: replayedAt ?? null } });
         return;
       }
       setBase(saved);
@@ -186,7 +199,6 @@ export function OrderEditor({ order, onDirty, onStored }: {
     if (body) save.mutate({ body, over: base, sent: shownAs(draft, exponent), then });
   }
   function send() {
-    setMoved(false);
     if (dirty) submit(() => setSending(true));
     else setSending(true);
   }
@@ -197,22 +209,29 @@ export function OrderEditor({ order, onDirty, onStored }: {
     save.mutate({ body: bodyOf(mine, costs, exponent), over: stored, sent: shownAs(mine, exponent) });
   }
 
-  async function mark() {
+  /** The draft as it is now, taken over by the form; null if it is no draft any more. */
+  async function reread(): Promise<Order | null> {
+    const now = await apiFetch<Order>(`/api/purchase-orders/${base!.id}`);
+    if (!mounted.current) return null;
+    if (now.status !== "draft") {
+      onProblem(null, now);
+      return null;
+    }
+    startFrom(now);
+    onStored(now);
+    return now;
+  }
+  async function mark(version: Order): Promise<Order | null> {
     try {
-      const sent = await apiFetch<Order>(`/api/purchase-orders/${base!.id}/send`, {
+      const sent = await apiFetch<Order>(`/api/purchase-orders/${version.id}/send`, {
         method: "POST",
-        json: { expected_updated_at: base!.updated_at },
+        json: { expected_updated_at: version.updated_at },
       });
       onStored(sent);
+      return null;
     } catch (e) {
       if (!(e instanceof ApiError) || (e.code !== "order_changed" && e.code !== "order_not_draft")) throw e;
-      const now = await apiFetch<Order>(`/api/purchase-orders/${base!.id}`);
-      setSending(false);
-      if (now.status === "draft") {
-        startFrom(now);
-        setMoved(true);
-      }
-      onStored(now);
+      return reread();
     }
   }
 
@@ -254,7 +273,7 @@ export function OrderEditor({ order, onDirty, onStored }: {
     });
     return (
       <section className="card" aria-label={t("orders.changedTitle")}>
-        <LeaveGuard when={dirty} passes={passes} />
+        {leaving.question}
         <Changed
           key={conflict.updated_at}
           note={open ? t("orders.changedNote") : t("orders.movedOnNote", { status: t(`orders.statuses.${conflict.status}`) })}
@@ -355,7 +374,7 @@ export function OrderEditor({ order, onDirty, onStored }: {
 
   return (
     <>
-      <LeaveGuard when={dirty} passes={passes} />
+      {leaving.question}
       <form
         ref={form}
         noValidate
@@ -368,7 +387,6 @@ export function OrderEditor({ order, onDirty, onStored }: {
         {/* A new order moves on to its own page once it is saved: nothing can be typed until then. */}
         <fieldset className="plain" disabled={save.isPending && base === null}>
           {newer && dirty && <p role="status" className="banner banner--warning">{t("orders.newer")}</p>}
-          {moved && !dirty && <p role="alert" className="banner banner--warning">{t("orders.moved")}</p>}
           <div className="card section">
             <Field
               label={t("orders.supplier")}
@@ -426,8 +444,8 @@ export function OrderEditor({ order, onDirty, onStored }: {
           )}
         </div>
       </form>
-      {base && <OrderActions order={base} dirty={dirty} onChanged={onStored} />}
-      {sending && base && <SendDialog order={base} onMark={mark} onClose={() => setSending(false)} />}
+      {base && <OrderActions order={newer ? order : base} dirty={dirty} onChanged={onStored} onProblem={onProblem} />}
+      {sending && base && <SendDialog order={base} draft={{ mark, reread }} onClose={() => setSending(false)} />}
     </>
   );
 }

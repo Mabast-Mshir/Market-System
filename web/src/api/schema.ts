@@ -4905,14 +4905,6 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
-        /** OrderSendBody */
-        OrderSendBody: {
-            /**
-             * Expected Updated At
-             * Format: date-time
-             */
-            expected_updated_at: string;
-        };
         /** OrderSummaryOut */
         OrderSummaryOut: {
             /** Closed Short */
@@ -4954,6 +4946,11 @@ export interface components {
         OrderTextOut: {
             /** Text */
             text: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * OrderUpdateBody
@@ -4976,6 +4973,17 @@ export interface components {
              * Format: uuid
              */
             supplier_id: string;
+        };
+        /**
+         * OrderVersionBody
+         * @description The version the caller read: another one is refused with order_changed.
+         */
+        OrderVersionBody: {
+            /**
+             * Expected Updated At
+             * Format: date-time
+             */
+            expected_updated_at: string;
         };
         /** Outstanding */
         Outstanding: {
@@ -10123,7 +10131,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderVersionBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -10154,7 +10166,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderVersionBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -10222,7 +10238,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OrderSendBody"];
+                "application/json": components["schemas"]["OrderVersionBody"];
             };
         };
         responses: {

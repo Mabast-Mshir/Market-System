@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { ApiError, apiFetch } from "../api/client";
 import { setSessionExpiredHandler } from "../api/queryClient";
 import { initI18n } from "../i18n";
+import { forgetUnsavedWork, keepUnsavedWork } from "../lib/unsavedWork";
 import { clearSessionKeys } from "./clearKeys";
 import { AuthContext, type AuthValue, type Me } from "./auth";
 
@@ -40,6 +41,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       setSessionExpiredHandler(() => {
+        keepUnsavedWork();
         queryClient.clear();
         setMe(null);
       }),
@@ -49,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (username: string, password: string) => {
       const current = await apiFetch<Me>("/api/auth/login", { method: "POST", json: { username, password } });
+      forgetUnsavedWork(current.id); // but not this user's own
       await applyStoreLocale(current);
       setMe(current);
     },
@@ -63,6 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       // Whatever the server said, this browser no longer shows the user's data.
       queryClient.clear();
+      forgetUnsavedWork();
       clearSessionKeys(); // the next user never resends this one's requests
       setMe(null);
     }

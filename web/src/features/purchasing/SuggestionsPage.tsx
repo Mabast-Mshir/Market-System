@@ -10,6 +10,7 @@ import { useFocusInvalid } from "../../lib/focus";
 import { formatDateTime } from "../../lib/format";
 import { isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
+import { useMounted } from "../../lib/useMounted";
 import { displayName } from "../products/types";
 import { displayQuantity } from "../stock/display";
 import { parseBaseUnits } from "../stock/quantity";
@@ -50,10 +51,13 @@ function MoreButton({ query }: { query: ReturnType<typeof useSuggested> }) {
 /** What the user changed on a suggestion. A tick holds only while the product's being on a draft
  *  does: one that came onto a draft since is not ordered twice by an old tick. */
 type Edit = { packs?: string; tick?: { on: boolean; drafted: boolean } };
+/** Lines that were sent without an answer: perhaps ordered, and then off the list. */
+type Unsure = { product_id: string; name: string; packs: number }[];
 
 function SupplierSection({ supplier, startOpen, onOrdered, refresh }: {
   supplier: SuggestedSupplier;
   startOpen: boolean;
+  /** Lines were ordered, or perhaps: the section stays although its products may leave the list. */
   onOrdered: () => void;
   refresh: { run: () => void; busy: boolean };
 }) {
@@ -66,13 +70,15 @@ function SupplierSection({ supplier, startOpen, onOrdered, refresh }: {
   const [open, setOpen] = useState(startOpen);
   const [edits, setEdits] = useState<ReadonlyMap<string, Edit>>(new Map());
   const [invalid, setInvalid] = useState<object | null>(null);
+  const [unsure, setUnsure] = useState<Unsure | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const outcome = useRef<HTMLParagraphElement>(null);
   useFocusInvalid(body, invalid);
   const query = useSuggested(supplier.supplier_id, open);
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
 
-  const rows = items.map((s) => {
+  const waiting = new Set(unsure?.map((ln) => ln.product_id));
+  const rows = items.filter((s) => !waiting.has(s.product_id)).map((s) => {
     const edit = edits.get(s.product_id);
     const drafted = s.drafts.length > 0;
     const text = edit?.packs ?? String(s.packs ?? "");
@@ -98,8 +104,16 @@ function SupplierSection({ supplier, startOpen, onOrdered, refresh }: {
         apiFetch<OrderMade>(`/api/purchase-suggestions/${supplier.supplier_id}/order`, { method: "POST", json: { lines, idempotency_key } })),
     onSuccess: (_, lines) => {
       onOrdered();
+      setUnsure(null);
       setEdits((all) => new Map([...all].filter(([product]) => !lines.some((ln) => ln.product_id === product))));
       void queryClient.invalidateQueries({ queryKey: ["orders"] });
+    },
+    onError: (e, lines) => {
+      if (isUnknownOutcome(e)) {
+        onOrdered();
+        setUnsure(lines.map((ln) => ({ ...ln, name: names.current.get(ln.product_id) ?? "" })));
+        // Turned away at the door (signed out, say), a second try tells nothing about the first.
+      } else if (!(e instanceof ApiError && (e.status === 401 || e.status === 403))) setUnsure(null);
     },
     // Ordered or refused, the list may be another one now.
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["suggestions"] }),
@@ -181,12 +195,27 @@ function SupplierSection({ supplier, startOpen, onOrdered, refresh }: {
         {order.isError && (
           <div role="alert" className="form-error">
             <p>{about.length > 0 && <><bdi>{about.join(t("suggestions.reason.and"))}</bdi>: </>}{apiErrorText(order.error)}</p>
-            {isUnknownOutcome(order.error) && <p>{t("suggestions.maybe")} <Link to="/orders" className="row-link">{t("orders.title")}</Link></p>}
             {outdated && <p><button type="button" className="btn" disabled={refresh.busy} onClick={refresh.run}>{t("suggestions.refresh")}</button></p>}
           </div>
         )}
+        {unsure && (
+          <div className="next-step">
+            <p>{t("suggestions.maybe")}</p>
+            <ul>
+              {unsure.map((ln) => <li key={ln.product_id}>{t("suggestions.unsureLine", { name: ln.name, count: ln.packs })}</li>)}
+            </ul>
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={order.isPending}
+              onClick={() => order.mutate(unsure.map(({ product_id, packs }) => ({ product_id, packs })))}
+            >
+              {t("suggestions.sendAgain")}
+            </button>
+          </div>
+        )}
         <OrderedNote made={order.data} timezone={store.timezone} focus={outcome} />
-        {rows.length > 0 && (
+        {rows.length > 0 && !unsure && (
           <button type="button" className="btn btn--primary" disabled={chosen.length === 0 || order.isPending} onClick={submit}>
             {t("suggestions.create", { count: chosen.length })}
           </button>
@@ -241,11 +270,12 @@ export function SuggestionsPage() {
   const { t, i18n } = useTranslation();
   const store = useAuth().me!.store;
   const queryClient = useQueryClient();
+  const mounted = useMounted();
   const query = useQuery({ queryKey: ["suggestions", "groups"], queryFn: () => apiFetch<Suggestions>("/api/purchase-suggestions") });
   const refresh = useMutation({
     mutationFn: () => apiFetch<Suggestions>("/api/purchase-suggestions/refresh", { method: "POST" }),
     onSuccess: (now) => {
-      queryClient.setQueryData(["suggestions", "groups"], now);
+      if (mounted.current) queryClient.setQueryData(["suggestions", "groups"], now);
       return queryClient.invalidateQueries({ queryKey: ["suggestions", "products"] });
     },
   });
