@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { momentNow } from "../../lib/moment";
 import type { PendingEntry } from "../../lib/pendingLines";
-import { addScan, addToTally, inAreas, newForm, readCount, scanned } from "./entries";
+import { addScan, addToTally, inAreas, newForm, readCount, replacing, scanned, waitingOf } from "./entries";
 import type { Entry } from "./types";
 
 const MILK = { id: "p1", name: { en: "Milk" }, unit_type: "each" as const, track_expiry: null };
 const RICE = { id: "p2", name: { en: "Rice" }, unit_type: "weight" as const, track_expiry: null };
+const NOW = momentNow();
+const LATER = { ...NOW, at: NOW.at + 5000 };
 const piece = { product_id: "p1", source: "barcode", quantity: 1 };
 const box = { product_id: "p1", source: "case", quantity: 24 };
 const label = { product_id: "p2", source: "scale", quantity: 1250 };
@@ -17,24 +20,24 @@ describe("a count as it is typed and scanned", () => {
     expect([read(""), read("1.5"), read("-1"), read("6001234567890"), read("1.2345", RICE), read("9999999")]).toEqual(["count", "whole", "whole", "barcode", "kg", 9999999]);
   });
   it("a first piece only names the product, the next ones count, and a case adds its pieces", () => {
-    const first = addScan(newForm(MILK, "shelf"), piece)!;
+    const first = addScan(newForm(MILK, "shelf"), piece, NOW)!;
     expect([first.count, first.counted]).toEqual(["", false]);
-    const second = addScan(first, piece)!;
+    const second = addScan(first, piece, NOW)!;
     expect(second.count).toBe("2");
-    expect(addScan(second, box)).toMatchObject({ count: "26", counted: true });
-    expect(addScan(first, box)!.count).toBe("25"); // the piece was scanned too
-    expect(addScan({ ...first, count: "x" }, piece)).toBeNull();
+    expect(addScan(second, box, NOW)).toMatchObject({ count: "26", counted: true });
+    expect(addScan(first, box, NOW)!.count).toBe("25"); // the piece was scanned too
+    expect(addScan({ ...first, count: "x" }, piece, NOW)).toBeNull();
   });
   it("adds what a label weighs; without a weight nothing", () => {
-    const first = addScan(newForm(RICE, "shelf"), label)!;
+    const first = addScan(newForm(RICE, "shelf"), label, NOW)!;
     expect(first.count).toBe("1.25");
-    expect(addScan(first, label)!.count).toBe("2.5");
-    expect(addScan(first, bare)).toBeNull();
+    expect(addScan(first, label, NOW)!.count).toBe("2.5");
+    expect(addScan(first, bare, NOW)).toBeNull();
     expect([scanned(bare, RICE), scanned(label, RICE), scanned(piece, MILK), scanned(box, MILK)]).toEqual([null, 1250, 1, 24]);
   });
   it("tallies every scan, and keeps each remembered code once", () => {
-    const one = addToTally(null, MILK, { ...piece, memory: "6001" }, 1);
-    expect(addToTally(addToTally(one, MILK, { ...piece, memory: "6001" }, 1), MILK, box, 24)).toMatchObject({ units: 26, last: 24, memory: [{ code: "6001" }] });
+    const one = addToTally(null, MILK, "shelf", { ...piece, memory: "6001" }, 1, NOW);
+    expect(addToTally(addToTally(one, MILK, "shelf", { ...piece, memory: "6001" }, 1, NOW), MILK, "shelf", box, 24, LATER)).toMatchObject({ units: 26, last: 24, when: LATER, memory: [{ code: "6001" }] });
   });
 });
 
@@ -55,5 +58,14 @@ describe("what is counted of a product already", () => {
     expect(inAreas("p1", stored, [waiting("n", 9, {}, ["a", "b"])]).shelf.units).toBe(9);
     const refused = { problem: { code: "entries_changed", error: new Error() } } as unknown as Partial<PendingEntry>;
     expect(inAreas("p1", stored, [waiting("n", 9, refused, ["a", "b"])]).shelf.units).toBe(11);
+  });
+  it("a replacement takes over what those it replaces were to replace, also through several", () => {
+    // stored: a. Never answered: b. Never sent: c (instead of a and b) and d (instead of c).
+    const pending = [waiting("b", 5, { maybeStored: true }), waiting("c", 7, { maybeStored: false }, ["a", "b"]), waiting("d", 8, { maybeStored: false }, ["c"])];
+    const known = inAreas("p1", [entry("a", "shelf", 4)], pending).shelf.entries;
+    expect(known.map((e) => e.id)).toEqual(["d"]);
+    expect(replacing(known, pending)).toEqual({ discard: ["c", "d"], replaces: ["a", "b"] });
+    expect(waitingOf("p1", "shelf", pending)).toEqual(["b", "c", "d"]);
+    expect(waitingOf("p1", "stockroom", pending)).toEqual([]);
   });
 });

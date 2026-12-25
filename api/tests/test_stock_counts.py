@@ -86,11 +86,12 @@ def start(client, scope="scanned", **extra):
     return ok(client.put(f"{URL}/{uuid4()}", json={"scope": scope} | extra))
 
 
-def enter(client, count, product, quantity, area="shelf", entry_id=None, at=None):
+def enter(client, count, product, quantity, area="shelf", entry_id=None, at=None, **more):
     """`at`: what moment() said when it was counted; None: just now."""
     sent = {"product_id": str(product.id), "area": area, "quantity": quantity}
     if at is not None:
         sent["age_seconds"] = timer.time() - at
+    sent |= {key: [str(entry) for entry in ids] for key, ids in more.items()}
     return client.put(f"{URL}/{count['id']}/entries/{entry_id or uuid4()}", json=sent)
 
 
@@ -396,6 +397,41 @@ def test_a_recount_without_entries(world):
     assert redo(clerk, count, milk).status_code == 204
     ok(enter(clerk, count, milk, 1))
     error(redo(clerk, count, milk), 409, "entries_changed")
+
+
+def send_to_recount(client, count, version, *products):
+    sent = {"version": version, "product_ids": [str(p.id) for p in products]}
+    return client.post(f"{URL}/{count['id']}/send-back", json=sent)
+
+
+def test_the_reviewer_sends_products_back_in_one_step(world, db, clock):
+    """The count opens and they are to be counted again: all of it, or nothing."""
+    manager, clerk, store, _, milk, rice, eggs = world
+    for product in (milk, rice):
+        move(db, clock, store, product, 10)
+    count = start(clerk, "all")
+    for product in (milk, eggs):
+        ok(enter(clerk, count, product, 3))
+        ok(enter(manager, count, product, 4, "stockroom"))
+    error(send_to_recount(manager, count, 1, milk), 409, "count_not_in_review")
+    old = reviewed(clerk, count)["version"]
+    ok(act(manager, count, "set-to-zero"))
+    error(send_to_recount(manager, count, old, milk), 409, "count_changed")
+    seen = version_of(manager, count)
+    error(send_to_recount(clerk, count, seen, milk), 403, "forbidden")
+    nothing = make_product(db, clock, store, sku="NOTHING")
+    error(send_to_recount(manager, count, seen, milk, nothing), 409, "product_not_in_count")
+    assert len(ok(manager.get(f"{URL}/{count['id']}/entries"))["items"]) == 5
+    assert send_to_recount(manager, count, seen).status_code == 422
+    now = ok(send_to_recount(manager, count, seen, milk, rice, milk))
+    assert (now["status"], now["version"]) == ("open", seen + 1)
+    error(send_to_recount(manager, count, seen, milk), 409, "count_not_in_review")  # sent again
+    left = ok(manager.get(f"{URL}/{count['id']}/entries"))["items"]
+    assert {e["sku"] for e in left} == {"EGGS-1"} and len(left) == 2
+    products = ok(clerk.get(f"{URL}/{count['id']}/products"))["items"]
+    assert [(p["sku"], p["again"]) for p in products] == [("MILK-1", True), ("RICE-1", True)]
+    (audited,) = audits(db, "stock_count.send_back")
+    assert audited.after["product_ids"] == sorted([str(milk.id), str(rice.id)])
 
 
 def take_out(client, count, product, *entries):
@@ -1040,15 +1076,17 @@ def test_entries_out_of_order_give_the_same_result(world, db, clock, order, arri
 
 
 def test_a_late_entry_after_another_count_corrected_the_product(world, db, clock):
-    """The system says 100 and 90 are there. That is counted without a connection; meanwhile
-    another count finds and corrects it, and 4 are sold. The 10 are not corrected twice, also if
+    """The system says 100 and 90 are there. Another count finds that, then this one without a
+    connection. The other one corrects it, and 4 are sold. The 10 are not corrected twice, also if
     the delivery behind them is corrected in between."""
     manager, _, store, acme, milk, _, eggs = world
     for product, mended in ((milk, False), (eggs, True)):
         receipt, row = delivered(manager, acme, product, 100)
-        count = start(manager)
+        count, other = start(manager), start(manager)
+        ok(enter(manager, other, product, 90))
         at = moment()
-        count_all(manager, product, 90)
+        reviewed(manager, other)
+        ok(post(manager, other))
         if mended:
             ok(correct(manager, receipt, row, quantity=90))
         move(db, clock, store, product, -4)
@@ -1058,6 +1096,117 @@ def test_a_late_entry_after_another_count_corrected_the_product(world, db, clock
         ok(post(manager, count))
         assert stock(db, store, product)[0] == 86
     sound(db, store)
+
+
+@pytest.mark.parametrize("what", ["recount", "taken_out", "replaced", "sent_back"])
+def test_an_entry_from_before_a_recount_is_not_used(world, db, clock, what):
+    """5 were counted without a connection. Before they arrive the product was counted again:
+    they are refused, with why and when, and not added on top."""
+    manager, clerk, store, _, milk, rice, _ = world
+    move(db, clock, store, milk, 10)
+    count = start(clerk)
+    ok(enter(clerk, count, rice, 1))
+    known = ok(enter(clerk, count, milk, 4))["id"]
+    at, entry_id = moment(), uuid4()
+    if what == "recount":
+        assert redo(clerk, count, milk, known).status_code == 204
+    elif what == "taken_out":
+        assert take_out(clerk, count, milk, known).status_code == 204
+    elif what == "sent_back":
+        seen = reviewed(clerk, count)["version"]
+        ok(send_to_recount(manager, count, seen, milk))
+    else:
+        ok(enter(clerk, count, milk, 9, replaces=[known]))
+    timer.sleep(0.15)
+    details = error(enter(clerk, count, milk, 5, entry_id=entry_id, at=at), 409, "entry_replaced")[
+        "details"
+    ]
+    reason = "recount" if what == "sent_back" else what
+    assert (details["reason"], details["at"][:10]) == (reason, "2026-12-18")
+    # what was counted after it is used
+    ok(enter(clerk, count, milk, 2, entry_id=entry_id, at=timer.time() - 0.05))
+    live = ok(clerk.get(f"{URL}/{count['id']}/entries", params={"product_id": str(milk.id)}))
+    assert sum(e["quantity"] for e in live["items"]) == (11 if what == "replaced" else 2)
+
+
+def test_only_the_area_that_was_replaced_refuses_what_is_older(world, db, clock):
+    _, clerk, store, _, milk, *_ = world
+    count = start(clerk)
+    known = ok(enter(clerk, count, milk, 4))["id"]
+    at = moment()
+    ok(enter(clerk, count, milk, 9, replaces=[known]))
+    ok(enter(clerk, count, milk, 20, "stockroom", at=at))
+    error(enter(clerk, count, milk, 5, at=at), 409, "entry_replaced")
+
+
+def test_a_named_entry_that_never_arrived_says_when_it_was_replaced(world):
+    _, clerk, _, _, milk, *_ = world
+    count, late = start(clerk), uuid4()
+    assert redo(clerk, count, milk, late).status_code == 204
+    details = error(enter(clerk, count, milk, 5, entry_id=late), 409, "entry_replaced")["details"]
+    assert (details["reason"], details["at"][:10]) == ("recount", "2026-12-18")
+
+
+def test_an_entry_from_before_another_count_is_not_used(world, db, clock):
+    """Another count has counted the product since, and is posted by now."""
+    manager, clerk, store, _, milk, *_ = world
+    move(db, clock, store, milk, 10)
+    count = start(clerk)
+    at = moment()
+    other = count_all(manager, milk, 9)
+    details = error(enter(clerk, count, milk, 5, at=at), 409, "entry_replaced")["details"]
+    assert (details["reason"], details["number"]) == ("other_count", other["number"])
+    ok(enter(clerk, count, milk, 9))  # counted after that
+
+
+def test_a_late_replacement_and_what_was_counted_after_it(world, db, clock):
+    """5 are replaced by 7, and a colleague adds 2 more. The 7 arrive last. They do not know of
+    the 2, and need not: those were counted later. What was counted before them, and is not
+    named, still refuses them."""
+    manager, clerk, store, _, milk, *_ = world
+    count = start(clerk)
+    known = ok(enter(clerk, count, milk, 5))["id"]
+    at = moment()
+    ok(enter(manager, count, milk, 2))
+    ok(enter(clerk, count, milk, 7, replaces=[known], at=at))
+    before = moment()
+    ok(enter(manager, count, milk, 1, at=at + 0.05))
+    error(enter(clerk, count, milk, 6, replaces=[known], at=before), 409, "entries_changed")
+    reviewed(clerk, count)
+    assert lines(manager, count)["MILK-1"][0] == 10
+
+
+@pytest.mark.parametrize("replacement_first", [True, False])
+def test_entries_a_phone_knows_the_order_of(world, db, replacement_first):
+    """5 were replaced by 7, then 2 were added, all without an answer. How long each request
+    travels blurs which came first; `after` tells."""
+    manager, clerk, _, _, milk, *_ = world
+    count = start(clerk)
+    db.execute(  # begun a minute ago
+        update(StockCount).values(
+            start_position=text("uuidv7(interval '-1 minute')"),
+            created_at=StockCount.created_at - timedelta(minutes=1),
+        )
+    )
+    db.expire_all()
+    known = ok(enter(clerk, count, milk, 5))["id"]
+    replacing, now = uuid4(), timer.time()
+
+    def replace():
+        ok(enter(clerk, count, milk, 7, entry_id=replacing, replaces=[known], at=now - 1))
+
+    def add():  # said to be older
+        ok(enter(clerk, count, milk, 2, after=[replacing], at=now - 3))
+
+    if replacement_first:
+        replace()
+        error(enter(clerk, count, milk, 2, at=now - 3), 409, "entry_replaced")  # without it
+        add()
+    else:
+        add()
+        replace()
+    reviewed(clerk, count)
+    assert lines(manager, count)["MILK-1"][0] == 9
 
 
 def test_a_late_entry_takes_the_place_of_the_reviews_zero(world, db, clock):
@@ -2242,6 +2391,7 @@ def five(committed, owner_engine, clock):  # noqa: F811
                 "goods_receipt_lines",
                 "stock_count_offsets",
                 "stock_count_results",
+                "stock_count_marks",
                 "stock_count_dropped_entries",
                 "stock_count_entries",
                 "stock_count_claims",

@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import (
     BigInteger,
     ColumnElement,
+    and_,
     cast,
     exists,
     func,
@@ -843,10 +844,14 @@ def list_undated(
     category_id: UUID | None,
     after: str | None,
     limit: int = 50,
+    blind: bool = False,
 ) -> Page[UndatedRow]:
     """Products that track expiry and have more in stock than their open batches hold, by SKU.
     Nothing says when the rest expires. One statement, which works out for the whole store what
-    the batches hold and which categories track expiry (batches.tracks_expiry)."""
+    the batches hold and which categories track expiry (batches.tracks_expiry).
+
+    `blind`, as in list_balances: every product that is being counted is listed, whatever there
+    is of it, because being on the list, or not, would tell."""
     _check_limit(limit)
     tracks = func.coalesce(Category.track_expiry, literal(False)).label("tracks")
     tree = (
@@ -865,7 +870,8 @@ def list_undated(
         .group_by(StockBatch.product_id)
         .subquery()
     )
-    left = StockBalance.quantity - func.coalesce(held.c.quantity, 0)
+    left = func.coalesce(StockBalance.quantity, 0) - func.coalesce(held.c.quantity, 0)
+    in_stock = and_(StockBalance.product_id == Product.id, StockBalance.store_id == store_id)
     stmt = (
         select(
             Product.id,
@@ -875,14 +881,12 @@ def list_undated(
             cast(left, BigInteger),
             StockBalance.avg_cost_micro,
         )
-        .select_from(StockBalance)
-        .join(Product, Product.id == StockBalance.product_id)
+        .select_from(Product)
+        .join(StockBalance, in_stock, isouter=blind)
         .outerjoin(tree, tree.c.id == Product.category_id)
-        .outerjoin(held, held.c.product_id == StockBalance.product_id)
+        .outerjoin(held, held.c.product_id == Product.id)
         .where(
-            StockBalance.store_id == store_id,
-            StockBalance.quantity > 0,
-            left > 0,
+            or_(left > 0, being_counted(store_id, Product.id)) if blind else left > 0,
             func.coalesce(Product.track_expiry, tree.c.tracks, literal(False)),
         )
     )

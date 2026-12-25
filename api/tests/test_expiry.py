@@ -314,15 +314,28 @@ def test_goods_without_a_known_date(world, db, clock):  # noqa: F811
     error(manager.get(UNDATED, params={"cursor": "x"}), 422, "invalid_cursor")
 
 
-def test_who_sees_how_much_has_no_date(world, db, client_as):  # noqa: F811
-    manager, _, p, ctx = world
+def test_who_sees_how_much_has_no_date(world, db, clock, client_as):  # noqa: F811
+    manager, store, p, ctx = world
     p.track_expiry = True
     move(ctx, p.id, MovementType.RECEIVED, 4, unit_cost_micro=2_000_000)
     clerk = client_as("stock_clerk")
     (seen,) = ok(clerk.get(UNDATED))["items"]
     assert (seen["quantity"], seen["being_counted"], seen["value_minor"]) == (4, False, None)
     ok(clerk.put(f"/api/stock-counts/{uuid4()}", json={"scope": "all"}))
-    (hidden,) = ok(clerk.get(UNDATED))["items"]
+    # Every counted product that tracks expiry, whether or not there is any without a date: being
+    # on the list tells nothing. Also one that was never in stock.
+    never = make_product(db, clock, store, sku="NEVER")
+    dated = make_product(db, clock, store, sku="ALL-DATED")
+    make_product(db, clock, store, sku="UNTRACKED")
+    never.track_expiry = dated.track_expiry = True
+    deliver(ctx, dated.id, 3, day(9))
+    db.flush()
+    page = ok(clerk.get(UNDATED, params={"limit": 2}))
+    rest = ok(clerk.get(UNDATED, params={"cursor": page["next_cursor"]}))
+    items = page["items"] + rest["items"]
+    assert [i["sku"] for i in items] == ["ALL-DATED", "NEVER", p.sku]
+    assert {(i["quantity"], i["being_counted"]) for i in items} == {(None, True)}
+    hidden = items[-1]
     assert (hidden["quantity"], hidden["being_counted"], hidden["value_minor"]) == (
         None,
         True,
@@ -953,9 +966,9 @@ _MANY = """
     INSERT INTO stock_batches (id, store_id, product_id, lot_code, expiry_date, received_at,
                                quantity_received, quantity_remaining)
     SELECT gen_random_uuid(), :store, p.id, NULL,
-           date '2026-12-08' + cast((n * 7 + p.i) % 400 AS integer),
+           date '2026-12-08' + cast((n * 7 + p.i * 37) % 400 AS integer),
            timestamptz '2026-12-01', 10, CASE WHEN n % 4 = 0 THEN 0 ELSE 5 END
-    FROM (SELECT id, row_number() OVER (ORDER BY id) AS i FROM products) p,
+    FROM (SELECT id, row_number() OVER (ORDER BY sku) AS i FROM products) p,
          generate_series(1, 20) n
 """
 

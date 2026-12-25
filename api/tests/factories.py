@@ -152,6 +152,7 @@ def purge_store(
             for table in (
                 "stock_count_offsets",
                 "stock_count_results",
+                "stock_count_marks",
                 "stock_count_dropped_entries",
                 "stock_count_entries",
                 "stock_count_claims",

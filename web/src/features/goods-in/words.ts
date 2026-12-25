@@ -45,6 +45,7 @@ export function useWords() {
         ? t("goodsIn.packsBy", { packs: formatQuantity(n / pack, "each", lang), size: displayQuantity(pack, unit, lang), total: amount(n, unit) })
         : amount(n, unit),
     day: (iso: string) => formatDay(iso, lang),
+    lately,
     /** "25 minutes", or "3 hours" from two hours on. */
     lasted: (seconds: number) => {
       const [value, unit] = seconds >= 7200 ? [seconds / 3600, "hour"] : [seconds / 60, "minute"];

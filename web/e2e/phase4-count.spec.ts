@@ -211,7 +211,13 @@ test("two phones count while the shop sells, and only what is really missing is 
   await expect(row(shelf, COFFEE.name, "Shelf")).toContainText("Saved", { timeout: 15_000 });
   expect([sent.length, new Set(sent).size]).toEqual([2, 1]);
 
-  // ---- the soap was scanned by mistake
+  // ---- the soap was scanned by mistake; the other phone has some too, and no signal
+  await store.route("**/entries/**", cut);
+  await scan(store, SOAP.code);
+  await type(store, SOAP.name, "2");
+  await store.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(row(store, SOAP.name)).toContainText("Not saved yet");
+  await store.waitForTimeout(1500); // counted clearly before it is taken out
   await scan(shelf, SOAP.code);
   await type(shelf, SOAP.name, "4");
   await shelf.getByRole("button", { name: "Save", exact: true }).click();
@@ -220,6 +226,11 @@ test("two phones count while the shop sells, and only what is really missing is 
   await shelf.getByRole("dialog").getByRole("button", { name: "Take out of this count" }).click();
   await expect(shelf.getByText(`${SOAP.name} is no longer in this count.`)).toBeVisible();
   await expect(row(shelf, SOAP.name)).toHaveCount(0);
+  await store.unroute("**/entries/**", cut);
+  await store.getByRole("button", { name: "Try now" }).click();
+  await expect(row(store, SOAP.name)).toContainText(/This was taken out of the count at .*Your earlier count \(2 pieces\) was not used\./);
+  await store.getByRole("button", { name: "I have noted it" }).click();
+  await expect(row(store, SOAP.name)).toHaveCount(0);
 
   // ---- honey arrives; then the clerks are done, and are told nothing of what was expected
   await honeyArrives();
@@ -248,13 +259,13 @@ test("two phones count while the shop sells, and only what is really missing is 
   await boss.getByRole("button", { name: "Not found: set to zero" }).click();
   await expect(boss.getByRole("dialog")).toContainText("1 product was not found. Setting it to zero changes the stock by 5 pieces. Left out is 1 product that has to be counted by hand.");
   await boss.getByRole("dialog").getByRole("button", { name: "Not found: set to zero" }).click();
-  await expect(boss.getByText("1 product is set to zero when you post. 1 product was left out.")).toBeVisible();
+  await expect(boss.getByText("1 product will be zero when you update the stock. 1 product was left out.")).toBeVisible();
   await expect(found(JAM.name)).toContainText("5 pieces missing");
   await narrow(boss);
-  await boss.getByRole("button", { name: "Post", exact: true }).click();
-  await expect(boss.getByRole("dialog")).toContainText("The stock of 2 products is corrected. Missing: \u2068-$4.00\u2069. Extra: \u2068$0.00\u2069. 1 product was not counted and stays as it is.");
-  await boss.getByRole("dialog").getByRole("button", { name: "Post" }).click();
-  await expect(boss.getByText("Posted. The stock of 2 products was corrected.")).toBeVisible({ timeout: 15_000 });
+  await boss.getByRole("button", { name: "Update the stock", exact: true }).click();
+  await expect(boss.getByRole("dialog")).toContainText("Update the stock of 2 products?Missing: \u2068-$4.00\u2069. Extra: \u2068$0.00\u2069. 1 product was not counted and stays as it is.");
+  await boss.getByRole("dialog").getByRole("button", { name: "Update the stock" }).click();
+  await expect(boss.getByText("Finished. The stock of 2 products was updated.")).toBeVisible({ timeout: 15_000 });
   await narrow(boss);
 
   // ---- on paper, for the files

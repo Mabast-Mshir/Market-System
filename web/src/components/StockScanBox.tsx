@@ -11,11 +11,14 @@ import { apiErrorText } from "../lib/errors";
 import { lookUp, notAsked } from "../lib/knownCodes";
 import { isUnknownOutcome } from "../lib/outcome";
 import { editable, listenForScans } from "../lib/scanBurst";
+import type { Moment } from "../lib/moment";
 import { useMounted } from "../lib/useMounted";
 
 type Scan = components["schemas"]["StockScan"];
 /** A product found by a code, or picked by name (then nothing is known but the product). */
 export type Scanned = Omit<Scan, "source" | "track_expiry"> & { source: Scan["source"] | "name"; track_expiry: boolean | null;
+  /** Where and when it was scanned, if the page wants to know (`stamp`). */
+  stamp?: { area: string; when: Moment };
   /** The code, if the server could not be asked and only this browser says what it means. */
   memory?: string;
 };
@@ -36,9 +39,11 @@ const dialogOpen = () => document.querySelector('[role="dialog"]') !== null;
  * The box has the focus whenever nothing else has it. The keyboard of a phone would cover half the
  * page at every scan, so it opens only on a tap.
  */
-export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, lost = 0, onWaiting }: {
+export function StockScanBox({ take, stamp, inputRef, snapshot, stillTyping, initial, lost = 0, onWaiting }: {
   /** Called again after every change of the page while it answers `wait`. */
   take: (found: Scanned) => Taken;
+  /** Asked when something is scanned; `take` gets the answer, however long that waits. */
+  stamp?: () => Scanned["stamp"];
   inputRef?: RefObject<HTMLInputElement | null>;
   /** Called at a first key: what it returns puts the page back if a scan began there. */
   snapshot?: () => () => void;
@@ -95,7 +100,8 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, l
     const code = toAscii(raw.trim());
     if (!code) return;
     setLooking((n) => n + 1);
-    last.current = last.current.then(() => look(code));
+    const at = stamp?.();
+    last.current = last.current.then(() => look(code, at));
   }
   const latest = useRef({ give, push, snapshot });
   latest.current = { give, push, snapshot };
@@ -131,7 +137,7 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, l
     };
   }, [input]);
 
-  async function look(code: string): Promise<void> {
+  async function look(code: string, at: Scanned["stamp"]): Promise<void> {
     if (!mounted.current) return; // the session ended with an earlier one
     let scan: Scanned | undefined;
     let failed: string | null = null;
@@ -151,7 +157,7 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, l
     setLooking((n) => n - 1);
     if (failed) tell(failed);
     // An object of its own: the same code may wait twice.
-    if (scan) setFound((all) => [...all, { ...scan }]);
+    if (scan) setFound((all) => [...all, { ...scan, ...(at ? { stamp: at } : {}) }]);
   }
 
   function submit(e: FormEvent) {
@@ -203,7 +209,7 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, l
           onPick={(p) => {
             setSearching(false);
             input.current?.focus();
-            setFound((all) => [...all, { product_id: p.id, sku: p.sku, name: p.name, unit_type: p.unit_type, track_expiry: null, quantity: null, source: "name" }]);
+            setFound((all) => [...all, { product_id: p.id, sku: p.sku, name: p.name, unit_type: p.unit_type, track_expiry: null, quantity: null, source: "name", ...(stamp ? { stamp: stamp() } : {}) }]);
           }}
         />
       )}

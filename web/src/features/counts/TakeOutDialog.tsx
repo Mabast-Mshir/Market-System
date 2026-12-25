@@ -29,7 +29,7 @@ export function TakeOutDialog({ countId, product, onDone, onClose }: {
     mutationFn: async () => {
       const there = await askOfProduct(client, countId, product.id);
       // Also those on their way: named here, they are refused when they arrive.
-      const ids = new Set([...there.map((e) => e.id), ...mine.map((l) => l.id)]);
+      const ids = new Set([...there.map((e) => e.id), ...mine.flatMap((l) => [l.id, ...(l.values.replaces ?? [])])]);
       await apiFetch<undefined>(`${URL}/${countId}/take-out`, { method: "POST", json: { product_id: product.id, entry_ids: [...ids] }, signal: timeoutSignal(READ_MS) });
       return ids;
     },

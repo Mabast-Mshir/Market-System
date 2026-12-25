@@ -75,6 +75,8 @@ export function CountPage() {
   /** What was typed or scanned here and not saved, when someone ended the counting. */
   const unfinished = useRef("");
   const [dropped, setDropped] = useState("");
+  /** What the reviewer sent back to be counted again, until the counting ends. */
+  const [sentBack, setSentBack] = useState("");
   const status = count?.status;
   const { queue } = usePendingEntries(id);
   useEffect(() => {
@@ -86,6 +88,7 @@ export function CountPage() {
     if (before.current !== undefined && before.current !== status) {
       title.current?.focus();
       setDropped(before.current === "open" ? unfinished.current : "");
+      if (before.current === "open") setSentBack("");
     }
     before.current = status;
   }, [status]);
@@ -110,11 +113,12 @@ export function CountPage() {
         {t("counts.one")} <bdi dir="ltr" className="whole">{count.number}</bdi> <CountBadge status={count.status} />
       </h1>
       <p className="receive__order"><strong>{scopeText(count)}</strong></p>
+      {open && sentBack && <p role="status" className="banner banner--done">{sentBack}</p>}
       {dropped && <p role="alert" className="banner banner--warning">{t("counts.leftUnfinished", { what: dropped })}</p>}
       {!counting && <LeftOver id={id} reopen={count.status === "review" && can(COUNT)} />}
       {counting ? <OneCountTab id={id}><Counting count={count} stale={query.isRefetchError} onUnfinished={(what) => void (unfinished.current = what)} /></OneCountTab>
         : open || !can(POST) ? (count.status === "cancelled" ? <EntryList countId={id} live={false} /> : <OnlyEntries count={count} />)
-        : count.status === "review" ? <CountReviewPage count={count} />
+        : count.status === "review" ? <CountReviewPage count={count} onSentBack={setSentBack} />
         : count.status === "posting" ? <PostingCount count={count} />
         : count.status === "posted" ? <PostedCount count={count} />
         : <EntryList countId={id} live={false} />}

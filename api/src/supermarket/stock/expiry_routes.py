@@ -132,10 +132,16 @@ def list_undated(
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 50,
 ) -> UndatedPage:
     """Products that track expiry and have more in stock than their open batches hold, by SKU: the
-    dates of the rest are only on the packs. They are not in the menu's number."""
+    dates of the rest are only on the packs. Without stock_counts.post also every other one that is
+    being counted. They are not in the menu's number."""
     store_id = store_id_of(ctx)
     page = service.list_undated(
-        ctx.session, store_id, category_id=category_id, after=cursor, limit=limit
+        ctx.session,
+        store_id,
+        category_id=category_id,
+        after=cursor,
+        limit=limit,
+        blind=counts_blind(ctx),
     )
     hidden: set[UUID] = set()
     if counts_blind(ctx):

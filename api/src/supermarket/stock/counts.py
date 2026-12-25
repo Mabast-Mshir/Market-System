@@ -56,7 +56,6 @@ from sqlalchemy import (
     or_,
     select,
     text,
-    true,
     tuple_,
     union,
     update,
@@ -80,6 +79,7 @@ from supermarket.stock.count_models import (
     StockCountClaim,
     StockCountDroppedEntry,
     StockCountEntry,
+    StockCountMark,
     StockCountProduct,
     StockCountResult,
 )
@@ -102,6 +102,7 @@ PAGE_SIZE = 50
 CHUNK = 50  # products corrected in one transaction: a till may wait for all of them
 INLINE = 200  # at most this many differing products are posted by the request itself
 
+Reason = Literal["recount", "taken_out", "replaced"]
 Scope = Literal["all", "category", "negative", "scanned"]
 
 # Two entries compare what was received up to each of them, so only the moment from which both
@@ -489,6 +490,80 @@ def _let_in(ctx: Ctx, count: StockCount, entry: StockCountEntry) -> None:
     ctx.session.flush()
 
 
+def _not_used(reason: str, at: datetime, number: str | None = None) -> Conflict:
+    """An entry that something later has made void: why, when, and by which other count."""
+    return Conflict(
+        "The product was counted again, or taken out, after this was counted",
+        code="entry_replaced",
+        details={"reason": reason, "at": at.isoformat(), "number": number},
+    )
+
+
+def _refuse_void(
+    session: Session,
+    count: StockCount,
+    product_id: UUID,
+    area: Area,
+    place: UUID,
+    after: Collection[UUID],
+) -> None:
+    """Refuse a late entry if, since it was counted, the product was to be counted again, was
+    taken out, was replaced in this area, or was counted by a count that is posted by now. Not if
+    its phone says that it was counted `after` the entry that replaced."""
+    mark = StockCountMark
+    found = session.scalar(
+        select(mark)
+        .where(
+            mark.count_id == count.id,
+            mark.product_id == product_id,
+            or_(mark.area.is_(None), mark.area == area),
+            mark.ledger_position > place,
+            or_(mark.entry_id.is_(None), mark.entry_id.not_in(after)),
+        )
+        .order_by(mark.ledger_position.desc())
+        .limit(1)
+    )
+    if found is not None:
+        raise _not_used(found.reason, found.happened_at)
+    other = session.execute(
+        select(StockCount.number, StockCountEntry.counted_at)
+        .join(StockCount, StockCount.id == StockCountEntry.count_id)
+        .where(
+            StockCountEntry.product_id == product_id,
+            _LIVE,
+            StockCountEntry.ledger_position > place,
+            StockCount.store_id == count.store_id,
+            StockCount.status == "posted",
+        )
+        .order_by(StockCountEntry.ledger_position.desc())
+        .limit(1)
+    ).one_or_none()
+    if other is not None:
+        raise _not_used("other_count", other.counted_at, other.number)
+
+
+def _mark(
+    ctx: Ctx,
+    count: StockCount,
+    product_id: UUID,
+    reason: Reason,
+    entry: StockCountEntry | None = None,
+) -> None:
+    """From now on, or from `entry`, which replaced the others of its area."""
+    ctx.session.add(
+        StockCountMark(
+            count_id=count.id,
+            product_id=product_id,
+            area=entry.area if entry else None,
+            reason=reason,
+            ledger_position=entry.ledger_position if entry else uuid7(),
+            happened_at=entry.counted_at if entry else ctx.clock.now(),
+            entry_id=entry.id if entry else None,
+            made_by=ctx.actor.user_id,
+        )
+    )
+
+
 def _entry_id_used() -> Conflict:
     return Conflict("This id was used for another entry", code="idempotency_conflict")
 
@@ -511,7 +586,7 @@ def _sent_before(
     if dropped is not None:
         if (dropped.count_id, dropped.product_id) != (count.id, product_id):
             raise _entry_id_used()
-        raise Conflict("The entry was replaced by a recount", code="entry_replaced")
+        raise _not_used(dropped.reason, dropped.dropped_at)
     return None
 
 
@@ -570,7 +645,12 @@ def _of_product(count: StockCount, product_id: UUID):
 
 
 def _drop_unseen(
-    ctx: Ctx, count: StockCount, product_id: UUID, entry_ids: Collection[UUID], now: datetime
+    ctx: Ctx,
+    count: StockCount,
+    product_id: UUID,
+    entry_ids: Collection[UUID],
+    reason: Reason,
+    now: datetime,
 ) -> None:
     """Entries that have not arrived yet are refused when they do."""
     try:
@@ -580,6 +660,7 @@ def _drop_unseen(
                     entry_id=entry_id,
                     count_id=count.id,
                     product_id=product_id,
+                    reason=reason,
                     dropped_by=ctx.actor.user_id,
                     dropped_at=now,
                 )
@@ -620,24 +701,39 @@ def _named(
     )
 
 
+class _Replacing(NamedTuple):
+    """The entry that takes the place of others."""
+
+    id: UUID
+    area: Area
+    place: UUID
+
+
 def _replace(
     ctx: Ctx,
     count: StockCount,
     product_id: UUID,
     named: _Named,
     entry_ids: set[UUID],
-    area: Area | None = None,
+    reason: Reason,
+    by: _Replacing | None = None,
 ) -> list[StockCountEntry]:
-    """The product's entries, or those in one area, count no more. `entry_ids` are all that the
-    client knows of: refused if someone else added another one. A zero of the review goes too:
-    who counts is not told of it. Returns those that counted until now."""
-    others = ctx.session.scalars(
-        select(StockCountEntry).where(
-            *_of_product(count, product_id),
-            StockCountEntry.id.not_in(entry_ids),
-            StockCountEntry.area == area if area is not None else true(),
+    """The product's entries, or those in the area of the entry that replaces them, count no more.
+    `entry_ids` are all that the client knows of: refused if someone else added another one; but
+    what was counted after the entry that replaces is not its concern, and stays. A zero of the
+    review goes too: who counts is not told of it. Returns those that counted until now."""
+    others = [
+        entry
+        for entry in ctx.session.scalars(
+            select(StockCountEntry).where(
+                *_of_product(count, product_id), StockCountEntry.id.not_in(entry_ids)
+            )
         )
-    ).all()
+        if by is None
+        or entry.area == by.area
+        and entry.ledger_position < by.place
+        and by.id not in (entry.counted_after or ())
+    ]
     if any(not entry.not_found for entry in others):
         raise Conflict("Someone added another entry of the product", code="entries_changed")
     now = ctx.clock.now()
@@ -645,7 +741,7 @@ def _replace(
     for entry in replaced:
         entry.replaced_by = ctx.actor.user_id
         entry.replaced_at = now
-    _drop_unseen(ctx, count, product_id, named.unseen, now)
+    _drop_unseen(ctx, count, product_id, named.unseen, reason, now)
     return replaced
 
 
@@ -658,12 +754,15 @@ def add_entry(
     area: Area,
     quantity: int,
     replaces: Collection[UUID] | None = None,
+    after: Collection[UUID] = (),
     age_seconds: float = 0,
 ) -> StockCountEntry:
     """What someone found of a product, added to its other entries. Sent again, it changes
     nothing and answers the entry as it is now, replaced or not, however old it is by now.
 
-    `age_seconds`: how long ago it was counted, if it was not sent at once.
+    `age_seconds`: how long ago it was counted, if it was not sent at once. It is refused if the
+    product was counted again since. `after`: the entries of the same phone that it is known to
+    come after, though they had no answer yet.
 
     With `replaces` it takes the place of all entries that the product has in that area, named as
     in `recount`, in one step. Those of the other area stay as they were counted."""
@@ -698,10 +797,6 @@ def add_entry(
     sent = _sent_before(ctx, count, entry_id, product_id, area, quantity)
     if sent is not None:
         return sent
-    if replaces is not None:
-        ids = set(replaces) - {entry_id}
-        _replace(ctx, count, product_id, _named(ctx, count, product_id, ids, area), ids, area)
-        session.flush()
     late = age_seconds > 0
     if late:
         began = UUID(int=count.start_position.int + 1)  # nothing was counted before
@@ -710,6 +805,14 @@ def add_entry(
         counted_at = max(counted_at, count.created_at)
     else:
         at, counted_at = _Moment(uuid7(), None), now
+    if late:
+        _refuse_void(session, count, product_id, area, at.place, after)
+    if replaces is not None:
+        ids = set(replaces) - {entry_id}
+        named = _named(ctx, count, product_id, ids, area)
+        by = _Replacing(entry_id, area, at.place)
+        _replace(ctx, count, product_id, named, ids, "replaced", by)
+        session.flush()
     then, received = _figures(session, count, product_id, balance, at)
     corrected = _corrected(session, count, product_id, at.place) if area == "shelf" else 0
     entry = StockCountEntry(
@@ -723,6 +826,7 @@ def add_entry(
         corrected_at_entry=corrected,
         ledger_position=at.place,
         waited_seconds=round(age_seconds),
+        counted_after=list(after) or None,
         counted_by=ctx.actor.user_id,
         counted_at=counted_at,
     )
@@ -737,6 +841,8 @@ def add_entry(
         if twin is None:
             raise
         return twin
+    if replaces is not None:
+        _mark(ctx, count, product_id, "replaced", entry)
     if late:
         _let_in(ctx, count, entry)
     return entry
@@ -755,8 +861,37 @@ def recount(ctx: Ctx, count_id: UUID, product_id: UUID, entry_ids: Collection[UU
         return
     _require_open(count)
     catalogue.get_product(ctx.session, product_id)
-    _replace(ctx, count, product_id, named, ids)
+    _replace(ctx, count, product_id, named, ids, "recount")
+    _mark(ctx, count, product_id, "recount")
     # the claim stays: the product is still being counted here
+
+
+def send_back(ctx: Ctx, count_id: UUID, version: int, product_ids: Collection[UUID]) -> StockCount:
+    """The review ends: the count is open again, and nothing that was counted of these products
+    counts any more, zeros included. `version` is that of the count when it was reviewed, so the
+    reviewer has seen every entry that goes."""
+    session, ids = ctx.session, sorted(set(product_ids))
+    count = _lock_count(ctx, count_id)
+    _require_review(count)
+    _refuse_changed(count, version)
+    entries = session.scalars(
+        select(StockCountEntry).where(
+            StockCountEntry.count_id == count.id, StockCountEntry.product_id.in_(ids), _LIVE
+        )
+    ).all()
+    if {entry.product_id for entry in entries} != set(ids):
+        raise Conflict("The product is not in this count", code="product_not_in_count")
+    now = ctx.clock.now()
+    for entry in entries:
+        entry.replaced_by = ctx.actor.user_id
+        entry.replaced_at = now
+    for product_id in ids:
+        _mark(ctx, count, product_id, "recount")
+    count.status = "open"
+    count.version += 1
+    session.flush()
+    _record(ctx, "send_back", count, {"product_ids": ids})
+    return count
 
 
 def take_out(ctx: Ctx, count_id: UUID, product_id: UUID, entry_ids: Collection[UUID]) -> None:
@@ -779,7 +914,8 @@ def take_out(ctx: Ctx, count_id: UUID, product_id: UUID, entry_ids: Collection[U
     if not (count.status == "review" and Permission.STOCK_COUNTS_POST in ctx.permissions):
         _require_open(count)
     catalogue.get_product(session, product_id)
-    gone = _replace(ctx, count, product_id, named, ids)
+    gone = _replace(ctx, count, product_id, named, ids, "taken_out")
+    _mark(ctx, count, product_id, "taken_out")
     if claimed:
         session.delete(claim)
     count.version += 1

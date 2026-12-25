@@ -71,7 +71,7 @@ beforeEach(() => {
     if (path === "/api/stock-counts/c1/entries") return { items: entries, next_cursor: null } as never;
     const put = /^\/api\/stock-counts\/c1\/entries\/(.+)$/.exec(path);
     if (put) {
-      const { replaces = [], age_seconds: _age, ...sent } = json as { replaces?: string[]; age_seconds: number; product_id: string };
+      const { replaces = [], age_seconds: _age, after: _after, ...sent } = json as { replaces?: string[]; after?: string[]; age_seconds: number; product_id: string };
       const { sku, name, unit_type } = PRODUCTS[sent.product_id];
       const made = entry({ sku, name, unit_type: unit_type as "each", ...sent, id: put[1], counted_by_name: "Mona" });
       entries = [made, ...entries.filter((e) => e.id !== made.id && !replaces.includes(e.id))];
@@ -100,6 +100,13 @@ const routes = (
   </>
 );
 const show = (permissions = CLERK) => renderAt("/stock/counts/c1", routes, permissions);
+/** The phone is put away and taken out again later. */
+function sleepUntil(time: string) {
+  Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+  Reflect.deleteProperty(document, "visibilityState");
+  vi.setSystemTime(new Date(time));
+}
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const press = (name: string | RegExp) => userEvent.click(button(name));
 const pause = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
@@ -309,6 +316,71 @@ describe("counting by scanning every piece", () => {
   });
 });
 
+describe("where and when something was counted", () => {
+  const ageOfLast = () => (puts().at(-1) as unknown as { age_seconds: number }).age_seconds;
+
+  it("a tally, and a form that scans filled, are as old as their last scan; what is typed is new", async () => {
+    show();
+    await at("Shelf");
+    await scan(MILK_BOX);
+    await form("Milk");
+    await pause(1200);
+    await press("Save");
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(ageOfLast()).toBeGreaterThan(1);
+    await scan(YOG_BOX);
+    await form("Yogurt");
+    await pause(1200);
+    await type("5");
+    await press("Save");
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(ageOfLast()).toBe(0);
+    await userEvent.click(screen.getByLabelText(/Count by scanning/));
+    await scan(MILK);
+    await screen.findByRole("region", { name: "Milk" });
+    await pause(1200);
+    await burst(MILK);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Milk" })).toHaveTextContent("2 pieces"));
+    await pause(700);
+    await press("Save");
+    await waitFor(() => expect(puts()).toHaveLength(3));
+    expect(ageOfLast()).toBeGreaterThan(0.6);
+    expect(ageOfLast()).toBeLessThan(1.7); // not from the first scan on
+  }, 15_000);
+
+  it("the draft keeps the time, too", async () => {
+    show();
+    await at("Shelf");
+    await userEvent.click(screen.getByLabelText(/Count by scanning/));
+    await scan(MILK);
+    await screen.findByRole("region", { name: "Milk" });
+    const draft = JSON.parse(sessionStorage.getItem("line-draft:u1:count.c1")!) as { tally: { area: string; when: { at: number } } };
+    expect(draft.tally).toMatchObject({ area: "shelf", when: { at: new Date("2026-12-25T10:00:00Z").getTime() } });
+  });
+
+  it("a scan that waits belongs to where it was scanned, though the clerk went on", async () => {
+    let answer = () => {};
+    extra = (path) => (path === "/api/stock/scan" ? new Promise((go) => (answer = () => go(CODES[MILK_BOX]))) : undefined);
+    show();
+    await at("Shelf");
+    await scan(MILK_BOX);
+    await at("Stockroom");
+    await act(async () => answer());
+    expect(within(await form("Milk")).getByText("On the shelf")).toBeInTheDocument();
+    await press("Save");
+    await waitFor(() => expect(puts()).toMatchObject([{ area: "shelf", quantity: 24 }]));
+    expect(screen.getByRole("radio", { name: /Stockroom/ })).toBeChecked();
+    // the same where every piece is scanned
+    await userEvent.click(screen.getByLabelText(/Count by scanning/));
+    await scan(MILK_BOX);
+    await at("Shelf");
+    await act(async () => answer());
+    expect(await screen.findByRole("region", { name: "Milk" })).toHaveTextContent("In the stockroom");
+    await press("Save");
+    await waitFor(() => expect(puts().at(-1)).toMatchObject({ area: "stockroom", quantity: 24 }));
+  });
+});
+
 describe("without a connection", () => {
   it("what a code from memory filled in waits for the clerk, however complete it looks", async () => {
     show();
@@ -350,7 +422,7 @@ describe("without a connection", () => {
     await type("2");
     await waitFor(() => expect(button("Save")).toBeEnabled());
     await press("Save");
-    vi.setSystemTime(new Date("2026-12-25T10:14:00Z"));
+    sleepUntil("2026-12-25T10:14:00Z");
     online = true;
     act(() => retryAll());
     await waitFor(async () => expect(await counted("Milk")).toHaveTextContent("Saved"));
@@ -361,23 +433,42 @@ describe("without a connection", () => {
     expect(screen.queryByText(/minutes after/)).toBeNull();
   });
 
-  it("one that waited too long is counted again", async () => {
+  /** The server refuses the next entry like this. */
+  async function refusedWith(code: string, details: object | null = null) {
     extra = (path) => {
-      if (/entries\/[^?]/.test(path)) throw new ApiError(422, "entry_too_old", "x");
+      if (/entries\/[^?]/.test(path)) throw new ApiError(code === "entry_too_old" ? 422 : 409, code, "x", details);
     };
     show();
     await at("Shelf");
     await scan(MILK_BOX);
     await form("Milk");
     await press("Save");
-    const row = await counted("Milk");
+    return counted("Milk");
+  }
+
+  it("one that waited too long is counted again: the old number is told, and not filled in", async () => {
+    const row = await refusedWith("entry_too_old");
     await waitFor(() => expect(row).toHaveTextContent("This was counted more than 12 hours ago. Count it again."));
     extra = () => undefined;
     await userEvent.click(within(row).getByRole("button", { name: "Count again" }));
-    await form("Milk");
+    expect(within(await form("Milk")).getByText("You had counted 24 pieces. That is not used: count again.")).toBeInTheDocument();
+    expect(screen.getByLabelText("How many pieces are here?")).toHaveValue("");
     await type("23");
     await press("Save");
     await waitFor(() => expect(puts().at(-1)).toMatchObject({ quantity: 23, age_seconds: 0 }));
+  });
+
+  it.each([
+    ["recount", null, /This was to be counted again from .2:20 PM. on\. Your earlier count \(24 pieces\) was not used\./],
+    ["replaced", null, /This was counted again at .2:20 PM.\. Your earlier count \(24 pieces\) was not used\./],
+    ["taken_out", null, /This was taken out of the count at .2:20 PM./],
+    ["other_count", "SC-000009", /This was counted in .SC.000009. at .2:20 PM./],
+  ])("one that was counted again since is not used, and that is said (%s)", async (reason, number, text) => {
+    const row = await refusedWith("entry_replaced", { reason, number, at: "2026-12-25T14:20:00Z" });
+    await waitFor(() => expect(row).toHaveTextContent(text));
+    expect(within(row).getByRole("button", { name: "Count again" })).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole("button", { name: "I have noted it" }));
+    expect(entryQueue("u1", "c1").snapshot().lines).toEqual([]);
   });
 
   it("one that another count has names that count, and can be left out", async () => {
@@ -410,6 +501,12 @@ describe("without a connection", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Look again" }));
     expect(await screen.findByText(/Already counted here: 14 pieces/)).toBeInTheDocument();
     expect(screen.getByLabelText("How many pieces are here?")).toHaveValue("6");
+    // the six are still those counted before; typed anew, they would be counted now
+    extra = () => undefined;
+    sleepUntil("2026-12-25T10:05:00Z");
+    await press("Add to 14");
+    await waitFor(() => expect(puts().at(-1)).toMatchObject({ quantity: 6 }));
+    expect((puts().at(-1) as unknown as { age_seconds: number }).age_seconds).toBe(300);
   });
 });
 

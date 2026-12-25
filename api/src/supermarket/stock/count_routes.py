@@ -51,6 +51,9 @@ class CountEntryBody(BaseModel):
     # The entries of the product in this area that it replaces: every one the client knows of, as
     # in RecountBody. Left out: it is added to them.
     replaces: Annotated[list[UUID], Field(max_length=1000)] | None = None
+    # Earlier entries of the product in this area that the phone has no answer for yet: this one
+    # was counted after them, however long each request travels.
+    after: Annotated[list[UUID], Field(max_length=1000)] = []
     # How long ago it was counted, for one that had to wait: it is judged by the stock of then.
     # Not part of what makes a request the same one.
     age_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0
@@ -70,6 +73,10 @@ class CountVersionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: StrictInt  # the count's, as it was reviewed
+
+
+class SendBackBody(CountVersionBody):
+    product_ids: Annotated[list[UUID], Field(min_length=1, max_length=1000)]
 
 
 class CountProgressOut(BaseModel):
@@ -376,6 +383,7 @@ def add_entry(count_id: UUID, entry_id: UUID, body: CountEntryBody, ctx: CountCt
         area=body.area,
         quantity=body.quantity,
         replaces=body.replaces,
+        after=body.after,
         age_seconds=body.age_seconds,
     )
     return _entry_out(ctx, counts.entry_row(ctx, entry))
@@ -472,6 +480,12 @@ def list_set_aside(
         ],
         next_cursor=page.next_cursor,
     )
+
+
+@router.post("/{count_id}/send-back")
+def send_back(count_id: UUID, body: SendBackBody, ctx: PostCtx) -> StockCountDetailOut:
+    """Have these products counted again from nothing: the count is open again."""
+    return _count_out(ctx, counts.send_back(ctx, count_id, body.version, body.product_ids))
 
 
 @router.post("/{count_id}/set-to-zero")

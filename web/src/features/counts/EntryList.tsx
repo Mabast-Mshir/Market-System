@@ -30,6 +30,10 @@ export function EntryProblem({ countId, entry, onEdit }: { countId: string; entr
     choices = <>{onEdit && <button type="button" className="btn btn--primary" onClick={() => { void refreshEntries(client, countId); onEdit(); }}>{t("counts.attention.look")}</button>}{leave}</>;
   } else if (code === "entry_too_old") {
     choices = <>{onEdit && <button type="button" className="btn btn--primary" onClick={onEdit}>{t("counts.again")}</button>}{leave}</>;
+  } else if (code === "entry_replaced") {
+    const { reason, at, number } = error.details as { reason: string; at: string; number: string | null };
+    text = t(`counts.notUsed.${reason}`, { time: words.apart(words.lately(at)), number: words.document(number ?? ""), quantity: words.amount(entry.values.quantity, entry.product.unit_type) });
+    choices = <>{onEdit && <button type="button" className="btn btn--primary" onClick={onEdit}>{t("counts.again")}</button>}<button type="button" className="btn" onClick={() => queue.discard(entry.id)}>{t("goodsIn.attention.dismiss")}</button></>;
   } else if (code === "idempotency_conflict") choices = <><button type="button" className="btn btn--primary" onClick={() => queue.addAgain(entry.id)}>{t("orders.tryAgain")}</button>{leave}</>;
   else if (code === "count_posted" || code === "count_cancelled") {
     text = t(code === "count_posted" ? "counts.attention.posted" : "counts.attention.cancelled");

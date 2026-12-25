@@ -1951,6 +1951,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stock-counts/{count_id}/send-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Back
+         * @description Have these products counted again from nothing: the count is open again.
+         */
+        post: operations["send_back_api_stock_counts__count_id__send_back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stock-counts/{count_id}/set-aside": {
         parameters: {
             query?: never;
@@ -2125,7 +2145,8 @@ export interface paths {
         /**
          * List Undated
          * @description Products that track expiry and have more in stock than their open batches hold, by SKU: the
-         *     dates of the rest are only on the packs. They are not in the menu's number.
+         *     dates of the rest are only on the packs. Without stock_counts.post also every other one that is
+         *     being counted. They are not in the menu's number.
          */
         get: operations["list_undated_api_stock_expiring_undated_get"];
         put?: never;
@@ -3372,6 +3393,11 @@ export interface components {
         };
         /** CountEntryBody */
         CountEntryBody: {
+            /**
+             * After
+             * @default []
+             */
+            after: string[];
             /**
              * Age Seconds
              * @default 0
@@ -6582,6 +6608,13 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Version */
+            version: number;
+        };
+        /** SendBackBody */
+        SendBackBody: {
+            /** Product Ids */
+            product_ids: string[];
             /** Version */
             version: number;
         };
@@ -11848,6 +11881,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_back_api_stock_counts__count_id__send_back_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                count_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendBackBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockCountDetailOut"];
                 };
             };
             /** @description Validation Error */

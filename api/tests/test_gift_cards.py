@@ -607,7 +607,7 @@ def test_codes_never_in_audit_in_clear(client, db, clock, client_as):
     r = manager.post(BATCHES, json={"name": "Codes", "codes": [CARD_A, CARD_B]})
     assert r.status_code == 201
     p = product(db, clock, store, "PEN", "3.00")
-    sell_load(client, CARD_A, 1000)
+    first = sell_load(client, CARD_A, 1000)
     b = loaded(client, CARD_B, 1000)
     client.post(f"{LOADS}/{b['card_loads'][0]['id']}/void")
     sale = sell(client, p, 2, [gift(CARD_A, 600)])
@@ -642,7 +642,12 @@ def test_codes_never_in_audit_in_clear(client, db, clock, client_as):
         "gift_cards.adjust",
         "stored_value.lookup_failed",
     } <= actions
-    done = db.scalar(select(AuditLog).where(AuditLog.action == "sale.complete"))
+    # of three sales, the first one: the card's
+    done = db.scalar(
+        select(AuditLog).where(
+            AuditLog.action == "sale.complete", AuditLog.entity_id == str(first["id"])
+        )
+    )
     assert done.after["card_loads"] == [{"code": "•••• AAAA", "amount_minor": 1000}]
 
 

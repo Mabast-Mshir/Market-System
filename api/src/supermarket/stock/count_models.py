@@ -3,10 +3,11 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey
+from sqlalchemy import ARRAY, BigInteger, DateTime, ForeignKey, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from supermarket.core.db import Base
+from supermarket.core.ids import uuid7
 
 
 class StockCount(Base):
@@ -74,6 +75,9 @@ class StockCountEntry(Base):
     waited_seconds: Mapped[int] = mapped_column(default=0)  # until it arrived
     counted_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     counted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Entries of the same phone that it knew to come before this one, though it had no answer for
+    # them: how long requests travel can blur the order of the places.
+    counted_after: Mapped[list[UUID] | None] = mapped_column(ARRAY(Uuid))
     replaced_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     replaced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -86,8 +90,27 @@ class StockCountDroppedEntry(Base):
     entry_id: Mapped[UUID] = mapped_column(primary_key=True)
     count_id: Mapped[UUID] = mapped_column(ForeignKey("stock_counts.id"))
     product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"))
+    reason: Mapped[str] = mapped_column(default="recount")  # as StockCountMark.reason
     dropped_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     dropped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class StockCountMark(Base):
+    """Insert-only: at this place what was counted of a product before it stopped counting: it was
+    to be counted again, was taken out of the count, or, in one area, an entry replaced it. So an
+    entry from before that arrives later is not used either."""
+
+    __tablename__ = "stock_count_marks"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    count_id: Mapped[UUID] = mapped_column(ForeignKey("stock_counts.id"))
+    product_id: Mapped[UUID] = mapped_column(ForeignKey("products.id"))
+    area: Mapped[str | None]  # None: both
+    reason: Mapped[str]  # recount, taken_out, replaced
+    ledger_position: Mapped[UUID]
+    happened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    entry_id: Mapped[UUID | None]  # the entry that replaced
+    made_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
 
 
 class StockCountResult(Base):

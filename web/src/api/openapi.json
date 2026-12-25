@@ -1974,6 +1974,16 @@
       "CountEntryBody": {
         "additionalProperties": false,
         "properties": {
+          "after": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "After",
+            "type": "array"
+          },
           "age_seconds": {
             "default": 0,
             "minimum": 0.0,
@@ -10773,6 +10783,31 @@
           "version"
         ],
         "title": "SeenLine",
+        "type": "object"
+      },
+      "SendBackBody": {
+        "additionalProperties": false,
+        "properties": {
+          "product_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Product Ids",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "product_ids"
+        ],
+        "title": "SendBackBody",
         "type": "object"
       },
       "SetAsideOut": {
@@ -20522,6 +20557,60 @@
         ]
       }
     },
+    "/api/stock-counts/{count_id}/send-back": {
+      "post": {
+        "description": "Have these products counted again from nothing: the count is open again.",
+        "operationId": "send_back_api_stock_counts__count_id__send_back_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "count_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Count Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendBackBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockCountDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Back",
+        "tags": [
+          "stock counts"
+        ]
+      }
+    },
     "/api/stock-counts/{count_id}/set-aside": {
       "get": {
         "description": "The products that were not counted either, but arrived or were counted since the count\nbegan: set-to-zero leaves them alone, count them by hand.",
@@ -20974,7 +21063,7 @@
     },
     "/api/stock/expiring/undated": {
       "get": {
-        "description": "Products that track expiry and have more in stock than their open batches hold, by SKU: the\ndates of the rest are only on the packs. They are not in the menu's number.",
+        "description": "Products that track expiry and have more in stock than their open batches hold, by SKU: the\ndates of the rest are only on the packs. Without stock_counts.post also every other one that is\nbeing counted. They are not in the menu's number.",
         "operationId": "list_undated_api_stock_expiring_undated_get",
         "parameters": [
           {

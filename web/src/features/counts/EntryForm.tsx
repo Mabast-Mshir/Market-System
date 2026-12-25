@@ -51,6 +51,7 @@ export function EntryForm({ form, onForm, areas, asking, unasked, onSave, onClos
     <form ref={body} className="line-form" onSubmit={submit} noValidate aria-label={words.name(product)}>
       <h2><bdi>{words.name(product)}</bdi></h2>
       <p className="line-form__hint"><strong>{t(`counts.at.${area}`)}</strong></p>
+      {form.was !== null && <p className="form-note">{t("counts.was", { quantity: amount(form.was) })}</p>}
       {form.memory.length > 0 && <p className="line-note line-note--warn">{t("scanBox.memory")}</p>}
       <div role="status">
         {asking && <p className="form-note">{t("counts.asking")}</p>}
@@ -69,7 +70,7 @@ export function EntryForm({ form, onForm, areas, asking, unasked, onSave, onClos
             onChange={(e) => {
               const count = e.target.value;
               setTried(null);
-              onForm((f) => ({ ...f, count, counted: false }));
+              onForm((f) => ({ ...f, count, counted: false, when: null }));
             }}
           />
         )}

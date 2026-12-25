@@ -1,4 +1,5 @@
 import type { Remembered } from "../../lib/knownCodes";
+import type { Moment } from "../../lib/moment";
 import type { Area, LineProduct, PendingEntry } from "../../lib/pendingLines";
 import { looksScanned, remember, type FormScan } from "../goods-in/lines";
 import { MAX_DELTA } from "../stock/permissions";
@@ -16,16 +17,21 @@ export type CountForm = {
   scans: number;
   /** The last one was of a whole case or a label with a weight: the count is right as it is. */
   counted: boolean;
+  /** When it was counted: at the last scan. null: when it is saved, since it is typed. */
+  when: Moment | null;
   /** Opened to count it again: what is there is replaced, and the page's own area does not matter. */
   again: boolean;
+  /** What had been counted, and is not used: only to be read. */
+  was: number | null;
   /** Codes in it that only this browser says the meaning of. */
   memory: Remembered[];
 };
-/** What is being counted by scanning every piece. `last` is what the last scan added. */
-export type Tally = { product: LineProduct; units: number; last: number; memory: Remembered[] };
+/** What is being counted by scanning every piece. `last` is what the last scan added, and `when`
+ *  that was: a count is as old as its last piece. */
+export type Tally = { product: LineProduct; area: Area; when: Moment; units: number; last: number; memory: Remembered[] };
 
 export const newForm = (product: LineProduct, area: Area, over: Partial<CountForm> = {}): CountForm => ({
-  product, area, count: "", scans: 0, counted: false, again: false, memory: [], ...over,
+  product, area, count: "", scans: 0, counted: false, when: null, again: false, was: null, memory: [], ...over,
 });
 
 export type Fault = "count" | "whole" | "kg" | "barcode" | "tooMany";
@@ -46,11 +52,11 @@ export function scanned(found: FormScan, product: LineProduct): number | null {
 
 /** The form with one more scan of its product; null if that cannot be added to what is typed.
  *  A first piece only says which product it is: a second one makes two. */
-export function addScan(form: CountForm, found: FormScan): CountForm | null {
+export function addScan(form: CountForm, found: FormScan, when: Moment): CountForm | null {
   const { product } = form;
   const units = scanned(found, product);
   const whole = found.source === "case" || product.unit_type === "weight";
-  const next = { ...form, scans: form.scans + 1, counted: whole, memory: remember(form.memory, found) };
+  const next = { ...form, scans: form.scans + 1, counted: whole, when, memory: remember(form.memory, found) };
   if (units === null) return null;
   if (form.count.trim() === "") {
     const before = form.scans; // pieces scanned that are not written in the field yet
@@ -62,8 +68,8 @@ export function addScan(form: CountForm, found: FormScan): CountForm | null {
   return typeof now === "string" ? null : { ...next, count: baseUnitsText(now + units, product.unit_type) };
 }
 
-export function addToTally(tally: Tally | null, product: LineProduct, found: FormScan, units: number): Tally {
-  return { product, units: (tally?.units ?? 0) + units, last: units, memory: remember(tally?.memory ?? [], found) };
+export function addToTally(tally: Tally | null, product: LineProduct, area: Area, found: FormScan, units: number, when: Moment): Tally {
+  return { product, area, when, units: (tally?.units ?? 0) + units, last: units, memory: remember(tally?.memory ?? [], found) };
 }
 
 /** What a count has of a product in one area, as far as this browser knows. */
@@ -84,3 +90,19 @@ export function inAreas(productId: string, stored: readonly Entry[], pending: re
   };
   return { shelf: of("shelf"), stockroom: of("stockroom") };
 }
+
+/**
+ * How a new count takes the place of `entries`, all that is known of the product in that area.
+ * Those that never left this browser are given up. Whatever they, or others still waiting, were to
+ * replace is then replaced by this one: nothing else will.
+ */
+export function replacing(entries: InArea["entries"], pending: readonly PendingEntry[]): { discard: string[]; replaces: string[] } {
+  const all = new Set(entries.map((e) => e.id));
+  for (const id of all) for (const other of pending.find((p) => p.id === id)?.values.replaces ?? []) all.add(other); // grows meanwhile
+  const discard = pending.filter((p) => all.has(p.id) && !p.maybeStored).map((p) => p.id);
+  return { discard, replaces: [...all].filter((id) => !discard.includes(id)) };
+}
+
+/** The entries of the product in this area that wait: a new one comes after them. */
+export const waitingOf = (productId: string, area: Area, pending: readonly PendingEntry[]): string[] =>
+  pending.filter((p) => p.product.id === productId && p.values.area === area).map((p) => p.id);

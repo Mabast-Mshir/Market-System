@@ -1,6 +1,7 @@
 import { ApiError, apiFetch } from "../api/client";
 import type { components } from "../api/schema";
 import { recheck, type Meaning, type Remembered } from "./knownCodes";
+import { momentNow, msSince, type Moment } from "./moment";
 import { TabLock, type TabState } from "./tabLock";
 import { timeoutSignal } from "./timeoutSignal";
 
@@ -43,8 +44,9 @@ export type LineRef = { id: string; version: number };
 export type Problem = { code: string; error: ApiError; stored?: StoredLine };
 export type StoredEntry = components["schemas"]["CountEntryOut"];
 export type Area = StoredEntry["area"];
-/** What someone found. `replaces`: the entries of the product in this area that it takes the place of. */
-export type EntryValues = { product_id: string; area: Area; quantity: number; replaces?: string[] };
+/** What someone found. `replaces`: the entries of the product in this area that it takes the place
+ *  of. `after`: those among them, or beside them, that had no answer when it was made. */
+export type EntryValues = { product_id: string; area: Area; quantity: number; replaces?: string[]; after?: string[] };
 /** A line that was saved on the word of this browser's memory. Once the server was asked and said
  *  something else, `differs` has what the code means there. */
 export type Check = Remembered & { lineId: string; differs?: { now: Meaning } };
@@ -59,8 +61,8 @@ type Line<V> = {
   values: V;
   problem: Problem | null;
   tries: Try<V>[];
-  /** When it was typed, if that matters. */
-  at?: number;
+  /** When it was counted, if that matters. */
+  when?: Moment;
   /** A cost was typed, and the reload dropped it: costs are never stored in the browser. */
   costLost: boolean;
   /** Times in a row that the server failed on this very line. */
@@ -124,8 +126,10 @@ type Kind<V, S> = {
   says: (line: S, sent: V) => boolean;
   /** Every refusal means that this very line is not recorded. */
   final: boolean;
-  /** Refusals that leave nothing to do. */
-  over: readonly string[];
+  /** The lines that a line takes the place of. */
+  replaces: (values: V) => readonly string[];
+  /** When the line was made void since, by someone who knew it. */
+  voided: (line: S) => string | null;
 };
 
 const DELIVERIES: Kind<LineValues, StoredLine> = {
@@ -149,7 +153,8 @@ const DELIVERIES: Kind<LineValues, StoredLine> = {
     line.expiry_date === sent.expiry_date &&
     (sent.pack_cost_minor === undefined || (line.pack_cost_minor === sent.pack_cost_minor && line.pack_size === sent.pack_size)),
   final: false,
-  over: [],
+  replaces: () => [],
+  voided: () => null,
 };
 
 const COUNTS: Kind<EntryValues, StoredEntry> = {
@@ -164,7 +169,8 @@ const COUNTS: Kind<EntryValues, StoredEntry> = {
   costIn: () => false,
   says: () => true,
   final: true,
-  over: ["entry_replaced"], // a recount named it before it arrived
+  replaces: (values) => values.replaces ?? [],
+  voided: (entry) => entry.replaced_at,
 };
 
 const PREFIX = "pending-lines:";
@@ -178,17 +184,9 @@ const BROKEN_AFTER = 3;
 const PASS_AFTER = 3;
 /** An entry sent within this time was sent at once. */
 const AT_ONCE_MS = 500;
-/** When a line was typed by the clock of this page, which never jumps. After a reload, or in
- *  another tab, only the time of day is left (`at`). */
-const typedAt = new WeakMap<object, number>();
-/**
- * How long ago, in seconds. The page's own clock may stand still while the phone sleeps, and a
- * phone sleeps in a pocket far more often than its time of day is moved: the longer one counts.
- */
-function ageOf(line: { at?: number }): number {
-  if (line.at === undefined) return 0;
-  const own = typedAt.get(line);
-  const ms = Math.max(Date.now() - line.at, own === undefined ? 0 : performance.now() - own);
+/** How long ago a line was typed, in seconds. */
+function ageOf({ when }: { when?: Moment }): number {
+  const ms = when ? msSince(when) : 0;
   return ms < AT_ONCE_MS ? 0 : Math.round(ms) / 1000;
 }
 const EMPTY: Snapshot<never> = { lines: [], stalled: false, costLost: [], notKept: false, checks: [], tab: "free", finishing: false, finishProblem: null };
@@ -370,15 +368,26 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
     return this.kind.page(this.docId);
   }
 
-  /** Saves a line: a new one, or with `base` an edit of the one read or shown as that version. */
-  put(product: LineProduct, values: V, base?: LineRef): string {
+  /** Saves a line, counted `when` (now, if left out): a new one, or with `base` an edit of the one read or shown as that version. */
+  put(product: LineProduct, values: V, base?: LineRef, when?: Moment): string {
     const id = base?.id ?? crypto.randomUUID();
     const line = this.lines.find((l) => l.id === id);
     if (line) Object.assign(line, { product, values, deleted: false, problem: null, broken: 0, costLost: false });
-    else this.lines.push(this.fresh(id, base ? this.versionNow(base) : 0, product, values));
+    else this.lines.push(this.fresh(id, base ? this.versionNow(base) : 0, product, values, when));
     this.costLost = this.costLost.filter((l) => l !== id);
     this.update();
     return id;
+  }
+
+  /**
+   * Saves a line that takes the place of others, and gives up `unsent`, those of them that never
+   * left. In one step, as any other change may send one of them. What was sent after all is named.
+   */
+  putInstead(product: LineProduct, values: V & { replaces: string[] }, unsent: readonly string[], when?: Moment): string {
+    const left = this.lines.filter((l) => unsent.includes(l.id) && l.tries.length > 0).map((l) => l.id);
+    this.lines = this.lines.filter((l) => !unsent.includes(l.id) || left.includes(l.id));
+    this.checks = this.checks.filter((c) => !unsent.includes(c.lineId));
+    return this.put(product, { ...values, replaces: [...values.replaces, ...left] }, undefined, when);
   }
 
   /** Removes a line of the delivery, or gives up one that is still pending. */
@@ -418,12 +427,7 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
     if (!line) return id;
     const again = this.fresh(crypto.randomUUID(), 0, line.product, line.values);
     again.costLost = line.costLost;
-    if (line.at !== undefined) {
-      again.at = line.at; // it was counted then
-      const own = typedAt.get(line);
-      if (own === undefined) typedAt.delete(again);
-      else typedAt.set(again, own);
-    }
+    if (line.when) again.when = line.when; // it was counted then
     this.lines[this.lines.indexOf(line)] = again;
     this.checks = this.checks.map((c) => (c.lineId === id ? { ...c, lineId: again.id } : c));
     this.update();
@@ -500,11 +504,8 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
     return this.lines.find((l) => l.id === id);
   }
 
-  private fresh(id: string, version: number, product: LineProduct, values: V): Line<V> {
-    const at = this.kind.final ? { at: Date.now() } : {};
-    const line = { id, version, deleted: false, product, values, problem: null, tries: [], costLost: false, broken: 0, unanswered: 0, copied: false, ...at };
-    typedAt.set(line, performance.now());
-    return line;
+  private fresh(id: string, version: number, product: LineProduct, values: V, when?: Moment): Line<V> {
+    return { id, version, deleted: false, product, values, problem: null, tries: [], costLost: false, broken: 0, unanswered: 0, copied: false, ...(this.kind.final ? { when: when ?? momentNow() } : {}) };
   }
 
   private drop(id: string) {
@@ -616,8 +617,16 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
     if (line.unanswered > 0) for (const other of this.lines) other.unanswered = 0;
     line.copied = false;
     if (answer) this.own(line.id, this.kind.versionOf(answer));
-    this.confirm(line.id, answer, attempt.values);
-    if (line.values === attempt.values && line.deleted === attempt.deleted) {
+    const since = answer && this.kind.voided(answer);
+    this.confirm(line.id, since ? null : answer, attempt.values);
+    // What it replaced is settled with it, answered or not.
+    const settled = this.kind.replaces(attempt.values);
+    if (settled.length > 0) this.lines = this.lines.filter((l) => !settled.includes(l.id));
+    if (since && !this.replacedHere(line.id)) {
+      line.tries = [];
+      line.problem = { code: "entry_replaced", error: new ApiError(409, "entry_replaced", "", { reason: "unknown", at: since, number: null }) };
+      if (this.active()) this.kind.refused(sender!, this.docId);
+    } else if (line.values === attempt.values && line.deleted === attempt.deleted) {
       if (line.costLost && !line.deleted) this.costLost.push(line.id);
       this.lines = this.lines.filter((l) => l !== line);
     } else if (answer) {
@@ -666,13 +675,18 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
         line.version = stored.version;
         line.tries = [];
       } else line.problem = { code: error.code, error, stored };
-    } else if ((error.code === "line_deleted" && line.deleted) || this.kind.over.includes(error.code)) {
+    } else if ((error.code === "line_deleted" && line.deleted) || (error.code === "entry_replaced" && this.replacedHere(line.id))) {
       this.confirm(line.id, null);
       this.lines = this.lines.filter((l) => l !== line);
     } else line.problem = { code: error.code, error };
     if (this.kind.final && error.status !== 403) line.tries = []; // no earlier try was recorded either
     if (line.problem && this.active()) this.kind.refused(sender!, this.docId);
     this.update();
+  }
+
+  /** The clerk replaced it here, and need not be told that it was not used. */
+  private replacedHere(id: string): boolean {
+    return this.lines.some((l) => this.kind.replaces(l.values).includes(id));
   }
 
   private show(): void {
@@ -690,8 +704,8 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
   /** The lines as they may be stored: no costs, and of the product only what is shown. */
   private kept(): Kept<V>[] {
     const { kept, costIn } = this.kind;
-    return this.lines.map(({ id, version, deleted, product, values, tries, costLost, at }) => ({
-      id, version, deleted, values: kept(values), ...(at === undefined ? {} : { at }),
+    return this.lines.map(({ id, version, deleted, product, values, tries, costLost, when }) => ({
+      id, version, deleted, values: kept(values), ...(when ? { when } : {}),
       product: { id: product.id, name: product.name, unit_type: product.unit_type, track_expiry: product.track_expiry },
       tries: tries.map((t) => ({ ...t, values: kept(t.values) })),
       costLost: costLost || costIn(values),

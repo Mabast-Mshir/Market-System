@@ -11,7 +11,7 @@ import { timeoutSignal } from "../../lib/timeoutSignal";
 import { useScansRefused } from "../../lib/useScansRefused";
 import { ALWAYS, read, READ_MS, WRITE_MS } from "../goods-in/receiptData";
 import { useWords } from "../goods-in/words";
-import { askOfProduct, countKey, LIST, refreshCount, reviewPartKey, URL } from "./countData";
+import { countKey, LIST, refreshCount, reviewPartKey, URL } from "./countData";
 import { ReviewTable, Totals } from "./ReviewTable";
 import { Reopen, useCancel } from "./steps";
 import { TakeOutDialog } from "./TakeOutDialog";
@@ -27,7 +27,11 @@ const paged = <P extends { next_cursor: string | null }>(count: Count, part: str
 });
 
 /** What was found beside what was expected; the manager decides, and posts it. */
-export function CountReviewPage({ count }: { count: Count }) {
+export function CountReviewPage({ count, onSentBack }: {
+  count: Count;
+  /** The count is open again, so this page ends: whoever shows it says so. */
+  onSentBack: (what: string) => void;
+}) {
   const { t } = useTranslation();
   const { can } = useAuth();
   const words = useWords();
@@ -83,20 +87,22 @@ export function CountReviewPage({ count }: { count: Count }) {
     },
     onError: failed,
   });
-  /** The count opens again, and these products lose what was counted of them. */
+  const namesOf = (products: readonly ReviewLine[]) => products.map((l) => words.name(l)).join(", ");
   const recount = useMutation({
     ...ALWAYS,
-    mutationFn: async (products: readonly ReviewLine[]) => {
-      const entries = await Promise.all(products.map((p) => askOfProduct(client, count.id, p.product_id)));
-      const now = await send<Count>("reopen", undefined);
-      for (const [i, p] of products.entries()) await send("recount", { product_id: p.product_id, entry_ids: entries[i].map((e) => e.id) });
-      return now;
-    },
-    onSuccess: (now) => {
+    mutationFn: (products: readonly ReviewLine[]) => send<Count>("send-back", { version: count.version, product_ids: products.map((p) => p.product_id) }, WRITE_MS),
+    onSuccess: (now, products) => {
       done(now);
+      onSentBack(t("counts.sentBack", { names: namesOf(products) }));
       void refreshCount(client, count.id);
     },
-    onError: failed,
+    onError: async (e, products) => {
+      failed(e);
+      if (!isUnknownOutcome(e)) return;
+      await client.refetchQueries({ queryKey: countKey(count.id) });
+      // It is done after all, or someone opened the count.
+      if (client.getQueryData<Count>(countKey(count.id))?.status === "open") onSentBack(t("counts.sentBackMaybe", { names: namesOf(products) }));
+    },
   });
   const cancel = useCancel(count.id);
   const busy = zero.isPending || post.isPending || recount.isPending || cancel.isPending;
@@ -116,7 +122,7 @@ export function CountReviewPage({ count }: { count: Count }) {
     const value = totals.missing_minor === null ? "" : t("counts.postValue", { missing: words.apart(words.money(totals.missing_minor)), extra: words.apart(words.money(totals.surplus_minor ?? 0)) });
     const open = left.count + byHand;
     return [
-      totals.different === 0 ? t("counts.postNone") : t("counts.postText", { count: totals.different }),
+      totals.different === 0 ? t("counts.postNone") : "",
       totals.different === 0 ? "" : value,
       open > 0 ? t("counts.postUncounted", { count: open }) : "",
       t("counts.postFinal"),
@@ -150,7 +156,6 @@ export function CountReviewPage({ count }: { count: Count }) {
             const marked = again.has(line.product_id);
             return (
               <div className="row-actions">
-                {mayCount && (
                   <label className="check">
                     <input
                       type="checkbox"
@@ -166,7 +171,6 @@ export function CountReviewPage({ count }: { count: Count }) {
                     />{" "}
                     {t("counts.again")}
                   </label>
-                )}
                 <button type="button" className="btn" disabled={busy} aria-label={t("counts.takeOutNamed", { name })} onClick={() => { reset(); setTakingOut(line); }}>{t("counts.takeOut")}</button>
               </div>
             );
@@ -250,7 +254,7 @@ export function CountReviewPage({ count }: { count: Count }) {
       {asking === "again" && (
         <ConfirmDialog
           title={t("counts.sendBack", { count: again.size })}
-          message={t("counts.sendBackText", { names: [...again.values()].map((l) => words.name(l)).join(", ") })}
+          message={t("counts.sendBackText", { names: namesOf([...again.values()]) })}
           confirm={t("counts.sendBackYes")}
           onConfirm={() => recount.mutate([...again.values()])}
           onClose={() => setAsking(null)}
@@ -266,7 +270,7 @@ export function CountReviewPage({ count }: { count: Count }) {
         />
       )}
       {asking === "post" && (
-        <ConfirmDialog title={t("counts.postTitle")} message={postText()} confirm={t("counts.post")} onConfirm={() => post.mutate()} onClose={() => setAsking(null)} />
+        <ConfirmDialog title={totals && totals.different > 0 ? t("counts.postTitle", { count: totals.different }) : t("counts.postNoneTitle")} message={postText()} confirm={t("counts.post")} onConfirm={() => post.mutate()} onClose={() => setAsking(null)} />
       )}
       {asking === "cancel" && (
         <ConfirmDialog title={t("counts.cancel")} message={t("counts.cancelText")} confirm={t("counts.cancel")} onConfirm={() => cancel.mutate()} onClose={() => setAsking(null)} />

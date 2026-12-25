@@ -49,7 +49,8 @@ beforeEach(() => {
     if (path === "/api/stock-counts/c1/entries") return { items: [entry()], next_cursor: null } as never;
     if (path.startsWith("/api/stock-counts/c1/products")) return { items: [], next_cursor: null } as never;
     if (path.endsWith("/reopen")) return (stored = count({ status: "open", version: 5 })) as never;
-    if (path.endsWith("/recount") || path.endsWith("/take-out")) return undefined as never;
+    if (path.endsWith("/send-back")) return (stored = count({ status: "open", version: 5 })) as never;
+    if (path.endsWith("/take-out")) return undefined as never;
     if (path.endsWith("/set-to-zero")) return { count: (stored = count({ status: "review", version: 5 })), products: 57, set_aside: 1 } as never;
     if (path.endsWith("/post")) return (stored = count({ status: "posting", version: 4, progress: { done: 0, total: 600, failed: 0 } })) as never;
     if (path === "/api/categories") return [{ id: "k1", parent_id: null, name: { en: "Food" } }] as never;
@@ -99,8 +100,8 @@ describe("the review", () => {
     const { container } = show(MANAGER.filter((p) => p !== "costs.view"));
     await row("Milk");
     expect(screen.queryByRole("columnheader", { name: "Value" })).toBeNull();
-    await ready("Post");
-    await press("Post");
+    await ready("Update the stock");
+    await press("Update the stock");
     expect((await screen.findByRole("dialog")).textContent).not.toMatch(/\$|Missing:/);
     expect(container.textContent).not.toMatch(/\$|cost/i);
   });
@@ -115,9 +116,27 @@ describe("the review", () => {
     expect(dialog.getByText(/what was counted of these goes: Milk, Yogurt\./)).toBeInTheDocument();
     await userEvent.click(dialog.getByRole("button", { name: "Send back" }));
     expect(await screen.findByText("Where are you counting?")).toBeInTheDocument();
-    expect(posts("recount")).toEqual([{ product_id: "p1", entry_ids: ["e-p1"] }, { product_id: "p3", entry_ids: ["e-p3"] }]);
-    const order = mocked.mock.calls.filter(([, i]) => i?.method === "POST").map(([p]) => p.split("/").at(-1));
-    expect(order).toEqual(["reopen", "recount", "recount"]);
+    expect(await screen.findByText("Sent back to be counted again: Milk, Yogurt.")).toBeInTheDocument();
+    // one step, for the count as it was reviewed
+    expect(mocked.mock.calls.filter(([, i]) => i?.method === "POST").map(([p, i]) => [p.split("/").at(-1), i!.json])).toEqual([["send-back", { version: 4, product_ids: ["p1", "p3"] }]]);
+  });
+
+  it.each([true, false])("sending back without an answer: says so, and what became of it (done: %s)", async (done) => {
+    show();
+    await row("Milk");
+    await userEvent.click(screen.getByLabelText("Count Milk again"));
+    await press("Send 1 product back to be counted again");
+    extra = (path) => {
+      if (!path.endsWith("/send-back")) return undefined;
+      if (done) stored = count({ status: "open", version: 5 });
+      throw new ApiError(0, "network_error", "x");
+    };
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Send back" }));
+    if (done) expect(await screen.findByText(/The count is open again\. See under .Still to count. whether these are listed: Milk\./)).toBeInTheDocument();
+    else {
+      expect(await screen.findByText(/No answer from the server/)).toBeInTheDocument();
+      expect(screen.queryByText(/count is open again/)).toBeNull();
+    }
   });
 
   it("lists what was not counted, by pages, and what to count by hand and why", async () => {
@@ -136,35 +155,35 @@ describe("the review", () => {
     await ready("Not found: set to zero");
     await press("Not found: set to zero");
     const dialog = await screen.findByRole("dialog", { name: "Set 57 products to zero?" });
-    expect(dialog).toHaveTextContent("57 products were not found. Setting them to zero changes the stock by 1,200 pieces and 3.500 kg in all. Left out is 1 product that has to be counted by hand. The stock changes only when you post the count.");
+    expect(dialog).toHaveTextContent("57 products were not found. Setting them to zero changes the stock by 1,200 pieces and 3.500 kg in all. Left out is 1 product that has to be counted by hand. The stock changes only when you update it.");
     expect(posts("set-to-zero")).toEqual([]);
     await userEvent.click(within(dialog).getByRole("button", { name: "Not found: set to zero" }));
-    expect(await screen.findByText("57 products are set to zero when you post. 1 product was left out.")).toBeInTheDocument();
+    expect(await screen.findByText("57 products will be zero when you update the stock. 1 product was left out.")).toBeInTheDocument();
     expect(posts("set-to-zero")).toEqual([{ version: 4 }]);
   });
 
   it("states the totals before posting, then shows how far it is", async () => {
     show();
-    await ready("Post");
-    await press("Post");
-    const dialog = await screen.findByRole("dialog", { name: "Post this count?" });
-    expect(dialog).toHaveTextContent("The stock of 2 products is corrected. Missing: \u2068-$1.50\u2069. Extra: \u2068$4.00\u2069. 58 products were not counted and stay as they are. This cannot be undone.");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Post" }));
+    await ready("Update the stock");
+    await press("Update the stock");
+    const dialog = await screen.findByRole("dialog", { name: "Update the stock of 2 products?" });
+    expect(dialog).toHaveTextContent("Missing: \u2068-$1.50\u2069. Extra: \u2068$4.00\u2069. 58 products were not counted and stay as they are. This cannot be undone.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Update the stock" }));
     expect(await screen.findByText("0 of 600 products done")).toBeInTheDocument();
     expect(posts("post")).toEqual([{ version: 4 }]);
-    expect(screen.getByRole("progressbar", { name: "Correcting the stock" })).toHaveAttribute("value", "0");
+    expect(screen.getByRole("progressbar", { name: "Updating the stock" })).toHaveAttribute("value", "0");
     expect(screen.getByText("You may leave this page. It goes on by itself.")).toBeInTheDocument();
     stored = count({ status: "posting", version: 4, progress: { done: 450, total: 600, failed: 2 } });
     expect(await screen.findByText("450 of 600 products done", undefined, { timeout: 4000 })).toBeInTheDocument();
-    expect(screen.getByText(/2 products could not be corrected/)).toBeInTheDocument();
+    expect(screen.getByText(/2 products could not be updated/)).toBeInTheDocument();
     totals = totalsOf({ different: 600 });
     lines = [reviewLine({ result: "failed", error: "quantity_invalid" })];
     stored = count({ status: "posted", version: 4, posted_at: "2026-12-25T11:00:00Z", posted_by_name: "Mona", progress: { done: 600, total: 600, failed: 2 } });
-    expect(await screen.findByText(/Posted\. The stock of 598 products was corrected\./, undefined, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText(/Finished\. The stock of 598 products was updated\./, undefined, { timeout: 4000 })).toBeInTheDocument();
   }, 12_000);
 
   it.each(["post", "set-to-zero"])("a count that changed meanwhile is read again, and said so (%s)", async (action) => {
-    const [name, yes] = action === "post" ? ["Post", "Post"] : ["Not found: set to zero", "Not found: set to zero"];
+    const [name, yes] = action === "post" ? ["Update the stock", "Update the stock"] : ["Not found: set to zero", "Not found: set to zero"];
     show();
     await ready(name);
     extra = (path) => {
@@ -177,24 +196,24 @@ describe("the review", () => {
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: yes }));
     expect(await screen.findByText("The count changed meanwhile. It was read again: check it once more.")).toHaveFocus();
     extra = () => undefined;
-    await ready("Post");
-    await press("Post");
+    await ready("Update the stock");
+    await press("Update the stock");
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("The stock of 9 products is corrected.");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Post" }));
+    expect(dialog).toHaveTextContent("Update the stock of 9 products?");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Update the stock" }));
     await waitFor(() => expect(posts("post").at(-1)).toEqual({ version: 7 }));
   });
 
   it("a lost answer to posting shows what became of it", async () => {
     show();
-    await ready("Post");
+    await ready("Update the stock");
     extra = (path) => {
       if (!path.endsWith("/post")) return undefined;
       stored = count({ status: "posting", version: 4, progress: { done: 50, total: 600, failed: 0 } });
       throw new ApiError(0, "network_error", "x");
     };
-    await press("Post");
-    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Post" }));
+    await press("Update the stock");
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Update the stock" }));
     expect(await screen.findByText("50 of 600 products done")).toBeInTheDocument();
     expect(posts("post")).toHaveLength(1);
   });
@@ -202,7 +221,7 @@ describe("the review", () => {
   it("someone who only posts can review, and not count", async () => {
     show(["stock_counts.post"]);
     await row("Milk");
-    expect(screen.queryByLabelText("Count Milk again")).toBeNull();
+    expect(screen.getByLabelText("Count Milk again")).toBeInTheDocument(); // to be counted by others
     expect(screen.queryByRole("button", { name: "Go on counting" })).toBeNull();
     expect(screen.getByRole("button", { name: "Take Milk out of this count" })).toBeInTheDocument();
   });
@@ -215,10 +234,10 @@ describe("a posted count", () => {
     stored = posted(2);
     lines = [reviewLine({ result: "failed", error: "quantity_invalid" }), reviewLine({ product_id: "p9", name: { en: "Oil" }, result: "failed", error: "ZeroDivisionError" })];
     show();
-    expect(await screen.findByText(/No correction was needed\. 2 products could not be corrected: see below\./)).toBeInTheDocument();
-    const failed = within(await screen.findByRole("region", { name: "Not corrected" }));
-    expect(await failed.findByRole("row", { name: /Milk/ })).toHaveTextContent(/Not corrected: (?!the program)\w+/);
-    expect(failed.getByRole("row", { name: /Oil/ })).toHaveTextContent("Not corrected: the program could not do it");
+    expect(await screen.findByText(/No stock had to be changed\. 2 products could not be updated: see below\./)).toBeInTheDocument();
+    const failed = within(await screen.findByRole("region", { name: "Not updated" }));
+    expect(await failed.findByRole("row", { name: /Milk/ })).toHaveTextContent(/Not updated: (?!the program)\w+/);
+    expect(failed.getByRole("row", { name: /Oil/ })).toHaveTextContent("Not updated: the program could not do it");
   });
 
   it("prints only what differs, and values only when they are ticked", async () => {
@@ -273,7 +292,7 @@ describe("the list and a new count", () => {
     show(MANAGER, "/stock/counts");
     expect(await row("SC-000001")).toHaveTextContent(/The whole shop.*Being counted.*Omar.*Dec 25, 2026/);
     expect(await row("SC-000002")).toHaveTextContent(/Category: .Food.*In review/);
-    expect(await row("SC-000003")).toHaveTextContent(/Products below zero.*Posted.*Mona/);
+    expect(await row("SC-000003")).toHaveTextContent(/Products below zero.*Finished.*Mona/);
     expect(screen.getAllByRole("link", { name: /: SC-/ }).map((l) => l.getAttribute("aria-label"))).toEqual(["Count: SC-000001", "Review: SC-000002", "Open: SC-000003"]);
   });
 
