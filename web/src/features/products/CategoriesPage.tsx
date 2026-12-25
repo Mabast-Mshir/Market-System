@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
@@ -10,6 +10,7 @@ import { categoryLabel, type Category } from "./types";
 function CategoryRow({ category, label, inherited }: { category: Category; label: string; inherited: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const select = useRef<HTMLSelectElement>(null);
   const [draft, setDraft] = useState<ExpiryChoice | null>(null);
   const stored = choiceOf(category.track_expiry);
   const choice = draft ?? stored;
@@ -19,6 +20,7 @@ function CategoryRow({ category, label, inherited }: { category: Category; label
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["products"] });
       setDraft(null);
+      select.current?.focus(); // the Save button goes
     },
   });
   const now = t(inherited ? "supply.yes" : "supply.no").toLocaleLowerCase();
@@ -27,9 +29,9 @@ function CategoryRow({ category, label, inherited }: { category: Category; label
       <span dir="auto">{label}</span>
       <div className="category-list__setting">
         <select
+          ref={select}
           aria-label={t("supply.trackNamed", { name: label })}
           value={choice}
-          disabled={save.isPending}
           onChange={(e) => {
             save.reset();
             setDraft(e.target.value as ExpiryChoice);

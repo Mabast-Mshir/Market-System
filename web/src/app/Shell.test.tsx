@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../i18n";
 import { AuthContext, type AuthValue, type Me } from "./auth";
-import { MENU } from "./menu";
+import { currentEntry, MENU } from "./menu";
 import { Shell } from "./Shell";
 
 const store = {
@@ -17,7 +17,7 @@ function me(permissions: string[]): Me {
   return { id: "u1", username: "mgr", display_name: "Mona Manager", role: "manager", permissions, store };
 }
 
-function renderShell(permissions: string[], overrides: Partial<AuthValue> = {}) {
+function renderShell(permissions: string[], overrides: Partial<AuthValue> = {}, at = "/products") {
   const value: AuthValue = {
     me: me(permissions),
     loading: false,
@@ -29,7 +29,7 @@ function renderShell(permissions: string[], overrides: Partial<AuthValue> = {}) 
   render(
     <QueryClientProvider client={new QueryClient()}>
       <AuthContext.Provider value={value}>
-        <MemoryRouter initialEntries={["/products"]}>
+        <MemoryRouter initialEntries={[at]}>
           <Shell />
         </MemoryRouter>
       </AuthContext.Provider>
@@ -125,7 +125,7 @@ describe("Shell pricing navigation", () => {
 });
 
 describe("Shell menu groups", () => {
-  const all = MENU.flatMap((g) => g.entries.flatMap((e) => e.permission));
+  const all = MENU.flatMap((g) => g.entries.flatMap((e) => (typeof e.permission === "string" ? [e.permission] : "all" in e.permission ? [...e.permission.all] : [...e.permission])));
   const headings = () => within(screen.getByRole("navigation")).getAllByRole("list").map((l) => l.getAttribute("aria-labelledby")!)
     .map((id) => document.getElementById(id)!.textContent);
 
@@ -145,6 +145,28 @@ describe("Shell menu groups", () => {
     renderShell([permission]);
     expect(screen.getByRole("link", { name: "Suppliers" })).toBeInTheDocument();
     expect(Boolean(screen.queryByRole("link", { name: "Supply file" }))).toBe(permission === "suppliers.manage");
+  });
+
+  it("shows Categories only to those who may both see and edit the catalogue", () => {
+    renderShell(["catalogue.edit", "stock.view"]);
+    expect(screen.queryByRole("link", { name: "Categories" })).toBeNull();
+    cleanup();
+    renderShell(["catalogue.edit", "catalogue.view"]);
+    expect(screen.getByRole("link", { name: "Categories" })).toBeInTheDocument();
+  });
+
+  it("finds one entry for a page: the longest address above it", () => {
+    const at = (path: string) => currentEntry(["/stock", "/stock/expiry", "/reports/z"], path);
+    expect(at("/stock/expiry")).toBe("/stock/expiry");
+    expect(at("/stock/expiry/5")).toBe("/stock/expiry");
+    expect(at("/stock/5")).toBe("/stock");
+    expect(at("/stocks")).toBeUndefined();
+    expect(at("/reports")).toBeUndefined();
+  });
+
+  it("marks the entry of the page and of the pages under it", () => {
+    renderShell(all, {}, "/suppliers/v1");
+    expect(screen.getAllByRole("link", { current: "page" }).map((l) => l.textContent)).toEqual(["Suppliers"]);
   });
 
   it("has every address once", () => {
@@ -170,6 +192,21 @@ describe("Shell menu drawer", () => {
     await userEvent.keyboard("{Escape}");
     expect(drawer()).toBeNull();
     expect(button()).toHaveFocus();
+  });
+
+  it("scrolls to the page's own entry once the drawer is on the page", async () => {
+    const seen: [string | null, boolean][] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push([this.textContent, this.isConnected]);
+    };
+    try {
+      renderShell(permissions);
+      seen.length = 0;
+      await userEvent.click(button());
+      expect(seen).toEqual([["Products", true]]);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
   });
 
   it("keeps the focus inside, both ways", async () => {

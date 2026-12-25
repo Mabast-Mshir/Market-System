@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { Field } from "../../components/Field";
+import { StackTable } from "../../components/StackTable";
 import { apiErrorText } from "../../lib/errors";
 import { PinDialog } from "./PinDialog";
 import { MIN_PASSWORD_LENGTH, roleLabel, type AdminRole, type AdminUser } from "./types";
@@ -251,54 +252,48 @@ export function UsersPage() {
       {users.isSuccess && (
         <>
           <p className="form-note">{t("users.count", { count: items.length })}</p>
-          <table className="table">
-            <thead>
-              <tr>
-                <th scope="col">{t("users.username")}</th>
-                <th scope="col">{t("users.displayName")}</th>
-                <th scope="col">{t("users.role")}</th>
-                <th scope="col">{t("users.status")}</th>
-                <th scope="col"><span className="sr-only">{t("users.actions")}</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((u) => (
-                <tr key={u.id}>
-                  <td dir="auto">{u.username}</td>
-                  <td dir="auto">{u.display_name}</td>
-                  <td dir="auto">{roleName(u.role)}</td>
-                  <td>
+          <StackTable
+            columns={[
+              { label: t("users.username") },
+              { label: t("users.displayName") },
+              { label: t("users.role") },
+              { label: t("users.status") },
+              { label: t("users.actions"), hidden: true },
+            ]}
+            rows={items.map((u) => {
+              const locked = { disabled: !manageable(u), title: manageable(u) ? undefined : t("users.notManageable") };
+              return {
+                key: u.id,
+                cells: [
+                  <span dir="auto">{u.username}</span>,
+                  <span dir="auto">{u.display_name}</span>,
+                  <span dir="auto">{roleName(u.role)}</span>,
+                  <>
                     {u.is_active ? t("users.active") : <span className="badge">{t("users.inactive")}</span>}{" "}
                     {u.locked && <span className="badge badge--warn">{t("users.locked")}</span>}
-                  </td>
-                  <td>
-                    <button type="button" className="btn btn--link" aria-label={t("users.editNamed", { username: u.username })}
-                      disabled={!manageable(u)} title={manageable(u) ? undefined : t("users.notManageable")}
-                      onClick={() => setEditingId(u.id)}>
+                  </>,
+                  <div className="row-actions">
+                    <button type="button" className="btn" aria-label={t("users.editNamed", { username: u.username })}
+                      {...locked} onClick={() => setEditingId(u.id)}>
                       {t("users.edit")}
-                    </button>{" "}
+                    </button>
                     {can("users.manage") && (
-                      <>
-                        <button type="button" className="btn btn--link" aria-label={t("users.setPinNamed", { username: u.username })}
-                          disabled={!manageable(u)} title={manageable(u) ? undefined : t("users.notManageable")}
-                          onClick={() => { setPinSaved(null); setPinUser(u); }}>
-                          {t("users.setPin")}
-                        </button>{" "}
-                      </>
+                      <button type="button" className="btn" aria-label={t("users.setPinNamed", { username: u.username })}
+                        {...locked} onClick={() => { setPinSaved(null); setPinUser(u); }}>
+                        {t("users.setPin")}
+                      </button>
                     )}
                     {u.locked && (
-                      <button type="button" className="btn btn--link" disabled={unlock.isPending || !manageable(u)}
-                        title={manageable(u) ? undefined : t("users.notManageable")}
-                        aria-label={t("users.unlockNamed", { username: u.username })}
-                        onClick={() => unlock.mutate(u.id)}>
+                      <button type="button" className="btn" aria-label={t("users.unlockNamed", { username: u.username })}
+                        {...locked} disabled={unlock.isPending || locked.disabled} onClick={() => unlock.mutate(u.id)}>
                         {t("users.unlock")}
                       </button>
                     )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </div>,
+                ],
+              };
+            })}
+          />
         </>
       )}
       {pinUser && (

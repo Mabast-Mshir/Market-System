@@ -8,7 +8,7 @@ import { ProductDetailPage } from "../features/products/ProductDetailPage";
 import { SupplierPage } from "../features/suppliers/SupplierPage";
 import { SUPPLIER_READ } from "../features/suppliers/types";
 import { useAuth } from "./auth";
-import { canAny, menuFor } from "./menu";
+import { allowed, menuFor } from "./menu";
 import { Shell } from "./Shell";
 
 /** Fallback for a signed-in user whose role has no screens. */
@@ -38,8 +38,8 @@ function BackOffice() {
         {can("promotions.manage") && <Route path="/promotions/new" element={<PromotionEditor />} />}
         {can("promotions.manage") && <Route path="/promotions/:id" element={<PromotionEditor />} />}
         {can("customers.view") && <Route path="/customers/:id" element={<CustomerDetailPage />} />}
-        {canAny(can, SUPPLIER_READ) && <Route path="/suppliers/:id" element={<SupplierPage />} />}
-        {canAny(can, SUPPLIER_READ) && (
+        {allowed(can, SUPPLIER_READ) && <Route path="/suppliers/:id" element={<SupplierPage />} />}
+        {allowed(can, SUPPLIER_READ) && (
           <Route
             path="/suppliers/new"
             element={can("suppliers.manage") ? <SupplierPage /> : <Navigate to="/suppliers" replace />}

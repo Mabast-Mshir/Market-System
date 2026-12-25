@@ -25,8 +25,9 @@ import { UsersPage } from "../features/users/UsersPage";
 
 type Can = (permission: string) => boolean;
 
-/** `permission`: the one the page needs, or several of which any will do. */
-export type MenuEntry = { to: string; label: string; permission: string | readonly string[]; page: ReactElement };
+/** The permission a page needs, several of which any will do, or `all` of several. */
+export type Need = string | readonly string[] | { all: readonly string[] };
+export type MenuEntry = { to: string; label: string; permission: Need; page: ReactElement };
 export type MenuGroup = { title: string; entries: readonly MenuEntry[] };
 
 /** The back office's menu and the pages it leads to: a line here adds both the link and the route. */
@@ -35,7 +36,7 @@ export const MENU: readonly MenuGroup[] = [
     title: "nav.group.catalogue",
     entries: [
       { to: "/products", label: "nav.products", permission: "catalogue.view", page: <ProductListPage /> },
-      { to: "/categories", label: "nav.categories", permission: "catalogue.edit", page: <CategoriesPage /> },
+      { to: "/categories", label: "nav.categories", permission: { all: ["catalogue.view", "catalogue.edit"] }, page: <CategoriesPage /> },
       { to: "/import", label: "nav.import", permission: "catalogue.import", page: <ImportPage /> },
     ],
   },
@@ -88,11 +89,20 @@ export const MENU: readonly MenuGroup[] = [
   },
 ];
 
-export const canAny = (can: Can, permission: string | readonly string[]): boolean =>
-  typeof permission === "string" ? can(permission) : permission.some(can);
+export function allowed(can: Can, need: Need): boolean {
+  if (typeof need === "string") return can(need);
+  return "all" in need ? need.all.every(can) : need.some(can);
+}
+
+/** The entry a page belongs to: the longest address that is the page's own or lies above it. */
+export function currentEntry(addresses: readonly string[], path: string): string | undefined {
+  return addresses
+    .filter((to) => path === to || path.startsWith(`${to}/`))
+    .reduce<string | undefined>((best, to) => (best && best.length >= to.length ? best : to), undefined);
+}
 
 /** The groups with the entries this user may open; a group without any is left out. */
 export function menuFor(can: Can): MenuGroup[] {
-  return MENU.map((g) => ({ ...g, entries: g.entries.filter((e) => canAny(can, e.permission)) }))
+  return MENU.map((g) => ({ ...g, entries: g.entries.filter((e) => allowed(can, e.permission)) }))
     .filter((g) => g.entries.length > 0);
 }

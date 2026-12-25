@@ -553,7 +553,9 @@ def committed(owner_engine, clock):
             ]
             for product_id, code in zip(ids["products"], ("CON-1", "CON-2"), strict=True):
                 for supplier_id in ids["suppliers"]:
-                    body = service.SupplierProductIn(pack_size=1, case_barcode=code)
+                    body = service.SupplierProductIn(
+                        pack_size=1, case_barcode=code, expected_updated_at=None
+                    )
                     service.put_supplier_product(ctx, supplier_id, product_id, body)
             setup.commit()
         yield ids
@@ -600,6 +602,7 @@ def test_an_edit_and_an_import_wait_for_each_other(
             pack_size=1,
             case_barcode="CON-1",
             is_preferred=True if edit == "preferred" else None,
+            expected_updated_at=clock.now(),
         )
         service.put_supplier_product(ctx, supplier_a, first_product, body)
 

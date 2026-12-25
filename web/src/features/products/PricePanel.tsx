@@ -84,7 +84,7 @@ export function PricePanel({ productId }: { productId: string }) {
                 { label: t("products.prices.from") },
                 { label: t("products.prices.to") },
                 { label: t("products.prices.setBy") },
-                { label: "" },
+                { label: t("app.actions"), hidden: true },
               ]}
               rows={prices.data.history.map((p) => {
                 const cancelled = p.cancelled_at !== null;

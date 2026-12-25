@@ -542,7 +542,10 @@ def committed(owner_engine, clock):
             ).id
             for product_id in ids["products"]:
                 suppliers.put_supplier_product(
-                    ctx, ids["supplier"], product_id, suppliers.SupplierProductIn(pack_size=6)
+                    ctx,
+                    ids["supplier"],
+                    product_id,
+                    suppliers.SupplierProductIn(pack_size=6, expected_updated_at=None),
                 )
             setup.commit()
         yield ids

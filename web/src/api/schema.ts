@@ -6823,10 +6823,14 @@ export interface components {
          * SupplierProductIn
          * @description PUT replaces the supplier's SKU and case barcode. A cost left out is kept (who cannot
          *     see costs cannot send one), and `is_preferred` left out keeps the current choice.
+         *
+         *     `expected_updated_at` is that of the row the edit was made from; null: there was none.
          */
         SupplierProductIn: {
             /** Case Barcode */
             case_barcode?: string | null;
+            /** Expected Updated At */
+            expected_updated_at: string | null;
             /** Is Preferred */
             is_preferred?: boolean | null;
             /** Pack Cost Minor */

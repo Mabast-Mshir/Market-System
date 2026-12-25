@@ -1,4 +1,5 @@
 import { act, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
 import { initI18n } from "../../i18n";
@@ -47,10 +48,49 @@ describe("OpsBanner", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(/No backup has completed yet/);
   });
 
+  it("shows several problems as one line, the most urgent named, with the rest on request", async () => {
+    jobs = [job("partitions", { stale: true }), job("verify_ledger", { last_ok: false }), job("disk_space", { last_ok: false }), job("backup", { last_ok: false })];
+    renderAt("/", routes, ["settings.manage"]);
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("4 system checks need attention");
+    expect(banner).toHaveTextContent(/Last backup failed/);
+    expect(banner).toHaveTextContent(/Disk space is low/);
+    expect(banner).not.toHaveTextContent("Partition maintenance");
+    expect(banner).not.toHaveTextContent("Ledger verification");
+    const show = screen.getByRole("button", { name: "Show details" });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(show);
+    const hide = screen.getByRole("button", { name: "Hide details" });
+    expect(hide).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+      expect.stringMatching(/Last backup failed/), expect.stringMatching(/Disk space is low/),
+      "Ledger verification failed on its last run.", "Partition maintenance is overdue.",
+    ]);
+    await userEvent.click(hide);
+    expect(screen.queryByRole("listitem")).toBeNull();
+  });
+
+  it("names a failed job before one that is only late", async () => {
+    jobs = [job("partitions", { stale: true }), job("verify_ledger", { last_ok: false })];
+    renderAt("/", routes, ["settings.manage"]);
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("Ledger verification failed on its last run.");
+    expect(banner).not.toHaveTextContent("Partition maintenance");
+  });
+
+  it("keeps one problem on one line, without a button", async () => {
+    jobs = [job("verify_ledger", { stale: true })];
+    renderAt("/", routes, ["settings.manage"]);
+    expect(await screen.findByRole("status")).toHaveTextContent("Ledger verification is overdue.");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+
   it("lists each other stale or failed job by name", async () => {
     jobs = [job("verify_ledger", { stale: true }), job("restore_check", { last_ok: false }), job("backup")];
     renderAt("/", routes, ["settings.manage"]);
     const banner = await screen.findByRole("status");
+    await userEvent.click(screen.getByRole("button", { name: "Show details" }));
     expect(banner).toHaveTextContent("Ledger verification");
     expect(banner).toHaveTextContent("Restore check");
     expect(banner).not.toHaveTextContent(/backup/i);
@@ -69,6 +109,7 @@ describe("OpsBanner", () => {
       job("verify_ledger", { stale: true }), job("backup")];
     renderAt("/", routes, ["settings.manage"]);
     const banner = await screen.findByRole("status");
+    await userEvent.click(screen.getByRole("button", { name: "Show details" }));
     expect(banner).toHaveTextContent("Partition maintenance has not run yet.");
     expect(banner).not.toHaveTextContent("Partition maintenance is overdue");
     expect(banner).toHaveTextContent("Ledger verification is overdue.");

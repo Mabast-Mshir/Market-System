@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
-import type { ApiInit } from "../../api/client";
+import { ApiError, type ApiInit } from "../../api/client";
 import { initI18n } from "../../i18n";
 import { offer, supplier, supply } from "../suppliers/testData";
 import { CategoriesPage } from "./CategoriesPage";
@@ -124,8 +124,40 @@ describe("supply panel", () => {
     await userEvent.type(within(dialog).getByLabelText("Pieces in one pack"), "6");
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(puts()).toEqual([
-      ["/api/suppliers/v2/products/p1", { supplier_sku: null, pack_size: 6, case_barcode: null }],
+      ["/api/suppliers/v2/products/p1", { supplier_sku: null, pack_size: 6, case_barcode: null, expected_updated_at: null }],
     ]));
+  });
+
+  it("adding a supplier someone else has added meanwhile shows that row, and blanks nothing", async () => {
+    const theirs = offer({ supplier_id: "v2", supplier_code: "BEST", supplier_name: "Best", pack_size: 12, is_preferred: false });
+    backend((_, init) => {
+      if (init.method === "PUT") throw new ApiError(409, "offer_changed", "x", { current: theirs });
+    });
+    show();
+    await userEvent.selectOptions(await screen.findByLabelText("Add a supplier"), await screen.findByRole("option", { name: /BEST/ }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText("Pieces in one pack"), "6");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Use the stored values" }));
+    expect(within(dialog).getByLabelText("Pieces in one pack")).toHaveValue("12");
+    expect(within(dialog).getByLabelText("Supplier's product code")).toHaveValue("AC-1");
+    expect(puts()).toHaveLength(1);
+  });
+
+  it("moves the focus to the level that is missing or wrong", async () => {
+    backend();
+    show();
+    const min = await screen.findByLabelText("Minimum level, in pieces");
+    const reorder = screen.getByLabelText("Reorder level, in pieces");
+    await userEvent.type(min, "3");
+    await save();
+    await waitFor(() => expect(reorder).toHaveFocus());
+    expect(reorder).toHaveAttribute("aria-invalid", "true");
+    expect(min).not.toHaveAttribute("aria-invalid");
+    await userEvent.type(reorder, "2.5");
+    await save();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("whole number"));
+    expect(reorder).toHaveFocus();
   });
 
   it("says when no supplier is preferred", async () => {
@@ -148,5 +180,7 @@ describe("categories", () => {
     await userEvent.selectOptions(milk, "No");
     await userEvent.click(screen.getByRole("button", { name: "Save Food › Dairy › Milk" }));
     await waitFor(() => expect(mocked).toHaveBeenCalledWith("/api/categories/milk", { method: "PATCH", json: { track_expiry: false } }));
+    // the button goes once it is saved: back to the choice it belonged to
+    await waitFor(() => expect(milk).toHaveFocus());
   });
 });

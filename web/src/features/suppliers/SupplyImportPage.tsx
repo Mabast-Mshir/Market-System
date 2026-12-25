@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, apiFetch } from "../../api/client";
 import type { components } from "../../api/schema";
@@ -18,6 +18,20 @@ type Result = components["schemas"]["SupplyImportResult"];
 const COUNTS = ["offers_added", "offers_changed", "levels_changed", "expiry_changed"] as const;
 type Changes = Record<(typeof COUNTS)[number], number>;
 const NO_CHANGES: Changes = { offers_added: 0, offers_changed: 0, levels_changed: 0, expiry_changed: 0 };
+
+/** A file as it was when picked: checking and importing send the same bytes, whatever is saved
+ *  over it on the disk meanwhile. `content` names it in the key slot. */
+type Picked = { copy: File; content: string };
+class Unreadable extends Error {}
+async function read(file: File): Promise<Picked> {
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await file.arrayBuffer();
+  } catch {
+    throw new Unreadable();
+  }
+  return { copy: new File([bytes], file.name, { type: file.type }), content: new TextDecoder().decode(bytes) };
+}
 
 function form(file: File, fields: Record<string, string> = {}): FormData {
   const body = new FormData();
@@ -42,7 +56,8 @@ export function SupplyImportPage() {
   const queryClient = useQueryClient();
   const keys = useFormKeys(supplyImportKeys);
   const sigOf = (content: string) => JSON.stringify([store.id, content]);
-  const [file, setFile] = useState<File | null>(null);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const outcome = useRef<HTMLDivElement>(null);
   /** The server's newer verdict, when applying finds errors after a clean check. */
   const [stale, setStale] = useState<Check | null>(null);
   const [changed, setChanged] = useState(false);
@@ -50,18 +65,20 @@ export function SupplyImportPage() {
   const [maybe, setMaybe] = useState(false);
 
   const check = useMutation({
-    mutationFn: async (f: File) => {
-      setMaybe(supplyImportKeys.isUnknown(sigOf(await f.text())));
-      return apiFetch<Check>("/api/supply/import/check", { method: "POST", body: form(f) });
+    mutationFn: async (from: File | Picked) => {
+      const p = from instanceof File ? await read(from) : from;
+      setPicked(p);
+      setMaybe(supplyImportKeys.isUnknown(sigOf(p.content)));
+      return apiFetch<Check>("/api/supply/import/check", { method: "POST", body: form(p.copy) });
     },
     onSuccess: () => setStale(null),
   });
   const apply = useMutation({
-    mutationFn: async ({ f, rows }: { f: File; rows: number }): Promise<Result | null> => {
-      const sig = sigOf(await f.text());
+    mutationFn: async ({ p, rows }: { p: Picked; rows: number }): Promise<Result | null> => {
+      const sig = sigOf(p.content);
       const batchId = keys.send(sig);
       try {
-        const body = form(f, { batch_id: batchId, expected_rows: String(rows) });
+        const body = form(p.copy, { batch_id: batchId, expected_rows: String(rows) });
         const stored = await apiFetch<Result>("/api/supply/import/apply", { method: "POST", body });
         keys.recorded(sig);
         setMaybe(false);
@@ -74,7 +91,7 @@ export function SupplyImportPage() {
         setMaybe(supplyImportKeys.isUnknown(sig));
         if (e instanceof ApiError && e.code === "supply_import_changed") {
           setChanged(true);
-          check.mutate(f);
+          check.mutate(p);
           return null;
         }
         if (e instanceof ApiError && e.code === "supply_import_invalid" && e.details) {
@@ -97,8 +114,12 @@ export function SupplyImportPage() {
   const error = apply.error ?? check.error;
   const changesAnything = report !== undefined && COUNTS.some((c) => report[c] > 0);
 
+  useEffect(() => {
+    if (result) outcome.current?.focus(); // the Import button is gone
+  }, [result]);
+
   function pick(f: File | null) {
-    setFile(f);
+    setPicked(null);
     setStale(null);
     setChanged(false);
     setMaybe(false);
@@ -119,9 +140,16 @@ export function SupplyImportPage() {
         <li>{t("supplyImport.closed")}</li>
       </ul>
       <CsvUpload label={t("import.file")} disabled={busy} onPick={pick} />
-      {file && <p className="form-note"><bdi>{file.name}</bdi></p>}
+      {picked && <p className="form-note"><bdi>{picked.copy.name}</bdi></p>}
       {check.isPending && <p role="status" className="form-note">{t("import.checking")}</p>}
-      {error && <p role="alert" className="form-error">{apiErrorText(error)}</p>}
+      {error && (
+        <p role="alert" className="form-error">
+          {error instanceof Unreadable ? t("supplyImport.unreadable") : apiErrorText(error)}
+        </p>
+      )}
+      {check.isError && picked && (
+        <p><button type="button" className="btn" onClick={() => check.mutate(picked)}>{t("supplyImport.checkAgain")}</button></p>
+      )}
       {maybe && !result && <p role="alert" className="form-error">{t("supplyImport.maybe")}</p>}
       {changed && !result && <p role="alert" className="form-error">{t("errors.supply_import_changed")}</p>}
 
@@ -145,10 +173,10 @@ export function SupplyImportPage() {
               className="btn btn--primary"
               // After an attempt without an answer the check may find nothing left to change, or
               // errors that the import itself caused: only sending it again tells what became of it.
-              disabled={!file || busy || !(maybe || (report.errors.length === 0 && changesAnything))}
+              disabled={!picked || busy || !(maybe || (report.errors.length === 0 && changesAnything))}
               onClick={() => {
                 setChanged(false);
-                if (file) apply.mutate({ f: file, rows: report.rows });
+                if (picked) apply.mutate({ p: picked, rows: report.rows });
               }}
             >
               {t(apply.isPending ? "import.importing" : "import.submit")}
@@ -159,11 +187,13 @@ export function SupplyImportPage() {
 
       {result && (
         <>
-          {result.replayed_at ? (
-            <p role="status">{alreadyRecorded(result.replayed_at, store.timezone)}</p>
-          ) : (
-            <div role="status"><h2>{t("import.complete")}</h2></div>
-          )}
+          <div role="status" ref={outcome} tabIndex={-1}>
+            {result.replayed_at ? (
+              <p>{alreadyRecorded(result.replayed_at, store.timezone)}</p>
+            ) : (
+              <h2>{t("import.complete")}</h2>
+            )}
+          </div>
           <Counts rows={result.rows} changes={result} />
         </>
       )}

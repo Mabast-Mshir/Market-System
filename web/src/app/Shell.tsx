@@ -1,29 +1,38 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { Dialog } from "../components/Dialog";
 import { OpsBanner } from "../features/ops/OpsBanner";
 import { useAuth } from "./auth";
-import { menuFor } from "./menu";
+import { currentEntry, menuFor } from "./menu";
 
 function Menu() {
   const { t } = useTranslation();
   const { can } = useAuth();
   const id = useId();
   const nav = useRef<HTMLElement>(null);
+  const groups = menuFor(can);
+  const { pathname } = useLocation();
+  const current = currentEntry(groups.flatMap((g) => g.entries.map((e) => e.to)), pathname);
   // A long menu scrolls by itself: start where the page's own entry can be seen.
   useEffect(() => {
     nav.current?.querySelector(".active")?.scrollIntoView?.({ block: "nearest" });
   }, []);
   return (
     <nav ref={nav} className="menu" aria-label={t("nav.label")}>
-      {menuFor(can).map((g) => (
+      {groups.map((g) => (
         <div key={g.title} className="menu__group">
           <p id={id + g.title} className="menu__title">{t(g.title)}</p>
           <ul aria-labelledby={id + g.title}>
             {g.entries.map((e) => (
               <li key={e.to}>
-                <NavLink to={e.to} className="nav-link">{t(e.label)}</NavLink>
+                <Link
+                  to={e.to}
+                  className={e.to === current ? "nav-link active" : "nav-link"}
+                  aria-current={e.to === current ? "page" : undefined}
+                >
+                  {t(e.label)}
+                </Link>
               </li>
             ))}
           </ul>

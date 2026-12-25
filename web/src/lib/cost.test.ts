@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { initI18n } from "../i18n";
 import { formatUnitCost, unitCostMicro } from "./cost";
 
 const USD = { currency_code: "USD", currency_exponent: 2 };
@@ -25,6 +26,13 @@ describe("formatUnitCost", () => {
   it("shows two more decimals only when they say something", () => {
     expect(formatUnitCost(unitCostMicro(1000, 24), "each", USD, "en")).toBe("$0.4167");
     expect(formatUnitCost(unitCostMicro(1200, 24), "each", USD, "en")).toBe("$0.50");
+  });
+  it("never shows a tiny cost as nothing", async () => {
+    await initI18n("en");
+    expect(formatUnitCost(1, "each", USD, "en")).toBe("less than $0.0001");
+    expect(formatUnitCost(4_999, "each", USD, "en")).toBe("less than $0.0001");
+    expect(formatUnitCost(5_000, "each", USD, "en")).toBe("$0.0001");
+    expect(formatUnitCost(0, "each", USD, "en")).toBe("$0.00");
   });
   it("is per kilogram for weighed goods", () => {
     expect(formatUnitCost(unitCostMicro(2500, 10_000), "weight", USD, "en")).toBe("$2.50");

@@ -45,6 +45,13 @@ describe("CustomerDialog", () => {
     expect(server.calls.every((c) => !c.path.includes("0900"))).toBe(true);
   });
 
+  it("keeps the + of a country code, which tells a phone from a card number", async () => {
+    renderTill();
+    const dlg = await openCustomer();
+    await userEvent.type(within(dlg).getByLabelText("Phone number"), "+964 (770) 000-0002{Enter}");
+    await waitFor(() => expect(calls("POST", "/api/till/customers/lookup")[0].json).toEqual({ phone: "+9647700000002" }));
+  });
+
   it("choosing a match attaches it: name and points in the basket header, and Remove", async () => {
     renderTill();
     const dlg = await openCustomer();

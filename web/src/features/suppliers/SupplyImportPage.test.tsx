@@ -183,3 +183,57 @@ describe("SupplyImportPage", () => {
     expect(ids()[1]).not.toBe(ids()[0]);
   });
 });
+
+describe("SupplyImportPage file", () => {
+  it("reads the file once, and applies the bytes that were checked", async () => {
+    server(good);
+    show();
+    let content = "first";
+    const read = vi.fn(async () => new TextEncoder().encode(content).buffer);
+    const picked = Object.defineProperty(new File(["x"], "supply.csv", { type: "text/csv" }), "arrayBuffer", { value: read });
+    await userEvent.upload(screen.getByLabelText("CSV file"), picked);
+    content = "saved again meanwhile";
+    await press();
+    await screen.findByText("Import complete");
+    expect(read).toHaveBeenCalledTimes(1);
+    const files = mocked.mock.calls.map((c) => ((c[1] as ApiInit).body as FormData).get("file") as File);
+    expect(files.map((f) => f.name)).toEqual(["supply.csv", "supply.csv"]);
+    expect(await Promise.all(files.map((f) => f.text()))).toEqual(["first", "first"]);
+  });
+
+  it("says so when the file cannot be read", async () => {
+    server(good);
+    show();
+    const gone = Object.defineProperty(new File(["x"], "supply.csv", { type: "text/csv" }), "arrayBuffer", {
+      value: async () => { throw new DOMException("gone", "NotReadableError"); },
+    });
+    await userEvent.upload(screen.getByLabelText("CSV file"), gone);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The file could not be read");
+    expect(mocked).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
+  it("offers to check again when the check got no answer", async () => {
+    let offline = true;
+    mocked.mockImplementation(async () => {
+      if (offline) throw GONE();
+      return good;
+    });
+    show();
+    await pick();
+    const again = await screen.findByRole("button", { name: "Check again" });
+    offline = false;
+    await userEvent.click(again);
+    expect(await screen.findByText("What will change")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
+  it("moves the focus to the result when the Import button goes", async () => {
+    server(good);
+    show();
+    await pick();
+    await press();
+    await screen.findByText("Import complete");
+    expect(screen.getByRole("status")).toHaveFocus();
+  });
+});

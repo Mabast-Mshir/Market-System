@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../../api/client";
+import { ApiError, apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
+import { useFocusInvalid } from "../../lib/focus";
 import { baseUnitsText, parseBaseUnits } from "../stock/quantity";
 import { OfferDialog } from "../suppliers/OfferDialog";
 import { OfferTable } from "../suppliers/OfferTable";
@@ -69,7 +70,10 @@ export function SupplyPanel({ product }: { product: Product }) {
   const [min, setMin] = useState<string | null>(null);
   const [reorder, setReorder] = useState<string | null>(null);
   const [track, setTrack] = useState<ExpiryChoice | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; fields: ("min" | "reorder")[] } | null>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const suppliersTitle = useRef<HTMLHeadingElement>(null);
+  useFocusInvalid(form, error);
 
   const levels = supply.data?.levels;
   const stored = {
@@ -90,7 +94,10 @@ export function SupplyPanel({ product }: { product: Product }) {
       setReorder(null);
       setTrack(null);
     },
-    onError: (e) => setError(apiErrorText(e)),
+    onError: (e) => {
+      const levels = e instanceof ApiError && e.code === "levels_invalid";
+      setError({ text: apiErrorText(e), fields: levels ? ["reorder"] : [] });
+    },
   });
 
   if (!canRead && !canTrack) return null;
@@ -107,12 +114,18 @@ export function SupplyPanel({ product }: { product: Product }) {
     e.preventDefault();
     const body: SupplyIn = {};
     if (levelsChanged) {
-      const none = shown.min.trim() === "" && shown.reorder.trim() === "";
-      const values = [parseBaseUnits(shown.min, unit), parseBaseUnits(shown.reorder, unit)];
-      if (none) body.levels = null;
-      else if (shown.min.trim() === "" || shown.reorder.trim() === "") return setError(t("supply.bothLevels"));
-      else if (values[0] === null || values[1] === null) return setError(t(`supply.levelInvalid.${unit}`));
-      else body.levels = { min_level: values[0], reorder_level: values[1] };
+      const both = ["min", "reorder"] as const;
+      const empty = both.filter((k) => shown[k].trim() === "");
+      const levels = { min_level: parseBaseUnits(shown.min, unit), reorder_level: parseBaseUnits(shown.reorder, unit) };
+      const { min_level, reorder_level } = levels;
+      if (empty.length === 2) body.levels = null;
+      else if (empty.length === 1) return setError({ text: t("supply.bothLevels"), fields: empty });
+      else if (min_level === null || reorder_level === null) {
+        return setError({
+          text: t(`supply.levelInvalid.${unit}`),
+          fields: both.filter((k) => levels[`${k}_level`] === null),
+        });
+      } else body.levels = { min_level, reorder_level };
     }
     if (trackChanged) body.track_expiry = settingOf(shown.track);
     setError(null);
@@ -133,23 +146,23 @@ export function SupplyPanel({ product }: { product: Product }) {
       {canRead && supply.isPending && <p role="status" className="form-note">{t("app.loading")}</p>}
       {offers && (
         <>
-          <h3>{t("supply.suppliers")}</h3>
+          <h3 ref={suppliersTitle} tabIndex={-1}>{t("supply.suppliers")}</h3>
           {offers.length === 0 && <p>{t("supply.noSuppliers")}</p>}
-          {offers.length > 0 && <OfferTable offers={offers} by="supplier" />}
+          {offers.length > 0 && <OfferTable offers={offers} by="supplier" onRemoved={() => suppliersTitle.current?.focus()} />}
           {offers.length > 0 && supply.data?.preferred_supplier_id === null && (
             <p className="form-note">{t("supply.nonePreferred")}</p>
           )}
           {canManage && <AddSupplier product={product} listed={new Set(offers.map((o) => o.supplier_id))} />}
         </>
       )}
-      <form onSubmit={submit} noValidate aria-label={t("supply.levelsTitle")}>
+      <form ref={form} onSubmit={submit} noValidate aria-label={t("supply.levelsTitle")}>
         <h3>{t("supply.levelsTitle")}</h3>
         {supply.data && (canManage ? (
           <>
-            <Field label={t(`supply.min.${unit}`)} hint={t("supply.minHint")}>
+            <Field label={t(`supply.min.${unit}`)} hint={t("supply.minHint")} invalid={error?.fields.includes("min")}>
               {(p) => <input {...p} dir="ltr" inputMode="decimal" autoComplete="off" value={shown.min} onChange={(e) => edit(setMin)(e.target.value)} />}
             </Field>
-            <Field label={t(`supply.reorder.${unit}`)} hint={t("supply.reorderHint")}>
+            <Field label={t(`supply.reorder.${unit}`)} hint={t("supply.reorderHint")} invalid={error?.fields.includes("reorder")}>
               {(p) => <input {...p} dir="ltr" inputMode="decimal" autoComplete="off" value={shown.reorder} onChange={(e) => edit(setReorder)(e.target.value)} />}
             </Field>
           </>
@@ -168,7 +181,7 @@ export function SupplyPanel({ product }: { product: Product }) {
             </select>
           )}
         </Field>
-        {error && <p role="alert" className="form-error">{error}</p>}
+        {error && <p role="alert" className="form-error">{error.text}</p>}
         {save.isSuccess && !levelsChanged && !trackChanged && <p role="status">{t("supply.saved")}</p>}
         {(canManage || canTrack) && (
           <button type="submit" className="btn btn--primary" disabled={save.isPending || !(levelsChanged || trackChanged)}>

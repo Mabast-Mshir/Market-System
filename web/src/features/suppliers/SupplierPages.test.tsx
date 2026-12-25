@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
@@ -8,6 +8,7 @@ import { product, renderAt } from "../products/testUtils";
 import { SupplierListPage } from "./SupplierListPage";
 import { SupplierPage } from "./SupplierPage";
 import { offer, supplier, supply } from "./testData";
+import type { Offer } from "./types";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -18,6 +19,7 @@ beforeEach(() => {
   mocked.mockReset();
 });
 
+const AT = "2026-12-18T10:00:00Z"; // of the rows in testData
 const MANAGER = ["suppliers.manage", "costs.view", "catalogue.view"];
 const routes = (
   <>
@@ -161,7 +163,7 @@ describe("what a supplier sells", () => {
     await userEvent.clear(within(dialog).getByLabelText("Supplier's product code"));
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(sent("PUT")).toEqual([
-      ["/api/suppliers/v1/products/p1", { supplier_sku: null, pack_size: 24, case_barcode: "15000000000010" }],
+      ["/api/suppliers/v1/products/p1", { supplier_sku: null, pack_size: 24, case_barcode: "15000000000010", expected_updated_at: AT }],
     ]));
   });
 
@@ -176,7 +178,7 @@ describe("what a supplier sells", () => {
     expect(within(dialog).getByText("Cost per kg: $1.60")).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(sent("PUT")).toEqual([
-      ["/api/suppliers/v1/products/p2", { supplier_sku: null, pack_size: 12_500, case_barcode: null, pack_cost_minor: 2000 }],
+      ["/api/suppliers/v1/products/p2", { supplier_sku: null, pack_size: 12_500, case_barcode: null, pack_cost_minor: 2000, expected_updated_at: null }],
     ]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -201,7 +203,7 @@ describe("what a supplier sells", () => {
     await userEvent.click(screen.getByLabelText("Preferred supplier for this product"));
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(sent("PUT")[0][1]).toEqual({
-      supplier_sku: "AC-1", pack_size: 24, case_barcode: "15000000000010", pack_cost_minor: null, is_preferred: false,
+      supplier_sku: "AC-1", pack_size: 24, case_barcode: "15000000000010", pack_cost_minor: null, is_preferred: false, expected_updated_at: AT,
     }));
   });
 
@@ -253,5 +255,192 @@ describe("what a supplier sells", () => {
     expect(sent("DELETE")).toEqual([]);
     await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(sent("DELETE")).toEqual([["/api/suppliers/v1/products/p1", undefined]]));
+  });
+});
+
+describe("a supplier product changed by someone else (R65)", () => {
+  const LATER = "2026-12-18T11:00:00Z";
+  const changed = (current: Offer | null) => new ApiError(409, "offer_changed", "x", { current });
+  /** Each PUT gets the next answer. */
+  function puts(...answers: (Offer | ApiError)[]) {
+    backend((_, init) => {
+      if (init.method !== "PUT") return undefined;
+      const next = answers.shift()!;
+      if (next instanceof ApiError) throw next;
+      return next;
+    });
+  }
+  const save = async () => userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+  const cell = (dialog: HTMLElement, name: RegExp) => within(within(dialog).getByRole("row", { name })).getAllByRole("cell").map((c) => c.textContent);
+  const newer = offer({ pack_size: 12, pack_cost_minor: 700, unit_cost_micro: 58_333_333, updated_at: LATER });
+
+  async function editSku() {
+    renderAt("/suppliers/v1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit MILK1" }));
+    const sku = screen.getByLabelText("Supplier's product code");
+    await userEvent.clear(sku);
+    await userEvent.type(sku, "NEW-1");
+    await save();
+    await screen.findByText(/changed this while you were editing/);
+    return screen.getByRole("dialog");
+  }
+
+  it("shows what differs, and saves the user's own values as a whole only when told to", async () => {
+    puts(changed(newer), offer());
+    const dialog = await editSku();
+    expect(cell(dialog, /Pack size/)).toEqual(["Pack size", "12", "24"]);
+    expect(cell(dialog, /Pack cost/)).toEqual(["Pack cost", "$7.00", "$10.00"]);
+    expect(cell(dialog, /Supplier's item code/)).toEqual(["Supplier's item code", "AC-1", "NEW-1"]);
+    expect(within(dialog).queryByRole("row", { name: /Case barcode/ })).toBeNull();
+    expect(within(dialog).getByRole("alert")).toHaveFocus();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save my values" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // the cost goes along although it was not touched: it belongs to this pack size
+    expect(sent("PUT")[1][1]).toEqual({
+      supplier_sku: "NEW-1", pack_size: 24, case_barcode: "15000000000010", pack_cost_minor: 1000, expected_updated_at: LATER,
+    });
+  });
+
+  it("goes on from the stored values when the user takes those", async () => {
+    puts(changed(newer), offer());
+    const dialog = await editSku();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Use the stored values" }));
+    expect(within(dialog).getByLabelText("Pieces in one pack")).toHaveValue("12");
+    expect(within(dialog).getByLabelText("Cost of one pack (USD)")).toHaveValue("7.00");
+    expect(within(dialog).getByLabelText("Supplier's product code")).toHaveValue("AC-1");
+    expect(sent("PUT")).toHaveLength(1);
+    await userEvent.type(within(dialog).getByLabelText("Supplier's product code"), "x");
+    await save();
+    await waitFor(() => expect(sent("PUT")[1][1]).toEqual({
+      supplier_sku: "AC-1x", pack_size: 12, case_barcode: "15000000000010", expected_updated_at: LATER,
+    }));
+  });
+
+  it("asks again when it changed once more", async () => {
+    puts(changed(newer), changed(offer({ pack_size: 6, updated_at: "2026-12-18T12:00:00Z" })));
+    const dialog = await editSku();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save my values" }));
+    await waitFor(() => expect(cell(dialog, /Pack size/)).toEqual(["Pack size", "6", "24"]));
+  });
+
+  it("offers to add it again when it was removed", async () => {
+    puts(changed(null), offer());
+    renderAt("/suppliers/v1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit MILK1" }));
+    await userEvent.type(screen.getByLabelText("Supplier's product code"), "x");
+    await save();
+    expect(await screen.findByText(/removed this from the supplier/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use the stored values" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Add it again" }));
+    await waitFor(() => expect(sent("PUT")[1][1]).toEqual({
+      supplier_sku: "AC-1x", pack_size: 24, case_barcode: "15000000000010", pack_cost_minor: 1000, is_preferred: true, expected_updated_at: null,
+    }));
+  });
+
+  it("is done when the stored row is what was sent: an earlier answer got lost", async () => {
+    puts(new ApiError(0, "network_error", "gone"), changed(offer({ supplier_sku: "NEW-1", updated_at: LATER })));
+    renderAt("/suppliers/v1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit MILK1" }));
+    await userEvent.clear(screen.getByLabelText("Supplier's product code"));
+    await userEvent.type(screen.getByLabelText("Supplier's product code"), "NEW-1");
+    await save();
+    await screen.findByRole("alert");
+    await save();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("says nothing of costs without costs.view, and keeps the stored pack size", async () => {
+    const hidden = { pack_cost_minor: null, unit_cost_micro: null };
+    let answers = 0;
+    backend((path, init) => {
+      if (path.startsWith("/api/suppliers/v1/products?")) return { items: [offer(hidden)], next_cursor: null };
+      if (init.method !== "PUT") return undefined;
+      if (answers++ === 0) throw changed({ ...newer, ...hidden });
+      return offer(hidden);
+    });
+    renderAt("/suppliers/v1", routes, ["suppliers.manage", "catalogue.view"]);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit MILK1" }));
+    await userEvent.type(screen.getByLabelText("Supplier's product code"), "x");
+    await save();
+    await screen.findByText(/changed this while you were editing/);
+    expect(document.body).not.toHaveTextContent(/cost/i);
+    expect(screen.queryByRole("row", { name: /Pack size/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Save my values" }));
+    await waitFor(() => expect(sent("PUT")[1][1]).toEqual({
+      supplier_sku: "AC-1x", pack_size: 12, case_barcode: "15000000000010", expected_updated_at: LATER,
+    }));
+  });
+});
+
+describe("focus and refetches", () => {
+  it("moves the focus to the faulty field", async () => {
+    backend((_, init) => {
+      if (init.method === "PUT") throw new ApiError(422, "phone_invalid", "x");
+    });
+    renderAt("/suppliers/v1", routes, MANAGER);
+    const lead = await screen.findByLabelText("Lead time in days");
+    await userEvent.clear(lead);
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(lead).toHaveFocus());
+    expect(lead).toHaveAttribute("aria-invalid", "true");
+    await userEvent.type(lead, "3");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByLabelText("Phone")).toHaveFocus());
+    expect(screen.getByLabelText("Phone")).toHaveAttribute("aria-invalid", "true");
+    expect(lead).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("does so in the dialog, also for a second try with the same mistake", async () => {
+    backend();
+    renderAt("/suppliers/v1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit MILK1" }));
+    const pack = screen.getByLabelText("Pieces in one pack");
+    await userEvent.clear(pack);
+    for (let i = 0; i < 2; i++) {
+      await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(pack).toHaveFocus());
+    }
+  });
+
+  it("moves on to the heading when the removed row takes its button away", async () => {
+    let gone = false;
+    backend((path, init) => {
+      if (init.method === "DELETE") {
+        gone = true;
+        return { product_id: "p1", preferred_supplier_id: null };
+      }
+      if (gone && path.startsWith("/api/suppliers/v1/products?")) return { items: [], next_cursor: null };
+    });
+    renderAt("/suppliers/v1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove MILK1" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
+    await screen.findByText("No products yet");
+    expect(screen.getByRole("heading", { name: "Products from this supplier" })).toHaveFocus();
+  });
+
+  it("goes back to the search after a product was added", async () => {
+    backend((_, init) => (init.method === "PUT" ? offer() : undefined));
+    renderAt("/suppliers/v1", routes, MANAGER);
+    await userEvent.type(await screen.findByLabelText("Add a product"), "rice");
+    await userEvent.click(await screen.findByRole("button", { name: /RICE/ }));
+    await screen.findByRole("dialog");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByLabelText("Add a product")).toHaveFocus();
+  });
+
+  it("a failed refetch leaves the form and what was typed", async () => {
+    let fails = false;
+    backend((path) => {
+      if (fails && path === "/api/suppliers/v1") throw new ApiError(400, "conflict", "x");
+    });
+    const { queryClient } = renderAt("/suppliers/v1", routes, MANAGER);
+    await userEvent.type(await screen.findByLabelText("Notes"), "typed");
+    fails = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["suppliers", "detail"] });
+      await new Promise((r) => setTimeout(r, 20)); // the page hears of it a moment later
+    });
+    expect(queryClient.getQueryState(["suppliers", "detail", "v1"])?.status).toBe("error");
+    expect(screen.getByLabelText("Notes")).toHaveValue("typed");
   });
 });

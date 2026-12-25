@@ -926,9 +926,12 @@ def test_a_supplier_changed_while_the_order_is_made(low, app_engine, clock, monk
 
     def create_after_a_change(*args, **kwargs):
         if change == "pack_size":
-            data = suppliers.SupplierProductIn(pack_size=24)
+            values = {"pack_size": 24}
         else:
-            data = suppliers.SupplierProductIn(pack_size=6, is_preferred=False)
+            values = {"pack_size": 6, "is_preferred": False}
+        with Session(app_engine) as s:
+            row = s.get(suppliers.SupplierProduct, (low["supplier"], low["product"]))
+            data = suppliers.SupplierProductIn(expected_updated_at=row.updated_at, **values)
         commit(
             app_engine,
             lambda s: suppliers.put_supplier_product(

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -128,7 +128,8 @@ export function Dialog({ title, onClose, side = false, children }: {
     hostRef.current = document.createElement("div");
   }
 
-  useEffect(() => {
+  // Before the effects of the children: they find themselves on the page.
+  useLayoutEffect(() => {
     const host = hostRef.current!;
     document.body.append(host);
     const entry: Entry = {

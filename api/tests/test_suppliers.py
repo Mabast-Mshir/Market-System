@@ -1,6 +1,8 @@
 """Suppliers, the products they supply, case barcodes, stock levels and the stock scan."""
 
+import dataclasses
 import threading
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -46,6 +48,11 @@ def world(db, clock, client_as):
     return manager, store, product
 
 
+def costed_ctx(session, clock, store_id):
+    ctx = system_ctx(session, clock, store_id)
+    return dataclasses.replace(ctx, permissions=frozenset({"costs.view"}))
+
+
 def new_supplier(client, code="ACME", **extra):
     response = client.post("/api/suppliers", json={"code": code, "name": f"{code} Ltd"} | extra)
     assert response.status_code == 201, response.text
@@ -53,6 +60,12 @@ def new_supplier(client, code="ACME", **extra):
 
 
 def put_product(client, supplier, product, **body):
+    """Saves over the row as it is now, unless `expected_updated_at` says otherwise."""
+    if "expected_updated_at" not in body:
+        read = client.get(f"/api/products/{product.id}/supply")
+        rows = read.json()["suppliers"] if read.status_code == 200 else []
+        mine = (r["updated_at"] for r in rows if r["supplier_id"] == supplier["id"])
+        body["expected_updated_at"] = next(mine, None)
     return client.put(
         f"/api/suppliers/{supplier['id']}/products/{product.id}",
         json={"pack_size": 12} | body,
@@ -136,6 +149,7 @@ def test_supplier_list_pages_by_code(world):
         ({"notes": "card 4111111111111111"}, "card_number"),
         ({"contact_name": "4111111111111111"}, "card_number"),
         ({"phone": "nope"}, "phone_invalid"),
+        ({"phone": "4111 1111 1111 1111"}, "phone_invalid"),
         ({"email": "nope"}, "email_invalid"),
         ({"lead_time_days": 366}, "lead_time_invalid"),
         ({"lead_time_days": -1}, "lead_time_invalid"),
@@ -464,12 +478,19 @@ def test_two_managers_setting_preferred_at_once(owner_engine, app_engine, clock,
             if not first:
                 for s in suppliers:
                     service.put_supplier_product(
-                        ctx, s.id, product.id, service.SupplierProductIn(pack_size=1)
+                        ctx,
+                        s.id,
+                        product.id,
+                        service.SupplierProductIn(pack_size=1, expected_updated_at=None),
                     )
             setup.commit()
 
         errors: list[BaseException] = []
-        body = service.SupplierProductIn(pack_size=1, **({} if first else {"is_preferred": True}))
+        body = service.SupplierProductIn(
+            pack_size=1,
+            is_preferred=None if first else True,
+            expected_updated_at=None if first else clock.now(),
+        )
 
         def put(session, supplier_id):
             ctx = system_ctx(session, clock, ids["store"])
@@ -640,7 +661,9 @@ def test_two_products_taking_one_case_barcode_at_once(owner_engine, app_engine, 
         outcome: list[object] = []
 
         def put(session, product_id, pack_size):
-            body = service.SupplierProductIn(pack_size=pack_size, case_barcode="CONSUP-CASE")
+            body = service.SupplierProductIn(
+                pack_size=pack_size, case_barcode="CONSUP-CASE", expected_updated_at=None
+            )
             ctx = system_ctx(session, clock, ids["store"])
             service.put_supplier_product(ctx, ids["supplier"], product_id, body)
 
@@ -689,3 +712,127 @@ def test_suppliers_manage_alone_can_read(world, db, clock, client_as):
     base = f"/api/suppliers/{supplier['id']}"
     for path in ("/api/suppliers", base, f"{base}/products", f"/api/products/{product.id}/supply"):
         assert buyer.get(path).status_code == 200, path
+
+
+def test_a_stale_edit_of_a_supplier_product_is_refused(world, db, clock):
+    """R65: the pack size and the cost belong together, so an edit is for the row that was read."""
+    manager, _, product = world
+    acme, other = new_supplier(manager), new_supplier(manager, "OTHER")
+    read = put_product(
+        manager, acme, product, pack_size=24, pack_cost_minor=1200, expected_updated_at=None
+    ).json()
+    clock.advance(timedelta(seconds=1))
+    newer = put_product(manager, acme, product, pack_size=12, pack_cost_minor=700).json()
+    assert newer["updated_at"] != read["updated_at"]
+
+    # the first reader edits only the supplier's code: 24 at 7.00 must not come of it
+    stale = {"pack_size": 24, "supplier_sku": "A-1"}
+    refused = put_product(manager, acme, product, expected_updated_at=read["updated_at"], **stale)
+    assert error(refused, 409, "offer_changed")["details"] == {"current": newer}
+    # someone who believes there is none does not write over it either
+    refused = put_product(manager, acme, product, expected_updated_at=None, **stale)
+    assert error(refused, 409, "offer_changed")["details"] == {"current": newer}
+    assert supply(manager, product)["suppliers"] == [newer]
+    # nor does an edit bring back a row that was removed, or was never there
+    refused = put_product(manager, other, product, expected_updated_at=read["updated_at"])
+    assert error(refused, 409, "offer_changed")["details"] == {"current": None}
+    assert len(audits(db, "supplier_product.updated")) == 1
+
+    again = put_product(manager, acme, product, expected_updated_at=newer["updated_at"], **stale)
+    assert again.status_code == 200 and again.json()["pack_size"] == 24
+
+    # losing the preference to another supplier is a change too
+    clock.advance(timedelta(seconds=1))
+    assert put_product(manager, other, product, is_preferred=True).status_code == 200
+    late = put_product(manager, acme, product, expected_updated_at=again.json()["updated_at"])
+    details = error(late, 409, "offer_changed")["details"]
+    assert details["current"]["is_preferred"] is False
+
+    url = f"/api/suppliers/{acme['id']}/products/{product.id}"
+    error(manager.put(url, json={"pack_size": 12}), 422, "invalid_request")
+
+
+def test_a_stale_edit_shows_no_cost_without_costs_view(world, db, clock, client_as):
+    manager, store, product = world
+    acme = new_supplier(manager)
+    put_product(manager, acme, product, pack_size=24, pack_cost_minor=1200)
+    admin = system_ctx(db, clock, store.id)
+    auth.set_role_permissions(admin, "stock_clerk", ["suppliers.manage"])
+    refused = put_product(
+        client_as("stock_clerk"), acme, product, pack_size=6, expected_updated_at=None
+    )
+    current = error(refused, 409, "offer_changed")["details"]["current"]
+    assert current["pack_size"] == 24
+    assert current["pack_cost_minor"] is None and current["unit_cost_micro"] is None
+
+
+@pytest.mark.parametrize("exists", [True, False], ids=["edit", "add"])
+def test_two_edits_of_one_supplier_product_at_once(owner_engine, app_engine, clock, exists):
+    """Both read the same row (or none). The second waits for the first, then is refused."""
+    ids: dict = {}
+    try:
+        with Session(owner_engine) as setup:
+            store = make_store(setup, clock, code="CONSUP")
+            product = make_product(setup, clock, store, sku="CONSUP-1")
+            ctx = system_ctx(setup, clock, store.id)
+            supplier = service.create_supplier(ctx, service.SupplierIn(code="CONSUP-A", name="A"))
+            ids.update(store=store.id, product=product.id, supplier=supplier.id)
+            if exists:
+                body = service.SupplierProductIn(
+                    pack_size=24, pack_cost_minor=1200, expected_updated_at=None
+                )
+                service.put_supplier_product(
+                    costed_ctx(setup, clock, store.id), supplier.id, product.id, body
+                )
+            setup.commit()
+        read_at = clock.now() if exists else None
+        clock.advance(timedelta(seconds=1))
+
+        def put(session, **body):
+            ctx = costed_ctx(session, clock, ids["store"])
+            data = service.SupplierProductIn(expected_updated_at=read_at, **body)
+            service.put_supplier_product(ctx, ids["supplier"], ids["product"], data)
+
+        outcome: list[object] = []
+
+        def second() -> None:
+            try:
+                with Session(app_engine) as s:
+                    put(s, pack_size=24, supplier_sku="LATE")
+                    s.commit()
+                    outcome.append("saved")
+            except service.OfferChanged as exc:
+                outcome.append(exc.current.row.pack_size if exc.current else None)
+            except BaseException as exc:  # noqa: BLE001 - surfaced below
+                outcome.append(exc)
+
+        thread = threading.Thread(target=second)
+        with Session(app_engine) as s:
+            put(s, pack_size=12, pack_cost_minor=700)
+            thread.start()
+            thread.join(timeout=1)
+            assert thread.is_alive(), outcome or "the second must wait"
+            s.commit()
+        thread.join(timeout=30)
+        assert outcome == [12]
+        with Session(app_engine) as check:
+            row = check.get(SupplierProduct, (ids["supplier"], ids["product"]))
+            assert (row.pack_size, row.pack_cost_minor, row.supplier_sku) == (12, 700, None)
+    finally:
+        purge_store(owner_engine, ids.get("store"), skus=["CONSUP-1"], tax_codes=["STD"])
+        with owner_engine.begin() as conn:
+            conn.execute(text("delete from suppliers where code like 'CONSUP-%'"))
+        assert_purged(owner_engine, ids.get("store"), skus=["CONSUP-1"], tax_codes=["STD"])
+
+
+def test_a_supplier_phone_may_look_like_a_card_number(world):
+    """R62: these digits pass the card check, and are a phone number all the same."""
+    manager, _, _ = world
+    made = new_supplier(manager, phone="+9647700000002")
+    assert made["phone"] == "+9647700000002"
+    body = {"code": "ACME", "name": "Acme", "phone": "00 964 770 000 0002"}
+    changed = manager.put(f"/api/suppliers/{made['id']}", json=body)
+    assert changed.status_code == 200 and changed.json()["phone"] == body["phone"]
+    error(
+        manager.post("/api/suppliers", json=body | {"notes": "+9647700000002"}), 422, "card_number"
+    )

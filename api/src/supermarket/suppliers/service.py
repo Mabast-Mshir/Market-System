@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt
+from pydantic import AwareDatetime, BaseModel, ConfigDict, StrictBool, StrictInt
 from sqlalchemy import Row, and_, func, select, text, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -83,7 +83,9 @@ class SupplierIn(BaseModel):
 
 class SupplierProductIn(BaseModel):
     """PUT replaces the supplier's SKU and case barcode. A cost left out is kept (who cannot
-    see costs cannot send one), and `is_preferred` left out keeps the current choice."""
+    see costs cannot send one), and `is_preferred` left out keeps the current choice.
+
+    `expected_updated_at` is that of the row the edit was made from; null: there was none."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -92,6 +94,7 @@ class SupplierProductIn(BaseModel):
     pack_cost_minor: StrictInt | None = None
     case_barcode: str | None = None
     is_preferred: StrictBool | None = None
+    expected_updated_at: AwareDatetime | None
 
 
 class LevelsBody(BaseModel):
@@ -130,6 +133,15 @@ class Offer:
     row: SupplierProduct
     supplier: Supplier
     product: Product
+
+
+class OfferChanged(Conflict):
+    """The edit was made from another state of the supplier row than the present one. The route
+    adds the row as it is now to the details, as the caller may see it."""
+
+    def __init__(self, current: Offer | None) -> None:
+        super().__init__("The supplier's product was changed by someone else", code="offer_changed")
+        self.current = current
 
 
 class StockScan(BaseModel):
@@ -482,6 +494,8 @@ def put_supplier_product(
         )
     }
     row = rows.get(supplier_id)
+    if (row.updated_at if row else None) != data.expected_updated_at:
+        raise OfferChanged(Offer(row, supplier, product) if row else None)
     if changes_known_cost(row, data.pack_size):
         _need_costs(ctx, "Changing the pack size of a known cost needs costs.view")
     before = offer_snapshot(row) if row else None

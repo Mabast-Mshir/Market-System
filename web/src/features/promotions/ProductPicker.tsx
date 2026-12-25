@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
@@ -11,6 +11,7 @@ const DEBOUNCE_MS = 250;
 /** Searches active products by name, SKU or barcode; picking one clears the search. */
 export function ProductPicker({ label, onPick }: { label: string; onPick: (product: Product) => void }) {
   const { t, i18n } = useTranslation();
+  const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState("");
   const term = useDebounced(text.trim(), DEBOUNCE_MS);
   const results = useProductSearch(term, { limit: 10 });
@@ -22,6 +23,7 @@ export function ProductPicker({ label, onPick }: { label: string; onPick: (produ
         {(p) => (
           <input
             {...p}
+            ref={input}
             type="search"
             dir="auto"
             autoComplete="off"
@@ -42,6 +44,7 @@ export function ProductPicker({ label, onPick }: { label: string; onPick: (produ
                 type="button"
                 className="btn btn--quiet"
                 onClick={() => {
+                  input.current?.focus(); // this button goes; a dialog opened now gives focus back here
                   onPick(product);
                   setText("");
                 }}

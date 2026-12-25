@@ -1,3 +1,4 @@
+import i18next from "i18next";
 import type { UnitType } from "../features/products/types";
 import { formatMoney } from "./format";
 
@@ -25,6 +26,9 @@ export function formatUnitCost(
   const units = unitType === "weight" ? 1000n : 1n;
   const hundredths = divideRound(BigInt(micro) * units * 100n, MICRO);
   const { currency_code: currency, currency_exponent: exponent } = store;
+  if (hundredths === 0n && micro > 0) {
+    return i18next.t("supply.lessThan", { amount: formatMoney(1, exponent + 2, currency, locale) });
+  }
   return hundredths % 100n === 0n
     ? formatMoney(Number(hundredths / 100n), exponent, currency, locale)
     : formatMoney(Number(hundredths), exponent + 2, currency, locale);

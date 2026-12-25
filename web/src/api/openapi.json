@@ -11794,7 +11794,7 @@
       },
       "SupplierProductIn": {
         "additionalProperties": false,
-        "description": "PUT replaces the supplier's SKU and case barcode. A cost left out is kept (who cannot\nsee costs cannot send one), and `is_preferred` left out keeps the current choice.",
+        "description": "PUT replaces the supplier's SKU and case barcode. A cost left out is kept (who cannot\nsee costs cannot send one), and `is_preferred` left out keeps the current choice.\n\n`expected_updated_at` is that of the row the edit was made from; null: there was none.",
         "properties": {
           "case_barcode": {
             "anyOf": [
@@ -11806,6 +11806,18 @@
               }
             ],
             "title": "Case Barcode"
+          },
+          "expected_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Updated At"
           },
           "is_preferred": {
             "anyOf": [
@@ -11846,7 +11858,8 @@
           }
         },
         "required": [
-          "pack_size"
+          "pack_size",
+          "expected_updated_at"
         ],
         "title": "SupplierProductIn",
         "type": "object"

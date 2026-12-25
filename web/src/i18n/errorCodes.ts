@@ -209,6 +209,7 @@ export const API_ERROR_CODES = [
   "supplier_field_too_long",
   "lead_time_invalid",
   "supplier_inactive",
+  "offer_changed",
   "levels_invalid",
   "pack_size_invalid",
   "invalid_value",

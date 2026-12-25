@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
+import { StackTable } from "../../components/StackTable";
 import { formatMoney } from "../../lib/format";
 import { apiErrorText } from "../../lib/errors";
 import { useDebounced } from "../../lib/useDebounced";
@@ -69,34 +70,29 @@ export function ProductListPage() {
       </div>
 
       {query.isError && <p role="alert" className="form-error">{apiErrorText(query.error)}</p>}
-      <table className="table">
-        <thead>
-          <tr>
-            <th>{t("products.list.col.sku")}</th>
-            <th>{t("products.list.col.name")}</th>
-            <th>{t("products.list.col.barcode")}</th>
-            <th>{t("products.list.col.unit")}</th>
-            <th className="num">{t("products.list.col.price")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((p) => (
-            <tr key={p.id}>
-              <td>
-                <Link to={`/products/${p.id}`} dir="ltr">{p.sku}</Link>
-              </td>
-              <td dir="auto">{displayName(p.name, store.default_locale)}</td>
-              <td dir="ltr">{p.barcodes[0] ?? "—"}</td>
-              <td>{t(`products.unit.${p.unit_type}`)}</td>
-              <td className="num">
-                {p.current_price_minor === null
-                  ? "—"
-                  : formatMoney(p.current_price_minor, store.currency_exponent, store.currency_code, lang)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {items.length > 0 && (
+        <StackTable
+          columns={[
+            { label: t("products.list.col.sku") },
+            { label: t("products.list.col.name") },
+            { label: t("products.list.col.barcode") },
+            { label: t("products.list.col.unit") },
+            { label: t("products.list.col.price"), num: true },
+          ]}
+          rows={items.map((p) => ({
+            key: p.id,
+            cells: [
+              <Link to={`/products/${p.id}`} className="row-link" dir="ltr">{p.sku}</Link>,
+              <span dir="auto">{displayName(p.name, store.default_locale)}</span>,
+              p.barcodes[0] ? <span dir="ltr">{p.barcodes[0]}</span> : "—",
+              t(`products.unit.${p.unit_type}`),
+              p.current_price_minor === null
+                ? "—"
+                : formatMoney(p.current_price_minor, store.currency_exponent, store.currency_code, lang),
+            ],
+          }))}
+        />
+      )}
       {query.isPending && <p className="center-note" role="status">{t("products.list.loading")}</p>}
       {query.isSuccess && items.length === 0 && <p className="center-note">{t("products.list.empty")}</p>}
       {query.hasNextPage && (

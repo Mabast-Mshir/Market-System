@@ -41,7 +41,7 @@ export function CustomerDialog({ onAttach, onClose }: {
   async function find(e: FormEvent) {
     e.preventDefault();
     const cardCode = card.trim();
-    const digits = phone.replace(/[\s()+-]/g, "");
+    const digits = phone.replace(/[\s()-]/g, "");
     if ((cardCode === "" && digits === "") || lookup.isPending) return;
     setCard("");
     setPhone("");

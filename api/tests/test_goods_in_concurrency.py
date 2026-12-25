@@ -561,7 +561,9 @@ def test_posting_waits_for_an_edit_of_the_pack(committed, app_engine, clock):  #
             full_ctx(s, clock, committed["store"]),
             committed["supplier"],
             product,
-            suppliers.SupplierProductIn(pack_size=12, pack_cost_minor=1500),
+            suppliers.SupplierProductIn(
+                pack_size=12, pack_cost_minor=1500, expected_updated_at=clock.now()
+            ),
         )
         ((number, _),) = beside(app_engine, s, poster(clock, committed, receipt_id))
     assert number == "GR-000001" and cost_of(app_engine, committed) == 1500

@@ -250,7 +250,7 @@ export function ProductDetailPage() {
       </section>
     );
   }
-  if (query.isError) {
+  if (query.isError && !query.data) {
     return (
       <section>
         <p>{back}</p>

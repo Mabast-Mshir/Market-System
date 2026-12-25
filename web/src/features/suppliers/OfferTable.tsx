@@ -16,7 +16,12 @@ import type { Offer } from "./types";
 
 /** Supplier rows, each named by the other side: the products of a supplier, or the suppliers of a
  *  product. Costs are shown only with costs.view. */
-export function OfferTable({ offers, by }: { offers: Offer[]; by: "supplier" | "product" }) {
+export function OfferTable({ offers, by, onRemoved }: {
+  offers: Offer[];
+  by: "supplier" | "product";
+  /** The row and its buttons are going: the page takes the focus. */
+  onRemoved: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const { me, can } = useAuth();
   const queryClient = useQueryClient();
@@ -29,6 +34,7 @@ export function OfferTable({ offers, by }: { offers: Offer[]; by: "supplier" | "
 
   const remove = useMutation({
     mutationFn: (o: Offer) => apiFetch(`/api/suppliers/${o.supplier_id}/products/${o.product_id}`, { method: "DELETE" }),
+    onSuccess: onRemoved,
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: ["suppliers"] }),
@@ -44,7 +50,7 @@ export function OfferTable({ offers, by }: { offers: Offer[]; by: "supplier" | "
     { label: t("suppliers.offer.packSize"), num: true },
     ...(costs ? [{ label: t("suppliers.offer.packCost"), num: true }, { label: t("suppliers.offer.unitCost"), num: true }] : []),
     { label: t("suppliers.offer.caseBarcode") },
-    ...(canManage ? [{ label: "" }] : []),
+    ...(canManage ? [{ label: t("app.actions"), hidden: true }] : []),
   ];
 
   const rows = offers.map((o) => {

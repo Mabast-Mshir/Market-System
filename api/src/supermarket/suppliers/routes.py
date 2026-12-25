@@ -201,7 +201,13 @@ def list_supplier_products(
 def put_supplier_product(
     supplier_id: UUID, product_id: UUID, body: SupplierProductIn, ctx: ManageCtx
 ) -> SupplierProductOut:
-    return _offer_out(ctx, service.put_supplier_product(ctx, supplier_id, product_id, body))
+    try:
+        offer = service.put_supplier_product(ctx, supplier_id, product_id, body)
+    except service.OfferChanged as exc:
+        current = _offer_out(ctx, exc.current).model_dump(mode="json") if exc.current else None
+        exc.details = {"current": current}
+        raise
+    return _offer_out(ctx, offer)
 
 
 @router.delete("/suppliers/{supplier_id}/products/{product_id}")

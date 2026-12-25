@@ -38,6 +38,7 @@ PAGE_SIZE = 50
 CARD_KEY = "customers_card_code_key"
 
 _PHONE = re.compile(r"[0-9 +()\-]+")
+_COUNTRY_PREFIX = re.compile(r"[ (]*(\+|00)")
 _EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(\.[^@\s.]+)+")
 _CARD = re.compile(r"[0-9A-Z]{6,20}")
 CONTACT_FIELDS = ("phone", "email", "card_code")
@@ -121,7 +122,11 @@ def clean_name(raw: str | None, *, required: bool = False) -> str | None:
 
 
 def clean_phone(raw: str | None) -> tuple[str | None, str | None]:
-    """(the phone as entered, trimmed; its digits), or (None, None) for no phone."""
+    """(the phone as entered, trimmed; its digits), or (None, None) for no phone.
+
+    Typed with a country prefix (+ or 00) it is a phone whatever its digits are: one number in
+    ten passes the card check by chance (R62). Without one, 13 digits or more may be a payment
+    card, which is never stored as a phone (R23)."""
     phone = _blank(raw)
     if phone is None:
         return None, None
@@ -131,7 +136,7 @@ def clean_phone(raw: str | None) -> tuple[str | None, str | None]:
         len(phone) > PHONE_MAX
         or not _PHONE.fullmatch(phone)
         or not low <= len(digits) <= high
-        or rules.contains_card_number(phone)  # R23: never store a card number as a phone
+        or (not _COUNTRY_PREFIX.match(phone) and rules.contains_card_number(digits))
     ):
         raise ValidationFailed(f"A phone number is {low} to {high} digits", code="phone_invalid")
     return phone, digits

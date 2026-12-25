@@ -6,7 +6,8 @@
     "comingSoon": "This screen is coming soon.",
     "back": "Back",
     "loadMore": "Load more",
-    "close": "Close"
+    "close": "Close",
+    "actions": "Actions"
   },
   "login": {
     "title": "Sign in",
@@ -354,7 +355,8 @@
     "product_not_in_count": "This product is not part of this count",
     "in_other_count": "This product is being counted in another stock count",
     "entry_replaced": "This entry was replaced by a recount",
-    "entries_changed": "Someone else added an entry for this product. Check it and try again."
+    "entries_changed": "Someone else added an entry for this product. Check it and try again.",
+    "offer_changed": "Someone else changed this. Load it again."
   },
   "products": {
     "list": {
@@ -656,7 +658,9 @@
       "post_counts": "Posting of large stock counts"
     },
     "jobNever": "{{job}} has not run yet.",
-    "diskLow": "Disk space is low where backups or database logs are kept. Free some space or add a disk."
+    "diskLow": "Disk space is low where backups or database logs are kept. Free some space or add a disk.",
+    "show": "Show details",
+    "hide": "Hide details"
   },
   "roleNames": {
     "admin": "Administrator",
@@ -1728,7 +1732,15 @@
       "caseOfOther": "This barcode belongs to a case of another product",
       "caseIsProduct": "This is the barcode of a product. A case needs a barcode of its own.",
       "preferredLabel": "Preferred supplier for this product",
-      "inactiveNote": "This supplier is inactive, so it cannot be the preferred one."
+      "inactiveNote": "This supplier is inactive, so it cannot be the preferred one.",
+      "changedNote": "Someone else changed this while you were editing. Nothing of yours was saved yet.",
+      "removedNote": "Someone else removed this from the supplier while you were editing.",
+      "field": "Field",
+      "stored": "Stored now",
+      "mine": "Yours",
+      "useStored": "Use the stored values",
+      "saveMine": "Save my values",
+      "addAgain": "Add it again"
     }
   },
   "supply": {
@@ -1770,7 +1782,8 @@
     "saved": "Saved",
     "categoriesTitle": "Categories",
     "categoriesIntro": "Choose which categories track expiry dates. A product can have its own setting on its page.",
-    "noCategories": "No categories yet"
+    "noCategories": "No categories yet",
+    "lessThan": "less than {{amount}}"
   },
   "supplyImport": {
     "title": "Import suppliers and stock levels",
@@ -1786,6 +1799,8 @@
     "levels_changed": "Products with new stock levels",
     "expiry_changed": "Products with a new expiry setting",
     "nothing": "This file changes nothing: everything in it is already recorded.",
-    "maybe": "No answer came back: this file may already have been imported. Press Import again; it is never applied twice."
+    "maybe": "No answer came back: this file may already have been imported. Press Import again; it is never applied twice.",
+    "checkAgain": "Check again",
+    "unreadable": "The file could not be read. Choose it again."
   }
 }
