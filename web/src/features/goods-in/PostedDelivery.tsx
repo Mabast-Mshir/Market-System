@@ -2,14 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { StackTable } from "../../components/StackTable";
 import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { useScansRefused } from "../../lib/useScansRefused";
 import { CorrectLineDialog } from "./CorrectLineDialog";
 import { DifferenceWords, isDifferent } from "./differenceWords";
-import { ALWAYS } from "./receiptData";
+import { ALWAYS, read } from "./receiptData";
 import type { Difference, Receipt, ReceiptLine } from "./types";
 import { useWords } from "./words";
 
@@ -28,7 +27,7 @@ export function PostedDelivery({ receipt }: { receipt: Receipt }) {
   const scanned = useScansRefused();
   const differences = useQuery({
     queryKey: ["goods-in", "differences", receipt.id],
-    queryFn: () => apiFetch<{ items: Difference[] }>(`/api/goods-in/${receipt.id}/differences`),
+    queryFn: () => read<{ items: Difference[] }>(`/api/goods-in/${receipt.id}/differences`),
     enabled: posted && receipt.order_id !== null,
     ...ALWAYS,
   });

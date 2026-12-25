@@ -71,7 +71,7 @@ it("a quick number without Enter stays where it was typed", () => {
 it("a typed digit before the scan is not part of the code", () => {
   field("a").focus();
   type("2", 200);
-  key("6", 300);
+  key("6", 600);
   type("001234\n", 10);
   expect(scans).toEqual(["6001234"]);
   expect(field("a").value).toBe("2");
@@ -90,6 +90,57 @@ it("a key that is held down is no scan, nor is a shortcut", () => {
   for (let i = 0; i < 6; i++) key("1", 30, { repeat: i > 0 });
   key("Enter", 30);
   expect(scans).toEqual([]);
+});
+
+it("takes a code with the uneven gaps of a Bluetooth scanner as one, and leaves no part of it", () => {
+  field("a").value = "3";
+  field("a").focus();
+  const gaps = [300, 12, 85, 30, 100, 8, 60, 95, 10, 45, 99, 20, 70];
+  [..."6001000000018"].forEach((c, i) => key(c, gaps[i]));
+  key("Enter", 190);
+  expect(scans).toEqual(["6001000000018"]);
+  expect([field("a").value, submitted]).toEqual(["3", 0]);
+});
+
+it.each([[4, 80], [5, 60]])("%i characters at uneven gaps are typing, not half a code", (n) => {
+  field("a").focus();
+  "60123".slice(0, n).split("").forEach((c, i) => key(c, i === 2 ? 80 : 20));
+  key("Enter", 20);
+  expect(scans).toEqual([]);
+  expect([field("a").value, submitted]).toEqual(["60123".slice(0, n), 1]);
+});
+
+it("a code that stalls in the middle is still one code", () => {
+  field("a").value = "3";
+  field("a").focus();
+  type("600100", 15);
+  key("0", 260);
+  type("000018\n", 15);
+  expect(scans).toEqual(["6001000000018"]);
+  expect(field("a").value).toBe("3");
+});
+
+it("puts the page back to before the first key", () => {
+  stop();
+  const back: number[] = [];
+  let n = 0;
+  stop = listenForScans((code) => scans.push(code), { begin: () => { const at = ++n; return () => back.push(at); } });
+  field("a").focus();
+  key("2", 500); // typed
+  key("6", 600);
+  type("00100", 15);
+  key("0", 260);
+  type("000018\n", 15);
+  expect([scans, back]).toEqual([["6001000000018"], [2]]);
+});
+
+it("leaves Enter in the scan box to the box, whatever the gaps", () => {
+  stop();
+  stop = listenForScans((code) => scans.push(code), { box: () => field("b") });
+  field("b").focus();
+  type("6001\n", 8);
+  expect(scans).toEqual([]);
+  expect([field("b").value, submitted]).toEqual(["6001", 1]);
 });
 
 it("ignores Shift in a code with capitals", () => {

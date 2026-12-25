@@ -2022,7 +2022,12 @@
     "waitingTyping": "{{name}} is waiting. Finish typing first.",
     "waitingWeight": "{{name}} was scanned again. Enter its weight here.",
     "alsoWaiting": "Then: {{names}}",
-    "dismiss": "OK"
+    "dismiss": "OK",
+    "unfinishedWaiting": "Scanned and waiting: {{names}}.",
+    "unfinishedLooking_one": "1 scan is still being looked up.",
+    "unfinishedLooking_other": "{{count}} scans are still being looked up.",
+    "lost_one": "1 scan was lost before it was looked up. Scan it again.",
+    "lost_other": "{{count}} scans were lost before they were looked up. Scan them again."
   },
   "pending": {
     "saving": "Saving…",
@@ -2122,7 +2127,7 @@
     "cancelText": "Cancel this delivery? Nothing goes into stock, and it cannot be opened again.",
     "cancelPending": "Lines that are not saved yet do not get in. They stay listed until you have noted them.",
     "stale": "No connection. This list may be out of date.",
-    "restored": "You had not saved this line. Check it, and scan again what you scanned last.",
+    "restored": "You had not saved this line. Check it.",
     "again": {
       "title": "{{name}} is already on this delivery",
       "add": "Add {{size}}",
@@ -2286,7 +2291,17 @@
     "goOnHere": "Go on here",
     "restoredCost": "The cost you typed was not kept. Enter it once more.",
     "added": "{{name}}: {{quantity}} added to the delivery",
-    "finishUnsure": "No answer from the server. The delivery may be finished. Open \"Check and finish\" and finish it again: nothing is recorded twice."
+    "finishUnsure": "No answer from the server. The delivery may be finished. Open \"Check and finish\" and finish it again: nothing is recorded twice.",
+    "notSavedYet": "{{name}} is not saved yet.",
+    "leftUnfinished": "This did not get in: {{what}}",
+    "sure": {
+      "title": "Is {{quantity}} right?",
+      "expected": "{{name}}: that is much more than the {{expected}} the order still waits for.",
+      "many": "{{name}}: that is very much for one line.",
+      "yes": "Yes, save it"
+    },
+    "maybeElsewhere": "This delivery may be open in another tab of this browser, which does not answer.",
+    "useHere": "Use it here"
   },
   "supplierReturns": {
     "title": "Returned to suppliers",
@@ -2349,7 +2364,9 @@
     "voidMaybe": "No answer from the server. Press the button again: nothing is recorded twice.",
     "voidedBy": "Taken back by",
     "voidedReason": "Reason for taking it back",
-    "restored": "You were signed out before this return was recorded. What you typed is still here."
+    "restored": "You were signed out before this return was recorded. What you typed is still here.",
+    "recording": "{{name}} is waiting. The return is being recorded.",
+    "missed": "Not in this return: {{what}}"
   },
   "unreachable": {
     "title": "Cannot reach the shop's server",

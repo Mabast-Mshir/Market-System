@@ -170,6 +170,36 @@ describe("returns to suppliers", () => {
     expect(third).toEqual(second);
   });
 
+  it("asks before leaving while a scan is looked up, and does not send the return without it", async () => {
+    let answer!: (value: unknown) => void;
+    let hold = false;
+    backend((path) => (path === "/api/stock/scan" && hold ? new Promise((r) => (answer = r)) : undefined));
+    await fill();
+    hold = true;
+    await userEvent.type(screen.getByLabelText("Scan a barcode"), "7001{Enter}");
+    await userEvent.click(button("Return to the supplier"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("1 scan is still being looked up.");
+    await userEvent.click(screen.getByRole("link", { name: "Back to the list" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("1 scan is still being looked up.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Stay on this page" }));
+    answer({ product_id: "p2", sku: "RICE1", name: { en: "Rice" }, unit_type: "each", track_expiry: false, quantity: 1, source: "barcode" });
+    expect(await screen.findByLabelText("Pieces: Rice")).toHaveValue("1");
+  });
+
+  it("names what was scanned while the return was being recorded", async () => {
+    let done!: (value: unknown) => void;
+    backend((path, init) => (path === "/api/supplier-returns" && init.method === "POST" ? new Promise((r) => (done = r)) : undefined));
+    await fill();
+    await send();
+    await userEvent.type(screen.getByLabelText("Scan a barcode"), "6001{Enter}");
+    await screen.findByText("Milk is waiting. The return is being recorded.");
+    done(made());
+    expect(await screen.findByRole("heading", { name: /SR-000001/ })).toBeInTheDocument();
+    expect(screen.getByText(/Not in this return.*Scanned and waiting: Milk\./)).toBeInTheDocument();
+  });
+
   it("says how much a batch still holds", async () => {
     backend((path, init) => {
       if (path !== "/api/supplier-returns" || init.method !== "POST") return undefined;

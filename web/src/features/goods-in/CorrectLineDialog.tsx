@@ -11,6 +11,7 @@ import { useFocusInvalid } from "../../lib/focus";
 import { amountExample, formatMajor, parseMoney } from "../../lib/format";
 import { isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
+import { timeoutSignal } from "../../lib/timeoutSignal";
 import { useMounted } from "../../lib/useMounted";
 import { sendKeyed } from "../purchasing/orderKeys";
 import { MAX_PACK_COST_MINOR, MAX_PACK_SIZE } from "../purchasing/types";
@@ -18,7 +19,7 @@ import { baseUnitsText, parseBaseUnits, toAscii } from "../stock/quantity";
 import { DateField } from "./DateField";
 import { goodsInKeys } from "./keys";
 import { dateTextOf, looksScanned, readDate } from "./lines";
-import { ALWAYS, receiptKey } from "./receiptData";
+import { ALWAYS, receiptKey, WRITE_MS } from "./receiptData";
 import type { Corrected, CorrectionBody, Receipt, ReceiptLine } from "./types";
 import { useWords } from "./words";
 
@@ -79,7 +80,7 @@ export function CorrectLineDialog({ receipt, line: opened, onDone, onClose }: {
     ...ALWAYS,
     mutationFn: (body: CorrectionBody) =>
       sendKeyed(keys, JSON.stringify([store.id, "correct", receipt.id, line.id, body]), (idempotency_key) =>
-        apiFetch<Corrected>(`/api/goods-in/${receipt.id}/lines/${line.id}/correct`, { method: "POST", json: { ...body, idempotency_key } })),
+        apiFetch<Corrected>(`/api/goods-in/${receipt.id}/lines/${line.id}/correct`, { method: "POST", json: { ...body, idempotency_key }, signal: timeoutSignal(WRITE_MS) })),
     onSuccess: ({ receipt: after, differences, replayed_at }) => {
       for (const key of [["orders"], ["stock"], ["suggestions"]]) void queryClient.invalidateQueries({ queryKey: key });
       if (!mounted.current) return void queryClient.invalidateQueries({ queryKey: receiptKey(receipt.id) });

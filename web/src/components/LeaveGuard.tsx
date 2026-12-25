@@ -24,9 +24,10 @@ export function holdLeaving(ask: (go: Go) => void): () => void {
 /**
  * While `unsaved` holds, leaving the page asks first: following a link, the browser's Back button,
  * signing out, and (in the browser's own words) closing or reloading the tab. When all is saved
- * while it asks, the user goes on to where they were heading. `question` belongs on the page.
+ * while it asks, the user goes on to where they were heading. `question` belongs on the page; `what`
+ * names what would be lost.
  */
-export function useLeaveGuard(unsaved: boolean): {
+export function useLeaveGuard(unsaved: boolean, what?: string): {
   question: ReactNode;
   /** All is saved and the page itself wants to move on. False if the user is already leaving. */
   release: () => boolean;
@@ -77,6 +78,7 @@ export function useLeaveGuard(unsaved: boolean): {
 
   const question = asking && unsaved ? (
     <Dialog title={t("leave.title")} onClose={stay}>
+      {what && <p><strong>{what}</strong></p>}
       <p>{t("leave.text")}</p>
       <div className="toolbar">
         <button type="button" className="btn btn--primary" data-autofocus onClick={stay}>{t("leave.stay")}</button>

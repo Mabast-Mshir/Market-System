@@ -8,6 +8,7 @@ import { Dialog } from "../../components/Dialog";
 import { StackTable } from "../../components/StackTable";
 import { apiErrorText } from "../../lib/errors";
 import { isUnknownOutcome } from "../../lib/outcome";
+import { timeoutSignal } from "../../lib/timeoutSignal";
 import { useMounted } from "../../lib/useMounted";
 import { useScansRefused } from "../../lib/useScansRefused";
 import { usePending } from "../../lib/usePending";
@@ -17,7 +18,7 @@ import { LineChanges, sameLines } from "./LineChanges";
 import { asDamaged, productOf, valuesOf } from "./lines";
 import { PendingNotice } from "./PendingNotice";
 import { OneTab } from "./OneTab";
-import { ALWAYS, receiptKey, useOrder, useReceipt } from "./receiptData";
+import { ALWAYS, read, receiptKey, useOrder, useReceipt, WRITE_MS } from "./receiptData";
 import type { Difference, Posted, ReceiptLine } from "./types";
 import { useWords } from "./words";
 
@@ -46,7 +47,7 @@ function Differences({ id }: { id: string }) {
   const order = useOrder(receipt?.order_id);
   const differences = useQuery({
     queryKey: ["goods-in", "differences", id],
-    queryFn: () => apiFetch<{ items: Difference[] }>(`/api/goods-in/${id}/differences`),
+    queryFn: () => read<{ items: Difference[] }>(`/api/goods-in/${id}/differences`),
     staleTime: 0,
     ...ALWAYS,
   });
@@ -65,7 +66,7 @@ function Differences({ id }: { id: string }) {
   const finish = useMutation({
     ...ALWAYS,
     mutationFn: (looked: readonly ReceiptLine[]) =>
-      apiFetch<Posted>(`/api/goods-in/${id}/post`, { method: "POST", json: { lines: looked.map((l) => ({ id: l.id, version: l.version })) } }),
+      apiFetch<Posted>(`/api/goods-in/${id}/post`, { method: "POST", json: { lines: looked.map((l) => ({ id: l.id, version: l.version })) }, signal: timeoutSignal(WRITE_MS) }),
     onMutate: () => queue.setFinishing(true),
     onSuccess: ({ receipt: now }) => {
       queue.setFinishing(false);
@@ -74,16 +75,16 @@ function Differences({ id }: { id: string }) {
       if (!mounted.current) return void queryClient.invalidateQueries({ queryKey: receiptKey(id) });
       queryClient.setQueryData(receiptKey(id), now); // this page then gives way to the finished delivery
     },
-    onError: async (e, looked) => {
-      if (!mounted.current) {
-        // The clerk went back to receiving: that page says it, and shows the lines as they are.
-        await queryClient.invalidateQueries({ queryKey: receiptKey(id) });
-        return queue.setFinishing(false, isUnknownOutcome(e) ? t("goodsIn.finishUnsure") : apiErrorText(e));
-      }
-      queue.setFinishing(false);
+    // Nothing here waits for another answer: the clerk could not go on until it came.
+    onError: (e, looked) => {
+      // The clerk may have gone back to receiving: then that page says it.
+      queue.setFinishing(false, mounted.current ? null : isUnknownOutcome(e) ? t("goodsIn.finishUnsure") : apiErrorText(e));
+      if (!mounted.current) return void queryClient.invalidateQueries({ queryKey: receiptKey(id) });
       if (e instanceof ApiError && e.code === "receipt_lines_changed") {
-        const [lines] = await Promise.all([query.refetch(), differences.refetch()]);
-        if (lines.data && mounted.current) show(looked, lines.data.lines);
+        setRefused([]);
+        void Promise.all([query.refetch(), differences.refetch()]).then(([lines]) => {
+          if (lines.isSuccess && mounted.current) show(looked, lines.data.lines);
+        });
         return;
       }
       const lines = e instanceof ApiError && (e.code === "expiry_required" || e.code === "already_expired")
@@ -248,10 +249,9 @@ function Differences({ id }: { id: string }) {
       {same.length > 0 && <><h2 className="h-small">{t(ordered ? "goodsIn.diff.same" : "goodsIn.diff.goods")}</h2>{table(same)}</>}
 
       {pending.lines.length > 0 && <p className="form-note">{t("goodsIn.checkWait")}</p>}
-      {(finish.error ?? look.error) && refused.length === 0 && !changes && (
-        <p role="alert" className="form-error">
-          {finish.error && isUnknownOutcome(finish.error) ? t("goodsIn.diff.maybe") : apiErrorText(finish.error ?? look.error)}
-        </p>
+      {look.error && <p role="alert" className="form-error">{apiErrorText(look.error)}</p>}
+      {finish.error && refused.length === 0 && !(changes && finish.error instanceof ApiError && finish.error.code === "receipt_lines_changed") && (
+        <p role="alert" className="form-error">{isUnknownOutcome(finish.error) ? t("goodsIn.diff.maybe") : apiErrorText(finish.error)}</p>
       )}
       <div className="toolbar">
         <button type="button" className="btn btn--primary" disabled={!ready || look.isPending || finish.isPending} onClick={() => look.mutate()}>

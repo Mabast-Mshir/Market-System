@@ -7,11 +7,12 @@ export function OneTab({ id, children }: { id: string; children: ReactNode }) {
   const { t } = useTranslation();
   const { tab, queue } = usePending(id, true);
   if (tab === "mine") return children;
-  if (tab !== "elsewhere") return <p role="status" className="center-note">{t("app.loading")}</p>;
+  const unsure = tab === "unsure";
+  if (tab !== "elsewhere" && !unsure) return <p role="status" className="center-note">{t("app.loading")}</p>;
   return (
     <div role="status" className="banner banner--warning">
-      <p>{t("goodsIn.elsewhere")}</p>
-      <button type="button" className="btn btn--primary" onClick={() => queue.takeOver()}>{t("goodsIn.goOnHere")}</button>
+      <p>{t(unsure ? "goodsIn.maybeElsewhere" : "goodsIn.elsewhere")}</p>
+      <button type="button" className="btn btn--primary" onClick={() => queue.takeOver()}>{t(unsure ? "goodsIn.useHere" : "goodsIn.goOnHere")}</button>
     </div>
   );
 }

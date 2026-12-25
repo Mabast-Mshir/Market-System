@@ -97,17 +97,46 @@ test("a delivery survives a cut connection, a reload and a colleague, and gets i
   await expect(phone.getByText(`${MILK.name}: 48 pieces added to the delivery`)).toBeVisible();
   await expect(row(phone, MILK.name)).toContainText("48 pieces");
   await expect(row(phone, MILK.name)).toContainText("Saved");
+  // ---- a Bluetooth scanner types slowly and unevenly into the quantity: it is a scan all the same
+  await phone.getByLabel("How many pieces").fill("5");
+  await phone.waitForTimeout(600);
+  for (const [i, c] of [...MILK.case].entries()) {
+    await phone.keyboard.press(c);
+    await phone.waitForTimeout(i % 3 === 0 ? 60 : 5);
+  }
+  await phone.keyboard.press("Enter");
+  // leaving while it is looked up asks first
+  await phone.getByRole("link", { name: "Check and finish" }).click();
+  await expect(phone.getByRole("dialog")).toContainText("1 scan is still being looked up.");
+  await phone.getByRole("button", { name: "Stay on this page" }).click();
+  await expect(phone.getByText(`${MILK.name} is waiting. Finish ${SOAP.name} first.`)).toBeVisible();
+  await expect(phone.getByLabel("How many pieces")).toHaveValue("5");
   await phone.unroute("**/stock/scan", slow);
 
   // ---- a line that should not be there is saved and removed again
-  await phone.getByLabel("How many pieces").fill("5");
   await phone.getByRole("button", { name: "Save line" }).click();
   await expect(row(phone, SOAP.name)).toContainText("Saved");
+  await expect(phone.getByRole("heading", { name: `${MILK.name} is already on this delivery` })).toBeVisible();
+  await phone.getByRole("button", { name: "Close" }).click();
   await phone.getByRole("button", { name: `Remove ${SOAP.name}` }).click();
   await phone.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(row(phone, SOAP.name)).toHaveCount(0);
   await expect(phone.getByLabel("Scan a barcode")).toBeFocused();
   const receiptId = phone.url().split("/").at(-1)!;
+
+  // ---- the session ends in the middle of a line: after signing in it is still there
+  await scan(phone, SOAP.sku);
+  await phone.getByLabel("How many pieces").fill("3");
+  await phoneContext.clearCookies();
+  await phone.waitForTimeout(600);
+  await scan(phone, MILK.case);
+  await phone.getByLabel("Username").fill("clerk.phone");
+  await phone.getByLabel("Password").fill(CLERK_PW);
+  await phone.getByRole("button", { name: "Sign in" }).click();
+  await expect(phone.getByLabel("How many pieces")).toHaveValue("3");
+  await expect(phone.getByText(/1 scan was lost before it was looked up/)).toBeVisible();
+  await phone.getByRole("button", { name: "OK" }).click();
+  await phone.getByRole("button", { name: "Close without saving" }).click();
 
   // ---- the connection goes: the work goes on
   await phoneContext.setOffline(true);

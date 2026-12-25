@@ -21,7 +21,12 @@ export type Taken = true | { wait: string } | { refused: string };
 
 const LOOK_UP_MS = 15_000;
 /** Nothing opens or moves until the keys have been quiet for so long. */
-const QUIET_MS = 100;
+const QUIET_MS = 250;
+/** Codes that meant a product still work without a connection, also after another page or signing in
+ *  again. In memory only. */
+const known = new Map<string, Scan>();
+/** For tests. */
+export const forgetCodes = () => known.clear();
 const dialogOpen = () => document.querySelector('[role="dialog"]') !== null;
 
 /**
@@ -33,7 +38,7 @@ const dialogOpen = () => document.querySelector('[role="dialog"]') !== null;
  * The box has the focus whenever nothing else has it. The keyboard of a phone would cover half the
  * page at every scan, so it opens only on a tap.
  */
-export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, onWaiting }: {
+export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, lost = 0, onWaiting }: {
   /** Called again after every change of the page while it answers `wait`. */
   take: (found: Scanned) => Taken;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -43,7 +48,11 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, o
   stillTyping?: (field: Element) => boolean;
   /** Scans that were waiting before the page was loaded again. */
   initial?: readonly Scanned[];
-  onWaiting?: (waiting: readonly Scanned[]) => void;
+  /** How many scans a reload lost, because they were not looked up yet. */
+  lost?: number;
+  /** What would be lost with this page: products the page has not taken, and the number of scans
+   *  that are still looked up, or whose failure nobody could see yet behind a dialog. */
+  onWaiting?: (waiting: readonly Scanned[], open: number) => void;
 }) {
   const { t } = useTranslation();
   const { me, can } = useAuth();
@@ -51,8 +60,6 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, o
   const input = inputRef ?? own;
   const mounted = useMounted();
   const last = useRef<Promise<void>>(Promise.resolve());
-  /** Codes found before still work without a connection. Never stored. */
-  const known = useRef(new Map<string, Scan>());
   const lastKey = useRef(-Infinity);
   /** Scans the page has dealt with: this may be called again before the list is shorter. */
   const done = useRef(new WeakSet<Scanned>());
@@ -61,9 +68,11 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, o
   const [looking, setLooking] = useState(0);
   const [found, setFound] = useState<readonly Scanned[]>(initial ?? []);
   const [waits, setWaits] = useState<string | null>(null);
-  const [problems, setProblems] = useState<readonly string[]>([]);
+  const [problems, setProblems] = useState<readonly { text: string; seen: boolean }[]>(() => (lost > 0 ? [{ text: t("scanBox.lost", { count: lost }), seen: true }] : []));
   const [searching, setSearching] = useState(false);
   const name = (scan: Scanned) => displayName(scan.name, me!.store.default_locale);
+
+  const tell = (text: string) => setProblems((all) => [...all, { text, seen: !dialogOpen() }]);
 
   /** Gives the page the first scan, if this is a moment to open something. */
   function give() {
@@ -78,7 +87,7 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, o
     }
     const taken = take(first);
     if (taken !== true && "wait" in taken) return setWaits(taken.wait);
-    if (taken !== true) setProblems((all) => [...all, taken.refused]);
+    if (taken !== true) tell(taken.refused);
     done.current.add(first);
     setWaits(null);
     setSearching(false);
@@ -94,27 +103,25 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, o
   latest.current = { give, push, snapshot };
   // The page may be able to take it after any change.
   useEffect(() => latest.current.give());
-  useEffect(() => onWaiting?.(found), [found]);
+  const open = looking + problems.filter((p) => !p.seen).length;
+  useEffect(() => onWaiting?.(found, open), [found, open]);
 
   useEffect(() => {
     const settle = () => {
       if (!dialogOpen() && (document.activeElement === document.body || document.activeElement === null)) input.current?.focus();
+      if (!dialogOpen()) setProblems((all) => (all.some((p) => !p.seen) ? all.map((p) => ({ ...p, seen: true })) : all));
       latest.current.give();
     };
     settle();
-    let restore: (() => void) | undefined;
-    const quiet = listenForScans(
-      (code) => {
-        restore?.();
-        latest.current.push(code);
-      },
-      (e, first) => {
+    const quiet = listenForScans((code) => latest.current.push(code), {
+      box: () => input.current,
+      begin: () => latest.current.snapshot?.(),
+      onKey: (e) => {
         lastKey.current = performance.now();
-        if (first) restore = latest.current.snapshot?.();
         // The key lands in the box, and a button that has the focus is not pressed again.
         if (e.key !== " " && !dialogOpen() && !editable(document.activeElement)) input.current?.focus();
       },
-    );
+    });
     const left = () => setTimeout(() => mounted.current && latest.current.give(), 0);
     const observer = new MutationObserver(settle); // dialogs come and go on <body>
     observer.observe(document.body, { childList: true });
@@ -127,15 +134,16 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, o
   }, [input]);
 
   async function look(code: string): Promise<void> {
+    if (!mounted.current) return; // the session ended with an earlier one
     let scan: Scan | undefined;
     let failed: string | null = null;
     try {
       scan = await apiFetch<Scan>("/api/stock/scan", { method: "POST", json: { code }, signal: timeoutSignal(LOOK_UP_MS) });
-      known.current.set(code, scan);
+      known.set(code, scan);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return onSessionExpired();
       if (!(e instanceof ApiError) || isUnknownOutcome(e)) {
-        scan = known.current.get(code);
+        scan = known.get(code);
         if (!scan) failed = t("scanBox.offline", { code });
       } else if (e.code === "unknown_barcode") {
         failed = t("scanBox.unknown", { code });
@@ -144,16 +152,17 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, o
     }
     if (!mounted.current) return;
     setLooking((n) => n - 1);
-    if (failed) setProblems((all) => [...all, failed]);
+    if (failed) tell(failed);
     // An object of its own: the same code may wait twice.
     if (scan) setFound((all) => [...all, { ...scan }]);
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    const code = input.current?.value ?? text; // all of it, also what was scanned a moment ago
     setText("");
     setTyping(false);
-    push(text);
+    push(code);
   }
 
   return (
@@ -181,7 +190,7 @@ export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, o
         {looking > 0 && <p className="form-note">{t("scanBox.looking")}</p>}
         {waits && <p className="scan-box__waits">{waits}</p>}
         {waits && found.length > 1 && <p className="form-note">{t("scanBox.alsoWaiting", { names: found.slice(1).map(name).join(", ") })}</p>}
-        {problems.map((problem, i) => <p key={i} className="scan-box__problem">{problem}</p>)}
+        {problems.map((problem, i) => <p key={i} className="scan-box__problem">{problem.text}</p>)}
       </div>
       <div className="row-actions">
         {problems.length > 0 && (

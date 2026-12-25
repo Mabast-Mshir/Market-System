@@ -188,6 +188,9 @@ export class LineQueue {
         this.keepDraft(given.draft);
         this.store();
       },
+      taken: () => {
+        for (const line of this.lines) line.copied = true;
+      },
     });
     if (this.lines.length > 0) this.lock.claim();
     this.show();
@@ -201,7 +204,10 @@ export class LineQueue {
   }
   letGo(): void {
     this.holders -= 1;
-    setTimeout(() => this.settleLock(), 0); // the next page of the same delivery holds it at once
+    setTimeout(() => {
+      this.settleLock(); // unless the next page of the same delivery holds it by now
+      this.show(); // a page opened later must not find the lock still said to be here
+    }, 0);
   }
   /** Work on in this tab: the other one hands over what it has. */
   takeOver(): void {

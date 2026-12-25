@@ -8,6 +8,7 @@ import { STORE } from "../features/products/testUtils";
 import { order } from "../features/purchasing/testData";
 import { receipt, receiptLine } from "../features/goods-in/testData";
 import { supplier, supply } from "../features/suppliers/testData";
+import { fakeTabs } from "../test/fakeTabs";
 import { App } from "./App";
 import { AuthProvider } from "./AuthProvider";
 
@@ -184,5 +185,36 @@ describe("a session that expires while an order is edited", () => {
     await screen.findByRole("heading", { name: /Delivery from/ });
     expect(sessionStorage.length).toBe(0);
     expect(requests.filter((r) => r.body === "as omar")).toEqual([]);
+  });
+
+  it.each([true, false])("gives back a half-typed line of a delivery (Web Locks: %s)", async (locks) => {
+    const uninstall = locks ? fakeTabs().install() : () => {};
+    try {
+      const before = globalThis.fetch;
+      vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
+        if (who === null || path.startsWith("/api/auth")) return before(path, init);
+        const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+        if (path === "/api/goods-in/r1") return reply(receipt({ order_id: null, order_number: null }));
+        if (path === "/api/stock/scan") return reply({ product_id: "p1", sku: "MILK1", name: { en: "Milk" }, unit_type: "each", track_expiry: false, quantity: 24, source: "case" });
+        if (path.endsWith("/supply")) return reply(supply({ suppliers: [] }));
+        return before(path, init);
+      });
+      permissions = ["goods_in.receive"];
+      await openAt("/goods-in/r1");
+      await userEvent.type(await screen.findByLabelText("Scan a barcode"), "case{Enter}");
+      const packs = await screen.findByLabelText("How many packs");
+      await userEvent.clear(packs);
+      await userEvent.type(packs, "7");
+      who = null;
+      await act(() => new Promise((r) => setTimeout(r, 300)));
+      await userEvent.keyboard("case{Enter}"); // this look-up finds the session gone
+      await signIn("mona");
+      expect(await screen.findByLabelText("How many packs")).toHaveValue("7");
+      expect(screen.getByText(/You had not saved this line/)).toBeInTheDocument();
+      expect(screen.getByText(/1 scan was lost/)).toBeInTheDocument();
+    } finally {
+      cleanup();
+      uninstall();
+    }
   });
 });

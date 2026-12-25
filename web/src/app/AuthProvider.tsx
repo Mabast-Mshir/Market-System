@@ -5,12 +5,14 @@ import { setSessionExpiredHandler } from "../api/queryClient";
 import { initI18n } from "../i18n";
 import { isUnknownOutcome } from "../lib/outcome";
 import { forgetPendingLines } from "../lib/pendingLines";
+import { timeoutSignal } from "../lib/timeoutSignal";
 import { forgetUnsavedWork, keepUnsavedWork } from "../lib/unsavedWork";
 import { clearSessionKeys } from "./clearKeys";
 import { AuthContext, type AuthValue, type Me } from "./auth";
 
 /** Between tries to reach the server when the page is opened. */
 const PAUSES_MS = [2000, 4000, 8000, 15_000];
+const ME_MS = 15_000;
 
 async function applyStoreLocale(me: Me): Promise<void> {
   await initI18n(me.store.default_locale); // also sets <html lang dir> from the resolved language
@@ -30,7 +32,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (async () => {
       let silent = false;
       try {
-        const current = await apiFetch<Me>("/api/auth/me");
+        const current = await apiFetch<Me>("/api/auth/me", { signal: timeoutSignal(ME_MS) });
         await applyStoreLocale(current);
         if (!live) return;
         forgetPendingLines(current.id); // someone else may have signed in in another tab

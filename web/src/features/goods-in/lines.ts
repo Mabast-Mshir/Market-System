@@ -200,7 +200,7 @@ export function addScan(form: LineForm, found: { source: string; quantity: numbe
   const now = readForm(form, known, exponent);
   const units = now.errors.count || now.errors.pack ? null : now.quantity;
   if (form.product.unit_type === "weight") {
-    if (size === null || (!empty && units === null)) return form.scans === 0 && empty && size === null ? { ...form, scans } : null;
+    if (size === null || (!empty && units === null)) return null;
     return { ...form, scans, counted: true, count: baseUnitsText((empty ? 0 : units!) + size, "weight") };
   }
   if (found.source === "case" && size !== null) {
@@ -210,9 +210,25 @@ export function addScan(form: LineForm, found: { source: string; quantity: numbe
       ? { ...form, scans, counted: true, pack: String(size), count: String(units / size + 1) }
       : { ...form, scans, counted: true, unit: "base", count: String(units + size) };
   }
-  if (empty) return form.scans === 0 ? { ...form, scans } : { ...form, scans, counted: false, unit: now.unit, count: String(scans) };
+  if (empty) return { ...form, scans, counted: false, unit: now.unit, count: String(scans) };
   const count = parseBaseUnits(form.count, "each");
   return count === null ? null : { ...form, scans, counted: false, unit: now.unit, count: String(count + 1) };
+}
+
+/** The form of a product that was scanned. A single piece, or a product without its weight, only
+ *  says which one it is: how much came has to be counted, or scanned on. */
+export function scanForm(product: LineProduct, found: { source: string; quantity: number | null }, known: Known, exponent: number): LineForm {
+  const form = newForm(product);
+  if (found.source === "name") return form;
+  const whole = found.quantity !== null && (product.unit_type === "weight" || found.source === "case");
+  return (whole && addScan(form, found, known, exponent)) || { ...form, scans: 1 };
+}
+
+/** So many pieces (or kg) are asked about, or five times what is expected if that is over 100. */
+const MANY = 10_000;
+export function hardlyRight(units: number, unit: LineProduct["unit_type"], expected: number | null): boolean {
+  const size = unit === "weight" ? 1000 : 1;
+  return units > MANY * size || (expected !== null && units > 100 * size && units > 5 * Math.max(expected, 0));
 }
 
 /** The goods are past their date: none of them goes into stock. */

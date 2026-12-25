@@ -18,6 +18,8 @@ import { amountExample, parseMoney } from "../../lib/format";
 import { isUnknownOutcome } from "../../lib/outcome";
 import { useFormKeys } from "../../lib/requestKeys";
 import { forgetUnsavedWork, unsavedWork, useUnsavedWork } from "../../lib/unsavedWork";
+import { useScanNote } from "../../lib/scanNote";
+import { timeoutSignal } from "../../lib/timeoutSignal";
 import { useMounted } from "../../lib/useMounted";
 import type { UnitType } from "../products/types";
 import { sendKeyed } from "../purchasing/orderKeys";
@@ -27,7 +29,7 @@ import { useAllSuppliers } from "../suppliers/useAllSuppliers";
 import { supplierReturnKeys } from "./keys";
 import { looksScanned } from "./lines";
 import { ReturnBadge } from "./ReturnBadge";
-import { ALWAYS } from "./receiptData";
+import { ALWAYS, WRITE_MS } from "./receiptData";
 import { useWords } from "./words";
 
 type Schemas = components["schemas"];
@@ -83,10 +85,18 @@ function NewReturn() {
   const keys = useFormKeys(supplierReturnKeys);
   const mounted = useMounted();
   const suppliers = useAllSuppliers();
-  const [restored] = useState(() => unsavedWork(me!.id, store.id, PAGE) as Draft | null);
+  const [kept] = useState(() => unsavedWork(me!.id, store.id, PAGE) as { draft: Draft; lost: number } | null);
+  const restored = kept?.draft;
+  const scanNote = useScanNote();
+  const [scans, setScans] = useState<{ waiting: readonly Scanned[]; open: number }>({ waiting: [], open: 0 });
+  /** Scans that are not in the list yet, in words. */
+  const note = scanNote(scans.waiting, scans.open);
+  const latestNote = useRef(note);
+  latestNote.current = note;
+  const [early, setEarly] = useState(false);
   useEffect(() => {
-    if (restored) forgetUnsavedWork();
-  }, [restored]);
+    if (kept) forgetUnsavedWork();
+  }, [kept]);
   const [draft, setDraft] = useState<Draft>(restored ?? EMPTY);
   const [said, setSaid] = useState("");
   const [tried, setTried] = useState<object | null>(null);
@@ -99,8 +109,8 @@ function NewReturn() {
   const scanner = useRef<HTMLInputElement>(null);
   useFocusInvalid(box, tried);
   const typed = JSON.stringify(draft) !== JSON.stringify(EMPTY);
-  const leaving = useLeaveGuard(typed);
-  useUnsavedWork(typed ? { userId: me!.id, storeId: store.id, page: PAGE, value: draft } : null);
+  const leaving = useLeaveGuard(typed || note !== "", note);
+  useUnsavedWork(typed || note !== "" ? { userId: me!.id, storeId: store.id, page: PAGE, value: { draft, lost: scans.waiting.length + scans.open } } : null);
 
   const edit = (change: Partial<Draft>) => {
     setTried(null);
@@ -111,6 +121,7 @@ function NewReturn() {
 
   /** Scanned again, a product is one more of its last line, unless that names a date by now. */
   function add(found: Scanned): Taken {
+    if (save.isPending) return { wait: t("supplierReturns.recording", { name: words.name(found) }) };
     const units = found.source === "name" ? null : found.quantity;
     const open = draft.lines.findLast((l) => l.product_id === found.product_id && l.batch_id === "");
     const has = open && (open.quantity.trim() === "" ? 0 : parseBaseUnits(open.quantity, open.unit_type));
@@ -143,13 +154,13 @@ function NewReturn() {
     ...ALWAYS,
     mutationFn: (body: Body) =>
       sendKeyed(keys, JSON.stringify([store.id, "return", body]), (idempotency_key) =>
-        apiFetch<Made>("/api/supplier-returns", { method: "POST", json: { ...body, idempotency_key } })),
+        apiFetch<Made>("/api/supplier-returns", { method: "POST", json: { ...body, idempotency_key }, signal: timeoutSignal(WRITE_MS) })),
     onSuccess: ({ replayed_at, ...made }) => {
       void queryClient.invalidateQueries({ queryKey: ["supplier-returns"] });
       void queryClient.invalidateQueries({ queryKey: ["stock"] });
       if (!mounted.current) return;
       queryClient.setQueryData(detailKey(made.id), made);
-      if (leaving.release()) void navigate(`/supplier-returns/${made.id}`, { replace: true, state: { made: true, replayedAt: replayed_at ?? null } });
+      if (leaving.release()) void navigate(`/supplier-returns/${made.id}`, { replace: true, state: { made: true, replayedAt: replayed_at ?? null, missed: latestNote.current } });
     },
     onError: (e, body) => {
       if (!mounted.current || !(e instanceof ApiError)) return;
@@ -173,6 +184,8 @@ function NewReturn() {
   function submit(e: FormEvent) {
     e.preventDefault();
     save.reset();
+    setEarly(note !== "");
+    if (note !== "") return; // it may belong to this return
     if (valid) setAsking(true);
     else setTried({});
   }
@@ -197,7 +210,7 @@ function NewReturn() {
       </form>
       {suppliers.isError && <p role="alert" className="form-error">{apiErrorText(suppliers.error)}</p>}
       <div className="receive">
-        <StockScanBox take={add} inputRef={scanner} />
+        <StockScanBox take={add} inputRef={scanner} lost={kept?.lost} onWaiting={(waiting, open) => setScans({ waiting, open })} />
         <p role="status" className="receive__said">{said}</p>
       </div>
       <div>
@@ -284,6 +297,7 @@ function NewReturn() {
           {(p) => <textarea {...p} form="return-form" dir="auto" rows={2} maxLength={1000} value={draft.notes} onChange={(e) => edit({ notes: e.target.value })} />}
         </Field>
         {(tried || short) && (!valid || short) && <p role="alert" className="form-error">{t("supplierReturns.checkFields")}</p>}
+        {early && note !== "" && <p role="alert" className="form-error">{note}</p>}
         {failed && <p role="alert" className="form-error">{isUnknownOutcome(failed) ? t("supplierReturns.maybe") : apiErrorText(failed)}</p>}
         <div className="toolbar">
           <button type="submit" form="return-form" className="btn btn--primary" disabled={save.isPending}>{t("supplierReturns.save")}</button>
@@ -336,7 +350,7 @@ function StoredReturn({ id }: { id: string }) {
   const mounted = useMounted();
   const location = useLocation();
   const navigate = useNavigate();
-  const [arrived] = useState(() => location.state as { made?: boolean; replayedAt?: string | null } | null);
+  const [arrived] = useState(() => location.state as { made?: boolean; replayedAt?: string | null; missed?: string } | null);
   useEffect(() => {
     if (arrived) void navigate(location.pathname, { replace: true, state: null });
   }, []);
@@ -388,6 +402,7 @@ function StoredReturn({ id }: { id: string }) {
       {arrived?.made && back.status === "posted" && (
         <p role="status" className="banner">{arrived.replayedAt ? alreadyRecorded(arrived.replayedAt, store.timezone) : t("supplierReturns.done")}</p>
       )}
+      {arrived?.missed && <p role="alert" className="banner banner--warning">{t("supplierReturns.missed", { what: arrived.missed })}</p>}
       {said && <p role="status" className="banner">{said}</p>}
       <dl className="facts">
         {facts.map(([k, v]) => v && <div key={k}><dt>{t(`supplierReturns.${k}`)}</dt><dd dir={k.endsWith("By") ? undefined : "auto"}>{v}</dd></div>)}

@@ -11,6 +11,8 @@ import { StockScanBox, type Scanned, type Taken } from "../../components/StockSc
 import { apiErrorText } from "../../lib/errors";
 import type { LineProduct, LineValues } from "../../lib/pendingLines";
 import { forgetUnsavedWork, isKept, unsavedWork, useUnsavedWork } from "../../lib/unsavedWork";
+import { useScanNote } from "../../lib/scanNote";
+import { timeoutSignal } from "../../lib/timeoutSignal";
 import { useMounted } from "../../lib/useMounted";
 import { usePending } from "../../lib/usePending";
 import type { OrderLine } from "../purchasing/types";
@@ -18,12 +20,12 @@ import type { Supply } from "../suppliers/types";
 import { businessDayAt } from "../reports/storeTime";
 import { Attention } from "./Attention";
 import { DeliveryNote } from "./DeliveryNote";
-import { addScan, bigChange, doubtOf, formOf, newForm, readForm, rowsOf, toCome, type Known, type LineForm, type Row } from "./lines";
+import { addScan, bigChange, doubtOf, formOf, hardlyRight, readForm, rowsOf, scanForm, toCome, type Known, type LineForm, type Row } from "./lines";
 import { OneTab } from "./OneTab";
 import { PendingNotice } from "./PendingNotice";
 import { PostedDelivery } from "./PostedDelivery";
 import { LineStateBadge, ReceiptBadge } from "./ReceiptBadge";
-import { ALWAYS, receiptKey, supplyKey, useOrder, useReceipt } from "./receiptData";
+import { ALWAYS, READ_MS, receiptKey, supplyKey, useOrder, useReceipt } from "./receiptData";
 import { CostChange, ReceiveLineForm } from "./ReceiveLineForm";
 import type { Receipt } from "./types";
 import { useWords } from "./words";
@@ -34,9 +36,20 @@ const FIRST = 6;
 /** A product that is on the delivery already, and its scans since. */
 type Again = { product: LineProduct; found: readonly Scanned[] };
 /** What survives a reload, in sessionStorage: no cost, and nothing about the supplier. */
-type KeptWork = { form: LineForm | null; costTyped: boolean; waiting: readonly Scanned[] };
+type KeptWork = {
+  form: LineForm | null;
+  costTyped: boolean;
+  waiting: readonly Scanned[];
+  /** Scans not looked up yet: their codes are not kept, only that there were some. */
+  open: number;
+};
 
-function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
+function Draft({ receipt, stale, onUnfinished }: {
+  receipt: Receipt;
+  stale: boolean;
+  /** What would be lost if the page changed now, in words; empty if nothing. */
+  onUnfinished: (what: string) => void;
+}) {
   const { t } = useTranslation();
   const { me, can } = useAuth();
   const store = me!.store;
@@ -62,6 +75,10 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
   const [opened, setOpened] = useState<LineForm | null>(null);
   const [again, setAgain] = useState<Again | null>(null);
   const [scans, setScans] = useState<readonly Scanned[]>(kept?.waiting ?? []);
+  const [looking, setLooking] = useState(0);
+  const scanNote = useScanNote();
+  /** A quantity that can hardly be right, until the clerk has said that it is. */
+  const [doubted, setDoubted] = useState<{ title: string; text: string; go: () => void } | null>(null);
   const [said, setSaid] = useState("");
   const [all, setAll] = useState(false);
   const [removing, setRemoving] = useState<Row | null>(null);
@@ -74,10 +91,16 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
 
   const typed = form !== null && JSON.stringify(form) !== JSON.stringify(opened);
   const scannedOnly = again !== null && again.found.some((f) => f.source !== "name");
-  const unsaved = typed || (form !== null && form.scans > 0) || scannedOnly || scans.length > 0;
-  const leaving = useLeaveGuard(unsaved);
-  const work: KeptWork | null = (form !== null && (typed || form.scans > 0)) || scans.length > 0
-    ? { form: form && { ...form, cost: null }, costTyped: form?.cost != null, waiting: scans }
+  const formOpen = form !== null && (typed || form.scans > 0);
+  const unsaved = formOpen || scannedOnly || scans.length > 0 || looking > 0;
+  const unfinished = [
+    ...(formOpen || scannedOnly ? [t("goodsIn.notSavedYet", { name: words.name((form ?? again)!.product) })] : []),
+    ...(scans.length > 0 || looking > 0 ? [scanNote(scans, looking)] : []),
+  ].join(" ");
+  useEffect(() => onUnfinished(unfinished), [unfinished]);
+  const leaving = useLeaveGuard(unsaved, unfinished);
+  const work: KeptWork | null = formOpen || scans.length > 0 || looking > 0
+    ? { form: form && { ...form, cost: null }, costTyped: form?.cost != null, waiting: scans, open: looking }
     : null;
   useUnsavedWork(work ? { userId: me!.id, storeId: store.id, page, value: { ...work, form } } : null);
   const stored = JSON.stringify(work);
@@ -140,7 +163,8 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
     return n === null ? f.count : words.amount(n, f.product.unit_type);
   };
   function formFor(found: readonly Scanned[], product: LineProduct): LineForm {
-    return found.filter((f) => f.source !== "name").reduce((f, scan) => addScan(f, scan, knownOf(product), exponent) ?? f, newForm(product));
+    const [first, ...more] = found;
+    return more.filter((f) => f.source !== "name").reduce((f, scan) => addScan(f, scan, knownOf(product), exponent) ?? f, scanForm(product, first, knownOf(product), exponent));
   }
 
   /** One scan, in its turn. The same product goes on where it is open; another one waits until the
@@ -154,7 +178,11 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
     if (form?.product.id === product.id) {
       if (found.source === "name") return true; // it is open
       const next = addScan(form, found, knownOf(product), exponent);
-      if (!next) return product.unit_type === "weight" && found.quantity === null ? { wait: t("scanBox.waitingWeight", { name }) } : wait(product);
+      if (!next && product.unit_type === "weight" && form.count.trim() === "") {
+        setSaid(t("scanBox.waitingWeight", { name })); // the same bag, still to be weighed
+        return true;
+      }
+      if (!next) return wait(product);
       if (!typed) setOpened(next);
       setForm(next);
       setSaid(next.count === "" ? "" : t("goodsIn.again.added", { name, quantity: amountOf(next) }));
@@ -164,7 +192,8 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
       const { values, date } = readForm(form, knownOf(form.product), exponent);
       const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
       const untouched = !typed && form.scans === 0 && form.line !== null;
-      const complete = !typed && form.counted && form.product.track_expiry !== null && values !== null && doubtOf(date, today) === null;
+      const plausible = values !== null && !hardlyRight(values.quantity + values.damaged_quantity, form.product.unit_type, expected(form.product, form.line?.id));
+      const complete = !typed && plausible && form.counted && form.product.track_expiry !== null && values !== null && doubtOf(date, today) === null;
       if (!untouched && !complete) return wait(form.product);
       if (complete) {
         queue.put(form.product, values, form.line ?? undefined);
@@ -185,10 +214,32 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
     setAgain({ product, found: [found] });
     return true;
   }
+  /** What the order still waits for without this line; null if it is not known. */
+  function expected(product: LineProduct, lineId?: string): number | null {
+    const open = waiting.get(product.id);
+    return open === undefined ? null : open + (rows.find((r) => r.id === lineId && !r.pending?.deleted)?.values.quantity ?? 0);
+  }
+  /** The last defence against a code that ended up in a quantity. */
+  function ifRight(product: LineProduct, values: LineValues, lineId: string | undefined, go: () => void) {
+    const units = values.quantity + values.damaged_quantity;
+    const now = rows.find((r) => r.id === lineId)?.values;
+    const wanted = expected(product, lineId);
+    if (!hardlyRight(units, product.unit_type, wanted) || (now && now.quantity + now.damaged_quantity === units)) return go();
+    const name = words.name(product);
+    setDoubted({
+      title: t("goodsIn.sure.title", { quantity: words.amount(units, product.unit_type) }),
+      text: wanted !== null && wanted > 0
+        ? t("goodsIn.sure.expected", { name, expected: words.amount(wanted, product.unit_type) })
+        : t("goodsIn.sure.many", { name }),
+      go,
+    });
+  }
   function save(values: LineValues) {
-    queue.put(form!.product, values, form!.line ?? undefined);
-    setSaid("");
-    ready();
+    ifRight(form!.product, values, form!.line?.id, () => {
+      queue.put(form!.product, values, form!.line ?? undefined);
+      setSaid("");
+      ready();
+    });
   }
   /** What one scan adds to a line: a case, a weighed piece, else the pack the line is counted in. */
   function step(found: Scanned, row: Row): number | null {
@@ -200,7 +251,7 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
 
   const cancel = useMutation({
     ...ALWAYS,
-    mutationFn: () => apiFetch<Receipt>(`/api/goods-in/${receipt.id}/cancel`, { method: "POST" }),
+    mutationFn: () => apiFetch<Receipt>(`/api/goods-in/${receipt.id}/cancel`, { method: "POST", signal: timeoutSignal(READ_MS) }),
     onSuccess: (now) => {
       if (!mounted.current) return;
       queryClient.setQueryData(receiptKey(receipt.id), now);
@@ -264,7 +315,11 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
           take={take}
           inputRef={scanner}
           initial={kept?.waiting}
-          onWaiting={setScans}
+          lost={kept?.open}
+          onWaiting={(waits, open) => {
+            setScans(waits);
+            setLooking(open);
+          }}
           snapshot={() => () => setForm(form)}
           stillTyping={(field) => !panel.current?.contains(field)}
         />
@@ -313,9 +368,11 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
                             className="btn btn--primary"
                             onClick={() => {
                               const values = { ...row.values, quantity: row.values.quantity + more };
-                              queue.put(row.product, values, row);
-                              setSaid(t("goodsIn.again.added", { name: words.name(row.product), quantity: words.amount(values.quantity, unit) }));
-                              ready();
+                              ifRight(row.product, values, row.id, () => {
+                                queue.put(row.product, values, row);
+                                setSaid(t("goodsIn.again.added", { name: words.name(row.product), quantity: words.amount(values.quantity, unit) }));
+                                ready();
+                              });
                             }}
                           >
                             {t(packs && unit === "each" ? "goodsIn.again.addPacks" : "goodsIn.again.add", { count: steps.length, size: words.amount(more, unit) })}
@@ -435,6 +492,9 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
       <p><button type="button" className="btn" disabled={cancel.isPending || finishing} onClick={() => setCancelling(true)}>{t("goodsIn.cancel")}</button></p>
       {cancel.isError && <p role="alert" className="form-error">{apiErrorText(cancel.error)}</p>}
 
+      {doubted && (
+        <ConfirmDialog title={doubted.title} message={doubted.text} confirm={t("goodsIn.sure.yes")} onConfirm={doubted.go} onClose={() => setDoubted(null)} />
+      )}
       {removing && (
         <ConfirmDialog
           title={t("goodsIn.removeNamed", { name: words.name(removing.product) })}
@@ -497,11 +557,17 @@ export function ReceivePage() {
   const query = useReceipt(id);
   const receipt = query.data;
   const title = useRef<HTMLHeadingElement>(null);
+  /** What was typed or scanned here and not saved, when someone finished the delivery. */
+  const unfinished = useRef("");
+  const [dropped, setDropped] = useState("");
   const status = receipt?.status;
   const before = useRef(status);
   // Finished or cancelled here or by a colleague: the buttons are gone, the heading says so.
   useEffect(() => {
-    if (before.current === "draft" && status !== "draft") title.current?.focus();
+    if (before.current === "draft" && status !== "draft") {
+      title.current?.focus();
+      setDropped(unfinished.current);
+    }
     before.current = status;
   }, [status]);
 
@@ -547,8 +613,10 @@ export function ReceivePage() {
       </h1>
       {draft ? <p className="receive__order">{orderText}</p> : facts}
       {draft
-        ? <><OneTab id={id}><Draft receipt={receipt} stale={query.isRefetchError} /></OneTab><dl className="facts">{people}</dl></>
-        : <><LeftOver receipt={receipt} id={id} /><PostedDelivery receipt={receipt} /></>}
+        ? <><OneTab id={id}><Draft receipt={receipt} stale={query.isRefetchError} onUnfinished={(what) => void (unfinished.current = what)} /></OneTab><dl className="facts">{people}</dl></>
+        : <>
+            {dropped && <p role="alert" className="banner banner--warning">{t("goodsIn.leftUnfinished", { what: dropped })}</p>}
+            <LeftOver receipt={receipt} id={id} /><PostedDelivery receipt={receipt} /></>}
     </section>
   );
 }

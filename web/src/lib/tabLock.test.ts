@@ -18,6 +18,7 @@ const server = new Map<string, { version: number; quantity: number }>();
 let online = true;
 let stop = () => {};
 let tabs: ReturnType<typeof fakeTabs>;
+let uninstall = () => {};
 /** The page of a tab is closed, and its lock with it if `freed`. */
 const close = (n: number, t: { queue: LineQueue }, freed = true) => {
   tabs.kill(n);
@@ -39,8 +40,7 @@ const copyOf = (from: MemoryStorage) => {
 beforeEach(() => {
   vi.useFakeTimers();
   tabs = fakeTabs();
-  vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: tabs.locks } }));
-  vi.stubGlobal("BroadcastChannel", tabs.BroadcastChannel);
+  uninstall = tabs.install();
   server.clear();
   online = true;
   vi.mocked(apiFetch).mockImplementation(async (path: string, init: ApiInit = {}) => {
@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   stop();
-  vi.unstubAllGlobals();
+  uninstall();
   vi.useRealTimers();
 });
 
@@ -139,6 +139,56 @@ describe("one delivery in two tabs", () => {
     expect(server.get(only)?.quantity).toBe(5);
     expect(server.get(both)?.quantity).toBe(99);
     expect(a.queue.snapshot().lines).toMatchObject([{ id: both, state: "attention", values: { quantity: 12 } }]);
+  });
+
+  it("says after a while that another tab may have it, and takes it from one that does not answer", async () => {
+    online = false;
+    const a = tab();
+    a.queue.hold();
+    const lost = a.queue.put(MILK, values(12));
+    const both = a.queue.put(MILK, values(30));
+    await step(50);
+    const b = tab(copyOf(a.storage)); // a duplicate, while the first tab hangs
+    tabs.kill(0);
+    b.queue.hold();
+    await step(1000);
+    expect(b.tab()).toBe("asking");
+    await step(3000);
+    expect(b.tab()).toBe("unsure");
+    a.queue.put(MILK, values(31), { id: both, version: 0 }); // typed there just before it hung
+    b.queue.takeOver();
+    await step(100);
+    expect(b.tab()).toBe("mine");
+    expect(a.tab()).not.toBe("mine");
+    expect(b.shown()).toEqual([12, 30]);
+    online = true;
+    b.queue.retry();
+    await step(100);
+    a.queue.retry(); // it comes back: it sends nothing any more
+    await step(10_000);
+    expect([server.get(lost)?.quantity, server.get(both)?.quantity]).toEqual([12, 30]);
+  });
+
+  it("does not say so when the lock comes in time", async () => {
+    const a = tab();
+    a.queue.hold();
+    await step(50);
+    close(0, a, false);
+    const again = tab(a.storage);
+    again.queue.hold();
+    await step(900);
+    tabs.freeLocks();
+    await step(5000);
+    expect(again.tab()).toBe("mine");
+  });
+
+  it("does not go on calling the lock its own after letting it go", async () => {
+    const a = tab();
+    a.queue.hold();
+    await step(50);
+    a.queue.letGo();
+    await step(50);
+    expect(a.tab()).toBe("free");
   });
 
   it("the next tab can go on once the first is closed", async () => {

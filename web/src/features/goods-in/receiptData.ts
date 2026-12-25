@@ -1,5 +1,6 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../../api/client";
+import { timeoutSignal } from "../../lib/timeoutSignal";
 import type { Supply } from "../suppliers/types";
 import type { Order } from "../purchasing/types";
 import type { Receipt, ReceiptLine } from "./types";
@@ -7,11 +8,16 @@ import type { Receipt, ReceiptLine } from "./types";
 export const receiptKey = (id: string) => ["goods-in", "detail", id] as const;
 /** Without a connection a request fails at once, and the page can say so. */
 export const ALWAYS = { networkMode: "always" } as const;
+/** A connection may hang instead of failing: nothing on these pages waits for ever. */
+export const READ_MS = 20_000;
+/** Finishing 300 lines takes the server some seconds. No answer by then: it may be done or not. */
+export const WRITE_MS = 60_000;
+export const read = <T,>(path: string) => apiFetch<T>(path, { signal: timeoutSignal(READ_MS) });
 
 export const useReceipt = (id: string) =>
   useQuery({
     queryKey: receiptKey(id),
-    queryFn: () => apiFetch<Receipt>(`/api/goods-in/${id}`),
+    queryFn: () => read<Receipt>(`/api/goods-in/${id}`),
     refetchInterval: (query) => (query.state.data?.status === "draft" ? 30_000 : false), // what colleagues add
     staleTime: 0,
     ...ALWAYS,
@@ -20,7 +26,7 @@ export const useReceipt = (id: string) =>
 export const useOrder = (id: string | null | undefined) =>
   useQuery({
     queryKey: ["orders", "detail", id],
-    queryFn: () => apiFetch<Order>(`/api/purchase-orders/${id}`),
+    queryFn: () => read<Order>(`/api/purchase-orders/${id}`),
     enabled: Boolean(id),
     ...ALWAYS,
   });
@@ -30,7 +36,7 @@ export const supplyKey = (productId: string) => ["goods-in", "supply", productId
 export const useSupply = (productId: string) =>
   useQuery({
     queryKey: supplyKey(productId),
-    queryFn: () => apiFetch<Supply>(`/api/products/${productId}/supply`),
+    queryFn: () => read<Supply>(`/api/products/${productId}/supply`),
     ...ALWAYS,
   });
 

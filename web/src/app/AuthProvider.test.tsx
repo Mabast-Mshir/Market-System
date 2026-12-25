@@ -89,6 +89,18 @@ describe("AuthProvider", () => {
     vi.useRealTimers();
   });
 
+  it("gives up on a request that hangs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const timeout = AbortSignal.timeout;
+    Object.assign(AbortSignal, { timeout: undefined }); // node's own does not follow the fake timers
+    vi.stubGlobal("fetch", vi.fn((_: string, init: RequestInit) => new Promise((_ok, fail) => init.signal?.addEventListener("abort", () => fail(new DOMException("x", "AbortError"))))));
+    setup(<Reach />);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await screen.findByText("unreachable")).toBeInTheDocument();
+    Object.assign(AbortSignal, { timeout });
+    vi.useRealTimers();
+  });
+
   it("a 401 after that leads to the sign-in page, and the button tries at once", async () => {
     let signedOut = false;
     vi.stubGlobal("fetch", vi.fn(async () => {
