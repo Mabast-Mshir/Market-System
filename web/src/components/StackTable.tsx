@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 /** `hidden`: only a screen reader hears the label (a column of buttons). */
 export type StackColumn = { label: string; num?: boolean; hidden?: boolean };
+/** A cell that is null is empty: "—", and on a phone its line is left out. */
 export type StackRow = { key: string; className?: string; cells: ReactNode[] };
 
 /**
@@ -22,7 +23,7 @@ export function StackTable({ columns, rows }: { columns: StackColumn[]; rows: St
         {rows.map((row) => (
           <tr key={row.key} role="row" className={row.className}>
             {row.cells.map((cell, i) => (
-              <td key={i} role="cell" className={align(i)} data-label={columns[i].hidden ? undefined : columns[i].label}><div>{cell}</div></td>
+              <td key={i} role="cell" className={[align(i), cell === null && "cell--empty"].filter(Boolean).join(" ") || undefined} data-label={columns[i].hidden ? undefined : columns[i].label}><div>{cell ?? "—"}</div></td>
             ))}
           </tr>
         ))}

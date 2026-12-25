@@ -52,6 +52,21 @@ class GoodsReceiptDocumentBody(BaseModel):
     version: StrictInt  # the receipt's
 
 
+class SeenLine(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    version: StrictInt
+
+
+class GoodsReceiptPostBody(BaseModel):
+    """All the lines the user looked at before finishing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lines: list[SeenLine]
+
+
 class ReceiptLineValuesOut(BaseModel):
     quantity: int
     pack_size: int
@@ -268,7 +283,7 @@ def _lines_out(
 def _showing_the_line(ctx: Ctx) -> Iterator[None]:
     try:
         yield
-    except receipts.LineChanged as exc:
+    except (receipts.LineChanged, corrections.LineCorrected) as exc:
         (line,) = _lines_out(ctx, exc.receipt, [exc.line])
         exc.details = {"line": line.model_dump(mode="json")}
         raise
@@ -377,8 +392,13 @@ def get_differences(receipt_id: UUID, ctx: ReceiveCtx) -> DifferencesOut:
 
 
 @router.post("/{receipt_id}/post")
-def post_receipt(receipt_id: UUID, ctx: ReceiveCtx) -> GoodsReceiptPostedOut:
-    return _posted_out(ctx, receipts.post_receipt(ctx, receipt_id))
+def post_receipt(
+    receipt_id: UUID, body: GoodsReceiptPostBody, ctx: ReceiveCtx
+) -> GoodsReceiptPostedOut:
+    """409 receipt_lines_changed if the lines are not those of the body. Sent again after it was
+    posted, it answers the same whatever the body says."""
+    seen = {ln.id: ln.version for ln in body.lines}
+    return _posted_out(ctx, receipts.post_receipt(ctx, receipt_id, seen))
 
 
 @router.post("/{receipt_id}/lines/{line_id}/correct")
@@ -386,8 +406,10 @@ def correct_line(
     receipt_id: UUID, line_id: UUID, body: ReceiptCorrectionIn, ctx: CorrectCtx
 ) -> GoodsReceiptCorrectedOut:
     """Set a line of a posted delivery to what really came; 0 if it never did. It cannot add a
-    product: receive that as another delivery, without an order."""
-    correction, created = corrections.correct_line(ctx, receipt_id, line_id, body)
+    product: receive that as another delivery, without an order. 409 line_corrected holds the
+    line as it is now in `details.line`."""
+    with _showing_the_line(ctx):
+        correction, created = corrections.correct_line(ctx, receipt_id, line_id, body)
     posted = _posted_out(ctx, receipts.get_receipt(ctx, receipt_id))
     return GoodsReceiptCorrectedOut(
         **dict(posted), replayed_at=None if created else correction.corrected_at

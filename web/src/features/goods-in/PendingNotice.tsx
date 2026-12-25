@@ -9,6 +9,7 @@ export function PendingNotice({ pending, children }: { pending: Snapshot; childr
   const decide = pending.lines.filter((l) => l.state === "attention").length;
   return (
     <div role="status">
+      {pending.notKept && pending.lines.length > 0 && <p className="banner banner--warning"><strong>{t("goodsIn.notKept")}</strong></p>}
       {(unsaved > 0 || decide > 0) && (
         <div className="banner banner--warning">
           {unsaved > 0 && (
@@ -17,7 +18,7 @@ export function PendingNotice({ pending, children }: { pending: Snapshot; childr
               <button type="button" className="btn" onClick={retryAll}>{t("pending.retry")}</button>
             </div>
           )}
-          {unsaved > 0 && <p>{t("pending.kept")}</p>}
+          {unsaved > 0 && !pending.notKept && <p>{t("pending.kept")}</p>}
           {decide > 0 && <p><strong>{t("pending.decide", { count: decide })}</strong></p>}
           {children}
         </div>

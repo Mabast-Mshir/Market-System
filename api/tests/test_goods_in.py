@@ -81,8 +81,15 @@ def remove(client, receipt, on):
     return client.delete(path, params={"version": version})
 
 
-def post(client, receipt):
-    return client.post(f"{GOODS_IN}/{receipt['id']}/post")
+def seen_lines(receipt):
+    return [{"id": ln["id"], "version": ln["version"]} for ln in receipt["lines"]]
+
+
+def post(client, receipt, lines=None):
+    """`lines` is what the client saw; left out, the delivery as it is now."""
+    if lines is None:
+        lines = seen_lines(read(client, receipt))
+    return client.post(f"{GOODS_IN}/{receipt['id']}/post", json={"lines": lines})
 
 
 def read(client, receipt):
@@ -773,3 +780,32 @@ def test_receiving_works_on_the_apps_own_sessions(
         assert s.get(SupplierProduct, (committed["supplier"], ids[0])).pack_cost_minor == 300
         row = s.get(GoodsReceiptLine, UUID(first["id"]))
         assert row.movement_id is not None and row.batch_id is not None
+
+
+def test_posting_names_the_lines_that_were_seen(world, db):  # noqa: F811
+    manager, store, acme, milk, rice, *_ = world
+    receipt = started(manager, acme)
+    first = ok(put(manager, receipt, milk, 12))
+    ok(put(manager, receipt, rice, 5000))
+    both = seen_lines(read(manager, receipt))
+    one, two = both
+    for seen in (
+        [],
+        [one],  # one was added meanwhile
+        [one, {"id": str(uuid4()), "version": 1}],
+        [*both, {"id": str(uuid4()), "version": 1}],  # one was removed
+        [one, two | {"version": 2}],  # another version
+    ):
+        error(post(manager, receipt, seen), 409, "receipt_lines_changed")
+    ok(put(manager, receipt, milk, 24, first))
+    error(post(manager, receipt, both), 409, "receipt_lines_changed")
+    assert read(manager, receipt)["status"] == "draft" and balance(db, store, milk)[0] == 0
+    posted = ok(post(manager, receipt, list(reversed(seen_lines(read(manager, receipt))))))
+    assert balance(db, store, milk)[0] == 24
+    # sent again it answers the same, whatever lines it names
+    assert ok(post(manager, receipt, both)) == ok(post(manager, receipt, [])) == posted
+    path = f"{GOODS_IN}/{receipt['id']}/post"
+    assert manager.post(path).status_code == 422
+    empty = started(manager, acme)
+    error(post(manager, empty, []), 422, "receipt_empty")
+    error(post(manager, empty, both), 409, "receipt_lines_changed")

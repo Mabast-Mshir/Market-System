@@ -6,6 +6,7 @@ import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { StackTable } from "../../components/StackTable";
 import { alreadyRecorded } from "../../lib/alreadyRecorded";
+import { useScansRefused } from "../../lib/useScansRefused";
 import { CorrectLineDialog } from "./CorrectLineDialog";
 import { DifferenceWords, isDifferent } from "./differenceWords";
 import { ALWAYS } from "./receiptData";
@@ -24,6 +25,7 @@ export function PostedDelivery({ receipt }: { receipt: Receipt }) {
   const correct = posted && can("goods_in.correct");
   const [open, setOpen] = useState<ReceiptLine | null>(null);
   const [said, setSaid] = useState<string | null>(null);
+  const scanned = useScansRefused();
   const differences = useQuery({
     queryKey: ["goods-in", "differences", receipt.id],
     queryFn: () => apiFetch<{ items: Difference[] }>(`/api/goods-in/${receipt.id}/differences`),
@@ -46,6 +48,7 @@ export function PostedDelivery({ receipt }: { receipt: Receipt }) {
   return (
     <>
       {said && <p role="status" className="banner">{said}</p>}
+      <div role="status">{scanned && <p className="banner banner--warning">{t("goodsIn.posted.scanned")}</p>}</div>
       <StackTable
         columns={[
           { label: t("goodsIn.product") },

@@ -1,5 +1,7 @@
 import { ApiError, apiFetch } from "../api/client";
 import type { components } from "../api/schema";
+import { TabLock, type TabState } from "./tabLock";
+import { timeoutSignal } from "./timeoutSignal";
 
 /**
  * The lines of deliveries that the server has not confirmed yet. A stockroom has poor signal, so
@@ -12,7 +14,11 @@ import type { components } from "../api/schema";
  * is known to be the clerk's own and not a colleague's.
  *
  * The requests of one delivery go out in order and one at a time. A line that the server refused
- * waits for the clerk's decision and holds up no other.
+ * waits for the clerk's decision and holds up no other; one that gets no answer several times
+ * lets the others go first.
+ *
+ * Only one tab works on a delivery (tabLock.ts). What another tab had is never sent as if it were
+ * the newest: the server's version decides, and then the clerk.
  */
 export type LineProduct = { id: string; name: Record<string, string>; unit_type: "each" | "weight"; track_expiry: boolean | null };
 export type StoredLine = components["schemas"]["GoodsReceiptLineOut"];
@@ -44,13 +50,29 @@ type Line = {
   costLost: boolean;
   /** Times in a row that the server failed on this very line. */
   broken: number;
+  /** Times in a row that this line got no answer. */
+  unanswered: number;
+  /** From a tab that was not the one at work: perhaps older than what the server has. */
+  copied: boolean;
 };
-export type PendingLine = Readonly<Omit<Line, "broken" | "tries">> & {
+export type PendingLine = Readonly<Omit<Line, "broken" | "unanswered" | "copied" | "tries">> & {
   state: LineState;
   /** Whether the server may have it, in some version. */
   maybeStored: boolean;
 };
-export type Snapshot = { lines: readonly PendingLine[]; stalled: boolean; costLost: readonly string[] };
+export type Snapshot = {
+  lines: readonly PendingLine[];
+  stalled: boolean;
+  costLost: readonly string[];
+  /** The browser refuses to store the lines: closing the page loses them. */
+  notKept: boolean;
+  /** Which tab works on the delivery. */
+  tab: TabState;
+  /** The delivery is being finished: it takes no more lines. */
+  finishing: boolean;
+  /** Why finishing did not end as it should, for a page that was opened meanwhile. */
+  finishProblem: string | null;
+};
 
 export type Sender = {
   userId: string;
@@ -63,11 +85,14 @@ export type Sender = {
 };
 
 const PREFIX = "pending-lines:";
+const DRAFT_PREFIX = "line-draft:";
 const PAUSES = [2, 4, 8, 15, 30, 60]; // seconds
 const TIMEOUT_MS = 20_000;
 /** After so many errors of the server itself in a row, a line stops holding up the others. */
 const BROKEN_AFTER = 3;
-const EMPTY: Snapshot = { lines: [], stalled: false, costLost: [] };
+/** After so many tries without an answer, a line lets the others go first. */
+const PASS_AFTER = 3;
+const EMPTY: Snapshot = { lines: [], stalled: false, costLost: [], notKept: false, tab: "free", finishing: false, finishProblem: null };
 
 let sender: Sender | null = null;
 const queues = new Map<string, LineQueue>();
@@ -75,6 +100,7 @@ const listeners = new Set<() => void>();
 let all: readonly (PendingLine & { receiptId: string })[] = [];
 
 const keyOf = (userId: string, receiptId: string) => `${PREFIX}${userId}:${receiptId}`;
+const draftKeyOf = (userId: string, receiptId: string) => `${DRAFT_PREFIX}${userId}:${receiptId}`;
 const unknown = (e: ApiError) =>
   e.status === 0 || e.status >= 500 || e.code === "invalid_response" || e.status === 408 || e.status === 429;
 
@@ -93,8 +119,20 @@ function says(line: StoredLine, sent: LineValues): boolean {
   );
 }
 
+type Kept = Omit<Line, "problem" | "broken" | "unanswered" | "copied">;
+
 function withoutCost({ pack_size: _size, pack_cost_minor: _cost, ...rest }: LineValues): LineValues {
   return rest;
+}
+
+const pauseAfter = (failures: number) => PAUSES[Math.min(failures, PAUSES.length) - 1];
+
+function sessionOf(): Storage | null {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
 }
 
 export class LineQueue {
@@ -108,10 +146,104 @@ export class LineQueue {
   private hurry = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private shown: Snapshot = EMPTY;
+  private notKept = false;
+  private finishing = false;
+  private finishProblem: string | null = null;
+  private holders = 0;
+  /** The versions of each line that came from here, as the server confirmed them. */
+  private mine = new Map<string, Set<number>>();
+  private lock: TabLock;
+  /** The lines of the last `copy()`, to be given up once the other tab has them. */
+  private copied: readonly { line: Line; values: LineValues; deleted: boolean }[] = [];
 
-  constructor(readonly userId: string, readonly receiptId: string) {
+  constructor(readonly userId: string, readonly receiptId: string, private readonly storage: Storage | null = sessionOf()) {
     this.lines = this.load();
+    this.lock = new TabLock(keyOf(userId, receiptId), {
+      changed: () => this.update(),
+      copy: () => {
+        this.copied = this.lines.map((line) => ({ line, values: line.values, deleted: line.deleted }));
+        return this.kept();
+      },
+      adopt: (copy) => this.adopt(copy as Kept[]),
+      dropCopy: () => {
+        const more = this.lines.filter((l) => !this.copied.some((c) => c.line === l && c.values === l.values && c.deleted === l.deleted));
+        this.lines = more;
+        this.store();
+        if (more.length === 0) this.keepDraft(null); // the other tab has its own
+        return more.length === 0;
+      },
+      handOver: () => {
+        const all = { lines: this.lines.map((l) => ({ ...l, problem: null })), draft: this.draft(), mine: this.mine, costLost: this.costLost };
+        this.lines = [];
+        this.costLost = [];
+        this.keepDraft(null);
+        this.store();
+        return all;
+      },
+      receive: (all) => {
+        const given = all as { lines: Line[]; draft: unknown; mine: Map<string, Set<number>>; costLost: string[] };
+        this.lines = [...given.lines, ...this.lines];
+        this.mine = given.mine;
+        this.costLost = given.costLost;
+        this.keepDraft(given.draft);
+        this.store();
+      },
+    });
+    if (this.lines.length > 0) this.lock.claim();
     this.show();
+  }
+
+  /** A page works on the delivery, until it calls letGo. */
+  hold(): void {
+    this.holders += 1;
+    this.lock.claim();
+    this.update();
+  }
+  letGo(): void {
+    this.holders -= 1;
+    setTimeout(() => this.settleLock(), 0); // the next page of the same delivery holds it at once
+  }
+  /** Work on in this tab: the other one hands over what it has. */
+  takeOver(): void {
+    this.lock.takeOver();
+  }
+
+  /** While the delivery is being finished nobody should add to it. */
+  setFinishing(finishing: boolean, problem: string | null = null): void {
+    this.finishing = finishing;
+    this.finishProblem = problem;
+    this.show();
+    changed();
+  }
+
+  /** What is typed but not saved, to survive a reload. The caller leaves out costs. */
+  keepDraft(value: unknown): void {
+    const key = draftKeyOf(this.userId, this.receiptId);
+    try {
+      if (value === null) this.storage?.removeItem(key);
+      else this.storage?.setItem(key, JSON.stringify(value));
+    } catch {
+      try {
+        this.storage?.removeItem(key);
+      } catch {
+        // nothing can be stored here
+      }
+    }
+  }
+  draft(): unknown {
+    try {
+      return JSON.parse(this.storage?.getItem(draftKeyOf(this.userId, this.receiptId)) ?? "null");
+    } catch {
+      return null;
+    }
+  }
+
+  /** The version to go on from: past those that were this clerk's own, but not past a colleague's. */
+  versionNow({ id, version }: LineRef): number {
+    const mine = this.mine.get(id);
+    let now = version;
+    while (mine?.has(now + 1)) now += 1;
+    return now;
   }
 
   snapshot(): Snapshot {
@@ -123,7 +255,7 @@ export class LineQueue {
     const id = base?.id ?? crypto.randomUUID();
     const line = this.lines.find((l) => l.id === id);
     if (line) Object.assign(line, { product, values, deleted: false, problem: null, broken: 0, costLost: false });
-    else this.lines.push(this.fresh(id, base?.version ?? 0, product, values));
+    else this.lines.push(this.fresh(id, base ? this.versionNow(base) : 0, product, values));
     this.costLost = this.costLost.filter((l) => l !== id);
     this.update();
     return id;
@@ -135,7 +267,7 @@ export class LineQueue {
     if (line && line.version === 0 && line.tries.length === 0) {
       this.lines = this.lines.filter((l) => l !== line);
     } else {
-      if (!line) this.lines.push((line = this.fresh(base.id, base.version, product, values)));
+      if (!line) this.lines.push((line = this.fresh(base.id, this.versionNow(base), product, values)));
       Object.assign(line, { deleted: true, problem: null, broken: 0 });
     }
     this.update();
@@ -181,13 +313,15 @@ export class LineQueue {
     this.update();
   }
 
-  /** The delivery is finished or cancelled: nothing more goes out. */
+  /** Another user is here now: nothing more goes out, and nothing stays. */
   close(): void {
     this.closed = true;
     clearTimeout(this.timer);
     this.lines = [];
     this.costLost = [];
     queues.delete(keyOf(this.userId, this.receiptId));
+    this.keepDraft(null);
+    this.lock.release();
     this.store();
     this.show();
     changed();
@@ -196,8 +330,9 @@ export class LineQueue {
   /** Tries now, not after the pause. */
   retry(): void {
     this.failures = 0;
+    for (const line of this.lines) line.unanswered = 0;
     this.hurry = this.sending;
-    this.run();
+    this.run(true);
   }
 
   rest(): void {
@@ -209,7 +344,7 @@ export class LineQueue {
   }
 
   private fresh(id: string, version: number, product: LineProduct, values: LineValues): Line {
-    return { id, version, deleted: false, product, values, problem: null, tries: [], costLost: false, broken: 0 };
+    return { id, version, deleted: false, product, values, problem: null, tries: [], costLost: false, broken: 0, unanswered: 0, copied: false };
   }
 
   private drop(id: string) {
@@ -218,10 +353,30 @@ export class LineQueue {
   }
 
   private update() {
+    this.settleLock();
     this.store();
     this.show();
     changed();
     this.run();
+  }
+
+  /** Another tab may have the delivery as soon as nothing is left to do here. */
+  private settleLock() {
+    if (this.closed) return;
+    if (this.lines.length > 0) this.lock.claim();
+    else if (this.holders === 0) this.lock.release();
+  }
+
+  /** Lines that only a duplicated tab has. They may be older than what was saved from here. */
+  private adopt(copies: Kept[]) {
+    const added = copies.filter((c) => !this.find(c.id) && !this.mine.has(c.id));
+    if (added.length === 0) return;
+    this.lines.push(...added.map((l) => ({ ...l, problem: null, broken: 0, unanswered: 0, copied: true })));
+    this.update();
+  }
+
+  private own(id: string, version: number) {
+    this.mine.set(id, (this.mine.get(id) ?? new Set()).add(version));
   }
 
   private active(): boolean {
@@ -232,11 +387,17 @@ export class LineQueue {
     if (this.active()) sender!.onConfirmed(this.receiptId, id, line);
   }
 
-  private run(): void {
+  private run(now = false): void {
+    if (this.sending || !this.active() || this.lock.state !== "mine") return;
+    const waiting = this.lines.filter((l) => !l.problem);
+    // In order; but one that got no answer several times goes after the others.
+    const line = waiting.find((l) => l.unanswered < PASS_AFTER) ?? waiting.reduce<Line | undefined>((a, b) => (a && a.unanswered <= b.unanswered ? a : b), undefined);
     clearTimeout(this.timer);
-    if (this.sending || !this.active()) return;
-    const line = this.lines.find((l) => !l.problem);
     if (!line) return;
+    if (!now && line.unanswered >= PASS_AFTER) {
+      this.timer = setTimeout(() => this.run(true), pauseAfter(line.unanswered) * 1000);
+      return;
+    }
     void this.send(line);
   }
 
@@ -247,10 +408,10 @@ export class LineQueue {
     this.store();
     this.show();
     const path = `/api/goods-in/${this.receiptId}/lines/${line.id}`;
-    const signal = AbortSignal.timeout(TIMEOUT_MS); // a weak signal can leave a request hanging
     let answer: StoredLine | undefined;
     let error: ApiError | null = null;
     try {
+      const signal = timeoutSignal(TIMEOUT_MS); // a weak signal can leave a request hanging
       answer = attempt.deleted
         ? await apiFetch<undefined>(`${path}?version=${attempt.version}`, { method: "DELETE", signal })
         : await apiFetch<StoredLine>(path, { method: "PUT", json: { version: attempt.version, ...attempt.values }, signal });
@@ -268,6 +429,10 @@ export class LineQueue {
   private saved(line: Line, attempt: Try, answer: StoredLine | null): void {
     this.stalled = false;
     this.failures = 0;
+    // It had failed before: the connection is back, for the others too.
+    if (line.unanswered > 0) for (const other of this.lines) other.unanswered = 0;
+    line.copied = false;
+    if (answer) this.own(line.id, answer.version);
     this.confirm(line.id, answer);
     if (line.values === attempt.values && line.deleted === attempt.deleted) {
       if (line.costLost && !line.deleted) this.costLost.push(line.id);
@@ -287,12 +452,13 @@ export class LineQueue {
         return this.update();
       }
       this.stalled = true;
-      const pause = hurry ? 0 : PAUSES[Math.min(this.failures, PAUSES.length - 1)];
       this.failures += 1;
+      line.unanswered += 1;
+      const pause = hurry ? 0 : pauseAfter(this.failures);
       this.store();
       this.show();
       changed();
-      if (this.active()) this.timer = setTimeout(() => this.run(), pause * 1000);
+      if (this.active()) this.timer = setTimeout(() => this.run(true), pause * 1000);
       return;
     }
     line.tries = line.tries.filter((t) => t !== attempt); // answered: this one was not recorded
@@ -309,8 +475,11 @@ export class LineQueue {
     const stored = (error.details as { line?: StoredLine } | null)?.line;
     if (error.code === "line_changed" && stored) {
       // The first version of a line is always from here, as its id is.
-      const own = line.tries.some((t) => !t.deleted && stored.version === t.version + 1 && (t.version === 0 || says(stored, t.values)));
+      // (But a duplicated tab may have gone on from the same one.)
+      const own = line.tries.some((t) =>
+        !t.deleted && stored.version === t.version + 1 && ((t.version === 0 && !line.copied) || says(stored, t.values)));
       if (own) {
+        this.own(line.id, stored.version);
         line.version = stored.version;
         line.tries = [];
       } else line.problem = { code: error.code, error, stored };
@@ -323,37 +492,49 @@ export class LineQueue {
   }
 
   private show(): void {
-    const lines = this.lines.map(({ broken: _broken, tries, ...line }): PendingLine => ({
+    const lines = this.lines.map(({ broken: _broken, copied: _copied, unanswered, tries, ...line }): PendingLine => ({
       ...line,
       maybeStored: line.version > 0 || tries.length > 0,
-      state: line.problem ? "attention" : this.stalled ? "unsaved" : "saving",
+      state: line.problem ? "attention" : this.stalled || unanswered > 0 ? "unsaved" : "saving",
     }));
-    this.shown = { lines, stalled: this.stalled, costLost: [...this.costLost] };
+    this.shown = {
+      lines, stalled: this.stalled, costLost: [...this.costLost],
+      notKept: this.notKept, tab: this.lock.state, finishing: this.finishing, finishProblem: this.finishProblem,
+    };
+  }
+
+  /** The lines as they may be stored: no costs, and of the product only what is shown. */
+  private kept(): Kept[] {
+    return this.lines.map(({ id, version, deleted, product, values, tries, costLost }) => ({
+      id, version, deleted, values: withoutCost(values),
+      product: { id: product.id, name: product.name, unit_type: product.unit_type, track_expiry: product.track_expiry },
+      tries: tries.map((t) => ({ ...t, values: withoutCost(t.values) })),
+      costLost: costLost || values.pack_cost_minor !== undefined,
+    }));
   }
 
   private store(): void {
     const key = keyOf(this.userId, this.receiptId);
+    this.notKept = false;
     try {
-      if (this.lines.length === 0) return sessionStorage.removeItem(key);
-      sessionStorage.setItem(
-        key,
-        JSON.stringify(
-          this.lines.map(({ id, version, deleted, product: { id: product, name, unit_type, track_expiry }, values, tries, costLost }) => ({
-            id, version, deleted, product: { id: product, name, unit_type, track_expiry }, values: withoutCost(values),
-            tries: tries.map((t) => ({ ...t, values: withoutCost(t.values) })),
-            costLost: costLost || values.pack_cost_minor !== undefined,
-          })),
-        ),
-      );
+      if (this.lines.length === 0) this.storage?.removeItem(key);
+      else if (this.storage) this.storage.setItem(key, JSON.stringify(this.kept()));
+      else this.notKept = true;
     } catch {
-      // Full, or not allowed: the lines are still in memory, and the browser asks before closing.
+      // Full, or not allowed. An older copy must not come back in place of what is here.
+      this.notKept = true;
+      try {
+        this.storage?.removeItem(key);
+      } catch {
+        // nothing can be stored here
+      }
     }
   }
 
   private load(): Line[] {
     try {
-      const kept = JSON.parse(sessionStorage.getItem(keyOf(this.userId, this.receiptId)) ?? "[]") as Omit<Line, "problem" | "broken">[];
-      return kept.map((l) => ({ ...l, problem: null, broken: 0 }));
+      const kept = JSON.parse(this.storage?.getItem(keyOf(this.userId, this.receiptId)) ?? "[]") as Kept[];
+      return kept.map((l) => ({ ...l, problem: null, broken: 0, unanswered: 0, copied: false }));
     } catch {
       return [];
     }
@@ -374,7 +555,7 @@ export function lineQueue(userId: string, receiptId: string): LineQueue {
 
 const storedKeys = () => {
   try {
-    return Object.keys(sessionStorage).filter((k) => k.startsWith(PREFIX));
+    return Object.keys(sessionStorage).filter((k) => k.startsWith(PREFIX) || k.startsWith(DRAFT_PREFIX));
   } catch {
     return [];
   }
@@ -388,6 +569,7 @@ export function retryAll(): void {
 export function startSending(to: Sender): () => void {
   sender = to;
   for (const key of storedKeys()) {
+    if (!key.startsWith(PREFIX)) continue;
     const [userId, receiptId] = key.slice(PREFIX.length).split(":");
     if (userId === to.userId) lineQueue(userId, receiptId);
   }
@@ -410,7 +592,7 @@ export function startSending(to: Sender): () => void {
 export function forgetPendingLines(exceptOf?: string): void {
   for (const queue of [...queues.values()]) if (queue.userId !== exceptOf) queue.close();
   for (const key of storedKeys()) {
-    if (exceptOf === undefined || !key.startsWith(`${PREFIX}${exceptOf}:`)) sessionStorage.removeItem(key);
+    if (exceptOf === undefined || !key.includes(`:${exceptOf}:`)) sessionStorage.removeItem(key);
   }
   changed();
 }

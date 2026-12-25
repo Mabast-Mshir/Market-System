@@ -421,6 +421,100 @@ describe("a reload and other users", () => {
   });
 });
 
+describe("the clerk's own saves", () => {
+  it("an edit opened before my own save was confirmed goes on from it", async () => {
+    const id = queue().put(MILK, values(12));
+    await settle();
+    queue().put(MILK, values(24), { id, version: 1 });
+    await settle();
+    // the form was opened while version 1 was the newest, or even before the line was stored
+    queue().put(MILK, values(36), { id, version: 1 });
+    await settle();
+    expect(shown()).toEqual([]);
+    expect(lines.get(id)).toMatchObject({ quantity: 36, version: 3 });
+    expect(queue().versionNow({ id, version: 0 })).toBe(3);
+    queue().remove(MILK, { id, version: 0 }, values(36));
+    await settle();
+    expect(shown()).toEqual([]);
+    expect(lines.size).toBe(0);
+  });
+
+  it("but not past a colleague's edit", async () => {
+    const id = queue().put(MILK, values(12));
+    await settle();
+    lines.set(id, { ...lines.get(id)!, quantity: 50, version: 2 });
+    queue().put(MILK, values(13), { id, version: 1 });
+    await settle();
+    queue().keepMine(id);
+    await settle();
+    expect(lines.get(id)).toMatchObject({ quantity: 13, version: 3 });
+    expect(queue().versionNow({ id, version: 1 })).toBe(1); // version 2 was not mine
+  });
+});
+
+describe("trouble around the queue", () => {
+  it("a line the server cannot get through lets the others pass, and goes on itself", async () => {
+    let healed = false;
+    fate = (n) => (requests[n - 1].body.quantity === 5 && !healed ? 503 : "ok");
+    const slow = queue().put(MILK, values(5));
+    queue().put(MILK, values(6));
+    queue().put(MILK, values(7));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(shown()).toEqual([[5, "unsaved"]]);
+    expect([...lines.values()].map((l) => l.quantity)).toEqual([6, 7]);
+    healed = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(lines.get(slow)?.quantity).toBe(5);
+    expect(requests.filter((r) => r.body.quantity === 5).length).toBeLessThan(12);
+  });
+
+  it("forgets an old copy that it can no longer renew, and says so", async () => {
+    fate = () => "lostBefore";
+    const id = queue().put(MILK, values(12));
+    await settle();
+    expect(queue().snapshot().notKept).toBe(false);
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    queue().put(MILK, values(24), { id, version: 0 });
+    expect(queue().snapshot().notKept).toBe(true);
+    expect(sessionStorage.length).toBe(0);
+    full.mockRestore();
+    queue().put(MILK, values(25), { id, version: 0 });
+    expect(queue().snapshot().notKept).toBe(false);
+  });
+
+  it("works in a browser without AbortSignal.timeout, and still gives up", async () => {
+    const timeout = AbortSignal.timeout;
+    Object.assign(AbortSignal, { timeout: undefined });
+    const signals: AbortSignal[] = [];
+    vi.mocked(apiFetch).mockImplementation((_, init) => {
+      signals.push(init!.signal!);
+      return new Promise((_ok, fail) => init!.signal!.addEventListener("abort", () => fail(new ApiError(0, "network_error", "x"))));
+    });
+    queue().put(MILK, values(12));
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(shown()).toEqual([[12, "saving"]]);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(shown()).toEqual([[12, "unsaved"]]);
+    Object.assign(AbortSignal, { timeout });
+  });
+
+  it("keeps what is typed over a reload, without costs", async () => {
+    queue().keepDraft({ form: { count: "3" } });
+    expect(sessionStorage.length).toBe(1);
+    await reload();
+    begin();
+    expect(queue().draft()).toEqual({ form: { count: "3" } });
+    queue().keepDraft(null);
+    expect(sessionStorage.length).toBe(0);
+    queue().keepDraft({ form: { count: "3" } });
+    stop();
+    forgetPendingLines("omar");
+    expect(sessionStorage.length).toBe(0);
+  });
+});
+
 it("ends as the clerk left it, whatever the connection does", async () => {
   for (let seed = 1; seed <= 150; seed++) {
     let x = seed * 7919;

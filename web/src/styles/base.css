@@ -278,6 +278,7 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
   }
   .table--stack td { padding: 0.25rem 0; border: 0; overflow-wrap: anywhere; }
   .table--stack td.num { text-align: start; }
+  .table--stack tr td.cell--empty { display: none; }
   .table--stack td[data-label] { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 0.5rem; align-items: baseline; }
   .table--stack td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 0.875rem; }
   .category-list li { grid-template-columns: minmax(0, 1fr); }
@@ -352,7 +353,10 @@ h1:focus-visible, h2:focus-visible { outline-offset: 4px; }
 .receive__part h2 { font-size: 1.2rem; margin-block: 0 0.5rem; }
 .scan-box .field { margin-block-end: 0.25rem; }
 .scan-box .field input { min-block-size: 56px; font-size: 1.25rem; border-width: 2px; border-color: var(--primary); }
-.scan-box > p { min-block-size: 1.5rem; margin-block: 0.25rem; }
+.scan-box__said { min-block-size: 1.5rem; margin-block-end: 0.5rem; }
+.scan-box__said p { margin: 0; }
+.scan-box .row-actions { margin-block-end: 0.75rem; }
+.scan-box__waits { color: #7a4b00; font-weight: 600; }
 .scan-box__problem { color: var(--danger); font-weight: 600; overflow-wrap: anywhere; }
 .line-form { margin-block: var(--space); padding: var(--space); border: 2px solid var(--primary); border-radius: var(--radius); background: var(--surface); }
 .line-form h2 { font-size: 1.2rem; margin-block: 0 0.75rem; }

@@ -6,7 +6,7 @@ import type { DateText } from "./lines";
 const PARTS = [["d", "day", 2], ["m", "month", 2], ["y", "year", 4]] as const;
 
 /** A date in three large boxes, as it is printed on a pack. The next box follows by itself. */
-export function DateField({ value, error, onChange }: { value: DateText; error?: string; onChange: (value: DateText) => void }) {
+export function DateField({ value, error, onChange }: { value: DateText; error?: string; onChange: (change: Partial<DateText>) => void }) {
   const { t } = useTranslation();
   const id = useId();
   const boxes = useRef<(HTMLInputElement | null)[]>([]);
@@ -32,7 +32,7 @@ export function DateField({ value, error, onChange }: { value: DateText; error?:
               }}
               onChange={(e) => {
                 const digits = toAscii(e.target.value).replace(/\D/g, "");
-                onChange({ ...value, [part]: digits });
+                onChange({ [part]: digits });
                 if (digits.length === size && value[part].length < size) boxes.current[i + 1]?.focus();
               }}
             />

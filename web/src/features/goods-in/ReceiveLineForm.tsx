@@ -17,7 +17,8 @@ import { useWords } from "./words";
 /** One product of a delivery: how much came, its date, what is damaged and, for some, its cost. */
 export function ReceiveLineForm({ form, onForm, stored, supplierId, orderLine, ordered, missing, onSave, onClose }: {
   form: LineForm;
-  onForm: (form: LineForm) => void;
+  /** Changes only what is given: several fields may change at once. */
+  onForm: (change: (form: LineForm) => LineForm) => void;
   /** The line as the server has it, if it is changed. */
   stored: ReceiptLine | null;
   supplierId: string;
@@ -67,7 +68,7 @@ export function ReceiveLineForm({ form, onForm, stored, supplierId, orderLine, o
   };
   const edit = (change: Partial<LineForm>) => {
     setTried(null);
-    onForm({ ...form, ...change });
+    onForm((now) => ({ ...now, ...change }));
   };
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -109,8 +110,8 @@ export function ReceiveLineForm({ form, onForm, stored, supplierId, orderLine, o
           onClick={() => {
             const whole = unit === "each" && orderLine.pack_size > 1 && missing % orderLine.pack_size === 0;
             edit(whole
-              ? { unit: "packs", pack: String(orderLine.pack_size), count: String(missing / orderLine.pack_size) }
-              : { unit: "base", count: baseUnitsText(missing, unit) });
+              ? { unit: "packs", typedIn: false, pack: String(orderLine.pack_size), count: String(missing / orderLine.pack_size) }
+              : { unit: "base", typedIn: false, count: baseUnitsText(missing, unit) });
             first.current?.focus();
           }}
         >
@@ -122,7 +123,7 @@ export function ReceiveLineForm({ form, onForm, stored, supplierId, orderLine, o
           <legend>{t("goodsIn.form.countIn")}</legend>
           {(["packs", "base"] as const).map((u) => (
             <label key={u} className="choice__option">
-              <input type="radio" name="count-in" checked={read.unit === u} onChange={() => edit({ unit: u })} />
+              <input type="radio" name="count-in" checked={read.unit === u} onChange={() => edit({ unit: u, typedIn: false })} />
               {t(u === "packs" ? "goodsIn.form.packs" : "goodsIn.form.pieces")}
             </label>
           ))}
@@ -131,7 +132,11 @@ export function ReceiveLineForm({ form, onForm, stored, supplierId, orderLine, o
       <div className="line-form__count">
         <Field label={t(unit === "weight" ? "goodsIn.form.kg" : packs ? "goodsIn.form.packsCount" : "goodsIn.form.piecesCount")} error={error("count")}>
           {(p) => (
-            <input {...p} ref={first} {...number(form.count, (count) => edit({ count, unit: read.unit }), unit === "each")} />
+            <input {...p} ref={first} {...number(form.count, (count) => edit({
+              count,
+              // The unit must not change under what is typed, when the product's pack becomes known.
+              ...(count === "" ? (form.typedIn ? { unit: null, typedIn: false } : {}) : form.unit === null ? { unit: read.unit, typedIn: true } : {}),
+            }), unit === "each")} />
           )}
         </Field>
         {packs && (
@@ -148,7 +153,10 @@ export function ReceiveLineForm({ form, onForm, stored, supplierId, orderLine, o
       )}
 
       {showDate && (
-        <DateField value={form.date ?? NO_DATE} error={error("date")} onChange={(date) => edit({ date })} />
+        <DateField value={form.date ?? NO_DATE} error={error("date")} onChange={(part) => {
+          setTried(null);
+          onForm((now) => ({ ...now, date: { ...(now.date ?? NO_DATE), ...part } }));
+        }} />
       )}
       {doubt === "expired" && (tried || read.date !== null) && (
         <div role="alert" className="next-step">

@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
@@ -133,7 +133,10 @@ describe("returns to suppliers", () => {
     renderAt("/supplier-returns/new", routes, MANAGER);
     await userEvent.selectOptions(await screen.findByLabelText("Supplier"), await screen.findByRole("option", { name: "Acme Foods" }));
     await userEvent.type(screen.getByLabelText("Scan a barcode"), "6001{Enter}");
-    await userEvent.type(await screen.findByLabelText("Pieces: Milk"), "3");
+    expect(await screen.findByLabelText("Pieces: Milk")).toHaveValue("1");
+    await userEvent.type(screen.getByLabelText("Scan a barcode"), "6001{Enter}");
+    await userEvent.type(screen.getByLabelText("Scan a barcode"), "6001{Enter}");
+    await waitFor(() => expect(screen.getByLabelText("Pieces: Milk")).toHaveValue("3"));
     await userEvent.type(screen.getByLabelText("Reason: Milk"), "Leaking");
     await userEvent.selectOptions(await screen.findByLabelText("Use by: Milk"), await screen.findByRole("option", { name: /L1 · 4 pieces left/ }));
   }

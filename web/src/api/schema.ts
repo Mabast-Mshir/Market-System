@@ -754,7 +754,8 @@ export interface paths {
         /**
          * Correct Line
          * @description Set a line of a posted delivery to what really came; 0 if it never did. It cannot add a
-         *     product: receive that as another delivery, without an order.
+         *     product: receive that as another delivery, without an order. 409 line_corrected holds the
+         *     line as it is now in `details.line`.
          */
         post: operations["correct_line_api_goods_in__receipt_id__lines__line_id__correct_post"];
         delete?: never;
@@ -772,7 +773,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Post Receipt */
+        /**
+         * Post Receipt
+         * @description 409 receipt_lines_changed if the lines are not those of the body. Sent again after it was
+         *     posted, it answers the same whatever the body says.
+         */
         post: operations["post_receipt_api_goods_in__receipt_id__post_post"];
         delete?: never;
         options?: never;
@@ -4006,6 +4011,14 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /**
+         * GoodsReceiptPostBody
+         * @description All the lines the user looked at before finishing.
+         */
+        GoodsReceiptPostBody: {
+            /** Lines */
+            lines: components["schemas"]["SeenLine"][];
+        };
         /** GoodsReceiptPostedOut */
         GoodsReceiptPostedOut: {
             /** Differences */
@@ -5738,9 +5751,12 @@ export interface components {
         /**
          * ReceiptCorrectionIn
          * @description What is left out stays as it is; `null` clears it (an unknown cost, no lot code, no
-         *     date).
+         *     date). `base_sequence` is the number of the line's last correction as the caller saw it, 0
+         *     for none: they are numbered 1, 2, ... in the order they are listed.
          */
         ReceiptCorrectionIn: {
+            /** Base Sequence */
+            base_sequence: number;
             /** Expiry Date */
             expiry_date?: string | null;
             /**
@@ -6427,6 +6443,16 @@ export interface components {
             cursor?: string | null;
             /** Q */
             q?: string | null;
+        };
+        /** SeenLine */
+        SeenLine: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
         };
         /**
          * SetAsideOut
@@ -9134,7 +9160,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoodsReceiptPostBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

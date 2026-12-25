@@ -37,6 +37,11 @@ function Probe() {
   );
 }
 
+function Reach() {
+  const { unreachable } = useAuth();
+  return unreachable ? <p>unreachable<button onClick={unreachable.retry}>again</button></p> : <Probe />;
+}
+
 function setup(children: ReactNode = <Probe />) {
   const qc = createQueryClient();
   render(
@@ -63,6 +68,38 @@ describe("AuthProvider", () => {
     setup();
     expect(await screen.findByText("anonymous")).toBeInTheDocument();
     expect(screen.getByText("cannot-manage")).toBeInTheDocument();
+  });
+
+  it("no answer is not signed out: it says so, tries again by itself, and goes on", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answer: () => Promise<Response> = async () => {
+      throw new TypeError("offline");
+    };
+    const calls = vi.fn(() => answer());
+    vi.stubGlobal("fetch", calls);
+    setup(<Reach />);
+    expect(await screen.findByText("unreachable")).toBeInTheDocument();
+    answer = async () => json(502, "bad gateway");
+    await vi.advanceTimersByTimeAsync(2100);
+    await waitFor(() => expect(calls).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("unreachable")).toBeInTheDocument();
+    answer = async () => json(200, { ...meBody, store: { ...meBody.store, default_locale: "en" } });
+    window.dispatchEvent(new Event("online"));
+    expect(await screen.findByText("hello Admin")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("a 401 after that leads to the sign-in page, and the button tries at once", async () => {
+    let signedOut = false;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (signedOut) return json(401, { error: { code: "not_authenticated", message: "no", details: null } });
+      throw new TypeError("offline");
+    }));
+    setup(<Reach />);
+    await screen.findByText("unreachable");
+    signedOut = true;
+    await userEvent.click(screen.getByRole("button", { name: "again" }));
+    expect(await screen.findByText("anonymous")).toBeInTheDocument();
   });
 
   it("sets lang/dir from the resolved language: ckb store has no translation, so ltr/en", async () => {

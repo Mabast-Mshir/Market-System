@@ -246,6 +246,8 @@ export const API_ERROR_CODES = [
   "line_changed",
   "line_deleted",
   "receipt_changed",
+  "receipt_lines_changed",
+  "line_corrected",
   "order_supplier_mismatch",
   "unit_type_changed",
   "receipt_not_posted",

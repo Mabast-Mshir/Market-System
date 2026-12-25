@@ -4,97 +4,156 @@ import { ApiError, apiFetch } from "../api/client";
 import type { components } from "../api/schema";
 import { onSessionExpired } from "../api/queryClient";
 import { useAuth } from "../app/auth";
+import { displayName } from "../features/products/types";
 import { ProductPicker } from "../features/promotions/ProductPicker";
+import { toAscii } from "../features/stock/quantity";
 import { apiErrorText } from "../lib/errors";
 import { isUnknownOutcome } from "../lib/outcome";
+import { editable, listenForScans } from "../lib/scanBurst";
+import { timeoutSignal } from "../lib/timeoutSignal";
 import { useMounted } from "../lib/useMounted";
 
 type Scan = components["schemas"]["StockScan"];
 /** A product found by a code, or picked by name (then nothing is known but the product). */
 export type Scanned = Omit<Scan, "source" | "track_expiry"> & { source: Scan["source"] | "name"; track_expiry: boolean | null };
+/** What the page did with a scan: took it, cannot yet (and why), or will not. */
+export type Taken = true | { wait: string } | { refused: string };
 
+const LOOK_UP_MS = 15_000;
+/** Nothing opens or moves until the keys have been quiet for so long. */
+const QUIET_MS = 100;
 const dialogOpen = () => document.querySelector('[role="dialog"]') !== null;
-const editable = (el: Element | null) =>
-  el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement ||
-  (el instanceof HTMLInputElement && !["checkbox", "radio", "button"].includes(el.type));
 
 /**
- * Where the scanner's keystrokes land in the stockroom: goods-in, returns to suppliers, counts.
- * It takes the focus whenever nothing else has it, and also the first key of a scan made while a
- * button has it: the scanner's Enter must never press that button again. Scans are looked up and
- * reported in the order they were made. (The till has its own box and queue.)
+ * Where scans go in the stockroom: goods-in, returns to suppliers, counts. A scanner is heard
+ * wherever the focus is (scanBurst.ts). The scans are looked up one after the other and given to
+ * the page in that order, one at a time; the first one the page cannot take holds up the rest, by
+ * name. Every scan ends in something to see. (The till has its own box and queue.)
  *
- * The keyboard of a phone would cover half the page at every scan, so it opens only on a tap.
+ * The box has the focus whenever nothing else has it. The keyboard of a phone would cover half the
+ * page at every scan, so it opens only on a tap.
  */
-export function StockScanBox({ onScan, inputRef }: { onScan: (found: Scanned) => void; inputRef?: RefObject<HTMLInputElement | null> }) {
+export function StockScanBox({ take, inputRef, snapshot, stillTyping, initial, onWaiting }: {
+  /** Called again after every change of the page while it answers `wait`. */
+  take: (found: Scanned) => Taken;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  /** Called at a first key: what it returns puts the page back if a scan began there. */
+  snapshot?: () => () => void;
+  /** Whether the focused field is one that a taken scan must not take the focus from. */
+  stillTyping?: (field: Element) => boolean;
+  /** Scans that were waiting before the page was loaded again. */
+  initial?: readonly Scanned[];
+  onWaiting?: (waiting: readonly Scanned[]) => void;
+}) {
   const { t } = useTranslation();
-  const { can } = useAuth();
+  const { me, can } = useAuth();
   const own = useRef<HTMLInputElement>(null);
   const input = inputRef ?? own;
   const mounted = useMounted();
-  const report = useRef(onScan);
-  report.current = onScan;
   const last = useRef<Promise<void>>(Promise.resolve());
   /** Codes found before still work without a connection. Never stored. */
   const known = useRef(new Map<string, Scan>());
+  const lastKey = useRef(-Infinity);
+  /** Scans the page has dealt with: this may be called again before the list is shorter. */
+  const done = useRef(new WeakSet<Scanned>());
   const [text, setText] = useState("");
   const [typing, setTyping] = useState(false);
   const [looking, setLooking] = useState(0);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [found, setFound] = useState<readonly Scanned[]>(initial ?? []);
+  const [waits, setWaits] = useState<string | null>(null);
+  const [problems, setProblems] = useState<readonly string[]>([]);
   const [searching, setSearching] = useState(false);
+  const name = (scan: Scanned) => displayName(scan.name, me!.store.default_locale);
+
+  /** Gives the page the first scan, if this is a moment to open something. */
+  function give() {
+    if (found.length === 0) return setWaits(null);
+    const [first] = found;
+    if (dialogOpen() || done.current.has(first)) return;
+    const quiet = performance.now() - lastKey.current;
+    if (quiet < QUIET_MS) return void setTimeout(() => mounted.current && latest.current.give(), QUIET_MS - quiet + 5);
+    const field = document.activeElement;
+    if (text !== "" || (editable(field) && field !== input.current && stillTyping?.(field))) {
+      return setWaits(t("scanBox.waitingTyping", { name: name(first) }));
+    }
+    const taken = take(first);
+    if (taken !== true && "wait" in taken) return setWaits(taken.wait);
+    if (taken !== true) setProblems((all) => [...all, taken.refused]);
+    done.current.add(first);
+    setWaits(null);
+    setSearching(false);
+    setFound((all) => all.filter((scan) => scan !== first)); // the next one after the page has changed
+  }
+  function push(raw: string) {
+    const code = toAscii(raw.trim());
+    if (!code) return;
+    setLooking((n) => n + 1);
+    last.current = last.current.then(() => look(code));
+  }
+  const latest = useRef({ give, push, snapshot });
+  latest.current = { give, push, snapshot };
+  // The page may be able to take it after any change.
+  useEffect(() => latest.current.give());
+  useEffect(() => onWaiting?.(found), [found]);
 
   useEffect(() => {
-    const take = () => {
+    const settle = () => {
       if (!dialogOpen() && (document.activeElement === document.body || document.activeElement === null)) input.current?.focus();
+      latest.current.give();
     };
-    take();
-    const key = (e: KeyboardEvent) => {
-      if (e.key.length !== 1 || e.key === " " || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (!dialogOpen() && !editable(document.activeElement)) input.current?.focus(); // the key lands there
-    };
-    const observer = new MutationObserver(take); // dialogs come and go on <body>
+    settle();
+    let restore: (() => void) | undefined;
+    const quiet = listenForScans(
+      (code) => {
+        restore?.();
+        latest.current.push(code);
+      },
+      (e, first) => {
+        lastKey.current = performance.now();
+        if (first) restore = latest.current.snapshot?.();
+        // The key lands in the box, and a button that has the focus is not pressed again.
+        if (e.key !== " " && !dialogOpen() && !editable(document.activeElement)) input.current?.focus();
+      },
+    );
+    const left = () => setTimeout(() => mounted.current && latest.current.give(), 0);
+    const observer = new MutationObserver(settle); // dialogs come and go on <body>
     observer.observe(document.body, { childList: true });
-    document.addEventListener("keydown", key, true);
+    document.addEventListener("focusout", left);
     return () => {
+      quiet();
       observer.disconnect();
-      document.removeEventListener("keydown", key, true);
+      document.removeEventListener("focusout", left);
     };
   }, [input]);
 
   async function look(code: string): Promise<void> {
-    let found: Scan | undefined;
+    let scan: Scan | undefined;
     let failed: string | null = null;
     try {
-      found = await apiFetch<Scan>("/api/stock/scan", { method: "POST", json: { code }, signal: AbortSignal.timeout(15_000) });
-      known.current.set(code, found);
+      scan = await apiFetch<Scan>("/api/stock/scan", { method: "POST", json: { code }, signal: timeoutSignal(LOOK_UP_MS) });
+      known.current.set(code, scan);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return onSessionExpired();
-      if (isUnknownOutcome(e)) {
-        found = known.current.get(code);
-        if (!found) failed = t("scanBox.offline", { code });
-      } else if (e instanceof ApiError && e.code === "unknown_barcode") {
+      if (!(e instanceof ApiError) || isUnknownOutcome(e)) {
+        scan = known.current.get(code);
+        if (!scan) failed = t("scanBox.offline", { code });
+      } else if (e.code === "unknown_barcode") {
         failed = t("scanBox.unknown", { code });
         if (mounted.current && can("catalogue.view")) setSearching(true);
-      } else failed = apiErrorText(e);
+      } else failed = `${code}: ${apiErrorText(e)}`;
     }
     if (!mounted.current) return;
     setLooking((n) => n - 1);
-    setProblem(failed);
-    if (found) {
-      setSearching(false);
-      report.current(found);
-    }
+    if (failed) setProblems((all) => [...all, failed]);
+    // An object of its own: the same code may wait twice.
+    if (scan) setFound((all) => [...all, { ...scan }]);
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const code = text.trim();
     setText("");
     setTyping(false);
-    if (!code) return;
-    setProblem(null);
-    setLooking((n) => n + 1);
-    last.current = last.current.then(() => look(code));
+    push(text);
   }
 
   return (
@@ -118,18 +177,27 @@ export function StockScanBox({ onScan, inputRef }: { onScan: (found: Scanned) =>
           onChange={(e) => setText(e.target.value)}
         />
       </form>
-      <p role="status" className={problem ? "scan-box__problem" : "form-note"}>{problem ?? (looking > 0 ? t("scanBox.looking") : "")}</p>
-      {can("catalogue.view") && !searching && (
-        <button type="button" className="btn" onClick={() => setSearching(true)}>{t("scanBox.find")}</button>
-      )}
+      <div role="status" className="scan-box__said">
+        {looking > 0 && <p className="form-note">{t("scanBox.looking")}</p>}
+        {waits && <p className="scan-box__waits">{waits}</p>}
+        {waits && found.length > 1 && <p className="form-note">{t("scanBox.alsoWaiting", { names: found.slice(1).map(name).join(", ") })}</p>}
+        {problems.map((problem, i) => <p key={i} className="scan-box__problem">{problem}</p>)}
+      </div>
+      <div className="row-actions">
+        {problems.length > 0 && (
+          <button type="button" className="btn" onClick={() => { setProblems([]); input.current?.focus(); }}>{t("scanBox.dismiss")}</button>
+        )}
+        {can("catalogue.view") && !searching && (
+          <button type="button" className="btn" onClick={() => setSearching(true)}>{t("scanBox.find")}</button>
+        )}
+      </div>
       {searching && (
         <ProductPicker
           label={t("scanBox.search")}
           onPick={(p) => {
             setSearching(false);
-            setProblem(null);
             input.current?.focus();
-            report.current({ product_id: p.id, sku: p.sku, name: p.name, unit_type: p.unit_type, track_expiry: null, quantity: null, source: "name" });
+            setFound((all) => [...all, { product_id: p.id, sku: p.sku, name: p.name, unit_type: p.unit_type, track_expiry: null, quantity: null, source: "name" }]);
           }}
         />
       )}

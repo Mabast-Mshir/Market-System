@@ -26,6 +26,7 @@ from test_goods_in import (  # noqa: F401 - world is a fixture
 )
 from test_goods_in_concurrency import (  # noqa: F401 - shop is a fixture
     draft,
+    lines_seen,
     poster,
     seller,
     shop,
@@ -63,6 +64,12 @@ JAN, FEB, MAR = "2027-01-10", "2027-02-10", "2027-03-10"
 
 
 def correct(client, receipt, row, **changes):
+    """`base_sequence` left out: based on the line as it is now."""
+    if "base_sequence" not in changes:
+        found = client.get(f"{GOODS_IN}/{receipt['id']}")
+        lines = found.json()["lines"] if found.status_code == 200 else []
+        now = next((ln for ln in lines if ln["id"] == str(row["id"])), None)
+        changes["base_sequence"] = len(now["corrections"]) if now else 0
     sent = {"reason": "Mistyped", "idempotency_key": str(uuid4())} | changes
     return client.post(f"{GOODS_IN}/{receipt['id']}/lines/{row['id']}/correct", json=sent)
 
@@ -645,6 +652,38 @@ def test_correction_replay_is_single(world, db):  # noqa: F811
     assert db.scalar(select(func.count()).select_from(GoodsReceiptCorrection)) == 1
 
 
+def test_a_correction_names_the_one_it_was_based_on(world, db, clock, client_as):  # noqa: F811
+    manager, store, acme, milk, *_ = world
+    receipt, row = delivered(manager, acme, milk, 100)
+    key = str(uuid4())
+    ok(correct(manager, receipt, row, quantity=10, base_sequence=0, idempotency_key=key))
+    stale = correct(manager, receipt, row, quantity=12, pack_cost_minor=700, base_sequence=0)
+    now = error(stale, 409, "line_corrected")["details"]["line"]
+    assert now == read(manager, receipt)["lines"][0]
+    assert (now["effective"]["quantity"], len(now["corrections"])) == (10, 1)
+    error(correct(manager, receipt, row, quantity=12, base_sequence=2), 409, "line_corrected")
+    # also when it would change nothing: the values shown were others
+    error(correct(manager, receipt, row, quantity=10, base_sequence=0), 409, "line_corrected")
+    assert balance(db, store, milk)[0] == 10
+    # a repeat finds the first correction, whatever came since
+    ok(correct(manager, receipt, row, quantity=12, base_sequence=1))
+    again = correct(manager, receipt, row, quantity=10, base_sequence=0, idempotency_key=key)
+    assert ok(again)["replayed_at"] and balance(db, store, milk)[0] == 12
+    # without costs.view the line of the refusal holds none
+    blind = buyer_with(
+        db, clock, store, client_as, Permission.GOODS_IN_CORRECT, Permission.GOODS_IN_RECEIVE
+    )
+    seen_by = error(
+        correct(blind, receipt, row, quantity=9, base_sequence=0), 409, "line_corrected"
+    )
+    line = seen_by["details"]["line"]
+    assert line["pack_cost_minor"] is None and line["effective"]["pack_cost_minor"] is None
+    assert line["corrections"][0]["pack_cost_minor"] is None and line["cost_missing"] is None
+    path = f"{GOODS_IN}/{receipt['id']}/lines/{row['id']}/correct"
+    body = {"quantity": 9, "reason": "r", "idempotency_key": str(uuid4())}
+    assert manager.post(path, json=body).status_code == 422  # it has to be named
+
+
 def test_only_lines_of_posted_deliveries(world):  # noqa: F811
     manager, _, acme, milk, *_ = world
     draft = started(manager, acme)
@@ -744,7 +783,7 @@ def test_books_stay_sound_whatever_happens(world, db, clock):  # noqa: F811
             expiry_date=some_date(),
         )
         receipts.put_line(ctx, receipt_id, line_id, data)
-        receipts.post_receipt(ctx, receipt_id)
+        receipts.post_receipt(ctx, receipt_id, lines_seen(ctx.session, receipt_id))
         lines.append((receipt_id, line_id))
         effective[line_id] = quantity
         return quantity
@@ -764,7 +803,12 @@ def test_books_stay_sound_whatever_happens(world, db, clock):  # noqa: F811
         sent = {k: v for k, v in changes.items() if rng.random() < 0.6} or {"quantity": 41}
         if sent.get("quantity", 0) == effective[line_id] and len(sent) == 1:
             return 0
-        data = corrections.ReceiptCorrectionIn(reason="r", idempotency_key=uuid4(), **sent)
+        data = corrections.ReceiptCorrectionIn(
+            reason="r",
+            idempotency_key=uuid4(),
+            base_sequence=based_on(ctx.session, line_id),
+            **sent,
+        )
         try:
             corrections.correct_line(ctx, receipt_id, line_id, data)
         except corrections.Conflict as exc:
@@ -860,7 +904,7 @@ def test_corrected_mistakes_end_as_a_history_typed_right(world, db, clock, seed)
                 receipts.put_line(ctx, receipt_id, line_id, data)
                 if line_values != true:
                     wrong[receipt_id, line_id] = true
-            receipts.post_receipt(ctx, receipt_id)
+            receipts.post_receipt(ctx, receipt_id, lines_seen(ctx.session, receipt_id))
 
     def both(movement_type, quantity):
         for product in (milk, eggs):
@@ -895,7 +939,12 @@ def test_corrected_mistakes_end_as_a_history_typed_right(world, db, clock, seed)
             to = wrong.pop(ids)
         else:
             to = values()
-        data = corrections.ReceiptCorrectionIn(reason="r", idempotency_key=uuid4(), **to)
+        data = corrections.ReceiptCorrectionIn(
+            reason="r",
+            idempotency_key=uuid4(),
+            base_sequence=based_on(ctx.session, ids[1]),
+            **to,
+        )
         try:
             made, _ = corrections.correct_line(ctx, *ids, data)
             assert made.average_replayed is not False
@@ -935,16 +984,25 @@ def posted_line(app_engine, clock, world, quantity, **extra):  # noqa: F811
             product_id=product, quantity=quantity, version=0, **extra
         )
         receipts.put_line(ctx, receipt_id, line_id, data)
-        receipts.post_receipt(ctx, receipt_id)
+        receipts.post_receipt(ctx, receipt_id, lines_seen(ctx.session, receipt_id))
         s.commit()
     return receipt_id, line_id
 
 
+def based_on(session, line_id):
+    """The number of the line's last correction, as this connection reads it."""
+    found = select(func.coalesce(func.max(GoodsReceiptCorrection.sequence), 0))
+    return session.scalar(found.where(GoodsReceiptCorrection.line_id == line_id))
+
+
 def corrector(clock, world, ids, key=None, **changes):  # noqa: F811
-    data = corrections.ReceiptCorrectionIn(reason="r", idempotency_key=key or uuid4(), **changes)
+    key = key or uuid4()
 
     def run(session):
         ctx = full_ctx(session, clock, world["store"])
+        data = corrections.ReceiptCorrectionIn(
+            reason="r", idempotency_key=key, base_sequence=based_on(session, ids[1]), **changes
+        )
         return corrections.correct_line(ctx, *ids, data)[0].id
 
     return run
@@ -967,12 +1025,16 @@ def test_one_key_at_once_corrects_once(committed, app_engine, clock):  # noqa: F
         assert s.get(StockBalance, (committed["store"], committed["product"])).quantity == 70
 
 
-def test_two_corrections_of_a_line_at_once_add_up(committed, app_engine, clock):  # noqa: F811
+def test_two_corrections_of_a_line_at_once(committed, app_engine, clock):  # noqa: F811
+    """The second did not know of the first: it is refused, and adds up once it does."""
     ids = posted_line(app_engine, clock, committed, 100, expiry_date=date(2027, 1, 10))
+    second = corrector(clock, committed, ids, expiry_date=date(2027, 2, 10))
     with Session(app_engine) as s:
         corrector(clock, committed, ids, quantity=10)(s)
-        second = corrector(clock, committed, ids, expiry_date=date(2027, 2, 10))
-        assert isinstance(beside(app_engine, s, second)[0], UUID)
+        assert beside(app_engine, s, second) == ["line_corrected"]
+    with Session(app_engine) as s:
+        assert isinstance(second(s), UUID)
+        s.commit()
     with Session(app_engine) as s:
         found = s.scalars(
             select(GoodsReceiptCorrection).order_by(GoodsReceiptCorrection.sequence)

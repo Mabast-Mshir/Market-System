@@ -1,6 +1,6 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../../api/client";
-import type { components } from "../../api/schema";
+import type { Supply } from "../suppliers/types";
 import type { Order } from "../purchasing/types";
 import type { Receipt, ReceiptLine } from "./types";
 
@@ -25,11 +25,12 @@ export const useOrder = (id: string | null | undefined) =>
     ...ALWAYS,
   });
 
+export const supplyKey = (productId: string) => ["goods-in", "supply", productId] as const;
 /** Whether a product tracks expiry, and how its suppliers pack it. */
 export const useSupply = (productId: string) =>
   useQuery({
-    queryKey: ["goods-in", "supply", productId],
-    queryFn: () => apiFetch<components["schemas"]["SupplyOut"]>(`/api/products/${productId}/supply`),
+    queryKey: supplyKey(productId),
+    queryFn: () => apiFetch<Supply>(`/api/products/${productId}/supply`),
     ...ALWAYS,
   });
 

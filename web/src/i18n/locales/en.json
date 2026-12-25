@@ -360,7 +360,9 @@
     "in_other_count": "This product is being counted in another stock count",
     "entry_replaced": "This entry was replaced by a recount",
     "entries_changed": "Someone else added an entry for this product. Check it and try again.",
-    "offer_changed": "Someone else changed this. Load it again."
+    "offer_changed": "Someone else changed this. Load it again.",
+    "receipt_lines_changed": "The lines of this delivery changed since you looked at them. Check them again.",
+    "line_corrected": "A colleague corrected this line meanwhile. Look at the values now."
   },
   "products": {
     "list": {
@@ -2015,7 +2017,12 @@
     "offline": "No connection, so the code {{code}} could not be looked up. Scan it again in a moment.",
     "looking": "Looking up…",
     "search": "Find a product by name",
-    "find": "Find by name"
+    "find": "Find by name",
+    "waitingFor": "{{name}} is waiting. Finish {{other}} first.",
+    "waitingTyping": "{{name}} is waiting. Finish typing first.",
+    "waitingWeight": "{{name}} was scanned again. Enter its weight here.",
+    "alsoWaiting": "Then: {{names}}",
+    "dismiss": "OK"
   },
   "pending": {
     "saving": "Saving…",
@@ -2113,18 +2120,18 @@
     "checkWait": "Wait until every line is saved, then finish.",
     "cancel": "Cancel this delivery",
     "cancelText": "Cancel this delivery? Nothing goes into stock, and it cannot be opened again.",
-    "cancelPending": "Lines that are not saved yet are dropped.",
+    "cancelPending": "Lines that are not saved yet do not get in. They stay listed until you have noted them.",
     "stale": "No connection. This list may be out of date.",
-    "restored": "You were signed out while typing this line. It is not saved yet.",
-    "openFirst": "{{name}} is still open. Save it or close it, then scan again.",
+    "restored": "You had not saved this line. Check it, and scan again what you scanned last.",
     "again": {
       "title": "{{name}} is already on this delivery",
-      "addPack": "Add 1 pack ({{size}})",
       "add": "Add {{size}}",
       "other": "New line with another date",
       "otherLine": "New line",
       "attention": "This line needs your attention first. See the list below.",
-      "added": "{{name}}: now {{quantity}}"
+      "added": "{{name}}: now {{quantity}}",
+      "addPacks_one": "Add 1 pack ({{size}})",
+      "addPacks_other": "Add {{count}} packs ({{size}})"
     },
     "form": {
       "countIn": "Count in",
@@ -2230,7 +2237,12 @@
       "empty": "There is nothing on this delivery yet.",
       "datesNeeded": "These lines need a use-by date first:",
       "datesPassed": "These goods are past their date and cannot go into stock:",
-      "enterDate": "Enter the date"
+      "enterDate": "Enter the date",
+      "lineChanged": "{{name}}: {{before}} → {{after}}",
+      "lineTouched": "{{name}}: changed",
+      "lineAdded": "Added: {{name}}, {{quantity}}",
+      "lineRemoved": "Removed: {{name}}, {{quantity}}",
+      "scanned": "A scan here is not taken. Go back to receiving to scan."
     },
     "posted": {
       "title": "Delivery",
@@ -2243,7 +2255,8 @@
       "change": "{{field}}: {{before}} → {{after}}",
       "counted": "Stock unchanged: counted since in {{number}}",
       "notReplayed": "Average cost not recalculated",
-      "leftOut": "Was a product left out? It cannot be added here. Receive it as another delivery."
+      "leftOut": "Was a product left out? It cannot be added here. Receive it as another delivery.",
+      "scanned": "A scan here is not taken. To add goods, receive another delivery."
     },
     "correct": {
       "title": "Correct {{name}}",
@@ -2261,8 +2274,19 @@
       "cost": "The average cost is recalculated",
       "save": "Save the correction",
       "saved": "The correction is saved.",
-      "maybe": "No answer from the server. The correction may be saved. Press save again: it is not recorded twice."
-    }
+      "maybe": "No answer from the server. The correction may be saved. Press save again: it is not recorded twice.",
+      "meanwhile": "{{name}} corrected this line meanwhile. Reason: {{reason}}",
+      "keepTheirs": "Leave it like that",
+      "goOn": "Go on from the new values"
+    },
+    "finishing": "This delivery is being finished. It takes no more lines.",
+    "finishingRefused": "{{name}} was not taken: the delivery is being finished.",
+    "notKept": "These lines are not kept if you close this page.",
+    "elsewhere": "This delivery is open in another tab of this browser. Work there, or go on here.",
+    "goOnHere": "Go on here",
+    "restoredCost": "The cost you typed was not kept. Enter it once more.",
+    "added": "{{name}}: {{quantity}} added to the delivery",
+    "finishUnsure": "No answer from the server. The delivery may be finished. Open \"Check and finish\" and finish it again: nothing is recorded twice."
   },
   "supplierReturns": {
     "title": "Returned to suppliers",
@@ -2326,5 +2350,10 @@
     "voidedBy": "Taken back by",
     "voidedReason": "Reason for taking it back",
     "restored": "You were signed out before this return was recorded. What you typed is still here."
+  },
+  "unreachable": {
+    "title": "Cannot reach the shop's server",
+    "text": "Check the connection. This page tries again by itself. You are not signed out, and nothing is lost.",
+    "retry": "Try again"
   }
 }

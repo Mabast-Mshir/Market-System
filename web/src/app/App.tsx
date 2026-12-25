@@ -25,11 +25,26 @@ function ComingSoon() {
   return <p>{t("app.comingSoon")}</p>;
 }
 
+/** Nobody was signed out: the server just does not answer. The page tries again by itself. */
+function Unreachable({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <main className="login">
+      <div className="card login__form" role="status">
+        <h1>{t("unreachable.title")}</h1>
+        <p>{t("unreachable.text")}</p>
+        <button type="button" className="btn btn--primary" onClick={onRetry}>{t("unreachable.retry")}</button>
+      </div>
+    </main>
+  );
+}
+
 /** The back office: sign-in gate, then the Shell with its pages. */
 function BackOffice() {
   const { t } = useTranslation();
-  const { me, loading, can } = useAuth();
+  const { me, loading, unreachable, can } = useAuth();
   if (loading) return <p className="center-note" role="status">{t("app.loading")}</p>;
+  if (!me && unreachable) return <Unreachable onRetry={unreachable.retry} />;
   if (!me) return <LoginPage />;
   const entries = menuFor(can).flatMap((g) => g.entries);
   return (

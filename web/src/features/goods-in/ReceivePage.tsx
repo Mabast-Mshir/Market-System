@@ -7,22 +7,23 @@ import { useAuth } from "../../app/auth";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { useLeaveGuard } from "../../components/LeaveGuard";
 import { StackTable } from "../../components/StackTable";
-import { StockScanBox, type Scanned } from "../../components/StockScanBox";
+import { StockScanBox, type Scanned, type Taken } from "../../components/StockScanBox";
 import { apiErrorText } from "../../lib/errors";
 import type { LineProduct, LineValues } from "../../lib/pendingLines";
-import { forgetUnsavedWork, unsavedWork, useUnsavedWork } from "../../lib/unsavedWork";
+import { forgetUnsavedWork, isKept, unsavedWork, useUnsavedWork } from "../../lib/unsavedWork";
 import { useMounted } from "../../lib/useMounted";
 import { usePending } from "../../lib/usePending";
 import type { OrderLine } from "../purchasing/types";
+import type { Supply } from "../suppliers/types";
 import { businessDayAt } from "../reports/storeTime";
-import { baseUnitsText } from "../stock/quantity";
 import { Attention } from "./Attention";
 import { DeliveryNote } from "./DeliveryNote";
-import { bigChange, formOf, newForm, rowsOf, toCome, type LineForm, type Row } from "./lines";
+import { addScan, bigChange, doubtOf, formOf, newForm, readForm, rowsOf, toCome, type Known, type LineForm, type Row } from "./lines";
+import { OneTab } from "./OneTab";
 import { PendingNotice } from "./PendingNotice";
 import { PostedDelivery } from "./PostedDelivery";
 import { LineStateBadge, ReceiptBadge } from "./ReceiptBadge";
-import { ALWAYS, receiptKey, useOrder, useReceipt } from "./receiptData";
+import { ALWAYS, receiptKey, supplyKey, useOrder, useReceipt } from "./receiptData";
 import { CostChange, ReceiveLineForm } from "./ReceiveLineForm";
 import type { Receipt } from "./types";
 import { useWords } from "./words";
@@ -30,13 +31,16 @@ import { useWords } from "./words";
 /** So many products of the order are listed at first: what was received should stay in reach. */
 const FIRST = 6;
 
-/** A product that was scanned and is on the delivery already. */
-type Again = { found: Scanned; product: LineProduct };
+/** A product that is on the delivery already, and its scans since. */
+type Again = { product: LineProduct; found: readonly Scanned[] };
+/** What survives a reload, in sessionStorage: no cost, and nothing about the supplier. */
+type KeptWork = { form: LineForm | null; costTyped: boolean; waiting: readonly Scanned[] };
 
 function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
   const { t } = useTranslation();
   const { me, can } = useAuth();
   const store = me!.store;
+  const exponent = store.currency_exponent;
   const costs = can("costs.view");
   const words = useWords();
   const queryClient = useQueryClient();
@@ -44,17 +48,20 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
   const pending = usePending(receipt.id);
-  const { queue } = pending;
+  const { queue, finishing } = pending;
   const order = useOrder(receipt.order_id).data;
   const rows = rowsOf(receipt.lines, pending.lines);
   const waiting = order ? toCome(order, rows) : new Map<string, number>();
   const orderLine = (productId: string): OrderLine | null => order?.lines.find((l) => l.product_id === productId) ?? null;
 
   const page = `goods-in:${receipt.id}`;
-  const [restored, setRestored] = useState(() => unsavedWork(me!.id, store.id, page) as LineForm | null);
-  const [form, setForm] = useState<LineForm | null>(restored);
+  const [kept] = useState(() => (unsavedWork(me!.id, store.id, page) ?? queue.draft()) as KeptWork | null);
+  const [restored, setRestored] = useState(kept?.form != null);
+  const [form, setForm] = useState<LineForm | null>(kept?.form ?? null);
+  /** The form as it was opened or as scans made it: anything else was typed. */
   const [opened, setOpened] = useState<LineForm | null>(null);
   const [again, setAgain] = useState<Again | null>(null);
+  const [scans, setScans] = useState<readonly Scanned[]>(kept?.waiting ?? []);
   const [said, setSaid] = useState("");
   const [all, setAll] = useState(false);
   const [removing, setRemoving] = useState<Row | null>(null);
@@ -62,26 +69,47 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
   const scanner = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (restored) forgetUnsavedWork();
+    if (kept) forgetUnsavedWork();
   }, []);
 
   const typed = form !== null && JSON.stringify(form) !== JSON.stringify(opened);
-  const leaving = useLeaveGuard(typed);
-  useUnsavedWork(typed ? { userId: me!.id, storeId: store.id, page, value: form } : null);
+  const scannedOnly = again !== null && again.found.some((f) => f.source !== "name");
+  const unsaved = typed || (form !== null && form.scans > 0) || scannedOnly || scans.length > 0;
+  const leaving = useLeaveGuard(unsaved);
+  const work: KeptWork | null = (form !== null && (typed || form.scans > 0)) || scans.length > 0
+    ? { form: form && { ...form, cost: null }, costTyped: form?.cost != null, waiting: scans }
+    : null;
+  useUnsavedWork(work ? { userId: me!.id, storeId: store.id, page, value: { ...work, form } } : null);
+  const stored = JSON.stringify(work);
+  useEffect(() => queue.keepDraft(JSON.parse(stored)), [queue, stored]);
+  useEffect(
+    () => () => {
+      if (!isKept(page)) queue.keepDraft(null); // left on purpose; a reload does not come by here
+    },
+    [queue, page],
+  );
+  // The clerk's own save, confirmed meanwhile, is what the open form now goes on from.
+  const version = form?.line ? queue.versionNow(form.line) : null;
+  useEffect(() => {
+    if (version === null) return;
+    const follow = (f: LineForm | null) => (f?.line && f.line.version < version ? { ...f, line: { ...f.line, version } } : f);
+    setForm(follow);
+    setOpened(follow);
+  }, [version]);
 
-  function open(next: LineForm) {
+  function open(next: LineForm, say = "") {
     setAgain(null);
-    setSaid("");
-    setRestored(null);
+    setSaid(say);
+    setRestored(false);
     setForm(next);
     setOpened(next);
   }
-  const openRow = (row: Row) => open(formOf(row, store.currency_exponent));
+  const openRow = (row: Row) => open(formOf(row, exponent));
   /** The box is ready for the next scan. */
   function ready() {
     setForm(null);
     setAgain(null);
-    setRestored(null);
+    setRestored(false);
     scanner.current?.focus();
   }
   // Another page can send the clerk here to mend one line.
@@ -89,7 +117,7 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
   useEffect(() => {
     const row = wanted === undefined ? undefined : rows.find((r) => r.id === wanted);
     if (wanted !== undefined) void navigate(location.pathname, { replace: true, state: null });
-    if (row && !row.pending?.problem) openRow(row);
+    if (row && !row.pending?.problem && form === null) openRow(row);
   }, [wanted]);
   // The form or question stands above the lists: bring it into view on a phone.
   const shown = form ? form.product.id + (form.line?.id ?? "") : again?.product.id;
@@ -97,29 +125,73 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
     if (shown !== undefined) panel.current?.scrollIntoView?.({ block: "nearest" });
   }, [shown]);
 
-  /** A case that was scanned is one pack of its size; a scale label says its weight. */
-  function formFor(found: Scanned, product: LineProduct): LineForm {
-    const quantity = found.quantity;
-    if (product.unit_type === "weight") return newForm(product, found.sku, quantity ? { count: baseUnitsText(quantity, "weight") } : {});
-    return found.source === "case" && quantity
-      ? newForm(product, found.sku, { unit: "packs", count: "1", pack: String(quantity) })
-      : newForm(product, found.sku);
+  /** As the open form knows it. */
+  function knownOf(product: LineProduct): Known {
+    const offers = queryClient.getQueryData<Supply>(supplyKey(product.id))?.suppliers;
+    const line = rows.find((r) => r.id === form?.line?.id)?.stored;
+    return {
+      pack: orderLine(product.id)?.pack_size ?? offers?.find((o) => o.supplier_id === receipt.supplier_id)?.pack_size ?? (line && line.pack_size > 1 ? line.pack_size : null),
+      track: product.track_expiry,
+      cost: null,
+    };
   }
-  function scanned(found: Scanned) {
-    if (typed) return setSaid(t("goodsIn.openFirst", { name: words.name(form.product) }));
+  const amountOf = (f: LineForm) => {
+    const { quantity: n } = readForm(f, knownOf(f.product), exponent);
+    return n === null ? f.count : words.amount(n, f.product.unit_type);
+  };
+  function formFor(found: readonly Scanned[], product: LineProduct): LineForm {
+    return found.filter((f) => f.source !== "name").reduce((f, scan) => addScan(f, scan, knownOf(product), exponent) ?? f, newForm(product));
+  }
+
+  /** One scan, in its turn. The same product goes on where it is open; another one waits until the
+   *  open one is saved, which is done here only if nobody typed anything and nothing is missing. */
+  function take(found: Scanned): Taken {
     const product: LineProduct = { id: found.product_id, name: found.name, unit_type: found.unit_type, track_expiry: found.track_expiry };
-    if (!rows.some((r) => r.product.id === product.id && !r.pending?.deleted)) return open(formFor(found, product));
+    const name = words.name(product);
+    const wait = (other: LineProduct) => ({ wait: t("scanBox.waitingFor", { name, other: words.name(other) }) });
+    if (finishing) return { refused: t("goodsIn.finishingRefused", { name }) };
+    let say = "";
+    if (form?.product.id === product.id) {
+      if (found.source === "name") return true; // it is open
+      const next = addScan(form, found, knownOf(product), exponent);
+      if (!next) return product.unit_type === "weight" && found.quantity === null ? { wait: t("scanBox.waitingWeight", { name }) } : wait(product);
+      if (!typed) setOpened(next);
+      setForm(next);
+      setSaid(next.count === "" ? "" : t("goodsIn.again.added", { name, quantity: amountOf(next) }));
+      return true;
+    }
+    if (form) {
+      const { values, date } = readForm(form, knownOf(form.product), exponent);
+      const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
+      const untouched = !typed && form.scans === 0 && form.line !== null;
+      const complete = !typed && form.counted && form.product.track_expiry !== null && values !== null && doubtOf(date, today) === null;
+      if (!untouched && !complete) return wait(form.product);
+      if (complete) {
+        queue.put(form.product, values, form.line ?? undefined);
+        say = t("goodsIn.added", { name: words.name(form.product), quantity: words.amount(values.quantity, form.product.unit_type) });
+      }
+    }
+    if (again && again.product.id !== product.id) return wait(again.product);
+    if (again) {
+      setAgain({ ...again, found: [...again.found, found] });
+      return true;
+    }
+    if (!rows.some((r) => r.product.id === product.id && !r.pending?.deleted)) {
+      open(formFor([found], product), say);
+      return true;
+    }
     setForm(null);
-    setSaid("");
-    setAgain({ found, product });
+    setSaid(say);
+    setAgain({ product, found: [found] });
+    return true;
   }
   function save(values: LineValues) {
     queue.put(form!.product, values, form!.line ?? undefined);
     setSaid("");
     ready();
   }
-  /** One more of what was scanned: a case, a weighed piece, else the pack the line is counted in. */
-  function step({ found }: Again, row: Row): number | null {
+  /** What one scan adds to a line: a case, a weighed piece, else the pack the line is counted in. */
+  function step(found: Scanned, row: Row): number | null {
     if (found.source === "case" || found.source === "scale") return found.quantity;
     const pack = orderLine(row.product.id)?.pack_size ?? row.stored?.pack_size ?? 1;
     if (pack > 1) return pack;
@@ -130,7 +202,6 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
     ...ALWAYS,
     mutationFn: () => apiFetch<Receipt>(`/api/goods-in/${receipt.id}/cancel`, { method: "POST" }),
     onSuccess: (now) => {
-      queue.close();
       if (!mounted.current) return;
       queryClient.setQueryData(receiptKey(receipt.id), now);
       void queryClient.invalidateQueries({ queryKey: ["goods-in", "list"] });
@@ -140,6 +211,9 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
 
   const open_ = order?.lines.filter((ln) => (waiting.get(ln.product_id) ?? 0) > 0) ?? [];
   const today = businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
+  const faulty = ({ product, values: v }: Row) => v.quantity > 0 && (v.expiry_date === null ? product.track_expiry === true : v.expiry_date < today);
+  const urgent = (row: Row) => (row.pending?.problem ? 0 : faulty(row) ? 1 : row.pending?.state === "unsaved" ? 2 : 3);
+  const inOrder = [...rows].reverse().sort((a, b) => urgent(a) - urgent(b)); // what needs the clerk, then the newest
   const quantity = (row: Row) => words.packed(row.values.quantity, row.stored?.pack_size ?? orderLine(row.product.id)?.pack_size ?? null, row.product.unit_type);
   const nameOf = (id: string) => words.name(rows.find((r) => r.id === id)?.product ?? { name: {} });
 
@@ -147,7 +221,7 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
     const line = row.stored;
     if (row.values.pack_cost_minor !== undefined || !line) {
       const minor = row.values.pack_cost_minor;
-      return minor == null ? "—" : words.money(minor);
+      return minor == null ? null : words.money(minor);
     }
     if (line.pack_cost_minor === null) return <span className="badge badge--warn">{t("goodsIn.costMissing")}</span>;
     const listed = orderLine(line.product_id);
@@ -165,6 +239,8 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
   return (
     <>
       {stale && <p role="status" className="form-note">{t("goodsIn.stale")}</p>}
+      {finishing && <p role="status" className="banner banner--warning"><strong>{t("goodsIn.finishing")}</strong></p>}
+      {pending.finishProblem && <p role="alert" className="banner banner--warning">{pending.finishProblem}</p>}
       <PendingNotice pending={pending} />
       {pending.costLost.map((id) => (
         <div key={id} role="status" className="banner banner--warning banner__line">
@@ -184,15 +260,26 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
       ))}
 
       <div className="receive">
-        <StockScanBox onScan={scanned} inputRef={scanner} />
+        <StockScanBox
+          take={take}
+          inputRef={scanner}
+          initial={kept?.waiting}
+          onWaiting={setScans}
+          snapshot={() => () => setForm(form)}
+          stillTyping={(field) => !panel.current?.contains(field)}
+        />
         <p role="status" className="receive__said">{said}</p>
         <div ref={panel}>
-          {restored && form && <p role="status" className="banner banner--warning">{t("goodsIn.restored")}</p>}
-          {form && (
+          {restored && form && (
+            <p role="status" className="banner banner--warning">
+              {t("goodsIn.restored")} {kept?.costTyped && !form.cost && t("goodsIn.restoredCost")}
+            </p>
+          )}
+          {form && !finishing && (
             <ReceiveLineForm
               key={shown}
               form={form}
-              onForm={setForm}
+              onForm={(change) => setForm((now) => now && change(now))}
               stored={rows.find((r) => r.id === form.line?.id)?.stored ?? null}
               supplierId={receipt.supplier_id}
               orderLine={orderLine(form.product.id)}
@@ -202,11 +289,13 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
               onClose={ready}
             />
           )}
-          {again && (
+          {again && !finishing && (
             <div className="line-form">
               <h2>{t("goodsIn.again.title", { name: words.name(again.product) })}</h2>
               {rows.filter((r) => r.product.id === again.product.id && !r.pending?.deleted).map((row) => {
-                const more = step(again, row);
+                const steps = again.found.map((f) => step(f, row));
+                const more = steps.includes(null) ? null : (steps as number[]).reduce((x, y) => x + y, 0);
+                const packs = steps.every((n) => n === steps[0]) && (steps[0] ?? 0) > 1;
                 const unit = row.product.unit_type;
                 return (
                   <div key={row.id} className="next-step">
@@ -229,7 +318,7 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
                               ready();
                             }}
                           >
-                            {t(more > 1 && unit === "each" ? "goodsIn.again.addPack" : "goodsIn.again.add", { size: words.amount(more, unit) })}
+                            {t(packs && unit === "each" ? "goodsIn.again.addPacks" : "goodsIn.again.add", { count: steps.length, size: words.amount(more, unit) })}
                           </button>
                         )}
                         <button type="button" className="btn" onClick={() => openRow(row)}>{t("goodsIn.change")}</button>
@@ -249,7 +338,7 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
         </div>
       </div>
 
-      {order && !form && !again && (
+      {order && !form && !again && !finishing && (
         <section aria-labelledby="to-come" className="receive__part">
           <h2 id="to-come">{t("goodsIn.toCome")}</h2>
           {open_.length === 0 ? (
@@ -265,7 +354,7 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
                       className="btn"
                       onClick={() => {
                         const { sku, name, unit_type, product_id } = ln;
-                        scanned({ product_id, sku, name, unit_type, track_expiry: rows.find((r) => r.product.id === product_id)?.product.track_expiry ?? null, quantity: null, source: "name" });
+                        take({ product_id, sku, name, unit_type, track_expiry: rows.find((r) => r.product.id === product_id)?.product.track_expiry ?? null, quantity: null, source: "name" });
                       }}
                     >
                       <strong dir="auto">{words.name(ln)}</strong>
@@ -296,7 +385,7 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
               { label: t("goodsIn.state") },
               { label: t("app.actions"), hidden: true },
             ]}
-            rows={[...rows].reverse().map((row) => {
+            rows={inOrder.map((row) => {
               const { values: v, product } = row;
               const problem = row.pending?.problem;
               const gone = row.pending?.deleted ?? false;
@@ -310,21 +399,25 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
                     {order && !orderLine(product.id) && <> <span className="badge badge--plain">{t("goodsIn.notOrdered")}</span></>}
                   </>,
                   quantity(row),
-                  v.damaged_quantity > 0 ? words.amount(v.damaged_quantity, product.unit_type) : "—",
-                  <>
-                    {v.expiry_date ? <bdi>{words.day(v.expiry_date)}</bdi> : product.track_expiry && v.quantity > 0 ? <span className="badge badge--warn">{t("goodsIn.noDate")}</span> : "—"}
-                    {v.expiry_date && v.quantity > 0 && v.expiry_date < today && <> <span className="badge badge--warn">{t("goodsIn.pastDate")}</span></>}
-                    {v.lot_code && <small className="line-note"><bdi>{v.lot_code}</bdi></small>}
-                  </>,
+                  v.damaged_quantity > 0 ? words.amount(v.damaged_quantity, product.unit_type) : null,
+                  v.expiry_date === null
+                    ? faulty(row) ? <span className="badge badge--warn">{t("goodsIn.noDate")}</span> : null
+                    : (
+                      <>
+                        <bdi>{words.day(v.expiry_date)}</bdi>
+                        {faulty(row) && <> <span className="badge badge--warn">{t("goodsIn.pastDate")}</span></>}
+                        {v.lot_code && <small className="line-note"><bdi>{v.lot_code}</bdi></small>}
+                      </>
+                    ),
                   ...(costs ? [costCell(row)] : []),
                   <>
                     <LineStateBadge state={row.pending?.state ?? "saved"} />
                     {gone && !problem && <small className="line-note">{t("goodsIn.removing")}</small>}
                     {problem && <Attention row={row} queue={queue} onEdit={() => openRow(row)} />}
                   </>,
-                  !problem && !gone && (
+                  !problem && !gone && !finishing && (
                     <div className="row-actions">
-                      <button type="button" className="btn" aria-label={t("goodsIn.changeNamed", { name })} disabled={typed} onClick={() => openRow(row)}>{t("goodsIn.change")}</button>
+                      <button type="button" className="btn" aria-label={t("goodsIn.changeNamed", { name })} disabled={unsaved} onClick={() => openRow(row)}>{t("goodsIn.change")}</button>
                       <button type="button" className="btn" aria-label={t("goodsIn.removeNamed", { name })} onClick={() => setRemoving(row)}>{t("goodsIn.remove")}</button>
                     </div>
                   ),
@@ -339,7 +432,7 @@ function Draft({ receipt, stale }: { receipt: Receipt; stale: boolean }) {
         <Link className="btn btn--primary" to={`/goods-in/${receipt.id}/differences`}>{t("goodsIn.check")}</Link>
       </div>
       <DeliveryNote receipt={receipt} />
-      <p><button type="button" className="btn" disabled={cancel.isPending} onClick={() => setCancelling(true)}>{t("goodsIn.cancel")}</button></p>
+      <p><button type="button" className="btn" disabled={cancel.isPending || finishing} onClick={() => setCancelling(true)}>{t("goodsIn.cancel")}</button></p>
       {cancel.isError && <p role="alert" className="form-error">{apiErrorText(cancel.error)}</p>}
 
       {removing && (
@@ -454,7 +547,7 @@ export function ReceivePage() {
       </h1>
       {draft ? <p className="receive__order">{orderText}</p> : facts}
       {draft
-        ? <><Draft receipt={receipt} stale={query.isRefetchError} /><dl className="facts">{people}</dl></>
+        ? <><OneTab id={id}><Draft receipt={receipt} stale={query.isRefetchError} /></OneTab><dl className="facts">{people}</dl></>
         : <><LeftOver receipt={receipt} id={id} /><PostedDelivery receipt={receipt} /></>}
     </section>
   );

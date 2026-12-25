@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../../api/client";
+import { ApiError, apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
+import { Changed } from "../../components/Changed";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
@@ -22,8 +23,8 @@ import type { Corrected, CorrectionBody, Receipt, ReceiptLine } from "./types";
 import { useWords } from "./words";
 
 /** Sets a line of a finished delivery to what really came, with a reason. Only what is changed
- *  is sent. */
-export function CorrectLineDialog({ receipt, line, onDone, onClose }: {
+ *  is sent, and on which correction it is based: a newer one is shown first. */
+export function CorrectLineDialog({ receipt, line: opened, onDone, onClose }: {
   receipt: Receipt;
   line: ReceiptLine;
   onDone: (replayedAt: string | null) => void;
@@ -38,14 +39,19 @@ export function CorrectLineDialog({ receipt, line, onDone, onClose }: {
   const queryClient = useQueryClient();
   const keys = useFormKeys(goodsInKeys);
   const mounted = useMounted();
+  const [line, setLine] = useState(opened);
+  /** The line as a colleague corrected it meanwhile. */
+  const [newer, setNewer] = useState<ReceiptLine | null>(null);
   const unit = line.unit_type;
   const now = line.effective;
 
   const [count, setCount] = useState(baseUnitsText(now.quantity, unit));
   const [date, setDate] = useState(dateTextOf(now.expiry_date));
   const [lot, setLot] = useState(now.lot_code ?? "");
-  const [cost, setCost] = useState(now.pack_cost_minor === null ? "" : formatMajor(now.pack_cost_minor, exponent));
-  const [pack, setPack] = useState(now.pack_size === 1 && now.pack_cost_minor === null ? "" : baseUnitsText(now.pack_size, unit));
+  const costOf = (v: ReceiptLine["effective"]) => (v.pack_cost_minor === null ? "" : formatMajor(v.pack_cost_minor, exponent));
+  const packOf = (v: ReceiptLine["effective"]) => (v.pack_size === 1 && v.pack_cost_minor === null ? "" : baseUnitsText(v.pack_size, unit));
+  const [cost, setCost] = useState(costOf(now));
+  const [pack, setPack] = useState(packOf(now));
   const [reason, setReason] = useState("");
   const [tried, setTried] = useState<object | null>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -60,7 +66,7 @@ export function CorrectLineDialog({ receipt, line, onDone, onClose }: {
   const sizeOk = size !== null && size >= 1 && size <= MAX_PACK_SIZE;
   const costChanged = costs && (minor !== now.pack_cost_minor || size !== now.pack_size);
 
-  const changes: Omit<CorrectionBody, "reason"> = {
+  const changes: Omit<CorrectionBody, "reason" | "base_sequence"> = {
     ...(quantity !== null && quantity !== now.quantity ? { quantity } : {}),
     ...(day !== undefined && day !== now.expiry_date ? { expiry_date: day } : {}),
     ...(code !== now.lot_code ? { lot_code: code } : {}),
@@ -82,6 +88,8 @@ export function CorrectLineDialog({ receipt, line, onDone, onClose }: {
       onDone(replayed_at ?? null);
     },
     onError: (e) => {
+      const stored = e instanceof ApiError && e.code === "line_corrected" ? (e.details as { line?: ReceiptLine } | null)?.line : undefined;
+      if (stored) setNewer(stored);
       if (!isUnknownOutcome(e)) void queryClient.invalidateQueries({ queryKey: receiptKey(receipt.id) }); // a colleague may have been first
     },
   });
@@ -97,7 +105,49 @@ export function CorrectLineDialog({ receipt, line, onDone, onClose }: {
   function submit(e: FormEvent) {
     e.preventDefault();
     if (Object.values(faults).some(Boolean)) return setTried({});
-    if (!nothing) save.mutate({ ...changes, reason: reason.trim() });
+    if (!nothing) save.mutate({ ...changes, reason: reason.trim(), base_sequence: line.corrections.length });
+  }
+
+  /** What was typed stays; what was not touched becomes what is true now. */
+  function goOn(stored: ReceiptLine) {
+    const v = stored.effective;
+    if (!("quantity" in changes)) setCount(baseUnitsText(v.quantity, unit));
+    if (!("expiry_date" in changes)) setDate(dateTextOf(v.expiry_date));
+    if (!("lot_code" in changes)) setLot(v.lot_code ?? "");
+    if (!costChanged) {
+      setCost(costOf(v));
+      setPack(packOf(v));
+    }
+    setLine(stored);
+    setNewer(null);
+    save.reset();
+  }
+  if (newer) {
+    const theirs = newer.effective;
+    const last = newer.corrections.at(-1);
+    const dash = (iso: string | null) => (iso ? words.day(iso) : "—");
+    const costText = (value: number | null, of: number) =>
+      value === null ? t("goodsIn.costMissing") : t("goodsIn.costPer", { cost: words.money(value), size: words.amount(of, unit) });
+    const rows: [string, boolean, string, string][] = [
+      ["quantity", "quantity" in changes, words.amount(theirs.quantity, unit), words.amount(quantity ?? now.quantity, unit)],
+      ["expiry", "expiry_date" in changes, dash(theirs.expiry_date), dash(day ?? null)],
+      ["lot", "lot_code" in changes, theirs.lot_code ?? "—", code ?? "—"],
+      ["cost", costChanged, costs ? costText(theirs.pack_cost_minor, theirs.pack_size) : "", costText(minor, size ?? now.pack_size)],
+    ];
+    return (
+      <Dialog title={t("goodsIn.correct.title", { name: words.name(line) })} onClose={onClose}>
+        <Changed
+          note={t("goodsIn.correct.meanwhile", { name: last?.corrected_by_name ?? "—", reason: last?.reason ?? "—" })}
+          differences={rows.filter(([, mine]) => mine).map(([field, , a, b]) => ({ key: field, field: t(`goodsIn.${field}`), stored: a, mine: b }))}
+          busy={false}
+          useStoredLabel={t("goodsIn.correct.keepTheirs")}
+          saveMineLabel={t("goodsIn.correct.goOn")}
+          onUseStored={onClose}
+          onSaveMine={() => goOn(newer)}
+          onClose={onClose}
+        />
+      </Dialog>
+    );
   }
 
   return (
@@ -106,7 +156,7 @@ export function CorrectLineDialog({ receipt, line, onDone, onClose }: {
         <Field label={t(`goodsIn.correct.really.${unit}`)} hint={t("goodsIn.correct.zeroHint")} error={shown.quantity}>
           {(p) => <input {...p} data-autofocus dir="ltr" inputMode={unit === "weight" ? "decimal" : "numeric"} autoComplete="off" value={count} onFocus={(e) => e.target.select()} onChange={(e) => setCount(e.target.value)} />}
         </Field>
-        <DateField value={date} error={shown.date} onChange={setDate} />
+        <DateField value={date} error={shown.date} onChange={(part) => setDate((d) => ({ ...d, ...part }))} />
         <Field label={t("goodsIn.lot")} error={shown.lot}>
           {(p) => <input {...p} dir="auto" autoComplete="off" maxLength={60} value={lot} onChange={(e) => setLot(e.target.value)} />}
         </Field>

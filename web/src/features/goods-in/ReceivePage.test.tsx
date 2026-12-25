@@ -1,14 +1,15 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
 import { ApiError, type ApiInit } from "../../api/client";
 import { PendingLinesHost } from "../../app/PendingLinesHost";
 import { initI18n } from "../../i18n";
-import { forgetPendingLines } from "../../lib/pendingLines";
+import { forgetPendingLines, lineQueue } from "../../lib/pendingLines";
 import { renderAt } from "../products/testUtils";
 import { order, orderLine, rice } from "../purchasing/testData";
 import { offer, supply } from "../suppliers/testData";
+import { fakeTabs } from "../../test/fakeTabs";
 import { DifferencesPage } from "./DifferencesPage";
 import { ReceivePage } from "./ReceivePage";
 import { difference, receipt, receiptLine } from "./testData";
@@ -74,15 +75,37 @@ const scanBox = () => screen.findByLabelText("Scan a barcode");
 async function scan(code: string) {
   await userEvent.type(await scanBox(), `${code}{Enter}`);
 }
+const pause = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+/** As a person does: Enter comes later than a scanner's would. */
+const enter = async () => {
+  await pause(80);
+  await userEvent.keyboard("{Enter}");
+};
 const typeIn = async (label: string | RegExp, text: string) => {
   const field = await screen.findByLabelText(label);
   await userEvent.clear(field);
-  await userEvent.type(field, text);
+  await userEvent.type(field, text.replace("{Enter}", ""));
+  if (text.endsWith("{Enter}")) await enter();
 };
+const typeDate = async (text: string) => {
+  await userEvent.type(screen.getByLabelText("Day"), text);
+  await enter();
+};
+/** An answer that comes when the test says so. */
+function later<T>() {
+  let answer!: (value: T) => void;
+  const promise = new Promise<T>((r) => (answer = r));
+  return { promise, answer };
+}
 const received = () => screen.findByRole("region", { name: "Received so far" });
 const row = async (name: string) => within(await received()).findByRole("row", { name: new RegExp(name) });
 
-beforeAll(() => initI18n("en"));
+// jsdom gives events the time of Date, which stands still here; a browser's own clock does not.
+const stamp = (e: Event) => Object.defineProperty(e, "timeStamp", { value: performance.now() });
+beforeAll(async () => {
+  window.addEventListener("keydown", stamp, true);
+  await initI18n("en");
+});
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-25T10:00:00Z") });
   mocked.mockReset();
@@ -184,6 +207,118 @@ describe("scanning", () => {
   });
 });
 
+describe("many scans", () => {
+  const form = (name: string) => screen.findByRole("form", { name });
+  /** Every look-up takes this long. */
+  const slow = (ms: number) =>
+    backend((path, init) => (path === "/api/stock/scan" ? new Promise((r) => setTimeout(() => r(SCANS[(init.json as { code: string }).code]), ms)) : undefined));
+
+  it("three quick scans of a case on a slow connection are three packs, and never a quantity", async () => {
+    slow(150);
+    renderAt("/goods-in/r1", routes, CLERK);
+    await scanBox();
+    for (let i = 0; i < 3; i++) await userEvent.keyboard("case{Enter}");
+    await waitFor(() => expect(screen.getByLabelText("How many packs")).toHaveValue("3"), { timeout: 3000 });
+    expect(screen.getByText("Milk: now 72 pieces")).toBeInTheDocument();
+    expect(puts()).toEqual([]);
+    await userEvent.click(button("Save line"));
+    await waitFor(() => expect(puts()).toMatchObject([{ body: { quantity: 72 } }]));
+  });
+
+  it("a scan while the quantity has the focus is a scan", async () => {
+    renderAt("/goods-in/r1", routes, CLERK);
+    await scan("case");
+    const packs = await screen.findByLabelText("How many packs");
+    await waitFor(() => expect(packs).toHaveFocus());
+    await userEvent.keyboard("case{Enter}");
+    await waitFor(() => expect(packs).toHaveValue("2"));
+    expect(puts()).toEqual([]);
+  });
+
+  it("does not open a form over a code that is being typed", async () => {
+    const answer = later<StockScan>();
+    backend((path, init) => (path === "/api/stock/scan" && (init.json as { code: string }).code === "case" ? answer.promise : undefined));
+    renderAt("/goods-in/r1", routes, CLERK);
+    await scan("case");
+    fireEvent.change(await scanBox(), { target: { value: "ri" } });
+    answer.answer(SCANS.case);
+    await pause(250);
+    expect(screen.queryByRole("form", { name: "Milk" })).toBeNull();
+    expect(await scanBox()).toHaveFocus();
+    expect(await scanBox()).toHaveValue("ri");
+    expect(screen.getByText("Milk is waiting. Finish typing first.")).toBeInTheDocument();
+    fireEvent.change(await scanBox(), { target: { value: "" } });
+    expect(await form("Milk")).toBeInTheDocument();
+  });
+
+  it("another product saves an open case that needs nothing more", async () => {
+    renderAt("/goods-in/r1", routes, CLERK);
+    await scan("case");
+    await form("Milk");
+    await userEvent.keyboard("rice{Enter}");
+    expect(await form("Rice")).toBeInTheDocument();
+    expect(puts()).toMatchObject([{ body: { product_id: "p1", quantity: 24 } }]);
+    expect(screen.getByText("Milk: 24 pieces added to the delivery")).toBeInTheDocument();
+  });
+
+  it("another product waits, and is named, while a date is missing; then it is its turn", async () => {
+    renderAt("/goods-in/r1", routes, CLERK);
+    await scan("yog");
+    await typeIn(/^How many (packs|pieces)$/, "2");
+    await pause(120);
+    await userEvent.keyboard("case{Enter}");
+    expect(await screen.findByText("Milk is waiting. Finish Yogurt first.")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^How many/)).toHaveValue("2");
+    expect(puts()).toEqual([]);
+    await typeDate("050327");
+    expect(await form("Milk")).toBeInTheDocument();
+    expect(puts()).toMatchObject([{ body: { product_id: "p3" } }]);
+    expect(screen.queryByText(/is waiting/)).toBeNull();
+  });
+
+  it("what the clerk typed is not saved by the next scan", async () => {
+    renderAt("/goods-in/r1", routes, CLERK);
+    await scan("milk");
+    await typeIn(/^How many (packs|pieces)$/, "1");
+    await pause(120);
+    await userEvent.keyboard("rice{Enter}");
+    expect(await screen.findByText("Rice is waiting. Finish Milk first.")).toBeInTheDocument();
+    expect(puts()).toEqual([]);
+  });
+
+  it("counts the scans of a product that is on the delivery already", async () => {
+    stored = receipt({ lines: [receiptLine({ quantity: 24 })] });
+    renderAt("/goods-in/r1", routes, CLERK);
+    await row("Milk");
+    for (let i = 0; i < 3; i++) await scan("case");
+    await userEvent.click(await screen.findByRole("button", { name: "Add 3 packs (72 pieces)" }));
+    await waitFor(() => expect(puts()).toMatchObject([{ id: "g1", body: { version: 1, quantity: 96 } }]));
+  });
+
+  it("an unknown code stays said when the next one is found", async () => {
+    renderAt("/goods-in/r1", routes, CLERK);
+    await scan("999");
+    await scan("case");
+    expect(await form("Milk")).toBeInTheDocument();
+    expect(screen.getByText(/No product has the code 999/)).toBeInTheDocument();
+    await userEvent.click(button("OK"));
+    expect(screen.queryByText(/No product has the code 999/)).toBeNull();
+  });
+
+  it("a scan during a question waits for the answer to it", async () => {
+    stored = receipt({ lines: [receiptLine()] });
+    renderAt("/goods-in/r1", routes, CLERK);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Milk" }));
+    await userEvent.keyboard("rice{Enter}");
+    await pause(250);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Rice" })).toBeNull();
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Back" }));
+    expect(await form("Rice")).toBeInTheDocument();
+    expect(mocked.mock.calls.some(([, i]) => i?.method === "DELETE")).toBe(false);
+  });
+});
+
 describe("expiry dates", () => {
   it("asks for a date only when the product tracks it", async () => {
     renderAt("/goods-in/r1", routes, CLERK);
@@ -206,7 +341,8 @@ describe("expiry dates", () => {
     await typeIn(/^How many (packs|pieces)$/, "2");
     await userEvent.type(screen.getByLabelText("Day"), "0503");
     expect(screen.getByLabelText("Year")).toHaveFocus();
-    await userEvent.keyboard("27{Enter}");
+    await userEvent.keyboard("27");
+    await enter();
     await waitFor(() => expect(puts()).toMatchObject([{ body: { expiry_date: "2027-03-05" } }]));
   });
 
@@ -214,7 +350,7 @@ describe("expiry dates", () => {
     renderAt("/goods-in/r1", routes, CLERK);
     await scan("yog");
     await typeIn(/^How many (packs|pieces)$/, "2");
-    await userEvent.type(screen.getByLabelText("Day"), `${typed}{Enter}`);
+    await typeDate(typed);
     expect(await screen.findByText(new RegExp(said))).toBeInTheDocument();
     expect(puts()).toEqual([]);
     await userEvent.click(button("Save with this date"));
@@ -226,7 +362,7 @@ describe("expiry dates", () => {
     await scan("yog");
     await userEvent.click(await screen.findByRole("radio", { name: "Pieces" }));
     await typeIn("How many pieces", "6");
-    await userEvent.type(screen.getByLabelText("Day"), "241226{Enter}");
+    await typeDate("241226");
     expect(await screen.findByText(/has already passed/)).toBeInTheDocument();
     expect(puts()).toEqual([]);
     await userEvent.click(button("Record as damaged"));
@@ -289,6 +425,106 @@ describe("a connection that comes and goes", () => {
     await userEvent.click(button("Add it again"));
     await waitFor(() => expect(puts().at(-1)!.body).toMatchObject({ version: 0, quantity: 36 }));
     expect(puts().at(-1)!.id).not.toBe("g1");
+  });
+
+  it("my own save, confirmed while I edit the line again, is not a colleague's", async () => {
+    stored = receipt({ lines: [receiptLine({ quantity: 24 })] });
+    const first = later<unknown>();
+    let held = true;
+    renderAt("/goods-in/r1", routes, CLERK);
+    await row("Milk");
+    backend((_, init) => {
+      if (init.method !== "PUT") return undefined;
+      const { version, quantity } = init.json as { version: number; quantity: number };
+      if (version !== stored.lines[0].version) throw new ApiError(409, "line_changed", "x", { line: stored.lines[0] });
+      stored = receipt({ lines: [receiptLine({ version: version + 1, quantity })] });
+      return held ? first.promise : stored.lines[0];
+    });
+    await scan("milk");
+    await userEvent.click(await screen.findByRole("button", { name: "Add 1 pack (12 pieces)" }));
+    await userEvent.click(button("Change Milk"));
+    await typeIn("How many packs", "5");
+    held = false;
+    first.answer(stored.lines[0]);
+    await waitFor(async () => expect(await row("Milk")).toHaveTextContent("Saved"));
+    await userEvent.click(button("Save line"));
+    await waitFor(() => expect(puts().at(-1)!.body).toMatchObject({ version: 2, quantity: 60 }));
+    await pause(50);
+    expect(screen.queryByText("Needs your attention")).toBeNull();
+  });
+
+  it("keeps a half-typed line over a reload, without its cost", async () => {
+    const { unmount } = renderAt("/goods-in/r1", routes, MANAGER);
+    await scan("case");
+    await typeIn("How many packs", "7");
+    await typeIn("Cost of one pack", "987.65");
+    const kept = { ...sessionStorage };
+    expect(Object.keys(kept)).toHaveLength(1);
+    expect(JSON.stringify(kept)).not.toMatch(/987|cost_minor|Acme/);
+    unmount(); // a reload does not run this, so the storage is put back as it was
+    forgetPendingLines();
+    for (const [k, v] of Object.entries(kept)) sessionStorage.setItem(k, v as string);
+    renderAt("/goods-in/r1", routes, MANAGER);
+    expect(await screen.findByLabelText("How many packs")).toHaveValue("7");
+    expect(screen.getByText(/You had not saved this line/)).toBeInTheDocument();
+    expect(screen.getByText(/The cost you typed was not kept/)).toBeInTheDocument();
+    await userEvent.click(button("Close without saving"));
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("says so when the browser cannot keep the lines", async () => {
+    renderAt("/goods-in/r1", routes, CLERK);
+    await scan("case");
+    await screen.findByLabelText("How many packs");
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    online = false;
+    await userEvent.click(button("Save line"));
+    expect(await screen.findByText(/These lines are not kept if you close this page/)).toBeInTheDocument();
+    full.mockRestore();
+  });
+
+  it("a second tab says that the delivery is open elsewhere, and can go on with it", async () => {
+    const tabs = fakeTabs();
+    vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: tabs.locks } }));
+    vi.stubGlobal("BroadcastChannel", tabs.BroadcastChannel);
+    void tabs.locks.request("pending-lines:u1:r1", { ifAvailable: true }, () => new Promise(() => {}));
+    const other = new tabs.BroadcastChannel("pending-lines:u1:r1");
+    other.onmessage = ({ data }) => {
+      const m = data as { kind: string; from: string };
+      if (m.kind === "who") other.postMessage({ kind: "held", to: m.from });
+      if (m.kind === "give") {
+        tabs.freeLocks();
+        other.postMessage({ kind: "given", to: m.from, all: { lines: [], draft: null, mine: new Map(), costLost: [] } });
+      }
+    };
+    try {
+      renderAt("/goods-in/r1", routes, CLERK);
+      expect(await screen.findByText(/open in another tab/)).toBeInTheDocument();
+      expect(screen.queryByLabelText("Scan a barcode")).toBeNull();
+      await userEvent.click(button("Go on here"));
+      expect(await scanBox()).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("puts lines with a problem first, then the newest", async () => {
+    stored = receipt({
+      lines: [
+        receiptLine({ id: "a", name: { en: "First" } }),
+        receiptLine({ id: "b", name: { en: "Undated" }, track_expiry: true }),
+        receiptLine({ id: "c", name: { en: "Last" }, damaged_quantity: 2 }),
+      ],
+    });
+    renderAt("/goods-in/r1", routes, CLERK);
+    await row("Last");
+    const rows = within(await received()).getAllByRole("row").slice(1);
+    expect(rows.map((r) => /First|Undated|Last/.exec(r.textContent!)![0])).toEqual(["Undated", "Last", "First"]);
+    // on a phone the empty ones are left out (base.css)
+    expect(within(rows[2]).getAllByRole("cell").filter((c) => c.classList.contains("cell--empty"))).toHaveLength(2);
+    expect(within(rows[1]).getAllByRole("cell").filter((c) => c.classList.contains("cell--empty"))).toHaveLength(1);
   });
 
   it("does not finish while a line is not confirmed", async () => {
@@ -364,6 +600,79 @@ describe("finishing", () => {
     expect(await screen.findByRole("heading", { name: /GR-000001/ })).toBeInTheDocument();
   });
 
+  const finishButton = async () => {
+    await waitFor(async () => expect(await screen.findByRole("button", { name: "Finish delivery" })).toBeEnabled());
+    return button("Finish delivery");
+  };
+  const finish = async () => {
+    await userEvent.click(await finishButton());
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Finish delivery" }));
+  };
+  const posts = () => mocked.mock.calls.filter(([p]) => p.endsWith("/post")).map(([, i]) => i!.json);
+
+  it("while it is being finished the page takes no lines, and one that was on its way is not lost", async () => {
+    stored = receipt({ lines: [receiptLine()] });
+    const answer = later<unknown>();
+    const done = receipt({ status: "posted", number: "GR-000001", posted_at: "2026-12-25T10:00:00Z", lines: stored.lines });
+    backend((path, init) => {
+      if (path.endsWith("/post")) return answer.promise;
+      if (init.method === "PUT") throw stored.status === "posted" ? new ApiError(409, "receipt_posted", "x") : new ApiError(0, "network_error", "x");
+      return undefined;
+    });
+    renderAt("/goods-in/r1/differences", routes, CLERK);
+    await finish();
+    expect(posts()).toEqual([{ lines: [{ id: "g1", version: 1 }] }]);
+    await userEvent.click(screen.getByRole("link", { name: "Back to receiving" }));
+    expect(await screen.findByText(/This delivery is being finished/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Change Milk" })).toBeNull();
+    await scan("rice");
+    expect(await screen.findByText("Rice was not taken: the delivery is being finished.")).toBeInTheDocument();
+    expect(screen.queryByRole("form")).toBeNull();
+    act(() => void lineQueue("u1", "r1").put({ id: "p3", name: { en: "Yogurt" }, unit_type: "each", track_expiry: false }, { product_id: "p3", quantity: 7, damaged_quantity: 0, lot_code: null, expiry_date: null }));
+    stored = done;
+    answer.answer({ receipt: done, differences: [] });
+    const left = await screen.findByRole("region", { name: "Not in this delivery" });
+    expect(left).toHaveTextContent(/Yogurt.*7 pieces/);
+    await waitFor(() => expect(within(left).getByRole("button", { name: "I have noted it" })).toBeInTheDocument());
+    expect(left).toHaveTextContent(/Receive them as another delivery/);
+  });
+
+  it("shows what changed since the clerk looked, and posts only what was seen", async () => {
+    stored = receipt({ lines: [receiptLine(), receiptLine({ id: "g2", product_id: "p2", name: { en: "Rice" }, unit_type: "weight", quantity: 5000 })] });
+    let answers = 0;
+    backend((path) => {
+      if (!path.endsWith("/post")) return undefined;
+      if (answers++ > 0) return { receipt: (stored = { ...stored, status: "posted", number: "GR-000001", posted_at: "2026-12-25T10:00:00Z" }), differences: [] };
+      // a colleague was faster by a moment
+      stored = receipt({ lines: [receiptLine({ version: 2, quantity: 36 }), receiptLine({ id: "g3", product_id: "p3", name: { en: "Yogurt" }, quantity: 4 })] });
+      throw new ApiError(409, "receipt_lines_changed", "x");
+    });
+    renderAt("/goods-in/r1/differences", routes, CLERK);
+    await finish();
+    const changes = await screen.findByRole("alert");
+    expect(changes).toHaveTextContent(/The delivery changed/);
+    expect(changes).toHaveTextContent("Milk: 12 pieces → 36 pieces");
+    expect(changes).toHaveTextContent("Added: Yogurt, 4 pieces");
+    expect(changes).toHaveTextContent("Removed: Rice, 5.000 kg");
+    await finish();
+    expect(await screen.findByRole("heading", { name: /GR-000001/ })).toBeInTheDocument();
+    expect(posts()).toEqual([
+      { lines: [{ id: "g1", version: 1 }, { id: "g2", version: 1 }] },
+      { lines: [{ id: "g1", version: 2 }, { id: "g3", version: 1 }] },
+    ]);
+  });
+
+  it("notices such a change before it asks", async () => {
+    stored = receipt({ lines: [receiptLine()] });
+    renderAt("/goods-in/r1/differences", routes, CLERK);
+    const click = await finishButton();
+    stored = receipt({ lines: [receiptLine({ version: 2, quantity: 36 })] });
+    await userEvent.click(click);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Milk: 12 pieces → 36 pieces");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posts()).toEqual([]);
+  });
+
   it("already_expired names the lines and offers to record them as damaged", async () => {
     stored = receipt({ lines: [receiptLine({ track_expiry: true, expiry_date: "2026-12-25" })] });
     backend((path) => {
@@ -424,6 +733,49 @@ describe("a finished delivery", () => {
     expect(await screen.findByText(/Already recorded at/)).toBeInTheDocument();
     const keys = mocked.mock.calls.filter(([p]) => p.endsWith("/correct")).map(([, i]) => (i!.json as { idempotency_key: string }).idempotency_key);
     expect(keys[0]).toBe(keys[1]);
+  });
+
+  it("a scan on a page that takes none says so, and submits nothing", async () => {
+    stored = done();
+    renderAt("/goods-in/r1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Correct Milk" }));
+    await typeIn("Pieces that really came, good ones", "10");
+    await typeIn("Reason", "Two were missing");
+    await pause(80);
+    await userEvent.keyboard("case{Enter}");
+    await pause(50);
+    expect(mocked.mock.calls.filter(([p]) => p.endsWith("/correct"))).toEqual([]);
+    expect(screen.getByLabelText("Reason")).toHaveValue("Two were missing");
+    expect(screen.getByText(/A scan here is not taken/)).toBeInTheDocument();
+  });
+
+  it("a correction based on older values shows the newer ones, and goes on from them", async () => {
+    stored = done({ expiry_date: "2027-01-05" });
+    const now = done({ expiry_date: "2027-01-05", corrections: [correction], effective: { ...correction, quantity: 10, expiry_date: "2027-02-01" } });
+    let answers = 0;
+    backend((path) => {
+      if (!path.endsWith("/correct")) return undefined;
+      if (answers++ === 0) throw new ApiError(409, "line_corrected", "x", { line: now.lines[0] });
+      return { receipt: now, differences: [], replayed_at: null };
+    });
+    renderAt("/goods-in/r1", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "Correct Milk" }));
+    await typeIn("Pieces that really came, good ones", "8");
+    await typeIn("Reason", "Counted again");
+    await userEvent.click(button("Save the correction"));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(/Mona corrected this line meanwhile/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("row", { name: /Quantity/ })).toHaveTextContent(/10 pieces.*8 pieces/);
+    expect(within(dialog).queryByRole("row", { name: /Use by/ })).toBeNull(); // I had not touched it
+    await userEvent.click(within(dialog).getByRole("button", { name: "Go on from the new values" }));
+    expect(screen.getByLabelText("Pieces that really came, good ones")).toHaveValue("8");
+    expect(screen.getByLabelText("Month")).toHaveValue("02"); // the colleague's date
+    expect(screen.getByText(/Stock goes down by 2 pieces/)).toBeInTheDocument();
+    await userEvent.click(button("Save the correction"));
+    await screen.findByText("The correction is saved.");
+    const bodies = mocked.mock.calls.filter(([p]) => p.endsWith("/correct")).map(([, i]) => i!.json as Record<string, unknown>);
+    expect(bodies.map((b) => [b.base_sequence, b.quantity, "expiry_date" in b])).toEqual([[0, 8, false], [1, 8, false]]);
+    expect(bodies[0].idempotency_key).not.toBe(bodies[1].idempotency_key);
   });
 
   it("lines that never got in are still shown, and say so", async () => {

@@ -80,8 +80,13 @@ export type LineForm = {
   /** The line that is changed; null: a new one. */
   line: LineRef | null;
   product: LineProduct;
-  sku: string | null;
+  /** How many scans are in the count, or wait for it to be typed. */
+  scans: number;
+  /** The last of them was of a whole case or a label with a weight: the count is right as it is. */
+  counted: boolean;
+  /** null: as the product is packed. `typedIn`: fixed only because the count was typed in it. */
   unit: "packs" | "base" | null;
+  typedIn: boolean;
   count: string;
   pack: string | null;
   damaged: string | null;
@@ -90,8 +95,8 @@ export type LineForm = {
   cost: { cost: string; pack: string } | null;
 };
 
-export const newForm = (product: LineProduct, sku: string | null, over: Partial<LineForm> = {}): LineForm => ({
-  line: null, product, sku, unit: null, count: "", pack: null, damaged: null, date: null, lot: "", cost: null, ...over,
+export const newForm = (product: LineProduct, over: Partial<LineForm> = {}): LineForm => ({
+  line: null, product, scans: 0, counted: false, unit: null, typedIn: false, count: "", pack: null, damaged: null, date: null, lot: "", cost: null, ...over,
 });
 
 export function formOf(row: Row, exponent: number): LineForm {
@@ -99,7 +104,7 @@ export function formOf(row: Row, exponent: number): LineForm {
   const unit = product.unit_type;
   const size = row.stored?.pack_size ?? 1;
   const packs = unit === "each" && size > 1 && v.quantity > 0 && v.quantity % size === 0;
-  return newForm(product, row.stored?.sku ?? null, {
+  return newForm(product, {
     line: { id: row.id, version: row.version },
     unit: packs ? "packs" : "base",
     count: packs ? String(v.quantity / size) : baseUnitsText(v.quantity, unit),
@@ -182,6 +187,32 @@ export function readForm(form: LineForm, known: Known, exponent: number): ReadFo
       ? { product_id: form.product.id, quantity, damaged_quantity: damaged!, lot_code: lot, expiry_date: date ?? null, ...cost }
       : null,
   };
+}
+
+/**
+ * The form with one more scan of its product counted in: a case as one pack of its size, a label
+ * as its weight, a piece as one more of what is being counted. null if that cannot be known.
+ */
+export function addScan(form: LineForm, found: { source: string; quantity: number | null }, known: Known, exponent: number): LineForm | null {
+  const scans = form.scans + 1;
+  const empty = form.count.trim() === "";
+  const { quantity: size } = found;
+  const now = readForm(form, known, exponent);
+  const units = now.errors.count || now.errors.pack ? null : now.quantity;
+  if (form.product.unit_type === "weight") {
+    if (size === null || (!empty && units === null)) return form.scans === 0 && empty && size === null ? { ...form, scans } : null;
+    return { ...form, scans, counted: true, count: baseUnitsText((empty ? 0 : units!) + size, "weight") };
+  }
+  if (found.source === "case" && size !== null) {
+    if (empty) return { ...form, scans, counted: true, unit: "packs", pack: String(size), count: "1" };
+    if (units === null) return null;
+    return now.unit === "packs" && units % size === 0
+      ? { ...form, scans, counted: true, pack: String(size), count: String(units / size + 1) }
+      : { ...form, scans, counted: true, unit: "base", count: String(units + size) };
+  }
+  if (empty) return form.scans === 0 ? { ...form, scans } : { ...form, scans, counted: false, unit: now.unit, count: String(scans) };
+  const count = parseBaseUnits(form.count, "each");
+  return count === null ? null : { ...form, scans, counted: false, unit: now.unit, count: String(count + 1) };
 }
 
 /** The goods are past their date: none of them goes into stock. */

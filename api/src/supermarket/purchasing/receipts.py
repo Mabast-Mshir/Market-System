@@ -20,7 +20,7 @@ costs.view is never told a cost, nor whether one is known.
 Damaged goods never enter stock.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Annotated, Any, NamedTuple
@@ -708,17 +708,21 @@ def _refuse_expiry_dates(
         )
 
 
-def post_receipt(ctx: Ctx, receipt_id: UUID) -> GoodsReceipt:
-    """Put the delivery into stock, once: a receipt already posted is returned as it is."""
+def post_receipt(ctx: Ctx, receipt_id: UUID, seen: Mapping[UUID, int]) -> GoodsReceipt:
+    """Put the delivery into stock, once: a receipt already posted is returned as it is. `seen`
+    has all the lines the caller looked at, with their versions: whoever finishes a delivery
+    must not post what a colleague added or changed since."""
     session = ctx.session
     receipt = lock_receipt(ctx, receipt_id)
     if receipt.status == "posted":
         return receipt
     _refuse_cancelled(receipt)
+    lines = lines_of(session, receipt.id)
+    if {ln.id: ln.version for ln in lines} != dict(seen):
+        raise Conflict("The lines changed since they were read", code="receipt_lines_changed")
     order = orders.lock_order(ctx, receipt.order_id) if receipt.order_id else None
     suppliers.lock_supply_shared(session)
     store = _store(ctx)
-    lines = lines_of(session, receipt.id)
     if not lines:
         raise ValidationFailed("The delivery has no lines", code="receipt_empty")
     if order is not None:

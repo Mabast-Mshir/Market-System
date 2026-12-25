@@ -15,8 +15,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
-from test_delivery_corrections import correct, delivered, held, sound, without_ids
-from test_goods_in_concurrency import draft, seller, shop, together  # noqa: F401 - shop is a fixture
+from test_delivery_corrections import based_on, correct, delivered, held, sound, without_ids
+from test_goods_in_concurrency import (  # noqa: F401 - shop is a fixture
+    draft,
+    lines_seen,
+    seller,
+    shop,
+    together,
+)
 from test_purchase_orders import beside, buyer_with, committed, ok  # noqa: F401 - a fixture
 from test_schema_checks import _scratch_db
 from test_suppliers import audits, error, new_supplier, put_product
@@ -879,11 +885,12 @@ def test_the_stock_is_right_whenever_the_records_are_mended(world, db, clock, se
         sent = {"product_id": milk.id, "version": 0, "damaged_quantity": 1}
         data = receipts.GoodsReceiptLineIn(quantity=came + over, **sent)
         _, line = receipts.put_line(ctx, receipt.id, uuid4(), data)
-        receipts.post_receipt(ctx, receipt.id)
+        receipts.post_receipt(ctx, receipt.id, lines_seen(ctx.session, receipt.id))
         there["stockroom"] += came
 
         def fix():
             data = {"quantity": came, "reason": "Mistyped", "idempotency_key": uuid4()}
+            data["base_sequence"] = based_on(ctx.session, line.id)
             corrections.correct_line(
                 ctx, receipt.id, line.id, corrections.ReceiptCorrectionIn(**data)
             )
@@ -1299,7 +1306,7 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
             expiry_date=expiry,
         )
         _, line = receipts.put_line(ctx, receipt.id, uuid4(), data)
-        receipts.post_receipt(ctx, receipt.id)
+        receipts.post_receipt(ctx, receipt.id, lines_seen(ctx.session, receipt.id))
         return receipt.id, line.id, line.batch_id
 
     def deliver():
@@ -1314,6 +1321,7 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
             first = document[0] == over
             left = came + (over // 3 if first and over > 0 and rng.random() < 0.5 else 0)
             data = {"quantity": left, "reason": "Mistyped", "idempotency_key": uuid4()}
+            data["base_sequence"] = based_on(ctx.session, line_id)
             corrections.correct_line(
                 ctx, receipt_id, line_id, corrections.ReceiptCorrectionIn(**data)
             )
@@ -1891,7 +1899,9 @@ def test_a_document_corrected_while_its_count_is_posting(five, app_engine, clock
         app_engine, clock, five, *((p, 12 if p == products[-1] else 100, {}) for p in products)
     )
     with Session(app_engine) as s:
-        receipts.post_receipt(full_ctx(s, clock, five["store"]), receipt_id)
+        receipts.post_receipt(
+            full_ctx(s, clock, five["store"]), receipt_id, lines_seen(s, receipt_id)
+        )
         s.commit()
     there = dict.fromkeys(products[:-1], 10) | {products[-1]: 12}
     count_id, version = many(app_engine, clock, five, there)
@@ -1906,7 +1916,7 @@ def test_a_document_corrected_while_its_count_is_posting(five, app_engine, clock
             quantity = 11 if line.product_id == products[-1] else 10
             data = {"quantity": quantity, "reason": "Mistyped", "idempotency_key": uuid4()}
             corrections.correct_line(
-                ctx, receipt_id, line.id, corrections.ReceiptCorrectionIn(**data)
+                ctx, receipt_id, line.id, corrections.ReceiptCorrectionIn(**data, base_sequence=0)
             )
         s.commit()
         offsets = s.scalars(select(StockCountOffset.product_id)).all()
@@ -1929,7 +1939,9 @@ def test_a_correction_beside_the_end_of_a_count_that_agreed(
     product = committed["product"]
     receipt_id = draft(app_engine, clock, committed, (product, 12, {}))
     with Session(app_engine) as s:
-        receipts.post_receipt(full_ctx(s, clock, committed["store"]), receipt_id)
+        receipts.post_receipt(
+            full_ctx(s, clock, committed["store"]), receipt_id, lines_seen(s, receipt_id)
+        )
         line_id = receipts.lines_of(s, receipt_id)[0].id
         s.commit()
     count_id, version = many(app_engine, clock, committed, {product: 12})
@@ -1937,7 +1949,7 @@ def test_a_correction_beside_the_end_of_a_count_that_agreed(
     def mend(session):
         ctx = full_ctx(session, clock, committed["store"])
         data = {"quantity": 11, "reason": "Mistyped", "idempotency_key": uuid4()}
-        sent = corrections.ReceiptCorrectionIn(**data)
+        sent = corrections.ReceiptCorrectionIn(**data, base_sequence=0)
         return corrections.correct_line(ctx, receipt_id, line_id, sent)[0].quantity
 
     with Session(app_engine) as s:
@@ -2000,7 +2012,9 @@ def test_a_document_that_waits_for_a_count_holds_no_number(
     def document(session):
         ctx = full_ctx(session, clock, committed["store"])
         if what == "delivery":
-            return receipts.post_receipt(ctx, receipt_id).status
+            return receipts.post_receipt(
+                ctx, receipt_id, lines_seen(ctx.session, receipt_id)
+            ).status
         data = {
             "supplier_id": committed["supplier"],
             "lines": [{"product_id": product, "quantity": 1, "reason": "damaged"}],

@@ -32,6 +32,9 @@ export function forgetUnsavedWork(exceptOf?: string): void {
   if (kept && kept.userId !== exceptOf) kept = null;
 }
 
+/** Whether something typed on this page is kept because the session ended, not left behind. */
+export const isKept = (page: string): boolean => kept?.page === page;
+
 export function unsavedWork(userId: string, storeId: string, page: string): unknown {
   return kept && kept.userId === userId && kept.storeId === storeId && kept.page === page ? kept.value : null;
 }

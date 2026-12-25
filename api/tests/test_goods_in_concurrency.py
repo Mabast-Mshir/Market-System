@@ -85,9 +85,15 @@ def together(app_engine, *actions):
     return results
 
 
+def lines_seen(session, receipt_id):
+    """The lines as this connection reads them, before it waits for any lock."""
+    return {ln.id: ln.version for ln in receipts.lines_of(session, receipt_id)}
+
+
 def poster(clock, world, receipt_id):
     def post(session):
-        receipt = receipts.post_receipt(full_ctx(session, clock, world["store"]), receipt_id)
+        ctx = full_ctx(session, clock, world["store"])
+        receipt = receipts.post_receipt(ctx, receipt_id, lines_seen(session, receipt_id))
         return receipt.number, receipt.differences
 
     return post
@@ -256,7 +262,7 @@ def test_closing_an_order_short_and_posting_its_delivery(
         assert order.lines[0].quantity_received == stock_of(s, committed, product) == 12
 
 
-@pytest.mark.parametrize("how", ["edit", "delete"])
+@pytest.mark.parametrize("how", ["edit", "delete", "add"])
 @pytest.mark.parametrize("post_first", [True, False])
 def test_changing_a_line_while_the_delivery_is_posted(
     committed,  # noqa: F811
@@ -272,6 +278,9 @@ def test_changing_a_line_while_the_delivery_is_posted(
     data = receipts.GoodsReceiptLineIn(product_id=product, quantity=9, version=1)
 
     def change(ctx):
+        if how == "add":
+            new = receipts.GoodsReceiptLineIn(product_id=product, quantity=3, version=0)
+            return receipts.put_line(ctx, receipt_id, uuid4(), new)[1].quantity
         if how == "edit":
             return receipts.put_line(ctx, receipt_id, line_id, data)[1].quantity
         return receipts.delete_line(ctx, receipt_id, line_id, 1)
@@ -282,10 +291,15 @@ def test_changing_a_line_while_the_delivery_is_posted(
             post(s)
             assert beside(app_engine, s, changing) == ["receipt_posted"]
         else:
+            # whoever finishes had not seen the change: they look again, and then it counts
             changing(s)
-            ((number, _),) = beside(app_engine, s, post)
-            assert number == "GR-000001"
-    expected = 6 if post_first else 9 if how == "edit" else None
+            assert beside(app_engine, s, post) == ["receipt_lines_changed"]
+    if not post_first:
+        with Session(app_engine) as s:
+            assert stock_of(s, committed, product) is None
+            assert post(s)[0] == "GR-000001"
+            s.commit()
+    expected = 6 if post_first else {"edit": 9, "delete": None, "add": 9}[how]
     with Session(app_engine) as s:
         assert stock_of(s, committed, product) == expected
 

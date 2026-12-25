@@ -9,7 +9,7 @@ import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { useLeaveGuard } from "../../components/LeaveGuard";
 import { StackTable } from "../../components/StackTable";
-import { StockScanBox, type Scanned } from "../../components/StockScanBox";
+import { StockScanBox, type Scanned, type Taken } from "../../components/StockScanBox";
 import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { formatUnitCost } from "../../lib/cost";
 import { apiErrorText } from "../../lib/errors";
@@ -109,15 +109,26 @@ function NewReturn() {
   };
   const editLine = (key: string, change: Partial<LineDraft>) => edit({ lines: draft.lines.map((l) => (l.key === key ? { ...l, ...change } : l)) });
 
-  function add(found: Scanned) {
+  /** Scanned again, a product is one more of its last line, unless that names a date by now. */
+  function add(found: Scanned): Taken {
+    const units = found.source === "name" ? null : found.quantity;
+    const open = draft.lines.findLast((l) => l.product_id === found.product_id && l.batch_id === "");
+    const has = open && (open.quantity.trim() === "" ? 0 : parseBaseUnits(open.quantity, open.unit_type));
+    if (open && units !== null && has != null) {
+      const quantity = has + units;
+      editLine(open.key, { quantity: baseUnitsText(quantity, open.unit_type) });
+      setSaid(t("goodsIn.again.added", { name: words.name(found), quantity: words.amount(quantity, open.unit_type) }));
+      return true;
+    }
     // The reason is mostly the same for all: the next line starts with the last one's.
     const line: LineDraft = {
       key: crypto.randomUUID(), product_id: found.product_id, sku: found.sku, name: found.name, unit_type: found.unit_type,
-      quantity: found.quantity && found.source !== "barcode" && found.source !== "sku" && found.source !== "plu" ? baseUnitsText(found.quantity, found.unit_type) : "",
+      quantity: units === null ? "" : baseUnitsText(units, found.unit_type),
       reason: draft.lines.at(-1)?.reason ?? "", batch_id: "",
     };
     edit({ lines: [...draft.lines, line] });
     setSaid(t("supplierReturns.added", { name: words.name(found) }));
+    return true;
   }
 
   const read = draft.lines.map((l) => {
@@ -186,7 +197,7 @@ function NewReturn() {
       </form>
       {suppliers.isError && <p role="alert" className="form-error">{apiErrorText(suppliers.error)}</p>}
       <div className="receive">
-        <StockScanBox onScan={add} inputRef={scanner} />
+        <StockScanBox take={add} inputRef={scanner} />
         <p role="status" className="receive__said">{said}</p>
       </div>
       <div>

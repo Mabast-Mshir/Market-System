@@ -13,10 +13,10 @@ whose supplier cost changes, the store's records (shared), then the product and 
 
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -51,9 +51,12 @@ KEY_CONSTRAINT = "goods_receipt_corrections_idempotency_key_key"
 
 class ReceiptCorrectionIn(BaseModel):
     """What is left out stays as it is; `null` clears it (an unknown cost, no lot code, no
-    date)."""
+    date). `base_sequence` is the number of the line's last correction as the caller saw it, 0
+    for none: they are numbered 1, 2, ... in the order they are listed."""
 
     model_config = ConfigDict(extra="forbid")
+
+    base_sequence: Annotated[StrictInt, Field(ge=0)]
 
     quantity: StrictInt | None = None  # base units that really went into stock
     pack_size: StrictInt | None = None
@@ -74,6 +77,16 @@ class LineValues:
     lot_code: str | None
     expiry_date: date | None
     batch_id: UUID | None
+
+
+class LineCorrected(Conflict):
+    """The correction was based on older values. The routes add the line as it is now to the
+    details, as the caller may see it."""
+
+    def __init__(self, receipt: GoodsReceipt, line: GoodsReceiptLine) -> None:
+        super().__init__("The line was corrected by someone else", code="line_corrected")
+        self.receipt = receipt
+        self.line = line
 
 
 def _values(row: GoodsReceiptLine | GoodsReceiptCorrection) -> LineValues:
@@ -245,7 +258,10 @@ def correct_line(
     session = ctx.session
     request_hash = orders.hash_request(
         {"receipt_id": str(receipt_id), "line_id": str(line_id)}
-        | data.model_dump(mode="json", exclude_unset=True, exclude={"idempotency_key"})
+        # what it was based on is not part of what is asked for: the key finds it all the same
+        | data.model_dump(
+            mode="json", exclude_unset=True, exclude={"idempotency_key", "base_sequence"}
+        )
     )
     if "pack_cost_minor" in data.model_fields_set and not receipts.sees_costs(ctx):
         raise receipts.need_costs("Setting a cost needs costs.view")
@@ -274,6 +290,8 @@ def correct_line(
         .order_by(GoodsReceiptCorrection.sequence.desc())
         .limit(1)
     )
+    if data.base_sequence != (latest.sequence if latest else 0):
+        raise LineCorrected(receipt, line)
     old = _values(latest or line)
     new = _wanted(ctx, data, old)
     if data.pack_cost_minor is not None and data.pack_size is None:
