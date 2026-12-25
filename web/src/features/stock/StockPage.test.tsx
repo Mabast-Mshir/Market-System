@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { Route } from "react-router-dom";
+import { Route, useLocation } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { clearSessionKeys } from "../../app/clearKeys";
 import { initI18n } from "../../i18n";
@@ -36,6 +36,7 @@ beforeEach(() => {
 
 const routes = <Route path="/stock" element={<StockPage />} />;
 const CLERK = ["stock.view", "stock.record_waste"];
+const MANAGER = [...CLERK, "stock.adjust"];
 
 describe("StockPage", () => {
   it("formats quantities and highlights negatives", async () => {
@@ -166,18 +167,24 @@ describe("StockPage", () => {
     expect(screen.getByRole("button", { name: "MILK1" })).toHaveFocus();
   });
 
-  it("offers a stock clerk only damaged and expired", async () => {
-    renderAt("/stock", routes, CLERK);
+  it("leaves damaged and expired goods to the waste page, with the product along", async () => {
+    const Waste = () => <p>{JSON.stringify(useLocation().state)}</p>;
+    const view = renderAt("/stock", <>{routes}<Route path="/stock/waste" element={<Waste />} /></>, CLERK);
     await userEvent.click(await screen.findByRole("button", { name: "RICE" }));
-    const select = await screen.findByLabelText("Type");
-    const options = within(select).getAllByRole("option").map((o) => (o as HTMLOptionElement).value);
-    expect(options).toEqual(["damaged", "expired"]);
+    expect(screen.queryByRole("form", { name: "Record adjustment" })).toBeNull(); // nothing else is for a clerk
+    await userEvent.click(await screen.findByRole("link", { name: "Record waste" }));
+    expect(screen.getByText('{"product":{"id":"p1","sku":"RICE","name":{"en":"Rice"},"unit_type":"weight"}}')).toBeInTheDocument();
+    view.unmount();
+    renderAt("/stock", routes, MANAGER);
+    await userEvent.click(await screen.findByRole("button", { name: "RICE" }));
+    const options = within(await screen.findByLabelText("Type")).getAllByRole("option").map((o) => (o as HTMLOptionElement).value);
+    expect(options).toEqual(["unknown_loss", "count_correction", "opening_balance"]);
   });
 
-  it("posts 1.25 kg of damaged weight stock as -1250 grams", async () => {
-    renderAt("/stock", routes, CLERK);
+  it("posts 1.25 kg of lost weight stock as -1250 grams", async () => {
+    renderAt("/stock", routes, MANAGER);
     await userEvent.click(await screen.findByRole("button", { name: "RICE" }));
-    await userEvent.selectOptions(await screen.findByLabelText("Type"), "damaged");
+    await userEvent.selectOptions(await screen.findByLabelText("Type"), "unknown_loss");
     await userEvent.type(screen.getByLabelText("Quantity (kg)"), "1.25");
     await userEvent.type(screen.getByLabelText("Reason"), "Dropped");
     await userEvent.click(screen.getByRole("button", { name: "Record adjustment" }));
@@ -185,7 +192,7 @@ describe("StockPage", () => {
     const call = mocked.mock.calls.find((c) => c[0] === "/api/stock/adjustments")!;
     expect((call[1] as { method: string }).method).toBe("POST");
     expect((call[1] as { json: unknown }).json).toEqual({
-      product_id: "p1", movement_type: "damaged", quantity_delta: -1250, reason: "Dropped",
+      product_id: "p1", movement_type: "unknown_loss", quantity_delta: -1250, reason: "Dropped",
       idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
   });
@@ -213,7 +220,7 @@ describe("StockPage", () => {
     it("stays the same after no answer, also when the form was closed and the user changed", async () => {
       const offline = () => Promise.reject(new ApiError(0, "network", "offline"));
       answering(offline, offline);
-      const view = renderAt("/stock", routes, CLERK);
+      const view = renderAt("/stock", routes, MANAGER);
       await fill();
       await save();
       expect(await screen.findByRole("alert")).toHaveTextContent("it will not be recorded twice");
@@ -224,7 +231,7 @@ describe("StockPage", () => {
       await screen.findByRole("alert");
       view.unmount();
       clearSessionKeys();
-      renderAt("/stock", routes, CLERK);
+      renderAt("/stock", routes, MANAGER);
       await fill();
       await save();
       await screen.findByText("Adjustment recorded");
@@ -243,7 +250,7 @@ describe("StockPage", () => {
         () => Promise.reject(new ApiError(0, "network", "offline")),
         () => Promise.reject(new ApiError(401, "not_authenticated", "signed out")),
       );
-      renderAt("/stock", routes, CLERK);
+      renderAt("/stock", routes, MANAGER);
       await fill();
       for (let i = 1; i <= 3; i++) {
         await save();
@@ -255,13 +262,13 @@ describe("StockPage", () => {
 
     it("stays the same when the user signs out while it is being sent", async () => {
       answering(() => new Promise(() => {}));
-      const view = renderAt("/stock", routes, CLERK);
+      const view = renderAt("/stock", routes, MANAGER);
       await fill();
       await save();
       await waitFor(() => expect(sent()).toHaveLength(1));
       view.unmount();
       clearSessionKeys();
-      renderAt("/stock", routes, CLERK);
+      renderAt("/stock", routes, MANAGER);
       await fill();
       await save();
       await waitFor(() => expect(sent()).toHaveLength(2));
@@ -271,13 +278,13 @@ describe("StockPage", () => {
     it("a retry has the same key though the first request is answered meanwhile, elsewhere", async () => {
       let answer = (_: unknown) => {};
       answering(() => new Promise((r) => (answer = r)), () => Promise.reject(new ApiError(500, "internal_error", "x")));
-      const first = renderAt("/stock", routes, CLERK);
+      const first = renderAt("/stock", routes, MANAGER);
       await fill();
       await save();
       await waitFor(() => expect(sent()).toHaveLength(1));
       first.unmount();
       clearSessionKeys();
-      renderAt("/stock", routes, CLERK);
+      renderAt("/stock", routes, MANAGER);
       await fill();
       await save();
       await screen.findByText(/it will not be recorded twice/); // a 500 is no answer either
@@ -289,7 +296,7 @@ describe("StockPage", () => {
 
     it("says that a repeated adjustment was already recorded", async () => {
       answering(async () => ({ ...movement, replayed_at: "2026-12-20T09:30:00Z" }));
-      renderAt("/stock", routes, CLERK);
+      renderAt("/stock", routes, MANAGER);
       await fill();
       await save();
       expect(await screen.findByRole("status")).toHaveTextContent(/Already recorded at Dec 20, 2026, 9:30.AM; nothing new was recorded/);
@@ -298,7 +305,7 @@ describe("StockPage", () => {
 
     it("is dropped when the server refuses", async () => {
       answering(() => Promise.reject(new ApiError(422, "invalid_delta", "no")));
-      renderAt("/stock", routes, CLERK);
+      renderAt("/stock", routes, MANAGER);
       await fill();
       await save();
       await screen.findByRole("alert");
@@ -310,7 +317,7 @@ describe("StockPage", () => {
   });
 
   it("shows inline errors and does not post an invalid quantity", async () => {
-    renderAt("/stock", routes, CLERK);
+    renderAt("/stock", routes, MANAGER);
     await userEvent.click(await screen.findByRole("button", { name: "RICE" }));
     await userEvent.type(await screen.findByLabelText("Quantity (kg)"), "1.2345");
     await userEvent.type(screen.getByLabelText("Reason"), "x");
@@ -320,7 +327,7 @@ describe("StockPage", () => {
   });
 
   it("explains that the sign is set by the movement type", async () => {
-    renderAt("/stock", routes, CLERK);
+    renderAt("/stock", routes, MANAGER);
     await userEvent.click(await screen.findByRole("button", { name: "MILK1" }));
     await userEvent.type(await screen.findByLabelText("Quantity"), "-2");
     await userEvent.type(screen.getByLabelText("Reason"), "x");
@@ -329,7 +336,7 @@ describe("StockPage", () => {
   });
 
   it("requires a reason", async () => {
-    renderAt("/stock", routes, CLERK);
+    renderAt("/stock", routes, MANAGER);
     await userEvent.click(await screen.findByRole("button", { name: "MILK1" }));
     await userEvent.type(await screen.findByLabelText("Quantity"), "2");
     await userEvent.click(screen.getByRole("button", { name: "Record adjustment" }));

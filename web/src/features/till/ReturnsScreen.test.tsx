@@ -8,6 +8,7 @@ import { noSaleKeys } from "./drawerKeys";
 import { returnKeys } from "./returnKey";
 import { FakeBasket } from "./sellTestUtils";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
+import { withoutIds } from "../../test/withoutIds";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -120,7 +121,7 @@ describe("ReturnsScreen", () => {
     await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
     await waitFor(() => expect(checkout.returnBodies).toHaveLength(1));
     expect(checkout.returnBodies[0]).toMatchObject({ method: "card", reference: "AUTH-78" });
-    expect(JSON.stringify(checkout.returnBodies)).not.toContain("4539");
+    expect(withoutIds(checkout.returnBodies)).not.toContain("4539");
   });
 
   it("asks a supervisor and keeps the same key for the retry", async () => {

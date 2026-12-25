@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from conftest import login
-from factories import make_product, make_store, make_user, system_ctx
+from factories import make_product, make_store, make_user, system_ctx, without_ids
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -317,7 +317,7 @@ def test_a_late_resend_does_not_restore_an_old_quantity(world, client_as):
         remove(clerk, receipt, row),
     ):
         refused = error(late, 409, "line_changed")
-        assert "7654" not in late.text
+        assert "7654" not in without_ids(late.text)
         now = refused["details"]["line"]
         assert (now["quantity"], now["version"]) == (12, 2)
         assert [now[k] for k in ("pack_cost_minor", "cost_source", "cost_missing")] == [None] * 3
@@ -512,7 +512,7 @@ def test_clerk_never_sees_or_sets_costs(world, db, clock, client_as):
     # a manager corrects the cost, and the pack it is for; the clerk's phone sends its line again
     priced = ok(put(manager, receipt, milk, 30, mine, pack_size=24, pack_cost_minor=1440))
     assert len(audits(db, "goods_in.cost_typed")) == 1
-    assert "1440" not in str(audits(db, "goods_in.cost_typed")[0].after)
+    assert "1440" not in without_ids(audits(db, "goods_in.cost_typed")[0].after)
     for on, extra in (
         (mine["id"], {}),
         (mine, {"pack_size": 12}),
@@ -528,7 +528,7 @@ def test_clerk_never_sees_or_sets_costs(world, db, clock, client_as):
     listed = ok(clerk.get(GOODS_IN))
     differences = ok(clerk.get(f"{GOODS_IN}/{receipt['id']}/differences"))
     for shown in (answer, listed, differences, read(clerk, receipt)):
-        assert "1440" not in str(shown) and "60000000" not in str(shown)
+        assert "1440" not in without_ids(shown) and "60000000" not in without_ids(shown)
     assert balance(db, store, milk) == (30, 60 * MICRO)
 
 

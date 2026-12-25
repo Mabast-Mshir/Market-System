@@ -1,3 +1,4 @@
+import re
 from uuid import UUID
 
 from sqlalchemy import select
@@ -456,3 +457,8 @@ def assert_replay(again: dict, first: dict, at: str = "2026-12-18T10:00:00Z") ->
     the moment of the clock fixture)."""
     assert first["replayed_at"] is None
     assert again == first | {"replayed_at": at}
+
+
+def without_ids(answer: object) -> str:
+    """As text, without the ids: their digits could look like an amount, a PIN or a code."""
+    return re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "", str(answer))

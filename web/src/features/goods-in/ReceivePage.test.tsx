@@ -15,6 +15,7 @@ import { DifferencesPage } from "./DifferencesPage";
 import { ReceivePage } from "./ReceivePage";
 import { difference, receipt, receiptLine } from "./testData";
 import type { Difference, Receipt, StockScan } from "./types";
+import { withoutIds } from "../../test/withoutIds";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -202,7 +203,7 @@ describe("scanning", () => {
     await scan("999");
     expect(await screen.findByText(/No product has the code 999/)).toBeInTheDocument();
     expect(screen.getByLabelText("Find a product by name")).toBeInTheDocument();
-    expect(JSON.stringify({ ...sessionStorage })).not.toContain("999");
+    expect(withoutIds({ ...sessionStorage })).not.toContain("999");
   });
 
   it("a code scanned into the quantity is not a quantity", async () => {
@@ -799,7 +800,7 @@ describe("a connection that comes and goes", () => {
     await typeIn("Cost of one pack", "987.65");
     const kept = { ...sessionStorage };
     expect(Object.keys(kept)).toHaveLength(1);
-    expect(JSON.stringify(kept)).not.toMatch(/987|cost_minor|Acme/);
+    expect(withoutIds(kept)).not.toMatch(/987|cost_minor|Acme/);
     unmount(); // a reload does not run this, so the storage is put back as it was
     forgetPendingLines();
     for (const [k, v] of Object.entries(kept)) sessionStorage.setItem(k, v as string);

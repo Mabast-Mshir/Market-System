@@ -10,12 +10,12 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from conftest import API_DIR, login
-from factories import make_product, make_store, make_user, system_ctx
+from factories import make_product, make_store, make_user, system_ctx, without_ids
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
-from test_delivery_corrections import based_on, correct, delivered, held, sound, without_ids
+from test_delivery_corrections import based_on, correct, delivered, held, sound
 from test_goods_in_concurrency import (  # noqa: F401 - shop is a fixture
     draft,
     lines_seen,

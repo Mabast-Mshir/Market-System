@@ -1,5 +1,6 @@
 import { adjustKeys } from "../features/customers/adjustKey";
 import { goodsInKeys, supplierReturnKeys } from "../features/goods-in/keys";
+import { markdownKeys } from "../features/labels/markdownKeys";
 import { clearManualSales } from "../features/manual-sales/manualSaleKey";
 import { priceListKeys } from "../features/price-lists/priceListKey";
 import { orderKeys } from "../features/purchasing/orderKeys";
@@ -34,4 +35,5 @@ export function clearSessionKeys(): void {
   adjustKeys.clear({ keepUnknown: true });
   cardAdjustKeys.clear({ keepUnknown: true });
   stockAdjustKeys.clear({ keepUnknown: true });
+  markdownKeys.clear({ keepUnknown: true });
 }

@@ -53,7 +53,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const Stickers = () => <p>Stickers for {(useLocation().state as { batch: Expiring }).batch.batch_id}</p>;
+const Stickers = () => {
+  const { batch } = useLocation().state as { batch: Expiring };
+  return <p>Stickers for {batch.batch_id}, value {String(batch.value_minor)}</p>;
+};
 const routes = (
   <>
     <Route path="/stock/expiry" element={<ExpiryPage />} />
@@ -142,9 +145,10 @@ describe("the expiry list", () => {
   });
 
   it("opens the sticker page for the batch", async () => {
-    show();
+    show([...CLERK, "costs.view"]);
     await userEvent.click(await screen.findByRole("link", { name: /Reduce: Yogurt/ }));
-    expect(screen.getByText("Stickers for b1")).toBeInTheDocument();
+    // the browser keeps the history entry: no value goes into it
+    expect(screen.getByText("Stickers for b1, value null")).toBeInTheDocument();
   });
 
   it("prints all of the list, with boxes to tick and without values", async () => {
@@ -203,8 +207,11 @@ describe("throwing away", () => {
     await userEvent.type(field, "0.5");
     await userEvent.click(within(dialog).getByLabelText("Damaged"));
     await confirm(dialog);
+    expect(within(dialog).getByText("Choose one")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByLabelText("Leaking"));
+    await confirm(dialog);
     await screen.findByText("Thrown away: 0.500 kg of Cheese.");
-    expect(sent()[0]).toMatchObject({ quantity_delta: -500, movement_type: "damaged" });
+    expect(sent()[0]).toMatchObject({ quantity_delta: -500, movement_type: "damaged", reason: "Leaking" });
     expect(await group("This week")).toHaveTextContent("1.000 kg left");
   });
 

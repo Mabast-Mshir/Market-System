@@ -4,6 +4,7 @@ from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from factories import without_ids
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -18,7 +19,6 @@ from test_delivery_corrections import (
     posted_line,
     sell,
     sound,
-    without_ids,
 )
 from test_goods_in import MICRO, balance, world  # noqa: F401 - world is a fixture
 from test_goods_in_concurrency import seller, shop  # noqa: F401 - shop is a fixture

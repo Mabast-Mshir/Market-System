@@ -8,6 +8,7 @@ import { FakeCheckout, POINTS_TENDER, TENDERS } from "./checkoutTestUtils";
 import { resetPaymentKey } from "./paymentKey";
 import { FakeBasket } from "./sellTestUtils";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
+import { withoutIds } from "../../test/withoutIds";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -249,7 +250,7 @@ describe("PayScreen", () => {
     expect(within(dlg).queryByRole("alert")).toBeNull();
     await userEvent.click(within(dlg).getByRole("button", { name: "Add payment" }));
     expect(within(dlg).getByRole("list", { name: "Payments" })).toHaveTextContent("AUTH-77");
-    expect(JSON.stringify(mocked.mock.calls)).not.toContain("4539");
+    expect(withoutIds(mocked.mock.calls)).not.toContain("4539");
   });
 
   it("a recorded tender that needs a reference cannot be added without one", async () => {

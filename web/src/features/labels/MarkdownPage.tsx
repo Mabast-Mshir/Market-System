@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ApiError, apiFetch } from "../../api/client";
@@ -7,21 +7,28 @@ import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Field } from "../../components/Field";
+import { useLeaveGuard } from "../../components/LeaveGuard";
 import { StackTable } from "../../components/StackTable";
+import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
 import { amountExample, formatDateTime, formatMoney, parseMoney } from "../../lib/format";
-import { isUnknownOutcome } from "../../lib/outcome";
+import { isSettled, isUnknownOutcome } from "../../lib/outcome";
+import { useFormKeys } from "../../lib/requestKeys";
 import { timeoutSignal } from "../../lib/timeoutSignal";
+import { forgetUnsavedWork, unsavedWork, useUnsavedWork } from "../../lib/unsavedWork";
 import { useWords } from "../goods-in/words";
 import { displayName, type Product } from "../products/types";
 import { ProductPicker } from "../promotions/ProductPicker";
+import { sendKeyed } from "../purchasing/orderKeys";
 import { displayQuantity } from "../stock/display";
 import { EXPIRY, inDigits, inWords, type Expiring } from "../stock/expiry";
 import { parseKgToGrams } from "../till/weight";
 import type { Markdown, MarkdownPageData, StickerPrint } from "./api";
+import { markdownKeys } from "./markdownKeys";
 import { printStickers } from "./MarkdownStickers";
 
-type MarkdownIn = components["schemas"]["MarkdownIn"];
+type MarkdownIn = Omit<components["schemas"]["MarkdownIn"], "idempotency_key">;
+type Made = components["schemas"]["MarkdownMadeOut"];
 
 /** The server's limit of stickers for one markdown. */
 const MAX_STICKERS = 200;
@@ -31,36 +38,53 @@ const CREATE_MS = 30_000;
 /** What a batch holds, and how much of that has a sticker already (batch_short). */
 type Short = { remaining: number; on_stickers: number };
 
+/** What a session that ended leaves behind while it is not known whether the stickers were made. */
+type Kept = { unsure: MarkdownIn; product: Product | null; price: string; weight: string; useBy: string; reason: string; count: string };
+
 /** `batch`: the stickers are for these goods, chosen on the expiry list. */
 function MarkdownForm({ batch, onLeaveBatch, onStart, onCreated }: {
   batch: Expiring | null;
   onLeaveBatch: () => void;
   onStart: () => void;
-  onCreated: (md: Markdown) => void;
+  onCreated: (md: Made) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const store = useAuth().me!.store;
+  const { me } = useAuth();
+  const store = me!.store;
   const queryClient = useQueryClient();
   const words = useWords();
-  const [picked, setProduct] = useState<Product | null>(null);
+  const page = `markdowns:${batch?.batch_id ?? ""}`;
+  const [kept] = useState(() => unsavedWork(me!.id, store.id, page) as Kept | null);
+  useEffect(() => {
+    if (kept) forgetUnsavedWork();
+  }, [kept]);
+  const [picked, setProduct] = useState<Product | null>(kept?.product ?? null);
   const known = useQuery({
     queryKey: ["products", "detail", batch?.product_id],
     queryFn: () => apiFetch<Product>(`/api/products/${batch!.product_id}`),
     enabled: batch !== null,
   });
   const product = batch ? (known.data ?? null) : picked;
-  const [price, setPrice] = useState("");
-  const [weight, setWeight] = useState("");
-  const [useBy, setUseBy] = useState("");
-  const [reason, setReason] = useState(batch ? t("labels.markdown.shortDate") : "");
+  const [price, setPrice] = useState(kept?.price ?? "");
+  const [weight, setWeight] = useState(kept?.weight ?? "");
+  const [useBy, setUseBy] = useState(kept?.useBy ?? "");
+  const [reason, setReason] = useState(kept?.reason ?? (batch ? t("labels.markdown.shortDate") : ""));
   // Of weighed goods the number depends on the weight of each.
-  const [count, setCount] = useState(batch?.unit_type === "each" ? String(Math.min(batch.quantity_remaining, MAX_STICKERS)) : "1");
+  const [count, setCount] = useState(kept?.count ?? (batch?.unit_type === "each" ? String(Math.min(batch.quantity_remaining, MAX_STICKERS)) : "1"));
   const [showErrors, setShowErrors] = useState(false);
 
+  const keys = useFormKeys(markdownKeys);
+  /** Sent, and never answered: until it is, exactly this is sent again and nothing can be changed. */
+  const [unsure, setUnsure] = useState<MarkdownIn | null>(kept?.unsure ?? null);
+  const leaving = useLeaveGuard(unsure !== null, t("labels.markdown.maybe"));
+  useUnsavedWork(unsure ? { userId: me!.id, storeId: store.id, page, value: { unsure, product: picked, price, weight, useBy, reason, count } satisfies Kept } : null);
   const create = useMutation({
-    mutationFn: (body: MarkdownIn) => apiFetch<Markdown>("/api/markdowns", { method: "POST", json: body, signal: timeoutSignal(CREATE_MS) }),
+    mutationFn: (body: MarkdownIn) =>
+      sendKeyed(keys, JSON.stringify([store.id, body]), (idempotency_key) =>
+        apiFetch<Made>("/api/markdowns", { method: "POST", json: { ...body, idempotency_key }, signal: timeoutSignal(CREATE_MS) })),
     networkMode: "always",
     onSuccess: (md) => {
+      setUnsure(null);
       setProduct(null);
       setPrice("");
       setWeight("");
@@ -70,13 +94,15 @@ function MarkdownForm({ batch, onLeaveBatch, onStart, onCreated }: {
       setShowErrors(false);
       onCreated(md);
     },
-    onError: (e) => {
+    onError: (e, body) => {
+      if (isUnknownOutcome(e)) setUnsure(body);
+      else if (isSettled(e)) setUnsure(null);
       if (e instanceof ApiError && e.code === "batch_short") {
-        const free = roomFor(e.details as Short);
-        if (free > 0) setCount(String(free));
+        const { remaining, on_stickers } = e.details as Short;
+        const room = roomFor({ remaining, on_stickers }) || roomFor({ remaining, on_stickers: 0 });
+        if (room > 0 && stickers > room) setCount(String(room));
       }
     },
-    // They may have been made all the same: then they stand in the list below.
     onSettled: () => void queryClient.invalidateQueries({ queryKey: key }),
   });
   const short = create.error instanceof ApiError && create.error.code === "batch_short" ? (create.error.details as Short) : null;
@@ -88,7 +114,9 @@ function MarkdownForm({ batch, onLeaveBatch, onStart, onCreated }: {
     const left = remaining - on_stickers;
     return Math.min(MAX_STICKERS, weighed ? (grams ? Math.floor(left / grams) : MAX_STICKERS) : left);
   }
-  const most = batch ? roomFor(short ?? { remaining: batch.quantity_remaining, on_stickers: 0 }) : MAX_STICKERS;
+  // With no room at all the server is asked again: stickers may have been cancelled meanwhile.
+  const limit = short && roomFor(short) > 0 ? short : { remaining: short?.remaining || (batch?.quantity_remaining ?? 0), on_stickers: 0 };
+  const most = batch ? roomFor(limit) : MAX_STICKERS;
   const stickers = /^[0-9]+$/.test(count.trim()) ? Number(count) : 0;
   const errors = {
     price: parseMoney(price, store.currency_exponent) === null
@@ -103,21 +131,19 @@ function MarkdownForm({ batch, onLeaveBatch, onStart, onCreated }: {
   const shown: Partial<typeof errors> = showErrors ? errors : {};
 
   function failure(e: unknown): string {
-    if (isUnknownOutcome(e)) return t("labels.markdown.maybe");
     if (short && batch) {
       const { remaining, on_stickers } = short;
       const amount = (n: number) => displayQuantity(n, batch.unit_type, i18n.language);
       if (remaining === 0) return t("expiry.nothingLeft");
-      return [
-        t("labels.markdown.onStickers", { on: amount(on_stickers), of: amount(remaining) }),
-        remaining - on_stickers > 0 ? t("labels.markdown.stillFree", { left: amount(remaining - on_stickers) }) : t("labels.markdown.noneFree"),
-      ].join(" ");
+      if (on_stickers >= remaining) return t("labels.markdown.allHave", { of: amount(remaining) });
+      return `${t("labels.markdown.onStickers", { on: amount(on_stickers), of: amount(remaining) })} ${t("labels.markdown.stillFree", { left: amount(remaining - on_stickers) })}`;
     }
     return e instanceof ApiError && e.code === "already_expired" ? t("labels.markdown.pastDate") : apiErrorText(e);
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (unsure) return create.mutate(unsure);
     setShowErrors(true);
     if (!product || Object.values(errors).some(Boolean)) return;
     onStart();
@@ -133,6 +159,7 @@ function MarkdownForm({ batch, onLeaveBatch, onStart, onCreated }: {
 
   return (
     <form className="panel" onSubmit={submit} noValidate aria-label={t("labels.markdown.title")}>
+      <fieldset className="plain" disabled={unsure !== null || create.isPending}>
       {product ? (
         <>
           <p>
@@ -178,13 +205,15 @@ function MarkdownForm({ batch, onLeaveBatch, onStart, onCreated }: {
       <Field label={t("labels.markdown.reason")} error={shown.reason}>
         {(p) => <input {...p} dir="auto" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />}
       </Field>
-      <Field label={t("labels.markdown.count")} hint={batch && most > 0 && (!weighed || grams) ? t("labels.markdown.countMost", { count: most }) : undefined} error={shown.count}>
+      <Field label={t("labels.markdown.count")} hint={batch && most > 0 && !(short && limit !== short) && (!weighed || grams) ? t("labels.markdown.countMost", { count: most }) : undefined} error={shown.count}>
         {(p) => <input {...p} dir="ltr" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value)} />}
       </Field>
-      {create.isError && <p role="alert" className="form-error">{failure(create.error)}</p>}
+      </fieldset>
+      {!create.isPending && (unsure || create.isError) && <p role="alert" className="form-error">{unsure ? t("labels.markdown.maybe") : failure(create.error)}</p>}
       <button type="submit" className="btn btn--primary" disabled={!product || create.isPending}>
-        {create.isPending ? t("labels.markdown.creating") : t("labels.markdown.create")}
+        {t(create.isPending ? "labels.markdown.creating" : unsure ? "waste.sendAgain" : "labels.markdown.create")}
       </button>
+      {leaving.question}
     </form>
   );
 }
@@ -202,7 +231,7 @@ export function MarkdownPage() {
   const [fromList, setFromList] = useState(false);
   if (batch && !fromList) setFromList(true); // the way back stays when the stickers are made
   const leaveBatch = () => void navigate(pathname, { replace: true, state: null });
-  const [created, setCreated] = useState<number | null>(null);
+  const [created, setCreated] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<{ md: Markdown; name: string } | null>(null);
 
   // The print data holds the sticker codes, so it goes straight to the printer: the mutation
@@ -249,12 +278,13 @@ export function MarkdownPage() {
           print.reset();
         }}
         onCreated={(md) => {
-          setCreated(md.label_count);
+          const made = t("labels.markdown.created", { count: md.label_count });
+          setCreated(md.replayed_at ? `${made}. ${alreadyRecorded(md.replayed_at, store.timezone)}` : made);
           print.mutate(md.id);
           if (batch) leaveBatch();
         }}
       />
-      {created !== null && <p role="status" className="form-note">{t("labels.markdown.created", { count: created })}</p>}
+      {created !== null && <p role="status" className="form-note">{created}</p>}
       {print.isError && <p role="alert" className="form-error">{print.error instanceof ApiError && print.error.code === "already_expired" ? t("labels.markdown.pastDate") : apiErrorText(print.error)}</p>}
       {cancel.isError && <p role="alert" className="form-error">{apiErrorText(cancel.error)}</p>}
 

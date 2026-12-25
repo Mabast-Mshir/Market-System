@@ -1,16 +1,17 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Dialog } from "../../components/Dialog";
+import { useAuth } from "../../app/auth";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import { useFocusInvalid } from "../../lib/focus";
 import { looksScanned } from "../goods-in/lines";
 import { useWords } from "../goods-in/words";
 import { inDigits, inWords, type Expiring } from "./expiry";
-import { KindChoice, type WasteKind } from "./KindChoice";
 import { baseUnitsText, parseBaseUnits } from "./quantity";
 import type { Adjustment } from "./stockAdjustKey";
 import { useAdjustment, type Recorded } from "./useAdjustment";
+import { NO_WHY, reasonOf, WasteReason, whyOf, type Why } from "./WasteReason";
 
 /** Throws away what is left of a batch, or less. `before` is a request that was never answered. */
 export function ThrowAwayDialog({ batch, before, onRecorded, onUnsure, onSettled, onClose }: {
@@ -22,12 +23,12 @@ export function ThrowAwayDialog({ batch, before, onRecorded, onUnsure, onSettled
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const store = useAuth().me!.store;
   const words = useWords();
   const form = useRef<HTMLFormElement>(null);
   const unit = batch.unit_type;
   const [quantity, setQuantity] = useState(baseUnitsText(before ? -before.quantity_delta : batch.quantity_remaining, unit));
-  const [kind, setKind] = useState<WasteKind>((before?.movement_type as WasteKind | undefined) ?? "expired");
-  const [reason, setReason] = useState(before?.reason ?? t(batch.days_left < 0 ? "waste.expiredReason" : "labels.markdown.shortDate"));
+  const [why, setWhy] = useState<Why>(before ? whyOf(before, store) : { ...NO_WHY, kind: "expired" });
   const [tried, setTried] = useState<object | null>(null);
   /** What the server says is left, once it refused more. */
   const [left, setLeft] = useState(batch.quantity_remaining);
@@ -41,12 +42,12 @@ export function ThrowAwayDialog({ batch, before, onRecorded, onUnsure, onSettled
 
   const units = looksScanned(quantity) ? null : parseBaseUnits(quantity, unit);
   const quantityOk = units !== null && units > 0 && units <= left;
-  const reasonOk = reason.trim() !== "";
+  const reason = reasonOf(why, store, batch.days_left >= 0);
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!unsure && !(quantityOk && reasonOk)) return setTried({});
+    if (!unsure && (!quantityOk || reason === "")) return setTried({});
     adjustment.send({
-      product_id: batch.product_id, batch_id: batch.batch_id, movement_type: kind, quantity_delta: -units!, reason: reason.trim(),
+      product_id: batch.product_id, batch_id: batch.batch_id, movement_type: why.kind!, quantity_delta: -units!, reason,
     });
   }
   const close = () => {
@@ -70,10 +71,7 @@ export function ThrowAwayDialog({ batch, before, onRecorded, onUnsure, onSettled
             >
               {(p) => <input {...p} dir="ltr" inputMode={unit === "weight" ? "decimal" : "numeric"} autoComplete="off" value={quantity} onChange={(e) => setQuantity(e.target.value)} />}
             </Field>
-            <KindChoice value={kind} onChange={setKind} />
-            <Field label={t("waste.reason")} error={tried && !reasonOk ? t("waste.reasonNeeded") : undefined}>
-              {(p) => <input {...p} dir="auto" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />}
-            </Field>
+            <WasteReason value={why} tried={tried !== null} onChange={setWhy} />
           </fieldset>
         )}
         {unsure && !isPending && <p role="alert" className="form-error">{t("waste.unsure")}</p>}

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { adjustKeys } from "../features/customers/adjustKey";
+import { markdownKeys } from "../features/labels/markdownKeys";
 import { answerSeen, clearManualSales, manualSaleState, sendManualSale } from "../features/manual-sales/manualSaleKey";
 import { priceListKeys } from "../features/price-lists/priceListKey";
 import { orderKeys } from "../features/purchasing/orderKeys";
@@ -20,6 +21,7 @@ const SLOTS = [
   ["purchase order", orderKeys],
   ["points adjustment", adjustKeys],
   ["stock adjustment", stockAdjustKeys],
+  ["set of stickers", markdownKeys],
   ["card balance adjustment", cardAdjustKeys],
 ] as const;
 const SLIP = { occurred_at: "2026-12-20T09:30:00Z", lines: [], tenders: [], note: "slip" };

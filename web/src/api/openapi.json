@@ -5135,6 +5135,11 @@
             ],
             "title": "Batch Id"
           },
+          "idempotency_key": {
+            "format": "uuid",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
           "label_count": {
             "title": "Label Count",
             "type": "integer"
@@ -5180,9 +5185,164 @@
           "product_id",
           "price",
           "reason",
-          "label_count"
+          "label_count",
+          "idempotency_key"
         ],
         "title": "MarkdownIn",
+        "type": "object"
+      },
+      "MarkdownMadeOut": {
+        "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "cancelled_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "label_count": {
+            "title": "Label Count",
+            "type": "integer"
+          },
+          "original_minor": {
+            "title": "Original Minor",
+            "type": "integer"
+          },
+          "price_minor": {
+            "title": "Price Minor",
+            "type": "integer"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity_grams": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Grams"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "replayed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replayed At"
+          },
+          "shelf_price_minor": {
+            "title": "Shelf Price Minor",
+            "type": "integer"
+          },
+          "sold": {
+            "title": "Sold",
+            "type": "integer"
+          },
+          "unit_type": {
+            "title": "Unit Type",
+            "type": "string"
+          },
+          "unsold": {
+            "title": "Unsold",
+            "type": "integer"
+          },
+          "use_by": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use By"
+          },
+          "voided": {
+            "title": "Voided",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "product_id",
+          "unit_type",
+          "quantity_grams",
+          "shelf_price_minor",
+          "original_minor",
+          "price_minor",
+          "use_by",
+          "batch_id",
+          "reason",
+          "label_count",
+          "created_by",
+          "created_at",
+          "cancelled_at",
+          "cancelled_by",
+          "sold",
+          "voided",
+          "unsold",
+          "replayed_at"
+        ],
+        "title": "MarkdownMadeOut",
         "type": "object"
       },
       "MarkdownOut": {
@@ -16364,6 +16524,7 @@
         ]
       },
       "post": {
+        "description": "A request sent again with the same key answers the stickers made the first time.",
         "operationId": "create_markdown_api_markdowns_post",
         "requestBody": {
           "content": {
@@ -16380,7 +16541,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MarkdownOut"
+                  "$ref": "#/components/schemas/MarkdownMadeOut"
                 }
               }
             },

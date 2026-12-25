@@ -6,6 +6,9 @@ import { ApiError } from "../../api/client";
 import { initI18n } from "../../i18n";
 import { product, renderAt } from "../products/testUtils";
 import { expiring } from "../stock/testData";
+import { clearSessionKeys } from "../../app/clearKeys";
+import { keepUnsavedWork } from "../../lib/unsavedWork";
+import { markdownKeys } from "./markdownKeys";
 import { MarkdownPage } from "./MarkdownPage";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
@@ -24,12 +27,14 @@ const posts = (path: string) => (mocked.mock.calls as Call[]).filter(([p, i]) =>
 let print: ReturnType<typeof vi.fn>;
 let found: Record<string, unknown>;
 let createError: ApiError | null;
+let replayedAt: string | null;
 let list: ReturnType<typeof md>[];
 
 beforeAll(() => initI18n("en"));
 beforeEach(() => {
   found = product();
   createError = null;
+  replayedAt = null;
   list = [];
   print = vi.fn();
   vi.stubGlobal("print", print);
@@ -40,7 +45,7 @@ beforeEach(() => {
     if (path === "/api/products/p1") return found;
     if (path === "/api/markdowns" && init?.method === "POST") {
       if (createError) throw createError;
-      return md();
+      return { ...md(), replayed_at: replayedAt };
     }
     if (path === "/api/markdowns") return { items: list, next_cursor: null };
     if (path === "/api/markdowns/m1/labels") {
@@ -52,6 +57,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  markdownKeys.clear();
   window.dispatchEvent(new Event("afterprint"));
   vi.unstubAllGlobals();
 });
@@ -81,6 +87,7 @@ describe("MarkdownPage", () => {
     await waitFor(() => expect(print).toHaveBeenCalled());
     expect(posts("/api/markdowns")[0][1]!.json).toEqual({
       product_id: "p1", price: "5.00", quantity_grams: null, use_by: null, reason: "Short date", label_count: 2,
+      idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
     expect(printed).toContain("sticker--40x30");
     expect(printed).toContain(CODE);
@@ -129,9 +136,10 @@ describe("MarkdownPage", () => {
 });
 
 describe("stickers for a batch of the expiry list", () => {
-  function open(batch = expiring()) {
+  async function open(batch = expiring()) {
     const view = renderAt("/", <><Route path="/" element={<p />} /><Route path="/labels/markdowns" element={<MarkdownPage />} /></>, ["markdowns.create", "catalogue.view"]);
-    return act(() => view.router.navigate("/labels/markdowns", { state: { batch } }));
+    await act(() => view.router.navigate("/labels/markdowns", { state: { batch } }));
+    return view;
   }
 
   it("has the product, the date and all that is left filled in", async () => {
@@ -153,6 +161,7 @@ describe("stickers for a batch of the expiry list", () => {
     await waitFor(() => expect(print).toHaveBeenCalled());
     expect(posts("/api/markdowns")[0][1]!.json).toEqual({
       product_id: "p1", batch_id: "b1", price: "5", quantity_grams: null, reason: "Short date", label_count: 6,
+      idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
     expect(screen.getByRole("link", { name: "Back to the expiry dates" })).toHaveAttribute("href", "/stock/expiry");
     expect(screen.getByLabelText("Product")).toBeInTheDocument(); // the next ones are chosen by hand
@@ -178,17 +187,54 @@ describe("stickers for a batch of the expiry list", () => {
     expect(screen.getByLabelText("Number of stickers")).toHaveValue("3");
   });
 
-  it.each([
-    [new ApiError(0, "network_error", "x"), "look at the list below"],
-    [new ApiError(422, "already_expired", "x"), "past their date. Throw them away"],
-  ])("says what to do after %o", async (error, text) => {
-    createError = error;
+  it("says so when all have stickers, and can be tried again once some were cancelled", async () => {
+    createError = new ApiError(409, "batch_short", "x", { batch_id: "b1", remaining: 6, on_stickers: 6 });
     await open();
     await userEvent.type(await screen.findByLabelText("Reduced price"), "5");
     await screen.findByText(/Current price/);
-    const before = mocked.mock.calls.filter(([p, i]) => p === "/api/markdowns" && !i?.method).length;
+    const count = screen.getByLabelText("Number of stickers");
     await create();
-    expect(await screen.findByRole("alert")).toHaveTextContent(text);
-    await waitFor(() => expect(mocked.mock.calls.filter(([p, i]) => p === "/api/markdowns" && !i?.method).length).toBe(before + 1));
+    await waitFor(() => expect(count).toHaveValue("6")); // of the eight there were, two are sold
+    await userEvent.clear(count);
+    await userEvent.type(count, "2");
+    await create();
+    expect(await screen.findByRole("alert")).toHaveTextContent("All 6 already have stickers.");
+    expect(document.body).not.toHaveTextContent(/At most|not enough/);
+    createError = null;
+    await create();
+    await waitFor(() => expect(print).toHaveBeenCalled());
+    expect(posts("/api/markdowns").map(([, i]) => i!.json.label_count)).toEqual([8, 2, 2]);
+  });
+
+  it("goods past their date can only be thrown away", async () => {
+    createError = new ApiError(422, "already_expired", "x");
+    await open();
+    await userEvent.type(await screen.findByLabelText("Reduced price"), "5");
+    await screen.findByText(/Current price/);
+    await create();
+    expect(await screen.findByRole("alert")).toHaveTextContent("past their date. Throw them away");
+  });
+
+  it("without an answer exactly the same is sent again, also after signing in again", async () => {
+    createError = new ApiError(0, "network_error", "x");
+    const view = await open();
+    await userEvent.type(await screen.findByLabelText("Reduced price"), "5");
+    await screen.findByText(/Current price/);
+    await create();
+    expect(await screen.findByRole("alert")).toHaveTextContent("they are not made twice");
+    for (const label of ["Reduced price", "Reason", "Number of stickers"]) expect(screen.getByLabelText(label)).toBeDisabled();
+    keepUnsavedWork();
+    view.unmount();
+    clearSessionKeys();
+    createError = null;
+    replayedAt = "2026-12-25T08:00:00Z";
+    await open();
+    expect(await screen.findByLabelText("Reduced price")).toHaveValue("5");
+    await screen.findByText(/Current price/);
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    expect(await screen.findByText(/Created 2 stickers\. Already recorded at Dec 25, 2026/)).toBeInTheDocument();
+    await waitFor(() => expect(print).toHaveBeenCalled()); // nobody has them on paper yet
+    const [first, second] = posts("/api/markdowns").map(([, i]) => i!.json);
+    expect(second).toEqual(first);
   });
 });

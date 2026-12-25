@@ -65,7 +65,7 @@ def clerk_ctx(db, clock, store, *, permissions=("markdowns.create",)):
 def sticker(db, clock, store, p, price, *, count=1, grams=None, reason="near date", **kw):
     """A markdown created through the service by a stock clerk; returns (markdown, codes)."""
     ctx = clerk_ctx(db, clock, store, **kw)
-    md = markdowns.create_markdown(
+    md, _ = markdowns.create_markdown(
         ctx,
         markdowns.MarkdownIn(
             product_id=p.id,
@@ -74,12 +74,18 @@ def sticker(db, clock, store, p, price, *, count=1, grams=None, reason="near dat
             use_by=date(2026, 12, 19),
             reason=reason,
             label_count=count,
+            idempotency_key=uuid4(),
         ),
     )
     labels = db.scalars(
         select(MarkdownLabel).where(MarkdownLabel.markdown_id == md.id).order_by(MarkdownLabel.code)
     ).all()
     return md, [lb.code for lb in labels]
+
+
+def make(client, body):
+    """Asks for stickers, each time under a new key unless the body has one."""
+    return client.post("/api/markdowns", json={"idempotency_key": str(uuid4())} | body)
 
 
 def scan(client, code):
@@ -108,7 +114,7 @@ def test_create_generates_valid_ean13_codes_with_prefix(client, db, clock, clien
         "reason": "short date",
         "label_count": 3,
     }
-    r = clerk.post("/api/markdowns", json=body)
+    r = make(clerk, body)
     assert r.status_code == 201, r.text
     md = r.json()
     assert (md["original_minor"], md["price_minor"], md["label_count"]) == (200, 120, 3)
@@ -143,29 +149,29 @@ def test_create_generates_valid_ean13_codes_with_prefix(client, db, clock, clien
     for row in db.scalars(select(AuditLog).where(AuditLog.entity_id == md["id"])):
         assert not any(code in str(row.after) for code in found)  # no codes in audit rows
     # A cashier cannot create markdowns; a missing price is refused.
-    err(client_as("cashier").post("/api/markdowns", json=body), 403, "forbidden")
+    err(make(client_as("cashier"), body), 403, "forbidden")
     unpriced = make_product(db, clock, store, sku="NOPRICE")
-    err(clerk.post("/api/markdowns", json=body | {"product_id": str(unpriced.id)}), 409, "no_price")
-    err(clerk.post("/api/markdowns", json=body | {"label_count": 201}), 422, "label_count_invalid")
-    err(clerk.post("/api/markdowns", json=body | {"reason": " "}), 422, "reason_invalid")
+    err(make(clerk, body | {"product_id": str(unpriced.id)}), 409, "no_price")
+    err(make(clerk, body | {"label_count": 201}), 422, "label_count_invalid")
+    err(make(clerk, body | {"reason": " "}), 422, "reason_invalid")
     card_reason = body | {"reason": "card 4111 1111 1111 1111"}
-    err(clerk.post("/api/markdowns", json=card_reason), 422, "card_number")
+    err(make(clerk, card_reason), 422, "card_number")
 
 
 def test_reduction_over_limit_needs_prices_edit(client, db, clock, client_as):
     store, _, _ = setup(db, clock, client)
     p = product(db, clock, store, "BREAD", "10.00")
     body = {"product_id": str(p.id), "price": "0.50", "reason": "end of day", "label_count": 1}
-    e = err(client_as("stock_clerk").post("/api/markdowns", json=body), 403, "markdown_over_limit")
+    e = err(make(client_as("stock_clerk"), body), 403, "markdown_over_limit")
     assert e["details"] == {"max_bp": 9000}
     manager = client_as("manager")  # holds prices.edit
-    assert manager.post("/api/markdowns", json=body).status_code == 201
+    assert make(manager, body).status_code == 201
     # exactly at the limit (90 % off) is allowed without prices.edit
     at_limit = body | {"price": "1.00"}
-    assert client_as("stock_clerk").post("/api/markdowns", json=at_limit).status_code == 201
+    assert make(client_as("stock_clerk"), at_limit).status_code == 201
     not_lower = body | {"price": "10.00"}
-    err(manager.post("/api/markdowns", json=not_lower), 422, "markdown_not_lower")
-    err(manager.post("/api/markdowns", json=body | {"price": "1.234"}), 422, "invalid_amount")
+    err(make(manager, not_lower), 422, "markdown_not_lower")
+    err(make(manager, body | {"price": "1.234"}), 422, "invalid_amount")
 
 
 def test_scan_sticker_sells_at_reduced_price_without_promotions(client, db, clock):
@@ -200,7 +206,13 @@ def test_weight_sticker_line(client, db, clock):
     cheese = product(db, clock, store, "CHEESE", "10.00", unit_type="weight")
     bread = product(db, clock, store, "LOAF", "3.00")
     ctx = clerk_ctx(db, clock, store)
-    base = {"product_id": cheese.id, "price": "2.00", "reason": "dry edge", "label_count": 1}
+    base = {
+        "product_id": cheese.id,
+        "price": "2.00",
+        "reason": "dry edge",
+        "label_count": 1,
+        "idempotency_key": uuid4(),
+    }
     with pytest.raises(ValidationFailed) as e:
         markdowns.create_markdown(ctx, markdowns.MarkdownIn(**base))
     assert e.value.code == "weight_required"

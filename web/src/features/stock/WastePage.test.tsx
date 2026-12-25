@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +8,7 @@ import { clearSessionKeys } from "../../app/clearKeys";
 import { initI18n } from "../../i18n";
 import { forgetCodes } from "../../lib/knownCodes";
 import { keepUnsavedWork } from "../../lib/unsavedWork";
-import { renderAt } from "../products/testUtils";
+import { renderAt, STORE } from "../products/testUtils";
 import { stockAdjustKeys } from "./stockAdjustKey";
 import { WastePage } from "./WastePage";
 
@@ -67,11 +68,11 @@ const record = async () => {
   await press("Record");
 };
 const sent = () => mocked.mock.calls.filter(([p]) => p === "/api/stock/adjustments").map(([, i]) => i!.json as Record<string, unknown>);
-async function damagedSoap(reason = "Fell down") {
+async function damagedSoap(cause = "Broken") {
   await scan("2002");
   await form("Soap");
   await userEvent.click(screen.getByLabelText("Damaged"));
-  await userEvent.type(screen.getByLabelText("Reason"), reason);
+  await userEvent.click(screen.getByLabelText(cause));
 }
 
 describe("recording waste", () => {
@@ -82,7 +83,7 @@ describe("recording waste", () => {
     await scan("1001"); // the same again is one more
     await waitFor(() => expect(screen.getByLabelText("How many pieces")).toHaveValue("2"));
     await userEvent.click(screen.getByLabelText("Expired"));
-    expect(screen.getByLabelText("Reason")).toHaveValue("Past its date");
+    expect(screen.queryByText("Reason")).toBeNull(); // it says enough
     const dates = within(await screen.findByRole("group", { name: "Which date is on it?" })).getAllByRole("radio");
     expect(dates.map((d) => d.closest("label")!.textContent)).toEqual([
       "26/12/2026 · Saturday, December 26 · Lot code L1 · 8 pieces left",
@@ -114,7 +115,7 @@ describe("recording waste", () => {
     await form("Yogurt");
     // mostly several of a kind: the last kind and reason are there already
     expect(screen.getByLabelText("Damaged")).toBeChecked();
-    expect(screen.getByLabelText("Reason")).toHaveValue("Fell down");
+    expect(screen.getByLabelText("Broken")).toBeChecked();
     await userEvent.click(await screen.findByLabelText("Not sure"));
     await record();
     await screen.findByText("Recorded as damaged: 1 piece of Yogurt.");
@@ -129,6 +130,11 @@ describe("recording waste", () => {
     await record();
     expect(screen.getByText("More than 0 kg, with at most 3 decimals")).toBeInTheDocument();
     expect(screen.getByText("Choose one")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Damaged"));
+    await record();
+    expect(screen.getByText("Choose one")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Other"));
+    await record();
     expect(screen.getByText("Say what happened")).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("How much, in kg"), "0.25");
     await userEvent.click(screen.getByLabelText("Expired"));
@@ -214,30 +220,120 @@ describe("recording waste", () => {
     expect(sent()[1]).toEqual(sent()[0]);
   });
 
-  it("says how much is left with the date", async () => {
-    post = () => { throw new ApiError(409, "batch_short", "x", { batch_id: "b1", remaining: 1 }); };
+  it.each([
+    [1, "only 1 piece left with this date"],
+    [0, "none are left with this date"],
+  ])("says that the date has too little left (%i), and asks for it again", async (remaining, text) => {
+    post = () => { throw new ApiError(409, "batch_short", "x", { batch_id: "b1", remaining }); };
+    batches.p1 = [batches.p1[0]];
     show();
     await scan("1001");
     await form("Yogurt");
     await userEvent.click(screen.getByLabelText("Expired"));
     await userEvent.click(await screen.findByLabelText(/26\/12\/2026/));
+    batches.p1 = []; // sold out meanwhile: the list that is read again is empty
     await record();
-    expect(await screen.findByText("Nothing was recorded: only 1 piece left with this date.")).toBeInTheDocument();
+    const refusal = await screen.findByRole("alert");
+    expect(refusal).toHaveTextContent(text);
+    expect(refusal).toHaveFocus();
+    await waitFor(() => expect(screen.queryByLabelText(/26\/12\/2026/)).toBeNull());
+    expect(refusal).toBeInTheDocument();
+    await record();
+    expect(await screen.findByText("Choose the date, or Not sure")).toBeInTheDocument();
+    expect(sent()).toHaveLength(1);
+    post = () => ({ id: "m1", replayed_at: null });
     await userEvent.click(screen.getByLabelText("Not sure"));
-    expect(screen.queryByText(/only 1 piece left/)).toBeNull();
+    expect(screen.queryByText(text)).toBeNull();
+    await record();
+    await screen.findByText("Recorded as expired: 1 piece of Yogurt.");
+    expect(sent()[1]).not.toHaveProperty("batch_id");
   });
 
-  it("can be recorded without a date when the dates cannot be read", async () => {
-    const usual = mocked.getMockImplementation()!;
-    mocked.mockImplementation((path, init) => (path.includes("/batches/") ? Promise.reject(new ApiError(500, "internal_error", "x")) : usual(path, init)));
-    show();
+  it("a chosen date that is gone before Record is asked for again", async () => {
+    batches.p1 = [batches.p1[0]];
+    const view = show();
     await scan("1001");
     await form("Yogurt");
-    expect(await screen.findByText(/dates could not be read/)).toBeInTheDocument();
     await userEvent.click(screen.getByLabelText("Expired"));
+    await userEvent.click(await screen.findByLabelText(/26\/12\/2026/));
+    batches.p1 = [];
+    await act(() => view.queryClient.refetchQueries({ queryKey: ["stock", "batches"] }));
     await record();
-    await waitFor(() => expect(sent()).toHaveLength(1));
-    expect(sent()[0]).not.toHaveProperty("batch_id");
+    expect(await screen.findByText("Choose the date, or Not sure")).toBeInTheDocument();
+    expect(sent()).toEqual([]);
+  });
+
+  describe("when the dates cannot be read", () => {
+    let down: boolean;
+    beforeEach(() => {
+      down = true;
+      const usual = mocked.getMockImplementation()!;
+      mocked.mockImplementation((path, init) => (down && path.includes("/batches/") ? Promise.reject(new ApiError(0, "network_error", "x")) : usual(path, init)));
+    });
+    const start = async (code = "1001", name = "Yogurt") => {
+      show();
+      await scan(code);
+      await form(name);
+      await screen.findByText(/dates could not be read/);
+      await userEvent.click(screen.getByLabelText("Expired"));
+    };
+
+    it("nothing is recorded without a date unless the clerk says so", async () => {
+      await start();
+      await record();
+      expect(await screen.findByText("Choose the date, or Not sure")).toBeInTheDocument();
+      expect(sent()).toEqual([]);
+      await userEvent.click(screen.getByLabelText("Not sure"));
+      await record();
+      await waitFor(() => expect(sent()).toHaveLength(1));
+      expect(sent()[0]).not.toHaveProperty("batch_id");
+    });
+
+    it("they are read again on Record, and asked for", async () => {
+      await start();
+      down = false;
+      await record();
+      expect(await screen.findByLabelText(/26\/12\/2026/)).toBeInTheDocument();
+      expect(screen.getByText("Choose the date, or Not sure")).toBeInTheDocument();
+      expect(sent()).toEqual([]);
+    });
+
+    it("a product without dates is then recorded at once", async () => {
+      await start("2002", "Soap");
+      down = false;
+      await record();
+      await screen.findByText("Recorded as expired: 1 piece of Soap.");
+    });
+
+    it("they are read again when the connection is back", async () => {
+      await start();
+      down = false;
+      act(() => {
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      });
+      expect(await screen.findByLabelText(/26\/12\/2026/)).toBeInTheDocument();
+    });
+  });
+
+  it("stores the reason in the shop's language, whatever the page speaks", async () => {
+    const arabic = { me: { id: "u1", username: "m", display_name: "Mona", role: "clerk", permissions: CLERK, store: { ...STORE, default_locale: "ar" } } };
+    renderAt("/stock/waste", routes, CLERK, arabic);
+    await damagedSoap("Leaking");
+    await record();
+    await waitFor(() => expect(sent()[0]).toMatchObject({ movement_type: "damaged", reason: "يتسرّب" }));
+    await damagedSoap("Other");
+    await userEvent.type(screen.getByLabelText("What happened to it?"), "Fell down");
+    await record();
+    await waitFor(() => expect(sent()[1]).toMatchObject({ reason: "Fell down" }));
+  });
+
+  it("opens with the product that the stock page sends along, once", async () => {
+    const view = renderAt("/else", routes, CLERK);
+    await act(() => view.router.navigate("/stock/waste", { state: { product: { id: "p2", sku: "SOAP", name: { en: "Soap" }, unit_type: "each" } } }));
+    expect(await form("Soap")).toBeInTheDocument();
+    expect(screen.getByLabelText("How many pieces")).toHaveValue("");
+    expect(view.router.state.location.state).toBeNull();
   });
 
   it("a code from memory is asked about again before anything is recorded", async () => {

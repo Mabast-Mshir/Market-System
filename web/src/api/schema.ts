@@ -812,7 +812,10 @@ export interface paths {
         /** List Markdowns */
         get: operations["list_markdowns_api_markdowns_get"];
         put?: never;
-        /** Create Markdown */
+        /**
+         * Create Markdown
+         * @description A request sent again with the same key answers the stickers made the first time.
+         */
         post: operations["create_markdown_api_markdowns_post"];
         delete?: never;
         options?: never;
@@ -4485,6 +4488,11 @@ export interface components {
         MarkdownIn: {
             /** Batch Id */
             batch_id?: string | null;
+            /**
+             * Idempotency Key
+             * Format: uuid
+             */
+            idempotency_key: string;
             /** Label Count */
             label_count: number;
             /** Price */
@@ -4500,6 +4508,59 @@ export interface components {
             reason: string;
             /** Use By */
             use_by?: string | null;
+        };
+        /** MarkdownMadeOut */
+        MarkdownMadeOut: {
+            /** Batch Id */
+            batch_id: string | null;
+            /** Cancelled At */
+            cancelled_at: string | null;
+            /** Cancelled By */
+            cancelled_by: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Created By
+             * Format: uuid
+             */
+            created_by: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Label Count */
+            label_count: number;
+            /** Original Minor */
+            original_minor: number;
+            /** Price Minor */
+            price_minor: number;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity Grams */
+            quantity_grams: number | null;
+            /** Reason */
+            reason: string;
+            /** Replayed At */
+            replayed_at: string | null;
+            /** Shelf Price Minor */
+            shelf_price_minor: number;
+            /** Sold */
+            sold: number;
+            /** Unit Type */
+            unit_type: string;
+            /** Unsold */
+            unsold: number;
+            /** Use By */
+            use_by: string | null;
+            /** Voided */
+            voided: number;
         };
         /**
          * MarkdownOut
@@ -9266,7 +9327,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MarkdownOut"];
+                    "application/json": components["schemas"]["MarkdownMadeOut"];
                 };
             };
             /** @description Validation Error */

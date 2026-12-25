@@ -43,6 +43,7 @@ export const SIGNS: Record<MovementType, 1 | -1 | 0> = {
 
 export type AdjustableType = keyof typeof ADJUSTMENT_PERMISSIONS;
 
+/** What the stock page's form records. Waste is left to its own page, which asks for the date. */
 export function adjustableTypes(can: (permission: string) => boolean): AdjustableType[] {
-  return (Object.keys(ADJUSTMENT_PERMISSIONS) as AdjustableType[]).filter((t) => can(ADJUSTMENT_PERMISSIONS[t]));
+  return (Object.keys(ADJUSTMENT_PERMISSIONS) as AdjustableType[]).filter((t) => ADJUSTMENT_PERMISSIONS[t] === "stock.adjust" && can(ADJUSTMENT_PERMISSIONS[t]));
 }

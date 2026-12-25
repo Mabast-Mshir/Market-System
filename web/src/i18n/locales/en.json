@@ -542,7 +542,8 @@
     "total_one": "Value of this {{count}} product: {{value}}",
     "total_other": "Value of these {{count}} products: {{value}}",
     "totalUnknown_one": "No total: the value of {{count}} product is not known.",
-    "totalUnknown_other": "No total: the value of {{count}} products is not known."
+    "totalUnknown_other": "No total: the value of {{count}} products is not known.",
+    "toWaste": "Record waste"
   },
   "users": {
     "title": "Users",
@@ -1563,12 +1564,12 @@
       "tooHeavy": "Only {{left}} left: that is not enough for one sticker",
       "onStickers": "{{on}} of {{of}} already have stickers.",
       "stillFree": "Still without a sticker: {{left}}.",
-      "noneFree": "Print them again from the list below if they are lost.",
       "pastDate": "These goods are past their date. Throw them away.",
-      "maybe": "No answer from the server. The stickers may have been made: look at the list below before you try again.",
+      "maybe": "No answer from the server. The stickers may have been made. Send it again to find out: they are not made twice. Until then nothing can be changed.",
       "backToExpiry": "Back to the expiry dates",
       "countMost_one": "At most {{count}} sticker",
-      "countMost_other": "At most {{count}} stickers"
+      "countMost_other": "At most {{count}} stickers",
+      "allHave": "All {{of}} already have stickers. If they are lost, print them again from the list below. If you cancelled some, try again."
     }
   },
   "customers": {
@@ -2483,8 +2484,8 @@
     "which": "Which date is on it?",
     "whichNeeded": "Choose the date, or Not sure",
     "notSure": "Not sure",
-    "datesFailed": "The dates could not be read. You can record it without a date.",
-    "batchShort": "Nothing was recorded: only {{left}} left with this date.",
+    "datesFailed": "The dates could not be read. Try again, or choose Not sure.",
+    "batchShort": "Nothing was recorded: only {{left}} left with this date. Choose the date again, or Not sure.",
     "reason": "Reason",
     "reasonHint": "For example: fell from the shelf",
     "reasonNeeded": "Say what happened",
@@ -2506,6 +2507,15 @@
     },
     "visit": "Recorded in this visit",
     "again": "It had been recorded before",
-    "restored": "You were signed out before this was recorded. What you typed is still here."
+    "restored": "You were signed out before this was recorded. What you typed is still here.",
+    "cause": {
+      "broken": "Broken",
+      "leaking": "Leaking",
+      "torn": "Torn packaging",
+      "warm": "Not kept cold",
+      "other": "Other"
+    },
+    "otherReason": "What happened to it?",
+    "batchGone": "Nothing was recorded: none are left with this date. Choose the date again, or Not sure."
   }
 }

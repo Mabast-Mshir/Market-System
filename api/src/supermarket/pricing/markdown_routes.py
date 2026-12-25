@@ -41,6 +41,11 @@ class MarkdownOut(BaseModel):
     unsold: int
 
 
+class MarkdownMadeOut(MarkdownOut):
+    # When it was first made, if this request was a repeat and made nothing new.
+    replayed_at: datetime | None
+
+
 class MarkdownPageOut(BaseModel):
     items: list[MarkdownOut]
     next_cursor: str | None
@@ -67,15 +72,19 @@ class CancelOut(BaseModel):
 
 
 def markdown_out(md: Markdown, counts: Counts, use_by: date | None) -> MarkdownOut:
-    data = {c.key: getattr(md, c.key) for c in Markdown.__table__.columns}
+    keys = {"idempotency_key", "request_hash"}
+    data = {c.key: getattr(md, c.key) for c in Markdown.__table__.columns if c.key not in keys}
     data["use_by"] = use_by  # of its batch as it is now, if it was made from one
     return MarkdownOut(**data, sold=counts.sold, voided=counts.voided, unsold=counts.unsold)
 
 
 @router.post("", status_code=201)
-def create_markdown(body: MarkdownIn, ctx: CreateCtx) -> MarkdownOut:
-    md = service.create_markdown(ctx, body)
-    return markdown_out(md, service.counts_of(ctx.session, md.id), md.use_by)
+def create_markdown(body: MarkdownIn, ctx: CreateCtx) -> MarkdownMadeOut:
+    """A request sent again with the same key answers the stickers made the first time."""
+    md, created = service.create_markdown(ctx, body)
+    use_by = service.use_by_now(ctx.session, [md])[md.id]
+    out = markdown_out(md, service.counts_of(ctx.session, md.id), use_by)
+    return MarkdownMadeOut(**dict(out), replayed_at=None if created else md.created_at)
 
 
 @router.get("")

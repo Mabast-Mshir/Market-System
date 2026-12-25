@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 import pytest
-from factories import make_pin_user, make_store, make_till, make_user, system_ctx
+from factories import make_pin_user, make_store, make_till, make_user, system_ctx, without_ids
 from fastapi import Depends
 from sqlalchemy import select
 
@@ -199,9 +199,9 @@ def test_authorize_never_leaks_the_pin(db, clock, world):
     store, till, cashier, sup = world
     ctx = till_ctx(db, clock, store, till, cashier)
     err = refused(ctx, approve(pin="5550"), "approval_invalid")
-    assert "5550" not in repr((err.message, err.details, err.args))
+    assert "5550" not in without_ids((err.message, err.details, err.args))
     for row in db.execute(select(AuditLog)).scalars():
-        assert "5550" not in repr((row.before, row.after, row.reason))
+        assert "5550" not in without_ids((row.before, row.after, row.reason))
 
 
 def test_approval_http_wrong_pin_is_403_without_pin_in_body(client, db, clock, world):
@@ -219,7 +219,7 @@ def test_approval_http_wrong_pin_is_403_without_pin_in_body(client, db, clock, w
     assert r.status_code == 403 and r.json()["error"]["code"] == "approval_required"
     r = client.post("/api/_guarded", json={"username": "sue", "pin": "7777"})
     assert r.status_code == 403 and r.json()["error"]["code"] == "approval_invalid"
-    assert "7777" not in r.text
+    assert "7777" not in without_ids(r.text)
     r = client.post("/api/_guarded", json={"username": "sue", "pin": PIN})
     assert r.json() == {"approved_by": str(sup.id)}
 

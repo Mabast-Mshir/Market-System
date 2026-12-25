@@ -104,10 +104,15 @@ test("manager records opening balance +24 then damaged -2: stock shows 22", asyn
   await expect(drawer.getByRole("status")).toContainText("Adjustment recorded");
   await expect(page.getByRole("row", { name: /EGG-12/ }).locator(".num").first()).toHaveText("24");
 
-  await drawer.getByLabel("Type").selectOption({ label: "Damaged" });
-  await drawer.getByLabel("Quantity").fill("2");
-  await drawer.getByLabel("Reason").fill("Dropped on delivery");
-  await drawer.getByRole("button", { name: "Record adjustment" }).click();
+  // damaged goods have a page of their own, which opens with the product
+  await drawer.getByRole("link", { name: "Record waste" }).click();
+  await page.getByLabel("How many pieces").fill("2");
+  await page.getByLabel("Damaged").check();
+  await page.getByLabel("Broken").check();
+  await page.getByRole("button", { name: "Record", exact: true }).click();
+  await expect(page.getByText(/^Recorded as damaged: 2 pieces of/)).toBeVisible();
+  await nav(page, "Stock").click();
+  await page.getByRole("button", { name: "EGG-12" }).click();
   await expect(page.getByRole("row", { name: /EGG-12/ }).locator(".num").first()).toHaveText("22");
   await expect(drawer.getByRole("row", { name: /Opening balance/ })).toContainText("+24");
   await expect(drawer.getByRole("row", { name: /Damaged/ })).toContainText("-2");

@@ -31,6 +31,9 @@ class Markdown(Base):
     created_at: Mapped[datetime]
     cancelled_at: Mapped[datetime | None]
     cancelled_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    # Null for those made before migration 0036.
+    idempotency_key: Mapped[UUID | None] = mapped_column(unique=True)
+    request_hash: Mapped[str | None]
 
 
 class MarkdownLabel(Base):

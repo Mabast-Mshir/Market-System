@@ -10,6 +10,7 @@ from factories import (
     make_user,
     pin_login,
     system_ctx,
+    without_ids,
 )
 from fastapi import Depends
 from sqlalchemy import select
@@ -374,7 +375,7 @@ def test_set_pin_audit_has_no_pin(db, clock):
     row = db.execute(select(AuditLog).where(AuditLog.action == "user.set_pin")).scalars().one()
     assert row.entity_id == str(target.id)
     dumped = json.dumps([row.before, row.after, row.reason, row.entity_id, row.actor_label])
-    assert "7351" not in dumped and target.pin_hash not in dumped
+    assert "7351" not in without_ids(dumped) and target.pin_hash not in dumped
 
 
 def test_set_pin_revokes_the_users_sessions_and_audits_the_count(client, db, clock):

@@ -143,7 +143,7 @@ export function ExpiryPage() {
         {waiting ? notice(waiting) : (
           <div className="expiry-item__actions">
             {b.days_left >= 0 && can("markdowns.create") && (
-              <Link className="btn btn--tall" to="/labels/markdowns" state={{ batch: b }} aria-label={t("expiry.reduceNamed", { name, date })}>{t("expiry.reduce")}</Link>
+              <Link className="btn btn--tall" to="/labels/markdowns" state={{ batch: { ...b, value_minor: null } }} aria-label={t("expiry.reduceNamed", { name, date })}>{t("expiry.reduce")}</Link>
             )}
             {can("stock.record_waste") && (
               <button type="button" className="btn btn--tall" aria-label={t("expiry.throwAwayNamed", { name, date })} onClick={() => { setSaid(null); setOpen({ batch: b, before: null }); }}>

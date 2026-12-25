@@ -31,7 +31,7 @@ from test_batches import deliver, move, on_hand, remaining, world  # noqa: F401 
 from test_delivery_corrections import correct, corrector, delivered, posted_line
 from test_goods_in import world as supplied  # noqa: F401 - a fixture
 from test_goods_in_concurrency import seller, shop  # noqa: F401 - shop is a fixture
-from test_markdowns import clerk_ctx, ok_scan
+from test_markdowns import clerk_ctx, make, ok_scan
 from test_purchase_orders import beside, committed, ok  # noqa: F401 - committed is a fixture
 from test_returns import refund, staff
 from test_sales import add, cash, complete, product, setup
@@ -45,7 +45,7 @@ from supermarket.checkout import sale_service
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.errors import Conflict, ValidationFailed
 from supermarket.pricing import markdown_service as markdowns
-from supermarket.pricing.markdown_models import MarkdownLabel
+from supermarket.pricing.markdown_models import Markdown, MarkdownLabel
 from supermarket.stock import service
 from supermarket.stock.ledger_check import verify_ledger
 from supermarket.stock.models import (
@@ -373,9 +373,8 @@ def stick(db, clock, store, p, batch, count=1, **extra):
     """Stickers from a batch, made by a stock clerk: (the markdown, their codes)."""
     ctx = clerk_ctx(db, clock, store)
     sent = {"price": "1.00", "reason": "near date"} | extra
-    md = markdowns.create_markdown(
-        ctx, markdowns.MarkdownIn(product_id=p.id, batch_id=batch, label_count=count, **sent)
-    )
+    sent |= {"product_id": p.id, "batch_id": batch, "label_count": count}
+    md, _ = markdowns.create_markdown(ctx, markdowns.MarkdownIn(**sent, idempotency_key=uuid4()))
     codes = db.scalars(
         select(MarkdownLabel.code)
         .where(MarkdownLabel.markdown_id == md.id)
@@ -494,7 +493,7 @@ def test_sticker_count_capped_by_the_batch(till, db, clock, client_as):
     sent = {"product_id": str(p.id), "price": "1.00", "reason": "r", "batch_id": str(late)}
 
     def post(count, **extra):
-        return clerk.post("/api/markdowns", json=sent | {"label_count": count} | extra)
+        return make(clerk, sent | {"label_count": count} | extra)
 
     refused = error(post(4), 409, "batch_short")
     assert refused["details"] == {"batch_id": str(late), "remaining": 3, "on_stickers": 0}
@@ -519,6 +518,26 @@ def test_sticker_count_capped_by_the_batch(till, db, clock, client_as):
     made(post(1, batch_id=None))
 
 
+def test_stickers_asked_for_again_are_the_same_ones(till, db, clock, client_as):
+    client, store, p, _, late = till
+    clerk = client_as("stock_clerk")
+    sent = {"product_id": str(p.id), "price": "1.00", "reason": "r", "batch_id": str(late)}
+    sent |= {"label_count": 2, "idempotency_key": str(uuid4())}
+    first = made(make(clerk, sent))
+    # neither the cap, the price nor the date is judged again: it was done
+    clock.set(datetime.combine(LATER + timedelta(days=3), datetime.min.time(), UTC))
+    clerk = client_as("stock_clerk")  # the first one's session has ended
+    again = made(make(clerk, sent))
+    assert_replay(again, first)
+    assert len(audits(db, "markdown.create")) == 1
+    for changed in ({"label_count": 1}, {"price": "0.90"}, {"batch_id": None}):
+        error(make(clerk, sent | changed), 409, "idempotency_conflict")
+    unkeyed = {k: v for k, v in sent.items() if k != "idempotency_key"}
+    assert clerk.post("/api/markdowns", json=unkeyed).status_code == 422
+    listed = ok(clerk.get("/api/markdowns"))["items"]
+    assert [m["id"] for m in listed] == [first["id"]] and "replayed_at" not in listed[0]
+
+
 def test_no_stickers_of_expired_goods(till, db, clock, client_as):
     """The business day ends at 04:00 in Baghdad, which is 01:00 UTC."""
     _, store, p, ctx, _ = till
@@ -528,10 +547,15 @@ def test_no_stickers_of_expired_goods(till, db, clock, client_as):
     assert refused.value.code == "already_expired"
     assert refused.value.details == {"expiry_date": day(-1).isoformat()}
     of_today, codes = stick(db, clock, store, p, today, 2)
-    undated = markdowns.create_markdown(
+    undated, _ = markdowns.create_markdown(
         clerk_ctx(db, clock, store),
         markdowns.MarkdownIn(
-            product_id=p.id, price="1.00", reason="r", label_count=1, use_by=day(-1)
+            product_id=p.id,
+            price="1.00",
+            reason="r",
+            label_count=1,
+            use_by=day(-1),
+            idempotency_key=uuid4(),
         ),
     )
 
@@ -558,10 +582,15 @@ def test_stickers_show_the_current_date_of_their_batch(supplied, db, clock):  # 
     mar, feb = "2027-03-10", "2027-02-10"
     receipt, row = delivered(manager, acme, milk, 5, expiry_date=mar)
     moved, _ = stick(db, clock, store, milk, UUID(row["batch_id"]), 2)
-    typed = markdowns.create_markdown(
+    typed, _ = markdowns.create_markdown(
         clerk_ctx(db, clock, store),
         markdowns.MarkdownIn(
-            product_id=milk.id, price="1.00", reason="r", label_count=1, use_by=SOON
+            product_id=milk.id,
+            price="1.00",
+            reason="r",
+            label_count=1,
+            use_by=SOON,
+            idempotency_key=uuid4(),
         ),
     )
 
@@ -700,36 +729,58 @@ def test_waste_is_judged_after_the_till_sold_from_the_batch(shop, app_engine, cl
         assert beside(app_engine, s, waste) == ["batch_short"]
 
 
-def test_two_clerks_cannot_both_take_the_last_stickers(
-    committed,  # noqa: F811
-    app_engine,
-    owner_engine,
-    clock,
-):
+@pytest.fixture
+def reducing(committed, app_engine, owner_engine, clock):  # noqa: F811
+    """Asks for three stickers of a batch of five, on any session."""
     ids = posted_line(app_engine, clock, committed, 5, expiry_date="2027-01-10")
     batch = batch_of(app_engine, ids)
     with Session(owner_engine) as s:
         store = s.get(Store, committed["store"])
-        set_price(s, clock, store, s.get(service.Product, committed["product"]), "2.00")
-        user = make_user(s, clock, store, role_code="stock_clerk")
-        user_id = user.id
+        for product_id in committed["products"]:
+            set_price(s, clock, store, s.get(service.Product, product_id), "2.00")
+        user_id = make_user(s, clock, store, role_code="stock_clerk").id
         s.commit()
 
-    def reduce(session):
-        ctx = full_ctx(session, clock, committed["store"])
-        ctx = dataclasses.replace(ctx, actor=dataclasses.replace(ctx.actor, user_id=user_id))
-        body = markdowns.MarkdownIn(
-            product_id=committed["product"],
-            price="1.00",
-            reason="r",
-            label_count=3,
-            batch_id=batch,
-        )
-        return markdowns.create_markdown(ctx, body).label_count
+    def reduce(key=None, **changes):
+        sent = {"product_id": committed["product"], "batch_id": batch, "label_count": 3}
+        sent |= {"price": "1.00", "reason": "r", "idempotency_key": key or uuid4()} | changes
 
+        def run(session):
+            ctx = full_ctx(session, clock, committed["store"])
+            ctx = dataclasses.replace(ctx, actor=dataclasses.replace(ctx.actor, user_id=user_id))
+            md, created = markdowns.create_markdown(ctx, markdowns.MarkdownIn(**sent))
+            return md.id, created
+
+        return run
+
+    return reduce
+
+
+def test_two_clerks_cannot_both_take_the_last_stickers(reducing, app_engine):
     with Session(app_engine) as s:
-        assert reduce(s) == 3
-        assert beside(app_engine, s, reduce) == ["batch_short"]
+        assert reducing()(s)[1]
+        assert beside(app_engine, s, reducing()) == ["batch_short"]
+
+
+@pytest.mark.parametrize("changes", [{}, {"batch_id": None}])
+def test_the_same_stickers_asked_for_twice_at_once_are_one_set(reducing, app_engine, changes):
+    """Of a batch, whose stock lock makes the second wait, and without one."""
+    run = reducing(uuid4(), **changes)
+    with Session(app_engine) as s:
+        made_id, _ = run(s)
+        assert beside(app_engine, s, run) == [(made_id, False)]
+    with Session(app_engine) as s:
+        labels = select(func.count()).where(MarkdownLabel.markdown_id == made_id)
+        assert s.scalar(labels) == 3
+        assert s.scalar(select(func.count()).select_from(Markdown)) == 1
+
+
+def test_one_key_at_once_for_stickers_of_two_products(reducing, committed, app_engine):  # noqa: F811
+    key, other = uuid4(), committed["products"][1]
+    with Session(app_engine) as s:
+        reducing(key)(s)
+        late = reducing(key, product_id=other, batch_id=None)
+        assert beside(app_engine, s, late) == ["idempotency_conflict"]
 
 
 def test_a_sticker_sold_while_its_batch_is_corrected(committed, app_engine, clock):  # noqa: F811
@@ -779,8 +830,8 @@ def test_expiry_works_on_the_apps_own_sessions(
         assert_replay(made(adjusting(client, product_id, -2, key=key, batch_id=batch)), first)
         error(adjusting(client, product_id, -4, batch_id=batch), 409, "batch_short")
         sent = {"product_id": str(product_id), "price": "1.00", "reason": "r", "batch_id": batch}
-        assert made(client.post("/api/markdowns", json=sent | {"label_count": 3}))["unsold"] == 3
-        error(client.post("/api/markdowns", json=sent | {"label_count": 1}), 409, "batch_short")
+        assert made(make(client, sent | {"label_count": 3}))["unsold"] == 3
+        error(make(client, sent | {"label_count": 1}), 409, "batch_short")
         ok(client.put("/api/settings/checkout", json={"expiry_alert_days": 1}))
         assert ok(client.get(f"{URL}/count")) == {"count": 0, "days": 1}
     with Session(owner_engine) as s:

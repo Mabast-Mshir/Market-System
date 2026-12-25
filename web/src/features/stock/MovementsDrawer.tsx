@@ -1,6 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { StackTable } from "../../components/StackTable";
@@ -8,7 +9,9 @@ import { formatUnitCost } from "../../lib/cost";
 import { apiErrorText } from "../../lib/errors";
 import { displayQuantity } from "./display";
 import { AdjustmentForm } from "./AdjustmentForm";
+import { WASTE } from "./expiry";
 import type { Balance, Movement, MovementPage } from "./types";
+import type { WasteProduct } from "./WastePage";
 
 export function MovementsDrawer({ product, onClose }: { product: Balance; onClose: () => void }) {
   const { t, i18n } = useTranslation();
@@ -54,6 +57,13 @@ export function MovementsDrawer({ product, onClose }: { product: Balance; onClos
         </h2>
         <button ref={closeRef} type="button" className="btn" onClick={onClose}>{t("stock.drawer.close")}</button>
       </div>
+      {can("stock.record_waste") && (
+        <p>
+          <Link className="btn" to={WASTE} state={{ product: { id: product.product_id, sku: product.sku, name: { [store.default_locale]: product.name }, unit_type: product.unit_type } satisfies WasteProduct }}>
+            {t("stock.toWaste")}
+          </Link>
+        </p>
+      )}
       <AdjustmentForm product={product} />
       <h3>{t("stock.drawer.title")}</h3>
       {query.isError && <p role="alert" className="form-error">{apiErrorText(query.error)}</p>}

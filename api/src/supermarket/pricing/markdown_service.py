@@ -10,6 +10,8 @@ that is corrected later, and selling one draws that batch first. No more sticker
 batch still holds, and none once it has expired.
 """
 
+import hashlib
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -18,12 +20,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StrictInt
 from sqlalchemy import func, select, text, tuple_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from supermarket.audit import service as audit
 from supermarket.auth.permissions import Permission
 from supermarket.catalogue.barcodes import gtin_check_digit
 from supermarket.catalogue.models import Product
+from supermarket.catalogue.service import constraint_name
 from supermarket.checkout import rules
 from supermarket.checkout.free_text import refuse_card_text
 from supermarket.checkout.settings_service import get_checkout_settings
@@ -44,6 +48,7 @@ LABELS_MAX = 200
 REASON_MAX = 200
 WEIGHT_MAX_G = 100_000
 PAGE_SIZE = 50
+MARKDOWN_KEY = "markdowns_idempotency_key_key"
 
 
 class MarkdownIn(BaseModel):
@@ -56,6 +61,7 @@ class MarkdownIn(BaseModel):
     batch_id: UUID | None = None
     reason: str
     label_count: StrictInt
+    idempotency_key: UUID
 
 
 @dataclass(frozen=True)
@@ -182,11 +188,10 @@ def _use_by(ctx: Ctx, body: MarkdownIn) -> date | None:
 
 
 def _check_batch_holds(ctx: Ctx, product_id: UUID, batch_id: UUID, wanted: int) -> None:
-    """Lock the product's stock, then refuse unless the batch holds `wanted` base units besides
-    those already on stickers that can still sell. The lock lasts until the commit: a second
-    clerk waits and then counts these stickers too."""
+    """Refuse unless the batch holds `wanted` base units besides those already on stickers that
+    can still sell. The caller has locked the product's stock until its commit: a second clerk
+    waits and then counts these stickers too."""
     session, store_id = ctx.session, _store_id(ctx)
-    lock_stock(ctx, [product_id])
     batch = chosen_batch(session, store_id, product_id, batch_id)
     stickers = session.execute(
         select(Markdown.batch_id, func.sum(func.coalesce(Markdown.quantity_grams, 1)))
@@ -206,8 +211,29 @@ def _check_batch_holds(ctx: Ctx, product_id: UUID, batch_id: UUID, wanted: int) 
         raise batch_short(batch, on_stickers=on_stickers)
 
 
-def create_markdown(ctx: Ctx, body: MarkdownIn) -> Markdown:
+def _made(ctx: Ctx, key: UUID, request_hash: str) -> Markdown | None:
+    """The markdown a request with this key already made, if there is one."""
+    found = ctx.session.scalar(
+        select(Markdown)
+        .where(Markdown.idempotency_key == key)
+        .execution_options(populate_existing=True)
+    )
+    if found is not None and found.request_hash != request_hash:
+        raise Conflict("This key was used for other stickers", code="idempotency_conflict")
+    return found
+
+
+def create_markdown(ctx: Ctx, body: MarkdownIn) -> tuple[Markdown, bool]:
+    """Returns the markdown, and whether this request made it: one sent again with the same key
+    gets the one made the first time, and False, whatever has changed since."""
     session = ctx.session
+    sent = body.model_dump(mode="json", exclude={"idempotency_key"})
+    # The store is part of it: a key of another store is another request.
+    hashed = json.dumps([str(_store_id(ctx)), sent], sort_keys=True)
+    request_hash = hashlib.sha256(hashed.encode()).hexdigest()
+    key = body.idempotency_key
+    if (early := _made(ctx, key, request_hash)) is not None:
+        return early, False
     store = get_store(session, _store_id(ctx))
     product = session.get(Product, body.product_id)
     if product is None:
@@ -262,6 +288,9 @@ def create_markdown(ctx: Ctx, body: MarkdownIn) -> Markdown:
         )
     codes = _new_codes(session, settings.markdown_prefix, body.label_count)
     if body.batch_id is not None:  # last: from here on the tills wait for the product
+        lock_stock(ctx, [product.id])
+        if (raced := _made(ctx, key, request_hash)) is not None:  # committed while we waited
+            return raced, False
         _check_batch_holds(ctx, product.id, body.batch_id, body.label_count * (grams or 1))
     md = Markdown(
         store_id=store.id,
@@ -277,9 +306,19 @@ def create_markdown(ctx: Ctx, body: MarkdownIn) -> Markdown:
         label_count=body.label_count,
         created_by=_user(ctx),
         created_at=now,
+        idempotency_key=key,
+        request_hash=request_hash,
     )
-    session.add(md)
-    session.flush()
+    try:
+        with session.begin_nested():
+            session.add(md)
+    except IntegrityError as exc:
+        # Without a batch nothing waits for the twin but the key itself.
+        if constraint_name(exc) != MARKDOWN_KEY:
+            raise
+        twin = _made(ctx, key, request_hash)
+        assert twin is not None  # it has just refused ours
+        return twin, False
     for code in codes:
         session.add(MarkdownLabel(markdown_id=md.id, code=code))
     session.flush()
@@ -291,7 +330,7 @@ def create_markdown(ctx: Ctx, body: MarkdownIn) -> Markdown:
         after=snapshot(md) | {"sku": product.sku},
         reason=reason,
     )
-    return md
+    return md, True
 
 
 def get_markdown(session: Session, store_id: UUID, markdown_id: UUID) -> Markdown:

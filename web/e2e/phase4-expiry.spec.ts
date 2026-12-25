@@ -193,7 +193,7 @@ test("the morning round: thrown away once, reduced, and sold from that batch", a
   await expect(phone.getByLabel("How many pieces")).toHaveValue("1");
   await phone.getByLabel("Damaged").check();
   await phone.getByRole("group", { name: "Which date is on it?" }).getByRole("radio").first().check(); // today's: the earliest first
-  await phone.getByLabel("Reason").fill("Fell down");
+  await phone.getByLabel("Broken").check();
   await narrow(phone);
   await phone.getByRole("button", { name: "Record", exact: true }).click();
   await expect(phone.getByText(`Recorded as damaged: 1 piece of ${YOG.name}.`)).toBeVisible();
@@ -206,7 +206,7 @@ test("the morning round: thrown away once, reduced, and sold from that batch", a
   const ids = `('${cream}','${yog}')`;
   expect(sql(`select p.sku, m.movement_type, m.quantity_delta, m.reason from stock_movements m join products p on p.id = m.product_id
       where m.product_id in ${ids} and m.movement_type <> 'received' order by m.occurred_at, m.id`))
-    .toBe(["X-CREAM|expired|-5|Past its date", "X-YOG|sold|-1|", "X-YOG|damaged|-1|Fell down"].join("\n"));
+    .toBe(["X-CREAM|expired|-5|Past its date", "X-YOG|sold|-1|", "X-YOG|damaged|-1|Broken"].join("\n"));
   expect(sql(`select p.sku, b.expiry_date, b.quantity_remaining from stock_batches b join products p on p.id = b.product_id where b.product_id in ${ids} order by 1, 2`))
     .toBe([`X-CREAM|${day(-2)}|0`, `X-YOG|${day(0)}|1`, `X-YOG|${day(1)}|7`].join("\n"));
   expect(sql(`select p.sku, b.quantity from stock_balances b join products p on p.id = b.product_id where b.product_id in ${ids} order by 1`))

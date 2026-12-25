@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { useLocation, useNavigate } from "react-router-dom";
 import { apiFetch } from "../../api/client";
 import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
@@ -20,34 +21,41 @@ import { hardlyRight, looksScanned, remember } from "../goods-in/lines";
 import { useWords } from "../goods-in/words";
 import type { UnitType } from "../products/types";
 import { inDigits, inWords, WASTE } from "./expiry";
-import { KindChoice, type WasteKind } from "./KindChoice";
 import { MAX_DELTA } from "./permissions";
 import { baseUnitsText, parseBaseUnits } from "./quantity";
 import type { Adjustment } from "./stockAdjustKey";
 import type { BalancePage } from "./types";
 import { useAdjustment } from "./useAdjustment";
+import { NO_WHY, reasonOf, WasteReason, type WasteKind, type Why } from "./WasteReason";
 
 type Batch = components["schemas"]["OpenBatchOut"];
-type Product = { id: string; sku: string; name: Record<string, string>; unit_type: UnitType };
+/** The stock page sends one along in the history entry. */
+export type WasteProduct = { id: string; sku: string; name: Record<string, string>; unit_type: UnitType };
 type Draft = {
-  product: Product;
+  product: WasteProduct;
   quantity: string;
-  kind: WasteKind | null;
+  why: Why;
   /** null: not said yet; "": the clerk is not sure. */
   batch: string | null;
-  reason: string;
+  /** The date has to be said (again), whatever is known of the batches by now: the one that was
+   *  chosen had too little left. */
+  asked: boolean;
   /** Codes of it that only this browser says the meaning of, and what the server says instead. */
   memory: Remembered[];
   differs: string[];
 };
-type Done = { key: string; product: Product; units: number; kind: WasteKind; date: string | null; again: boolean };
+type Done = { key: string; product: WasteProduct; units: number; kind: WasteKind; date: string | null; again: boolean };
 type Kept = { draft: Draft | null; unsure: Adjustment | null; done: readonly Done[]; lost: number };
 
 const READ_MS = 15_000;
 /** The list of what was recorded stays short. */
 const SHOWN = 10;
 const read = <T,>(path: string) => apiFetch<T>(path, { signal: timeoutSignal(READ_MS) });
-const READING = { staleTime: 0, retry: false, networkMode: "always" } as const;
+const READING = { staleTime: 0, retry: false, networkMode: "always", refetchOnReconnect: true } as const;
+
+const opened = (product: WasteProduct, over: Partial<Draft> = {}): Draft => ({
+  product, quantity: "", why: NO_WHY, batch: null, asked: false, memory: [], differs: [], ...over,
+});
 
 /** Broken or expired goods found in the shop: scan, count, say which date is on them, record. */
 export function WastePage() {
@@ -63,14 +71,24 @@ export function WastePage() {
   useEffect(() => {
     if (kept) forgetUnsavedWork();
   }, [kept]);
-  const [draft, setDraft] = useState<Draft | null>(kept?.draft ?? null);
+  const { state, pathname } = useLocation();
+  const navigate = useNavigate();
+  const [draft, setDraft] = useState<Draft | null>(() => {
+    const product = (state as { product?: WasteProduct } | null)?.product;
+    return kept?.draft ?? (product ? opened(product) : null);
+  });
+  useEffect(() => {
+    if (state) void navigate(pathname, { replace: true, state: null }); // going back must not open it again
+  }, []);
   const [done, setDone] = useState<readonly Done[]>(kept?.done ?? []);
   const [said, setSaid] = useState("");
   const [tried, setTried] = useState<object | null>(null);
   const [doubt, setDoubt] = useState<{ title: string; text: string; body: Adjustment } | null>(null);
   const [scans, setScans] = useState<{ waiting: readonly Scanned[]; open: number }>({ waiting: [], open: 0 });
   /** The clerk mostly records several of one kind: the next one starts with the last one's words. */
-  const last = useRef<{ kind: WasteKind | null; reason: Partial<Record<WasteKind, string>> }>({ kind: null, reason: {} });
+  const last = useRef<Why>(NO_WHY);
+  const refusal = useRef<HTMLParagraphElement>(null);
+  const [rereading, setRereading] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const scanner = useRef<HTMLInputElement>(null);
   useFocusInvalid(form, tried);
@@ -92,7 +110,6 @@ export function WastePage() {
   /** Null while it is being counted, or not to be seen. */
   const inStock = stock.data?.items[0]?.quantity ?? null;
 
-  const reasonFor = (kind: WasteKind | null) => (kind === null ? "" : (last.current.reason[kind] ?? (kind === "expired" ? t("waste.expiredReason") : "")));
   const edit = (change: Partial<Draft>) => {
     setTried(null);
     adjustment.reset(); // what the server said was about something else
@@ -101,10 +118,10 @@ export function WastePage() {
   const adjustment = useAdjustment({
     before: kept?.unsure,
     onRecorded: ({ replayed_at }, body) => {
-      const { product } = draft!;
+      const { product, why } = draft!;
       const kind = body.movement_type as WasteKind;
       const units = -body.quantity_delta;
-      last.current = { kind, reason: { ...last.current.reason, [kind]: body.reason } };
+      last.current = why;
       const what = t(`waste.done.${kind}`, { name: words.name(product), quantity: words.amount(units, product.unit_type) });
       setSaid(replayed_at ? `${what} ${alreadyRecorded(replayed_at, store.timezone)}` : what);
       const date = open.find((b) => b.id === body.batch_id)?.expiry_date ?? null;
@@ -115,6 +132,12 @@ export function WastePage() {
     },
   });
   const { unsure, isPending, short } = adjustment;
+  useEffect(() => {
+    if (short === null) return;
+    // The batch may be gone from the list by now, so this is said beside the button.
+    setDraft((d) => d && { ...d, batch: null, asked: true });
+    refusal.current?.focus();
+  }, [adjustment.error]);
 
   /** What was found without a connection is asked about again before anything is recorded. */
   const verify = useMutation({
@@ -133,7 +156,7 @@ export function WastePage() {
       if (differs.length === 0) ask(body);
     },
   });
-  const busy = isPending || verify.isPending;
+  const busy = isPending || verify.isPending || rereading;
 
   const note = scanNote(scans.waiting, scans.open);
   const what = [
@@ -150,15 +173,13 @@ export function WastePage() {
     if (unsure) return { wait: t("waste.first", { name }) };
     const units = found.source === "name" ? null : found.quantity;
     if (!draft) {
-      const { kind } = last.current; // what was just recorded stays in words above the form
-      setTried(null);
+      setTried(null); // what was just recorded stays in words above the form
       adjustment.reset();
       verify.reset();
-      setDraft({
-        product: { id: found.product_id, sku: found.sku, name: found.name, unit_type: found.unit_type },
-        quantity: units === null ? "" : baseUnitsText(units, found.unit_type),
-        kind, batch: null, reason: reasonFor(kind), memory: remember([], found), differs: [],
-      });
+      setDraft(opened(
+        { id: found.product_id, sku: found.sku, name: found.name, unit_type: found.unit_type },
+        { quantity: units === null ? "" : baseUnitsText(units, found.unit_type), why: last.current, memory: remember([], found) },
+      ));
       return true;
     }
     const other = { wait: t("scanBox.waitingFor", { name, other: words.name(draft.product) }) };
@@ -177,24 +198,36 @@ export function WastePage() {
 
   /** The chosen batch may have been sold out since. */
   const batch = draft?.batch === "" || open.some((b) => b.id === draft?.batch) ? draft!.batch : null;
+  /** Never recorded without a date unless there is none, or the clerk is not sure. */
+  const askDate = open.length > 0 || batches.isError || draft?.asked === true || (draft !== null && draft.batch !== null);
+  const reason = draft ? reasonOf(draft.why, store) : "";
   const units = !draft || looksScanned(draft.quantity) ? null : parseBaseUnits(draft.quantity, draft.product.unit_type);
   const faults = {
     quantity: units === null || units < 1 || units > MAX_DELTA,
-    kind: draft?.kind == null,
-    batch: open.length > 0 && batch === null,
-    reason: draft?.reason.trim() === "",
+    batch: askDate && batch === null,
+    reason: reason === "",
   };
   const shown: Partial<typeof faults> = tried ? faults : {};
   /** Until it is known whether to ask for a date, and what is in stock. */
   const reading = batches.isPending || (stock.isPending && stock.isFetching);
 
-  function submit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     if (!draft) return;
     if (unsure) return adjustment.send(unsure);
-    if (Object.values(faults).some(Boolean)) return setTried({});
+    const { batch: undated, ...others } = faults;
+    if (Object.values(others).some(Boolean)) return setTried({});
+    if (undated) {
+      if (!batches.isError) return setTried({});
+      // The dates could not be read before: once more, now that they are needed.
+      setRereading(true);
+      const again = await batches.refetch();
+      if (!mounted.current) return;
+      setRereading(false);
+      if (draft.asked || draft.batch !== null || !again.isSuccess || again.data.length > 0) return setTried({});
+    }
     const body: Adjustment = {
-      product_id: draft.product.id, movement_type: draft.kind!, quantity_delta: -units!, reason: draft.reason.trim(),
+      product_id: draft.product.id, movement_type: draft.why.kind!, quantity_delta: -units!, reason,
       ...(batch ? { batch_id: batch } : {}),
     };
     if (draft.memory.length > 0) verify.mutate({ memory: draft.memory, body });
@@ -243,22 +276,18 @@ export function WastePage() {
                   onChange={(e) => edit({ quantity: e.target.value })} />
               )}
             </Field>
-            <KindChoice
-              value={draft.kind}
-              error={shown.kind ? t("waste.kindNeeded") : undefined}
-              onChange={(kind) => edit({ kind, ...(draft.reason.trim() === reasonFor(draft.kind) ? { reason: reasonFor(kind) } : {}) })}
-            />
+            <WasteReason value={draft.why} tried={tried !== null} onChange={(why) => edit({ why })} />
             {batches.isError && (
               <p role="alert" className="form-error">
                 {t("waste.datesFailed")} <button type="button" className="btn" onClick={() => void batches.refetch()}>{t("orders.tryAgain")}</button>
               </p>
             )}
-            {open.length > 0 && (
+            {askDate && (
               <fieldset className="plain choice choice--list" aria-describedby={`${dates}-note`}>
                 <legend>{t("waste.which")}</legend>
                 {[...open, null].map((b) => (
                   <label key={b?.id ?? ""} className="choice__option">
-                    <input type="radio" name={dates} aria-invalid={shown.batch || short !== null || undefined} checked={batch === (b?.id ?? "")} onChange={() => edit({ batch: b?.id ?? "" })} />
+                    <input type="radio" name={dates} aria-invalid={shown.batch || undefined} checked={batch === (b?.id ?? "")} onChange={() => edit({ batch: b?.id ?? "" })} />
                     {b === null ? t("waste.notSure") : (
                       <span>
                         <strong><bdi dir="ltr" className="whole">{inDigits(b.expiry_date)}</bdi></strong> · {inWords(b.expiry_date, lang)}
@@ -268,18 +297,17 @@ export function WastePage() {
                     )}
                   </label>
                 ))}
-                <span id={`${dates}-note`} className="field__error">
-                  {shown.batch && t("waste.whichNeeded")}
-                  {short !== null && !busy && t("waste.batchShort", { left: words.amount(short, draft.product.unit_type) })}
-                </span>
+                <span id={`${dates}-note`} className="field__error">{shown.batch && t("waste.whichNeeded")}</span>
               </fieldset>
             )}
-            <Field label={t("waste.reason")} hint={t("waste.reasonHint")} error={shown.reason ? t("waste.reasonNeeded") : undefined}>
-              {(p) => <input {...p} dir="auto" autoComplete="off" maxLength={500} value={draft.reason} onChange={(e) => edit({ reason: e.target.value })} />}
-            </Field>
           </fieldset>
           {unsure && !isPending && <p role="alert" className="form-error">{t("waste.unsure")}</p>}
           {!unsure && !busy && (verify.error ?? (short === null ? adjustment.error : null)) && <p role="alert" className="form-error">{apiErrorText(verify.error ?? adjustment.error)}</p>}
+          {short !== null && !busy && (
+            <p ref={refusal} role="alert" tabIndex={-1} className="form-error">
+              {short === 0 ? t("waste.batchGone") : t("waste.batchShort", { left: words.amount(short, draft.product.unit_type) })}
+            </p>
+          )}
           <div className="toolbar line-form__end">
             <button type="submit" className="btn btn--primary btn--tall" disabled={busy || (reading && !unsure)}>
               {t(busy ? "waste.recording" : unsure ? "waste.sendAgain" : "waste.record")}

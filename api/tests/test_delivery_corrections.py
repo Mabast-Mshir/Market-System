@@ -1,13 +1,12 @@
 """Corrections of posted deliveries: stock, average cost, batches, the order and who sees what."""
 
 import random
-import re
 from datetime import date, timedelta
 from uuid import UUID, uuid4
 
 import pytest
 from conftest import login
-from factories import make_user, system_ctx
+from factories import make_user, system_ctx, without_ids
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
@@ -113,11 +112,6 @@ def moves(db, product):
             .order_by(StockMovement.id)
         )
     )
-
-
-def without_ids(answer):
-    """As text, without the ids: their digits could look like an amount."""
-    return re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "", str(answer))
 
 
 def sound(db, store):
