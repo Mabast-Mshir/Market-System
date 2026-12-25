@@ -3,8 +3,9 @@ import { ApiError, type ApiInit } from "../api/client";
 
 vi.mock("../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../api/client";
-import { inAreas, replacing, waitingOf } from "../features/counts/entries";
+import { allWaiting, inAreas, replacing, waitingOf } from "../features/counts/entries";
 import type { Entry } from "../features/counts/types";
+import { momentNow } from "./moment";
 import { allPending, entryQueue, forgetPendingLines, retryAll, startSending, type Area, type EntryValues } from "./pendingLines";
 
 const MILK = { id: "p1", name: { en: "Milk" }, unit_type: "each" as const, track_expiry: null };
@@ -317,7 +318,7 @@ describe("entries of a stock count", () => {
         const known = inAreas("p1", look(), pending)[area].entries;
         expect(known.reduce((sum, e) => sum + e.quantity, 0), `seed ${seed}`).toBe(meant[area]);
         const { discard, replaces } = replacing(known, pending);
-        queue().putInstead(MILK, { ...values(n, { area }), replaces, after: waitingOf("p1", area, pending) }, discard);
+        queue().putInstead(MILK, { ...values(n, { area }), replaces, after: waitingOf("p1", area, allWaiting(pending)) }, discard);
         meant[area] = n;
       };
       for (let step = 0; step < 25; step++) {
@@ -326,7 +327,10 @@ describe("entries of a stock count", () => {
         const what = rnd(12);
         if (what < 5) {
           const n = rnd(50);
-          queue().put(MILK, values(n, { area, after: waitingOf("p1", area, queue().snapshot().lines) }));
+          // As it was at the last scan, though it may be saved only a while later.
+          const [when, after] = [momentNow(), waitingOf("p1", area, allWaiting(queue().snapshot().lines))];
+          await vi.advanceTimersByTimeAsync(rnd(5) * 1500);
+          queue().put(MILK, values(n, { area, after }), undefined, when);
           meant[area] += n;
         } else if (what < 8) {
           for (let times = 1 + rnd(3); times > 0; times--) {

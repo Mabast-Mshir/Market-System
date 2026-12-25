@@ -1,3 +1,4 @@
+import type { Waiting } from "../../components/StockScanBox";
 import type { Remembered } from "../../lib/knownCodes";
 import type { Moment } from "../../lib/moment";
 import type { Area, LineProduct, PendingEntry } from "../../lib/pendingLines";
@@ -7,6 +8,10 @@ import { baseUnitsText, parseBaseUnits } from "../stock/quantity";
 import type { Entry } from "./types";
 
 export const AREAS: readonly Area[] = ["shelf", "stockroom"];
+
+/** When something was counted, and the entries of the same product and area that had no answer
+ *  then: it came after them, and after nothing that was saved later. */
+export type Counted = { when: Moment; after: readonly string[] };
 
 /** One product as it is typed. */
 export type CountForm = {
@@ -19,6 +24,8 @@ export type CountForm = {
   counted: boolean;
   /** When it was counted: at the last scan. null: when it is saved, since it is typed. */
   when: Moment | null;
+  /** What it came after, if `when` is known (`Counted`). A draft of an older page has none. */
+  after?: readonly string[];
   /** Opened to count it again: what is there is replaced, and the page's own area does not matter. */
   again: boolean;
   /** What had been counted, and is not used: only to be read. */
@@ -28,7 +35,7 @@ export type CountForm = {
 };
 /** What is being counted by scanning every piece. `last` is what the last scan added, and `when`
  *  that was: a count is as old as its last piece. */
-export type Tally = { product: LineProduct; area: Area; when: Moment; units: number; last: number; memory: Remembered[] };
+export type Tally = { product: LineProduct; area: Area; when: Moment; after?: readonly string[]; units: number; last: number; memory: Remembered[] };
 
 export const newForm = (product: LineProduct, area: Area, over: Partial<CountForm> = {}): CountForm => ({
   product, area, count: "", scans: 0, counted: false, when: null, again: false, was: null, memory: [], ...over,
@@ -52,11 +59,11 @@ export function scanned(found: FormScan, product: LineProduct): number | null {
 
 /** The form with one more scan of its product; null if that cannot be added to what is typed.
  *  A first piece only says which product it is: a second one makes two. */
-export function addScan(form: CountForm, found: FormScan, when: Moment): CountForm | null {
+export function addScan(form: CountForm, found: FormScan, counted: Counted): CountForm | null {
   const { product } = form;
   const units = scanned(found, product);
   const whole = found.source === "case" || product.unit_type === "weight";
-  const next = { ...form, scans: form.scans + 1, counted: whole, when, memory: remember(form.memory, found) };
+  const next = { ...form, scans: form.scans + 1, counted: whole, when: counted.when, after: counted.after, memory: remember(form.memory, found) };
   if (units === null) return null;
   if (form.count.trim() === "") {
     const before = form.scans; // pieces scanned that are not written in the field yet
@@ -68,8 +75,8 @@ export function addScan(form: CountForm, found: FormScan, when: Moment): CountFo
   return typeof now === "string" ? null : { ...next, count: baseUnitsText(now + units, product.unit_type) };
 }
 
-export function addToTally(tally: Tally | null, product: LineProduct, area: Area, found: FormScan, units: number, when: Moment): Tally {
-  return { product, area, when, units: (tally?.units ?? 0) + units, last: units, memory: remember(tally?.memory ?? [], found) };
+export function addToTally(tally: Tally | null, product: LineProduct, area: Area, found: FormScan, units: number, { when, after }: Counted): Tally {
+  return { product, area, when, after, units: (tally?.units ?? 0) + units, last: units, memory: remember(tally?.memory ?? [], found) };
 }
 
 /** What a count has of a product in one area, as far as this browser knows. */
@@ -103,6 +110,9 @@ export function replacing(entries: InArea["entries"], pending: readonly PendingE
   return { discard, replaces: [...all].filter((id) => !discard.includes(id)) };
 }
 
-/** The entries of the product in this area that wait: a new one comes after them. */
-export const waitingOf = (productId: string, area: Area, pending: readonly PendingEntry[]): string[] =>
-  pending.filter((p) => p.product.id === productId && p.values.area === area).map((p) => p.id);
+/** The entries that wait, as a scan remembers them: which product it is of is known only later. */
+export const allWaiting = (pending: readonly PendingEntry[]): Waiting[] =>
+  pending.map((p) => ({ id: p.id, product_id: p.product.id, area: p.values.area }));
+/** Those of the product in this area: a new one comes after them. */
+export const waitingOf = (productId: string, area: Area, waiting: readonly Waiting[]): string[] =>
+  waiting.filter((w) => w.product_id === productId && w.area === area).map((w) => w.id);

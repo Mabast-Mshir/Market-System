@@ -15,10 +15,12 @@ import type { Moment } from "../lib/moment";
 import { useMounted } from "../lib/useMounted";
 
 type Scan = components["schemas"]["StockScan"];
+/** An entry of a count that had no answer yet. */
+export type Waiting = { id: string; product_id: string; area: string };
 /** A product found by a code, or picked by name (then nothing is known but the product). */
 export type Scanned = Omit<Scan, "source" | "track_expiry"> & { source: Scan["source"] | "name"; track_expiry: boolean | null;
-  /** Where and when it was scanned, if the page wants to know (`stamp`). */
-  stamp?: { area: string; when: Moment };
+  /** Where and when it was scanned, and what was waiting then, if the page wants to know (`stamp`). */
+  stamp?: { area: string; when: Moment; waiting?: readonly Waiting[] };
   /** The code, if the server could not be asked and only this browser says what it means. */
   memory?: string;
 };

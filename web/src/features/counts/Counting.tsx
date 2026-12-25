@@ -8,7 +8,7 @@ import { useLeaveGuard } from "../../components/LeaveGuard";
 import { StockScanBox, type Scanned, type Taken } from "../../components/StockScanBox";
 import { apiErrorText } from "../../lib/errors";
 import { isUnknownOutcome } from "../../lib/outcome";
-import { momentNow, type Moment } from "../../lib/moment";
+import { momentNow } from "../../lib/moment";
 import type { Area, LineProduct, PendingEntry } from "../../lib/pendingLines";
 import { useScanNote } from "../../lib/scanNote";
 import { timeoutSignal } from "../../lib/timeoutSignal";
@@ -23,7 +23,7 @@ import { baseUnitsText } from "../stock/quantity";
 import { countKey, knownEntries, LIST, URL, useOfProduct, useToCount } from "./countData";
 import { EntryForm } from "./EntryForm";
 import { EntryList } from "./EntryList";
-import { addScan, addToTally, AREAS, inAreas, newForm, readCount, replacing, scanned, waitingOf, type CountForm, type Tally } from "./entries";
+import { addScan, addToTally, allWaiting, AREAS, inAreas, newForm, readCount, replacing, scanned, waitingOf, type Counted, type CountForm, type Tally } from "./entries";
 import { useCancel } from "./steps";
 import { TakeOutDialog } from "./TakeOutDialog";
 import type { Count, ToCount } from "./types";
@@ -58,8 +58,10 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
   const [scanning, setScanning] = useState(kept?.scanning ?? false);
   const [form, setForm] = useState<CountForm | null>(kept?.form ?? null);
   const [opened, setOpened] = useState<CountForm | null>(null);
-  const [tally, setTally] = useState<Tally | null>(kept?.tally ?? null);
-  const [restored, setRestored] = useState(Boolean(kept?.form ?? kept?.tally));
+  // An older page did not note where a tally was scanned, and nobody can tell now.
+  const [placeless] = useState(() => (kept?.tally && !AREAS.includes(kept.tally.area) ? kept.tally : null));
+  const [tally, setTally] = useState<Tally | null>(placeless ? null : (kept?.tally ?? null));
+  const [restored, setRestored] = useState(Boolean(kept?.form ?? tally));
   const [scans, setScans] = useState<readonly Scanned[]>(kept?.waiting ?? []);
   const [looking, setLooking] = useState(0);
   /** Scans that are in the tally or the form by now: a reload must not count them again, and the scan
@@ -67,7 +69,7 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
   const dealt = useRef(new WeakSet<Scanned>());
   const scanNote = useScanNote();
   const [doubted, setDoubted] = useState<{ units: number; product: LineProduct; go: () => void } | null>(null);
-  const [said, setSaid] = useState("");
+  const [said, setSaid] = useState(() => (placeless ? t("counts.placeUnknown", { name: words.name(placeless.product), quantity: words.amount(placeless.units, placeless.product.unit_type) }) : ""));
   const [all, setAll] = useState(false);
   const [takingOut, setTakingOut] = useState<LineProduct | null>(null);
   const [finishing, setFinishing] = useState(false);
@@ -129,15 +131,21 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
   /** Nothing but the size of the number is judged: anything else would tell what the system expects. */
   const doubtful = (units: number, product: LineProduct) => hardlyRight(units, product.unit_type, null);
 
-  function add(product: LineProduct, at: Area, units: number, when: Moment | null, memory: CountForm["memory"] = []) {
-    const after = waitingOf(product.id, at, pending.lines);
+  /** What is waiting at this moment, also what was saved since the page was last drawn. */
+  const waitingNow = () => allWaiting(queue.snapshot().lines);
+  /** What a count of this moment, or of its last scan, came after. */
+  const cameAfter = (product: LineProduct, at: Area, { when, after = [] }: Pick<CountForm, "when" | "after">) =>
+    [...(when ? after : waitingOf(product.id, at, waitingNow()))];
+
+  function add({ product, area: at, when, after: since, memory }: Pick<CountForm, "product" | "area" | "when" | "after" | "memory">, units: number) {
+    const after = cameAfter(product, at, { when, after: since });
     const values = { product_id: product.id, area: at, quantity: units, ...(after.length > 0 ? { after } : {}) };
     queue.addChecks(queue.put(product, values, undefined, when ?? undefined), memory);
   }
 
   /** Another product was scanned, or none for a while: what was scanned of this one goes out as one entry. */
   function saveTally(done: Tally): string {
-    add(done.product, done.area, done.units, done.when, done.memory);
+    add(done, done.units);
     setTally(null);
     setRestored(false);
     const say = saidOf(done.product, done.units, done.area);
@@ -172,10 +180,12 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
     // Where and when it was scanned: the clerk may have gone on while it waited.
     const at = (found.stamp?.area as Area | undefined) ?? area;
     const when = found.stamp?.when ?? momentNow();
+    /** The form may be of the other area. */
+    const counted = (where: Area): Counted => ({ when, after: waitingOf(product.id, where, found.stamp ? (found.stamp.waiting ?? []) : waitingNow()) });
     let say = "";
     if (form?.product.id === product.id && (form.again || form.area === at)) {
       if (found.source === "name") return true; // it is open
-      const next = addScan(form, found, when);
+      const next = addScan(form, found, counted(form.area));
       if (!next && product.unit_type === "weight" && form.count.trim() === "") {
         setSaid(t("scanBox.waitingWeight", { name })); // the same bag, still to be weighed
         return true;
@@ -195,7 +205,7 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
       const untouched = !typed && form.scans === 0;
       if (!complete && !untouched) return wait(form.product);
       if (complete) {
-        add(form.product, form.area, units, form.when);
+        add(form, units);
         say = saidOf(form.product, units, form.area);
       }
     }
@@ -208,25 +218,26 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
     if (one !== null) {
       setForm(null);
       setRestored(false);
-      setTally(addToTally(counting, product, at, found, one, when));
+      setTally(addToTally(counting, product, at, found, one, counted(at)));
       if (!say) setSaid("");
       return true;
     }
     if (counting) say = saveTally(counting); // it is typed now
     const empty = newForm(product, at);
-    open(found.source === "name" ? empty : (addScan(empty, found, when) ?? { ...empty, scans: 1 }), say);
+    open(found.source === "name" ? empty : (addScan(empty, found, counted(at)) ?? { ...empty, scans: 1 }), say);
     return true;
   }
 
   function save(units: number, replace: boolean) {
-    const { product, area: at, memory, when } = form!;
+    const counted = form!;
+    const { product, area: at, memory, when } = counted;
     const go = () => {
       const entries = areas![at].entries;
-      if (!replace) add(product, at, units, when, memory);
+      if (!replace) add(counted, units);
       else {
         const { discard, replaces } = replacing(entries, pending.lines);
         for (const e of entries) queue.dropChecks(e.id);
-        const after = waitingOf(product.id, at, pending.lines);
+        const after = cameAfter(product, at, counted);
         queue.addChecks(queue.putInstead(product, { product_id: product.id, area: at, quantity: units, replaces, after }, discard, when ?? undefined), memory);
       }
       setSaid(saidOf(product, units, at));
@@ -244,7 +255,7 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
     const stands = refused?.problem?.code === "entries_changed";
     open(newForm(product, at, {
       again: true,
-      ...(refused && stands ? { count: baseUnitsText(refused.values.quantity, product.unit_type), when: refused.when ?? null } : {}),
+      ...(refused && stands ? { count: baseUnitsText(refused.values.quantity, product.unit_type), when: refused.when ?? null, after: refused.values.after ?? [] } : {}),
       was: refused && !stands ? refused.values.quantity : null,
     }));
   }
@@ -297,7 +308,7 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
       {area !== null && (
         <div className="receive">
           <StockScanBox
-            stamp={() => ({ area, when: momentNow() })}
+            stamp={() => ({ area, when: momentNow(), waiting: waitingNow() })}
             take={(found) => {
               const taken = take(found);
               if (taken === true) dealt.current.add(found);

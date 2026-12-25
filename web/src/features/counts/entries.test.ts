@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { momentNow } from "../../lib/moment";
 import type { PendingEntry } from "../../lib/pendingLines";
-import { addScan, addToTally, inAreas, newForm, readCount, replacing, scanned, waitingOf } from "./entries";
+import { addScan, addToTally, allWaiting, inAreas, newForm, readCount, replacing, scanned, waitingOf } from "./entries";
 import type { Entry } from "./types";
 
 const MILK = { id: "p1", name: { en: "Milk" }, unit_type: "each" as const, track_expiry: null };
 const RICE = { id: "p2", name: { en: "Rice" }, unit_type: "weight" as const, track_expiry: null };
 const NOW = momentNow();
-const LATER = { ...NOW, at: NOW.at + 5000 };
+const AT = { when: NOW, after: ["w1"] };
+const LATER = { when: { ...NOW, at: NOW.at + 5000 }, after: ["w2"] };
 const piece = { product_id: "p1", source: "barcode", quantity: 1 };
 const box = { product_id: "p1", source: "case", quantity: 24 };
 const label = { product_id: "p2", source: "scale", quantity: 1250 };
@@ -20,24 +21,25 @@ describe("a count as it is typed and scanned", () => {
     expect([read(""), read("1.5"), read("-1"), read("6001234567890"), read("1.2345", RICE), read("9999999")]).toEqual(["count", "whole", "whole", "barcode", "kg", 9999999]);
   });
   it("a first piece only names the product, the next ones count, and a case adds its pieces", () => {
-    const first = addScan(newForm(MILK, "shelf"), piece, NOW)!;
+    const first = addScan(newForm(MILK, "shelf"), piece, AT)!;
     expect([first.count, first.counted]).toEqual(["", false]);
-    const second = addScan(first, piece, NOW)!;
+    const second = addScan(first, piece, AT)!;
     expect(second.count).toBe("2");
-    expect(addScan(second, box, NOW)).toMatchObject({ count: "26", counted: true });
-    expect(addScan(first, box, NOW)!.count).toBe("25"); // the piece was scanned too
-    expect(addScan({ ...first, count: "x" }, piece, NOW)).toBeNull();
+    expect(addScan(second, box, AT)).toMatchObject({ count: "26", counted: true });
+    expect(addScan(second, box, LATER)).toMatchObject(LATER); // as old as its last scan
+    expect(addScan(first, box, AT)!.count).toBe("25"); // the piece was scanned too
+    expect(addScan({ ...first, count: "x" }, piece, AT)).toBeNull();
   });
   it("adds what a label weighs; without a weight nothing", () => {
-    const first = addScan(newForm(RICE, "shelf"), label, NOW)!;
+    const first = addScan(newForm(RICE, "shelf"), label, AT)!;
     expect(first.count).toBe("1.25");
-    expect(addScan(first, label, NOW)!.count).toBe("2.5");
-    expect(addScan(first, bare, NOW)).toBeNull();
+    expect(addScan(first, label, AT)!.count).toBe("2.5");
+    expect(addScan(first, bare, AT)).toBeNull();
     expect([scanned(bare, RICE), scanned(label, RICE), scanned(piece, MILK), scanned(box, MILK)]).toEqual([null, 1250, 1, 24]);
   });
   it("tallies every scan, and keeps each remembered code once", () => {
-    const one = addToTally(null, MILK, "shelf", { ...piece, memory: "6001" }, 1, NOW);
-    expect(addToTally(addToTally(one, MILK, "shelf", { ...piece, memory: "6001" }, 1, NOW), MILK, "shelf", box, 24, LATER)).toMatchObject({ units: 26, last: 24, when: LATER, memory: [{ code: "6001" }] });
+    const one = addToTally(null, MILK, "shelf", { ...piece, memory: "6001" }, 1, AT);
+    expect(addToTally(addToTally(one, MILK, "shelf", { ...piece, memory: "6001" }, 1, AT), MILK, "shelf", box, 24, LATER)).toMatchObject({ units: 26, last: 24, ...LATER, memory: [{ code: "6001" }] });
   });
 });
 
@@ -65,7 +67,7 @@ describe("what is counted of a product already", () => {
     const known = inAreas("p1", [entry("a", "shelf", 4)], pending).shelf.entries;
     expect(known.map((e) => e.id)).toEqual(["d"]);
     expect(replacing(known, pending)).toEqual({ discard: ["c", "d"], replaces: ["a", "b"] });
-    expect(waitingOf("p1", "shelf", pending)).toEqual(["b", "c", "d"]);
-    expect(waitingOf("p1", "stockroom", pending)).toEqual([]);
+    expect(waitingOf("p1", "shelf", allWaiting(pending))).toEqual(["b", "c", "d"]);
+    expect(waitingOf("p1", "stockroom", allWaiting(pending))).toEqual([]);
   });
 });

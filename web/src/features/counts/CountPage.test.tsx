@@ -381,6 +381,134 @@ describe("where and when something was counted", () => {
   });
 });
 
+describe("what an entry came after, on a slow connection", () => {
+  /** Every entry's request hangs until it is answered here. */
+  function slowly() {
+    const answers: (() => void)[] = [];
+    extra = (_, init) => {
+      if (init.method !== "PUT") return undefined;
+      const nth = answers.length;
+      return new Promise((go) => (answers[nth] = () => {
+        const made = entry({ id: puts()[nth].id, quantity: 5 });
+        entries = [made, ...entries];
+        go(made);
+      }));
+    };
+    return { answer: (n: number) => act(async () => answers[n]()) };
+  }
+  const afterOfLast = () => (puts().at(-1) as unknown as { after?: string[] }).after;
+  const typed = async (text: string) => {
+    await scan(MILK);
+    await form("Milk");
+    await type(text);
+    await press("Save");
+    await waitFor(() => expect(puts()).toHaveLength(1));
+  };
+
+  it("a tally names what was waiting at its last scan, though that has its answer when it is saved", async () => {
+    const { answer } = slowly();
+    show();
+    await at("Shelf");
+    await typed("5");
+    await userEvent.click(screen.getByLabelText(/Count by scanning/));
+    await scan(MILK);
+    await screen.findByRole("region", { name: "Milk" });
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem("line-draft:u1:count.c1")!)).toMatchObject({ tally: { after: [puts()[0].id] } }));
+    await answer(0);
+    await waitFor(() => expect(entryQueue("u1", "c1").snapshot().lines).toEqual([]));
+    await press("Save");
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(afterOfLast()).toEqual([puts()[0].id]);
+  });
+
+  it("the same for a form that a scan filled; what is typed goes by when it is saved", async () => {
+    const { answer } = slowly();
+    show();
+    await at("Shelf");
+    await typed("5");
+    await scan(MILK_BOX);
+    await screen.findByText("Add to 5 pieces, or replace?");
+    await answer(0);
+    await waitFor(() => expect(entryQueue("u1", "c1").snapshot().lines).toEqual([]));
+    await press("Add to 5");
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(afterOfLast()).toEqual([puts()[0].id]);
+    await answer(1);
+    await scan(MILK_BOX);
+    await screen.findByText("Add to 10 pieces, or replace?");
+    await type("7");
+    await press("Add to 10");
+    await waitFor(() => expect(puts()).toHaveLength(3));
+    expect(afterOfLast()).toBeUndefined();
+  });
+
+  it("does not name what was saved after the scan, while that was still looked up", async () => {
+    toCount = [{ product_id: "p1", sku: "MILK", name: { en: "Milk" }, unit_type: "each", counted: false, again: false }];
+    slowly();
+    const entriesOnly = extra;
+    let found = () => {};
+    extra = (path, init) => (path === "/api/stock/scan" ? new Promise((go) => (found = () => go(CODES[MILK_BOX]))) : entriesOnly(path, init));
+    show();
+    await at("Shelf");
+    await scan(MILK_BOX);
+    await userEvent.click(within(await screen.findByRole("region", { name: "Still to count" })).getByRole("button", { name: /Milk/ }));
+    await form("Milk");
+    await type("5");
+    await press("Save");
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    await act(async () => found());
+    await screen.findByText("Add to 5 pieces, or replace?");
+    await press("Add to 5");
+    await waitFor(() => expect(entryQueue("u1", "c1").snapshot().lines).toHaveLength(2));
+    expect(entryQueue("u1", "c1").snapshot().lines[1].values).toEqual({ product_id: "p1", area: "shelf", quantity: 24 });
+  });
+
+  it("one that was refused and is saved again came after no more than before", async () => {
+    entries = [entry({ id: "e1", quantity: 5 })];
+    show();
+    await at("Shelf");
+    await scan(MILK);
+    await screen.findByText(/Already counted here: 5 pieces/);
+    await type("6");
+    extra = (path) => {
+      if (/entries\/[^?]/.test(path)) throw new ApiError(409, "entries_changed", "x");
+    };
+    await press("Replace 5");
+    await screen.findByRole("button", { name: "Look again" });
+    // meanwhile another one of it is on its way
+    extra = (_, init) => (init.method === "PUT" ? new Promise(() => {}) : undefined);
+    act(() => void entryQueue("u1", "c1").put({ id: "p1", name: { en: "Milk" }, unit_type: "each", track_expiry: null }, { product_id: "p1", area: "shelf", quantity: 2 }));
+    await userEvent.click(screen.getByRole("button", { name: "Look again" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Add to/ }));
+    await waitFor(() => expect(entryQueue("u1", "c1").snapshot().lines).toHaveLength(2));
+    expect(entryQueue("u1", "c1").snapshot().lines[1].values).toEqual({ product_id: "p1", area: "shelf", quantity: 6 });
+  });
+});
+
+describe("what an older version of the page left behind", () => {
+  const leave = (tally: object) =>
+    sessionStorage.setItem("line-draft:u1:count.c1", JSON.stringify({ area: "shelf", scanning: true, form: null, tally, waiting: [], open: 0 }));
+  const MILK_TALLY = { product: { id: "p1", name: { en: "Milk" }, unit_type: "each", track_expiry: null }, units: 3, last: 1, memory: [] };
+
+  it("scans without the place are dropped, and that is said", async () => {
+    leave(MILK_TALLY);
+    show();
+    expect(await screen.findByText("Milk: 3 pieces scanned but not saved, and the place is not known. Count Milk again.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Milk" })).toBeNull();
+    expect(screen.queryByText("You had not saved this. Check it.")).toBeNull();
+    await scan(MILK);
+    expect(await screen.findByRole("region", { name: "Milk" })).toHaveTextContent("1 piece");
+    expect(puts()).toEqual([]);
+  });
+  it("scans with the place, but not what they came after, are kept", async () => {
+    leave({ ...MILK_TALLY, area: "shelf", when: { at: Date.now(), own: 0, page: "before", hidden: 0 } });
+    show();
+    expect(await screen.findByRole("region", { name: "Milk" })).toHaveTextContent("3 pieces");
+    await press("Save");
+    await waitFor(() => expect(puts()).toMatchObject([{ quantity: 3 }]));
+  });
+});
+
 describe("without a connection", () => {
   it("what a code from memory filled in waits for the clerk, however complete it looks", async () => {
     show();
