@@ -130,20 +130,25 @@ def fill_missing_days(engine: Engine, now: datetime) -> Filled:
     store stops at a day that fails, so that its days stay without gaps; the others go on."""
     filled = Filled()
     for store_id, code in store_codes(engine):
-        failure = {"store": code}
-        try:
-            with engine.connect() as conn, Session(bind=conn) as session:
-                days = missing_days(session, get_store(session, store_id), now)
-            for day in days:
-                failure["day"] = day.isoformat()
-                with engine.connect() as conn, Session(bind=conn) as session:
-                    rows = summarise_day(session, get_store(session, store_id), day, now)
-                    session.commit()
-                filled.days += 1
-                filled.product_days += rows
-        except Exception as exc:
-            filled.failures.append(failure | {"error": repr(exc)})
+        with engine.connect() as conn, Session(bind=conn) as session:
+            fill_store(session, store_id, code, now, filled)
     return filled
+
+
+def fill_store(session: Session, store_id: UUID, code: str, now: datetime, filled: Filled) -> None:
+    """One store's missing days; it commits each. Whoever fills the same days at once waits for
+    one day at a time, and in one order, so they cannot block one another."""
+    failure = {"store": code}
+    try:
+        for day in missing_days(session, get_store(session, store_id), now):
+            failure["day"] = day.isoformat()
+            rows = summarise_day(session, get_store(session, store_id), day, now)
+            session.commit()
+            filled.days += 1
+            filled.product_days += rows
+    except Exception as exc:
+        session.rollback()
+        filled.failures.append(failure | {"error": repr(exc)})
 
 
 def store_codes(engine: Engine) -> list[tuple[UUID, str]]:

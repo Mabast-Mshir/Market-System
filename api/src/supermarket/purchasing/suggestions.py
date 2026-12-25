@@ -11,6 +11,7 @@ Everything that writes a store's suggestions first takes the store's suggestion 
 before any lock of an order: two rebuilds, or a rebuild and an order, follow one another.
 """
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -44,11 +45,14 @@ from supermarket.core.errors import Conflict, ValidationFailed
 from supermarket.purchasing import orders
 from supermarket.purchasing.order_models import PurchaseOrder
 from supermarket.purchasing.reorder_rules import PACKS_MAX
+from supermarket.stock import daily_sales
 from supermarket.stock.daily_sales import last_closed_day
 from supermarket.stock.models import DailySalesDay, ProductDailySales, StockBalance
 from supermarket.stores.service import get_store
 from supermarket.suppliers import service as suppliers
 from supermarket.suppliers.models import ProductStockLevel, Supplier, SupplierProduct
+
+logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 50
 
@@ -286,13 +290,23 @@ def list_products(
     return items, catalogue._encode_cursor(page[-1][1]) if len(rows) > limit else None
 
 
-# ---- ordering ---------------------------------------------------------------------------------
-
-
 def store_of(ctx: Ctx) -> UUID:
     if ctx.store_id is None:
         raise ValidationFailed("No store is selected for this action", code="no_store")
     return ctx.store_id
+
+
+def refresh_now(ctx: Ctx) -> Refreshed:
+    """As the job at night: first the days whose sales are not summed up yet, each committed by
+    itself, then the suggestions, also if a day failed."""
+    store_id, now, filled = store_of(ctx), ctx.clock.now(), daily_sales.Filled()
+    daily_sales.fill_store(ctx.session, store_id, str(store_id), now, filled)
+    for failure in filled.failures:
+        logger.error("daily sales: %s", " ".join(failure.values()))
+    return refresh(ctx.session, store_id, now)
+
+
+# ---- ordering ---------------------------------------------------------------------------------
 
 
 Offered = dict[UUID, tuple[UUID | None, int | None]]  # per product: supplier, pack size

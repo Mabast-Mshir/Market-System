@@ -345,10 +345,6 @@ def test_what_was_ordered_is_not_suggested_again(world, db, clock):  # noqa: F81
     def suggested_packs():
         return {p["sku"]: p["packs"] for p in products(manager, supplier)}
 
-    refresh(manager)  # no day is summed up yet: no sales figures
-    unsold = {sku: packs for sku, (_, packs) in items.items()} | {"A4": 5}
-    assert suggested_packs() == unsold
-    sum_up(db, clock)
     refresh(manager)
     assert suggested_packs() == {sku: packs for sku, (_, packs) in items.items()}
     made = order(manager, supplier, *(line(product, packs) for product, packs in items.values()))
@@ -535,6 +531,24 @@ def test_the_statement_says_what_the_rule_says(world, db, clock):  # noqa: F811
     assert {product_id: (packs, capped) for product_id, packs, capped in written} == expected
     assert {capped for _, capped in expected.values()} == {True, False}
     assert 100 < len(expected) < 150
+
+
+def test_refresh_sums_up_the_days_that_are_missing_first(world, db, clock):  # noqa: F811
+    """The night's job did not run: what was sold until yesterday counts all the same."""
+    manager, store, acme, milk, *_ = world
+    put_product(manager, acme, milk, pack_size=12)
+    levels(db, store, milk, 5, 10)
+    moved(db, clock, store, milk, 30, CUT - 9 * DAY)
+    for n in (1, 2, 5):
+        moved(db, clock, store, milk, -9, CUT - n * DAY)
+    assert days_done(db, store) == []
+    refresh(manager)
+    assert days_done(db, store) == [TODAY - n * DAY for n in (5, 4, 3, 2, 1)]
+    [row] = products(manager, acme)
+    assert (row["balance"], row["sold"], row["sales_days"]) == (3, 27, 5)
+    moved(db, clock, store, milk, -1, CUT - DAY)  # a day that is done is not summed up again
+    refresh(manager)
+    assert daily(db, milk)[TODAY - DAY] == (9, 0)
 
 
 def test_a_list_with_nothing_to_order_says_when(world, db, clock):  # noqa: F811
@@ -846,6 +860,43 @@ def test_tills_sell_while_a_day_is_summed_up_and_a_store_rebuilt(low, app_engine
                     reason=None,
                 )
             till.commit()
+
+
+def test_two_refreshes_at_once_and_a_till_that_sells(low, app_engine, clock):
+    """Days are missing: both sum them up, each day in a transaction of its own, and no till
+    waits for that."""
+    store_id, now = low["store"], clock.now()
+
+    def fresh(session):
+        return suggestions.refresh_now(full_ctx(session, clock, store_id)).products
+
+    with Session(app_engine) as held:
+        store = held.get(Store, store_id)
+        day = daily_sales.missing_days(held, store, now)[0]
+        daily_sales.summarise_day(held, store, day, now)
+        with Session(app_engine) as till:  # at once, whatever is held here
+            till.execute(text("set local lock_timeout = '500ms'"))
+            record_movement(
+                system_ctx(till, clock, store_id),
+                product_id=low["products"][0],
+                movement_type=MovementType.SOLD,
+                quantity_delta=-1,
+                reason=None,
+            )
+            till.commit()
+        [made] = beside(app_engine, held, fresh)
+    assert isinstance(made, int)
+    assert together(app_engine, *[fresh] * 3) == [made] * 3
+    with Session(app_engine) as s:
+        assert daily_sales.missing_days(s, s.get(Store, store_id), now) == []
+
+
+def test_refresh_goes_on_with_the_days_there_are(low, app_engine, clock, monkeypatch):
+    """As at night: a day that cannot be summed up does not stop the list."""
+    monkeypatch.setattr(daily_sales, "summarise_day", failing_for(low["store"], None))
+    with Session(app_engine) as s:
+        assert suggestions.refresh_now(full_ctx(s, clock, low["store"])) is not None
+        s.commit()
 
 
 def test_days_done_stay_done_when_a_later_one_fails(

@@ -142,7 +142,7 @@ def list_suggested_products(
 
 @router.post("/refresh")
 def refresh(ctx: ManageCtx) -> SuggestionsOut:
-    suggestions.refresh(ctx.session, suggestions.store_of(ctx), ctx.clock.now())
+    suggestions.refresh_now(ctx)
     return _groups_out(ctx)
 
 

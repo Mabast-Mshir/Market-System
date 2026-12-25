@@ -13,7 +13,8 @@ that comes late, or twice, changes nothing.
 
 An entry counts from the moment the goods were counted, which the phone tells by its age. It is
 stored as if it had come at once (count_rules.as_of): its place in the ledger and its figures are
-those of that moment, whatever has arrived or moved since.
+those of that moment, whatever has arrived or moved since. The time that the request itself
+travels is not known, so what a slow one was overtaken by is taken to be before it: accepted.
 
 Counting is blind: nothing here tells someone without stock_counts.post what the system expects,
 errors included. The routes leave it out of what they answer.
@@ -1327,7 +1328,8 @@ def _to_recount(count: StockCount):
 
 
 # Goods that came into the store since the count began, or were found by whoever typed them in:
-# who counts may have passed their place.
+# who counts may have passed their place. A line of a delivery that was finished since counts even
+# if nothing good came, by what was typed: its correction would find the product counted as 0.
 _ARRIVED = f"""
     SELECT c.product_id FROM stock_movements c
     WHERE c.store_id = :store_id AND c.occurred_at >= :since AND c.id > :start
@@ -1336,6 +1338,9 @@ _ARRIVED = f"""
               AND {_posted_after(":start")}
            OR c.movement_type IN ('count_correction', 'opening_balance') AND c.quantity_delta > 0
               AND c.reference_type IS DISTINCT FROM 'stock_count')
+    UNION
+    SELECT d.product_id FROM goods_receipts r JOIN goods_receipt_lines d ON d.receipt_id = r.id
+    WHERE r.store_id = :store_id AND r.posted_at >= :since AND d.ledger_position > :start
 """
 
 
@@ -1681,11 +1686,11 @@ _DIFFERENCES = text(
     """
 )
 
-_ONE = "AND product_id = :product_id"
+_THESE = "AND product_id = ANY(:product_ids)"
 _CHANGED_NOW = text(
     f"""
-    {_with_mends(_COUNTED.replace("GROUP BY", f"{_ONE} GROUP BY"), _ONE)}
-    SELECT quantity FROM mended
+    {_with_mends(_COUNTED.replace("GROUP BY", f"{_THESE} GROUP BY"), _THESE)}
+    SELECT product_id, quantity FROM mended
     """
 )
 
@@ -1796,13 +1801,14 @@ def _post_some(ctx: Ctx, count: StockCount) -> tuple[int, int]:
     # Up to 100,000 rows, so before any stock is locked.
     if last:
         _give_up_claims(ctx, count)
+    # From here on the tills wait for these products, and nobody mends their records. What was
+    # mended is read by a later statement, so it has what the locks waited for.
+    stock = lock_stock(ctx, product_ids)
+    these = _of_count(count) | {"product_ids": product_ids}
+    changed = dict(session.execute(_CHANGED_NOW, these).tuples().all())
     done = []
     for product_id, found in waiting:
-        # From here on the tills wait for this product, and nobody mends its records.
-        stock = lock_stock(ctx, [product_id])[product_id]
-        records_changed = (
-            session.scalar(_CHANGED_NOW, _of_count(count) | {"product_id": product_id}) or 0
-        )
+        records_changed = changed.get(product_id, 0)
         difference = found - records_changed
         outcome: dict[str, Any] = {
             "count_id": count.id,
@@ -1822,7 +1828,7 @@ def _post_some(ctx: Ctx, count: StockCount) -> tuple[int, int]:
         try:
             with session.begin_nested():
                 movement, set_average = _correct(
-                    ctx, count, product_id, stock, difference, costs.get(product_id)
+                    ctx, count, product_id, stock[product_id], difference, costs.get(product_id)
                 )
                 outcome["movement_id"] = outcome["ledger_position"] = movement.id
                 outcome["unit_cost_micro"] = movement.unit_cost_micro

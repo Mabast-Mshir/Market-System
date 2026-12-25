@@ -639,6 +639,27 @@ def test_what_arrived_or_was_counted_since_is_not_set_to_zero(world, db, clock):
     assert left == [15, 8, 10, 11, 0, 12, 0, 14, 0]
 
 
+def test_a_delivery_with_nothing_good_is_not_set_to_zero(world, db, clock):
+    """24 arrive while the shop is counted, typed as 0 good and 1 damaged, so no stock moved. The
+    count must not say 0 of them: it would swallow the correction to 24."""
+    manager, _, store, acme, milk, rice, _ = world
+    for product in (milk, rice):
+        move(db, clock, store, product, 2)
+    before, line = delivered(manager, acme, rice, 0, damaged_quantity=1)
+    count = start(manager, "all")
+    receipt, row = delivered(manager, acme, milk, 0, damaged_quantity=1)
+    reviewed(manager, count)
+    assert aside(manager, count) == [("MILK-1", "arrived", None)]
+    assert [r["sku"] for r in uncounted(manager, count)["items"]] == ["RICE-1"]
+    done = ok(act(manager, count, "set-to-zero"))
+    assert (done["products"], done["set_aside"]) == (1, 1)
+    ok(post(manager, count))
+    ok(correct(manager, receipt, row, quantity=24))
+    assert stock(db, store, milk)[0] == 26
+    ok(correct(manager, before, line, quantity=24))  # came before: whoever counted saw them
+    assert stock(db, store, rice)[0] == 0
+
+
 def test_a_product_recounted_but_not_counted_again(world, db, clock):
     """It is not counted: it can be set to zero, unless goods of it arrived."""
     manager, _, store, acme, milk, rice, eggs = world
@@ -2258,6 +2279,40 @@ def test_a_mend_beside_posting_is_not_lost(committed, app_engine, clock):  # noq
         )
         assert beside(app_engine, s, post_it) == ["posted"]
     assert balances(app_engine, committed)[product] == 10
+
+
+def test_a_mend_of_the_last_product_of_a_step_is_not_lost(five, app_engine, clock):
+    """A step works out what mends changed once, for all its products: only when all are locked."""
+    products, asked = five["products"], []
+    with Session(app_engine) as s:
+        for product_id in products:
+            move(s, clock, s.get(Store, five["store"]), product_id, 100)
+        s.commit()
+    count_id, version = many(app_engine, clock, five, dict.fromkeys(products, 10))
+
+    def note(_conn, _cursor, statement, *_):
+        if "mended AS MATERIALIZED" in statement and "INSERT" not in statement:
+            asked.append(statement)
+
+    def post_it(session):
+        return counts.post_count(full_ctx(session, clock, five["store"]), count_id, version).status
+
+    event.listen(app_engine, "before_cursor_execute", note)
+    try:
+        with Session(app_engine) as s:
+            service.adjust_stock(
+                full_ctx(s, clock, five["store"]),
+                product_id=products[-1],
+                movement_type=MovementType.COUNT_CORRECTION,
+                quantity_delta=-90,
+                reason="By hand",
+                idempotency_key=uuid4(),
+            )
+            assert beside(app_engine, s, post_it) == ["posted"]
+    finally:
+        event.remove(app_engine, "before_cursor_execute", note)
+    assert balances(app_engine, five) == dict.fromkeys(products, 10)
+    assert len(asked) == 1
 
 
 def test_setting_to_zero_waits_for_a_mend(two_counts, committed, app_engine, clock):  # noqa: F811
