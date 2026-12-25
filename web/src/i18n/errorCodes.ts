@@ -274,5 +274,6 @@ export const API_ERROR_CODES = [
   "product_not_in_count",
   "in_other_count",
   "entry_replaced",
+  "entry_too_old",
   "entries_changed",
 ] as const;

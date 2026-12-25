@@ -3347,6 +3347,11 @@ export interface components {
         /** CountEntryBody */
         CountEntryBody: {
             /**
+             * Age Seconds
+             * @default 0
+             */
+            age_seconds: number;
+            /**
              * Area
              * @enum {string}
              */
@@ -6290,6 +6295,8 @@ export interface components {
             error: string | null;
             /** Expected */
             expected: number;
+            /** Late Seconds */
+            late_seconds: number;
             /** Name */
             name: {
                 [key: string]: string;

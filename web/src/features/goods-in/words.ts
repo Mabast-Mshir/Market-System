@@ -45,6 +45,11 @@ export function useWords() {
         ? t("goodsIn.packsBy", { packs: formatQuantity(n / pack, "each", lang), size: displayQuantity(pack, unit, lang), total: amount(n, unit) })
         : amount(n, unit),
     day: (iso: string) => formatDay(iso, lang),
+    /** "25 minutes", or "3 hours" from two hours on. */
+    lasted: (seconds: number) => {
+      const [value, unit] = seconds >= 7200 ? [seconds / 3600, "hour"] : [seconds / 60, "minute"];
+      return new Intl.NumberFormat(lang, { style: "unit", unit, unitDisplay: "long", maximumFractionDigits: 0 }).format(value);
+    },
     when,
     money: (minor: number) => formatMoney(minor, store.currency_exponent, store.currency_code, lang),
     percent: (part: number) => new Intl.NumberFormat(lang, { style: "percent", maximumFractionDigits: 0 }).format(part),

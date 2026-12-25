@@ -272,13 +272,6 @@ export function Counting({ count, stale, onUnfinished }: { count: Count; stale: 
       {stale && <p role="status" className="form-note">{t("goodsIn.stale")}</p>}
       {area === null && <p className="count-tip">{t("counts.tip")}</p>}
       <PendingNotice pending={pending} />
-      {pending.late.map((l) => (
-        <div key={l.id} role="status" className="banner banner--warning banner__line">
-          <span>{t("counts.late", { name: words.name(l.product), quantity: words.amount(l.values.quantity, l.product.unit_type), minutes: l.minutes })}</span>
-          <button type="button" className="btn" disabled={unsaved} onClick={() => { queue.lateSeen([l.id]); countAgain(l.product, l.values.area, null); }}>{t("counts.again")}</button>
-          <button type="button" className="btn" onClick={() => queue.lateSeen([l.id])}>{t("counts.notSold")}</button>
-        </div>
-      ))}
 
       <div className="area-choice" role="radiogroup" aria-labelledby="where">
         <strong id="where">{t(area === null ? "counts.whereAreYou" : "counts.youCount")}</strong>

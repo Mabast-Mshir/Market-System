@@ -1969,6 +1969,12 @@
       "CountEntryBody": {
         "additionalProperties": false,
         "properties": {
+          "age_seconds": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Age Seconds",
+            "type": "number"
+          },
           "area": {
             "enum": [
               "shelf",
@@ -10036,6 +10042,10 @@
             "title": "Expected",
             "type": "integer"
           },
+          "late_seconds": {
+            "title": "Late Seconds",
+            "type": "integer"
+          },
           "name": {
             "additionalProperties": {
               "type": "string"
@@ -10114,6 +10124,7 @@
           "difference",
           "unit_cost_micro",
           "value_minor",
+          "late_seconds",
           "result",
           "error"
         ],

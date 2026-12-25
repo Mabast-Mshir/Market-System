@@ -11,6 +11,10 @@ Entries come over poor connections. The phone chooses their ids, and an entry is
 recount replaces the entries it names, those that have not arrived yet included. So a request
 that comes late, or twice, changes nothing.
 
+An entry counts from the moment the goods were counted, which the phone tells by its age. It is
+stored as if it had come at once (count_rules.as_of): its place in the ledger and its figures are
+those of that moment, whatever has arrived or moved since.
+
 Counting is blind: nothing here tells someone without stock_counts.post what the system expects,
 errors included. The routes leave it out of what they answer.
 
@@ -69,7 +73,7 @@ from supermarket.catalogue.models import Category, Product
 from supermarket.core.clock import Clock
 from supermarket.core.context import Actor, Ctx
 from supermarket.core.errors import Conflict, DomainError, NotFound, ValidationFailed
-from supermarket.core.ids import uuid7
+from supermarket.core.ids import uuid7, uuid7_ago
 from supermarket.pricing.promotion_service import decode_time_cursor, encode_time_cursor
 from supermarket.stock.count_models import (
     StockCount,
@@ -103,6 +107,10 @@ Scope = Literal["all", "category", "negative", "scanned"]
 # Two entries compare what was received up to each of them, so only the moment from which both
 # sums start must be the same. A movement may have been timed before it waited for the stock.
 _MARGIN = timedelta(days=1)
+# The same for what moved since a late entry was counted: no movement waits this long.
+_WAIT = timedelta(hours=1)
+# An older entry is refused: too much has happened for it to be worth anything.
+MAX_AGE = timedelta(hours=12)
 _ARRIVALS = "('received', 'receipt_correction', 'supplier_return')"
 
 
@@ -354,6 +362,24 @@ _RECEIVED = text(
     """
 )
 
+# What moved since a late entry was counted, to be taken off today's figures (count_rules.as_of).
+# What another count corrected stays: it mended an error that this entry found too. But where a
+# count gave way for a corrected document, the two cancel out, so both are taken off.
+_SINCE = text(
+    f"""
+    SELECT CAST(coalesce(sum(m.quantity_delta) FILTER (WHERE NOT (
+               m.movement_type IN ('count_correction', 'opening_balance')
+               AND m.reference_type IS NOT DISTINCT FROM 'stock_count'
+               AND NOT EXISTS (SELECT FROM stock_count_offsets o WHERE o.movement_id = m.id)
+           )), 0) AS bigint) AS balance,
+           CAST(coalesce(sum(m.quantity_delta) FILTER (WHERE m.movement_type IN {_ARRIVALS}), 0)
+               AS bigint) AS received
+    FROM stock_movements m
+    WHERE m.store_id = :store_id AND m.product_id = :product_id AND m.occurred_at >= :moment
+      AND m.id > :place
+    """
+)
+
 # What counts have given way for corrections of documents (purchasing/counted.py). Such a
 # correction moved no stock, so wherever it is added up, this is added too.
 _OFFSETS = """
@@ -380,45 +406,87 @@ def _posted_after(place: str) -> str:
     )"""
 
 
-# Corrections made after a place in the ledger, on documents that were posted before it. (The
-# void of a supplier return is one too: the goods never left.)
+# Corrections made between two places in the ledger, on documents that were posted before the
+# first. (The void of a supplier return is one too: the goods never left.)
 _CORRECTED = text(
     f"""
     SELECT CAST(coalesce(sum(c.quantity_delta), 0) AS bigint) FROM stock_movements c
     WHERE c.store_id = :store_id AND c.product_id = :product_id AND c.occurred_at >= :since
-      AND c.movement_type = 'receipt_correction' AND c.id > :place
+      AND c.movement_type = 'receipt_correction' AND c.id > :place AND c.id < :until
       AND NOT {_posted_after(":place")}
     """
 )
 
 
-def _arrivals(session: Session, count: StockCount, product_id: UUID, area: Area) -> tuple[int, int]:
-    """`received` and `corrected` of a new entry (count_rules). The product's stock is locked."""
+class _Moment(NamedTuple):
+    """When an entry was counted: its place in the ledger, and, if it arrived late, from when on
+    movements can be after it."""
+
+    place: UUID
+    since: datetime | None
+
+
+def _figures(
+    session: Session, count: StockCount, product_id: UUID, balance: int, at: _Moment
+) -> tuple[int, int]:
+    """`balance` and `received` of an entry (count_rules), from the balance of now. The product's
+    stock is locked."""
     where = {
         "store_id": count.store_id,
         "product_id": product_id,
         "since": count.created_at - _MARGIN,
     }
     received = session.scalar(_RECEIVED, where) + session.scalar(text(_OFFSETS), where)
-    if area == "stockroom":
-        return received, 0
+    if at.since is None:
+        return balance, received
+    after = where | {"moment": at.since, "place": at.place}
+    later = session.execute(_SINCE, after).one()
+    offset = session.scalar(text(f"{_OFFSETS} AND o.movement_id > :place"), after)
+    return balance - later.balance, received - later.received - offset
+
+
+def _corrected(session: Session, count: StockCount, product_id: UUID, shelf: UUID) -> int:
+    """`corrected` of the shelf entry at this place (count_rules.corrected_between)."""
     stockroom = session.scalar(
         select(StockCountEntry.ledger_position)
         .where(
-            StockCountEntry.count_id == count.id,
-            StockCountEntry.product_id == product_id,
+            *_of_product(count, product_id),
             StockCountEntry.area == "stockroom",
-            _LIVE,
+            StockCountEntry.ledger_position < shelf,
         )
         .order_by(StockCountEntry.ledger_position.desc())
         .limit(1)
     )
     if stockroom is None:
-        return received, 0
-    after = where | {"place": stockroom}
-    corrected = session.scalar(_CORRECTED, after)
-    offset = session.scalar(text(f"{_OFFSETS} AND o.movement_id > :place"), after)
-    return received, corrected + offset
+        return 0
+    where = {
+        "store_id": count.store_id,
+        "product_id": product_id,
+        "since": count.created_at - _MARGIN,
+        "place": stockroom,
+        "until": shelf,
+    }
+    offset = f"{_OFFSETS} AND o.movement_id > :place AND o.movement_id < :until"
+    return session.scalar(_CORRECTED, where) + session.scalar(text(offset), where)
+
+
+def _let_in(ctx: Ctx, count: StockCount, entry: StockCountEntry) -> None:
+    """What a late entry changes for those that were counted after it and came before it."""
+    later = ctx.session.scalars(
+        select(StockCountEntry).where(
+            *_of_product(count, entry.product_id),
+            StockCountEntry.ledger_position > entry.ledger_position,
+        )
+    ).all()
+    for other in later:
+        if other.not_found:  # it was found
+            other.replaced_by = ctx.actor.user_id
+            other.replaced_at = ctx.clock.now()
+        elif entry.area == "stockroom" and other.area == "shelf":
+            other.corrected_at_entry = _corrected(
+                ctx.session, count, entry.product_id, other.ledger_position
+            )
+    ctx.session.flush()
 
 
 def _entry_id_used() -> Conflict:
@@ -590,20 +658,27 @@ def add_entry(
     area: Area,
     quantity: int,
     replaces: Collection[UUID] | None = None,
+    age_seconds: float = 0,
 ) -> StockCountEntry:
     """What someone found of a product, added to its other entries. Sent again, it changes
-    nothing and answers the entry as it is now, replaced or not.
+    nothing and answers the entry as it is now, replaced or not, however old it is by now.
+
+    `age_seconds`: how long ago it was counted, if it was not sent at once.
 
     With `replaces` it takes the place of all entries that the product has in that area, named as
     in `recount`, in one step. Those of the other area stay as they were counted."""
     if not 0 <= quantity <= MAX_DELTA:
         raise ValidationFailed("Invalid quantity", code="quantity_invalid")
     session = ctx.session
+    # Its age is that at the arrival, not after waiting for the locks.
+    arrived, now = uuid7(), ctx.clock.now()
     count = _lock_count(ctx, count_id, shared=True)
     sent = _sent_before(ctx, count, entry_id, product_id, area, quantity)
     if sent is not None:
         return sent
     _require_open(count)
+    if age_seconds > MAX_AGE.total_seconds():
+        raise ValidationFailed("It was counted too long ago: count it again", code="entry_too_old")
     product = catalogue.get_product(session, product_id)
     if not _in_scope(session, count, product_id):
         raise Conflict("The product is not in this count", code="product_not_in_count")
@@ -627,19 +702,29 @@ def add_entry(
         ids = set(replaces) - {entry_id}
         _replace(ctx, count, product_id, _named(ctx, count, product_id, ids, area), ids, area)
         session.flush()
-    received, corrected = _arrivals(session, count, product_id, area)
+    late = age_seconds > 0
+    if late:
+        began = UUID(int=count.start_position.int + 1)  # nothing was counted before
+        counted_at = now - timedelta(seconds=age_seconds)
+        at = _Moment(max(uuid7_ago(arrived, age_seconds), began), counted_at - _WAIT)
+        counted_at = max(counted_at, count.created_at)
+    else:
+        at, counted_at = _Moment(uuid7(), None), now
+    then, received = _figures(session, count, product_id, balance, at)
+    corrected = _corrected(session, count, product_id, at.place) if area == "shelf" else 0
     entry = StockCountEntry(
         id=entry_id,
         count_id=count.id,
         product_id=product_id,
         area=area,
         quantity=quantity,
-        balance_at_entry=balance,
+        balance_at_entry=then,
         received_at_entry=received,
         corrected_at_entry=corrected,
-        ledger_position=uuid7(),
+        ledger_position=at.place,
+        waited_seconds=round(age_seconds),
         counted_by=ctx.actor.user_id,
-        counted_at=ctx.clock.now(),
+        counted_at=counted_at,
     )
     try:
         with session.begin_nested():
@@ -652,6 +737,8 @@ def add_entry(
         if twin is None:
             raise
         return twin
+    if late:
+        _let_in(ctx, count, entry)
     return entry
 
 
@@ -803,7 +890,7 @@ def _by_sku(stmt, cursor: str | None, limit: int):
 # Per product: what was counted and what was expected, as count_rules.expected works it out, and
 # the places from which count_rules.records_changed looks for mends (tests hold them together).
 _COUNTED = """
-    SELECT product_id, counted, last_at,
+    SELECT product_id, counted, last_at, waited,
            CASE WHEN stockroom_at IS NULL THEN last_at
                 ELSE coalesce(shelf_at, last_at) END AS reference_at,
            CASE WHEN shelf_at IS NULL THEN last_at
@@ -814,6 +901,7 @@ _COUNTED = """
            END AS expected
     FROM (
         SELECT product_id, CAST(sum(quantity) AS bigint) AS counted,
+               max(waited_seconds) AS waited,
                (array_agg(balance_at_entry ORDER BY ledger_position DESC))[1] AS last_balance,
                (array_agg(ledger_position ORDER BY ledger_position DESC))[1] AS last_at,
                (array_agg(ledger_position ORDER BY ledger_position DESC)
@@ -872,7 +960,7 @@ def _with_mends(counted: str, only: str = "") -> str:
 _LINES = f"""
     {_with_mends(_COUNTED)},
     changed AS (
-        SELECT e.product_id, e.counted, e.expected,
+        SELECT e.product_id, e.counted, e.expected, e.waited,
                CASE WHEN r.done_at IS NOT NULL THEN r.records_changed
                     WHEN :fixed THEN 0 ELSE coalesce(m.quantity, 0) END AS records_changed,
                r.movement_id, r.unit_cost_micro, r.error,
@@ -890,7 +978,7 @@ _LINES = f"""
                c.records_changed, c.counted - c.expected - c.records_changed AS difference,
                CASE WHEN c.movement_id IS NOT NULL THEN c.unit_cost_micro
                     ELSE coalesce(b.avg_cost_micro, offer.unit_cost_micro) END AS cost,
-               c.result, c.error
+               c.result, c.error, c.waited
         FROM changed c
         LEFT JOIN stock_balances b ON b.store_id = :store_id AND b.product_id = c.product_id
         LEFT JOIN ({suppliers.PREFERRED_COSTS}) offer ON offer.product_id = c.product_id
@@ -962,6 +1050,7 @@ class ReviewLine:
     records_changed: int  # since it was counted
     difference: int
     unit_cost_micro: int | None
+    late_seconds: int  # how long the entry that came latest had waited
     result: str | None  # waiting, posted, failed; None: there is nothing to post, or not yet
     error: str | None
 
@@ -1028,6 +1117,7 @@ def review_lines(
             r.records_changed,
             r.difference,
             r.cost,
+            r.waited,
             r.result,
             r.error,
         )
@@ -1354,6 +1444,7 @@ def _zero_entries(count: StockCount, user_id: UUID | None, now: datetime):
         "received_at_entry": received,
         "corrected_at_entry": literal(0),
         "ledger_position": literal(uuid7()),
+        "waited_seconds": literal(0),
         "counted_by": literal(user_id, StockCountEntry.counted_by.type),
         "counted_at": literal(now, StockCountEntry.counted_at.type),
     }

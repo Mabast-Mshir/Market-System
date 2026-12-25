@@ -23,8 +23,8 @@ import { timeoutSignal } from "./timeoutSignal";
  *
  * An entry of a stock count is simpler (`COUNTS` below): it is never edited or removed, only added,
  * or put in the place of others. So its request is always the same one, and a refusal says for
- * certain that it is not recorded. But the server takes the stock as it is when the entry comes, so
- * an entry that had to wait is told about (`late`).
+ * certain that it is not recorded. The server judges it by the stock of when it was counted, so an
+ * entry that had to wait says how old it is (`age`).
  */
 export type LineProduct = { id: string; name: Record<string, string>; unit_type: "each" | "weight"; track_expiry: boolean | null };
 export type StoredLine = components["schemas"]["GoodsReceiptLineOut"];
@@ -45,8 +45,6 @@ export type StoredEntry = components["schemas"]["CountEntryOut"];
 export type Area = StoredEntry["area"];
 /** What someone found. `replaces`: the entries of the product in this area that it takes the place of. */
 export type EntryValues = { product_id: string; area: Area; quantity: number; replaces?: string[] };
-/** An entry that reached the server only `minutes` after it was counted. */
-export type Late = { id: string; product: LineProduct; values: EntryValues; minutes: number };
 /** A line that was saved on the word of this browser's memory. Once the server was asked and said
  *  something else, `differs` has what the code means there. */
 export type Check = Remembered & { lineId: string; differs?: { now: Meaning } };
@@ -82,8 +80,6 @@ export type Snapshot<V = LineValues> = {
   lines: readonly PendingLine<V>[];
   stalled: boolean;
   costLost: readonly string[];
-  /** Of a stock count only: what was sold meanwhile is wrong in these. */
-  late: readonly Late[];
   /** The browser refuses to store the lines: closing the page loses them. */
   notKept: boolean;
   /** What is not asked yet, or came out different. A code that means the same leaves the list. */
@@ -117,7 +113,7 @@ type Kind<V, S> = {
   /** In front of the document's id wherever that has to tell the kind. */
   tag: string;
   page: (id: string) => string;
-  send: (id: string, lineId: string, attempt: Try<V>, signal: AbortSignal) => Promise<S | undefined>;
+  send: (id: string, lineId: string, attempt: Try<V>, signal: AbortSignal, age: number) => Promise<S | undefined>;
   confirmed: (to: Sender, id: string, lineId: string, line: S | null, sent?: V) => void;
   refused: (to: Sender, id: string) => void;
   versionOf: (line: S) => number;
@@ -159,7 +155,8 @@ const DELIVERIES: Kind<LineValues, StoredLine> = {
 const COUNTS: Kind<EntryValues, StoredEntry> = {
   tag: "count.",
   page: (id) => `/stock/counts/${id}`,
-  send: (id, entryId, { values }, signal) => apiFetch<StoredEntry>(`/api/stock-counts/${id}/entries/${entryId}`, { method: "PUT", json: values, signal }),
+  send: (id, entryId, { values }, signal, age) =>
+    apiFetch<StoredEntry>(`/api/stock-counts/${id}/entries/${entryId}`, { method: "PUT", json: { ...values, age_seconds: age }, signal }),
   confirmed: (to, id, entryId, entry, sent) => to.counts?.onConfirmed(id, entryId, entry, sent?.replaces ?? []),
   refused: (to, id) => to.counts?.onRefused(id),
   versionOf: () => 1,
@@ -179,9 +176,22 @@ const TIMEOUT_MS = 20_000;
 const BROKEN_AFTER = 3;
 /** After so many tries without an answer, a line lets the others go first. */
 const PASS_AFTER = 3;
-/** An entry of a count that waited longer than this is told about. */
-const LATE_MS = 2 * 60_000;
-const EMPTY: Snapshot<never> = { lines: [], stalled: false, costLost: [], late: [], notKept: false, checks: [], tab: "free", finishing: false, finishProblem: null };
+/** An entry sent within this time was sent at once. */
+const AT_ONCE_MS = 500;
+/** When a line was typed by the clock of this page, which never jumps. After a reload, or in
+ *  another tab, only the time of day is left (`at`). */
+const typedAt = new WeakMap<object, number>();
+/**
+ * How long ago, in seconds. The page's own clock may stand still while the phone sleeps, and a
+ * phone sleeps in a pocket far more often than its time of day is moved: the longer one counts.
+ */
+function ageOf(line: { at?: number }): number {
+  if (line.at === undefined) return 0;
+  const own = typedAt.get(line);
+  const ms = Math.max(Date.now() - line.at, own === undefined ? 0 : performance.now() - own);
+  return ms < AT_ONCE_MS ? 0 : Math.round(ms) / 1000;
+}
+const EMPTY: Snapshot<never> = { lines: [], stalled: false, costLost: [], notKept: false, checks: [], tab: "free", finishing: false, finishProblem: null };
 
 let sender: Sender | null = null;
 type AnyQueue = LineQueue<LineValues, StoredLine> | LineQueue<EntryValues, StoredEntry>;
@@ -220,7 +230,6 @@ function sessionOf(): Storage | null {
 
 export class LineQueue<V extends { product_id: string } = LineValues, S = StoredLine> {
   private lines: Line<V>[];
-  private late: Late[] = [];
   private costLost: string[] = [];
   private sending = false;
   private closed = false;
@@ -269,21 +278,19 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
         return more.length === 0;
       },
       handOver: () => {
-        const all = { lines: this.lines.map((l) => ({ ...l, problem: null })), draft: this.draft(), mine: this.mine, costLost: this.costLost, late: this.late, checks: this.checks };
+        const all = { lines: this.lines.map((l) => ({ ...l, problem: null })), draft: this.draft(), mine: this.mine, costLost: this.costLost, checks: this.checks };
         this.lines = [];
         this.checks = [];
         this.costLost = [];
-        this.late = [];
         this.keepDraft(null);
         this.store();
         return all;
       },
       receive: (all) => {
-        const given = all as { lines: Line<V>[]; draft: unknown; mine: Map<string, Set<number>>; costLost: string[]; late?: Late[]; checks?: Check[] };
+        const given = all as { lines: Line<V>[]; draft: unknown; mine: Map<string, Set<number>>; costLost: string[]; checks?: Check[] };
         this.lines = [...given.lines, ...this.lines];
         this.mine = given.mine;
         this.costLost = given.costLost;
-        this.late = given.late ?? [];
         this.checks = given.checks ?? [];
         this.keepDraft(given.draft);
         this.store();
@@ -411,7 +418,12 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
     if (!line) return id;
     const again = this.fresh(crypto.randomUUID(), 0, line.product, line.values);
     again.costLost = line.costLost;
-    if (line.at !== undefined) again.at = line.at;
+    if (line.at !== undefined) {
+      again.at = line.at; // it was counted then
+      const own = typedAt.get(line);
+      if (own === undefined) typedAt.delete(again);
+      else typedAt.set(again, own);
+    }
     this.lines[this.lines.indexOf(line)] = again;
     this.checks = this.checks.map((c) => (c.lineId === id ? { ...c, lineId: again.id } : c));
     this.update();
@@ -454,19 +466,12 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
     this.update();
   }
 
-  /** The user was told that these entries came late. */
-  lateSeen(ids: readonly string[]): void {
-    this.late = this.late.filter((l) => !ids.includes(l.id));
-    this.update();
-  }
-
   /** Another user is here now: nothing more goes out, and nothing stays. */
   close(): void {
     this.closed = true;
     this.rest();
     this.lines = [];
     this.costLost = [];
-    this.late = [];
     this.checks = [];
     queues.delete(keyOf(this.userId, this.receiptId));
     this.keepDraft(null);
@@ -497,7 +502,9 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
 
   private fresh(id: string, version: number, product: LineProduct, values: V): Line<V> {
     const at = this.kind.final ? { at: Date.now() } : {};
-    return { id, version, deleted: false, product, values, problem: null, tries: [], costLost: false, broken: 0, unanswered: 0, copied: false, ...at };
+    const line = { id, version, deleted: false, product, values, problem: null, tries: [], costLost: false, broken: 0, unanswered: 0, copied: false, ...at };
+    typedAt.set(line, performance.now());
+    return line;
   }
 
   private drop(id: string) {
@@ -590,7 +597,7 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
     let error: ApiError | null = null;
     try {
       // A weak signal can leave a request hanging.
-      answer = await this.kind.send(this.docId, line.id, attempt, timeoutSignal(TIMEOUT_MS));
+      answer = await this.kind.send(this.docId, line.id, attempt, timeoutSignal(TIMEOUT_MS), ageOf(line));
     } catch (e) {
       error = e instanceof ApiError ? e : new ApiError(0, "network_error", String(e));
     }
@@ -609,9 +616,6 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
     if (line.unanswered > 0) for (const other of this.lines) other.unanswered = 0;
     line.copied = false;
     if (answer) this.own(line.id, this.kind.versionOf(answer));
-    if (line.at !== undefined && Date.now() - line.at > LATE_MS) {
-      this.late.push({ id: line.id, product: line.product, values: line.values as unknown as EntryValues, minutes: Math.round((Date.now() - line.at) / 60_000) });
-    }
     this.confirm(line.id, answer, attempt.values);
     if (line.values === attempt.values && line.deleted === attempt.deleted) {
       if (line.costLost && !line.deleted) this.costLost.push(line.id);
@@ -678,7 +682,7 @@ export class LineQueue<V extends { product_id: string } = LineValues, S = Stored
       state: line.problem ? "attention" : this.stalled || unanswered > 0 ? "unsaved" : "saving",
     }));
     this.shown = {
-      lines, stalled: this.stalled, costLost: [...this.costLost], late: [...this.late],
+      lines, stalled: this.stalled, costLost: [...this.costLost],
       notKept: this.notKept, checks: this.checks, tab: this.lock.state, finishing: this.finishing, finishProblem: this.finishProblem,
     };
   }

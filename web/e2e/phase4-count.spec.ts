@@ -1,5 +1,5 @@
 // A stock count while the shop trades: two clerks with phones (360 × 740), one at the shelf and one
-// in the stockroom. The till sells in between, the connection is cut and a page loaded again, an
+// in the stockroom. The till sells in between, also while an entry waits on a phone, the connection is cut and a page loaded again, an
 // answer gets lost, a wrong product is taken out. Then the manager reviews it: a mistyped delivery
 // is corrected before posting, what nobody found is set to zero, and what arrived meanwhile is
 // spared. Stock, batches and movements are checked in the database at the end. Runs against the
@@ -95,6 +95,24 @@ async function type(page: Page, name: string, quantity: string) {
   await page.getByLabel("How many pieces are here?").fill(quantity);
 }
 
+/** Cash, to the penny: everything here costs 1.00. */
+async function sell(till: Page, product: { name: string; code: string }, times: number) {
+  const basket = till.getByRole("table", { name: "Basket" });
+  for (let i = 1; i <= times; i++) {
+    await till.getByLabel("Scan a barcode").fill(product.code);
+    await till.getByLabel("Scan a barcode").press("Enter");
+    await expect(basket.getByRole("row", { name: new RegExp(product.name) })).toHaveCount(i);
+  }
+  await till.keyboard.press("F12");
+  const pay = till.getByRole("dialog", { name: "Payment" });
+  await pay.getByRole("group", { name: "Payment method" }).getByRole("button", { name: "Cash", exact: true }).click();
+  await pay.getByLabel("Amount", { exact: true }).fill(`${times}.00`);
+  await pay.getByRole("button", { name: "Add payment" }).click();
+  await pay.getByRole("button", { name: "Complete sale" }).click();
+  await expect(pay.getByRole("status")).toHaveText("Sale complete");
+  await pay.getByRole("button", { name: "Done" }).click();
+}
+
 test("two phones count while the shop sells, and only what is really missing is corrected", async ({ browser }) => {
   test.setTimeout(150_000);
   const { ids, tillContext, admin, honeyArrives, mend } = await seed(browser);
@@ -131,21 +149,7 @@ test("two phones count while the shop sells, and only what is really missing is 
   await till.getByRole("button", { name: "Sign in" }).click();
   await till.getByLabel("Opening float").fill("10.00");
   await till.getByRole("button", { name: "Open shift" }).click();
-  const basket = till.getByRole("table", { name: "Basket" });
-  for (let i = 0; i < 2; i++) {
-    await till.getByLabel("Scan a barcode").fill(TEA.code);
-    await till.getByLabel("Scan a barcode").press("Enter");
-    await expect(basket).toContainText(TEA.name);
-    await expect(till.getByLabel("Scan a barcode")).toHaveValue("");
-  }
-  await expect(basket.getByRole("row", { name: new RegExp(TEA.name) })).toHaveCount(2);
-  await till.keyboard.press("F12");
-  const pay = till.getByRole("dialog", { name: "Payment" });
-  await pay.getByRole("group", { name: "Payment method" }).getByRole("button", { name: "Cash", exact: true }).click();
-  await pay.getByLabel("Amount", { exact: true }).fill("2.00");
-  await pay.getByRole("button", { name: "Add payment" }).click();
-  await pay.getByRole("button", { name: "Complete sale" }).click();
-  await expect(pay.getByRole("status")).toHaveText("Sale complete");
+  await sell(till, TEA, 2);
 
   // ---- thirty in the stockroom, piece by piece: a box and six; the next product saves them
   await store.getByLabel(/Count by scanning/).check();
@@ -183,10 +187,13 @@ test("two phones count while the shop sells, and only what is really missing is 
   await store.getByRole("button", { name: "Try now" }).click();
   await expect(row(store, COFFEE.name)).toContainText("Saved");
 
-  // ---- fifteen on the shelf: the server records them, and its answer gets lost
+  // ---- fifteen on the shelf, without a connection; one of them is sold before that arrives. Then
+  // the server records them, and its answer gets lost
   const sent: string[] = [];
+  let noSignal = true;
   await shelf.route("**/entries/*", async (route) => {
     if (route.request().method() !== "PUT") return route.continue();
+    if (noSignal) return route.abort("connectionfailed"); // route.fetch below would get through all the same
     sent.push(route.request().url());
     if (sent.length > 1) return route.continue();
     await route.fetch();
@@ -196,6 +203,11 @@ test("two phones count while the shop sells, and only what is really missing is 
   await expect(shelf.getByText("In the stockroom: 12 pieces. That is kept.")).toBeVisible();
   await type(shelf, COFFEE.name, "15");
   await shelf.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(row(shelf, COFFEE.name, "Shelf")).toContainText("Not saved yet");
+  await shelf.waitForTimeout(1500); // more than a request takes: the sale is clearly after it
+  await sell(till, COFFEE, 1);
+  noSignal = false;
+  await shelf.getByRole("button", { name: "Try now" }).click();
   await expect(row(shelf, COFFEE.name, "Shelf")).toContainText("Saved", { timeout: 15_000 });
   expect([sent.length, new Set(sent).size]).toEqual([2, 1]);
 
@@ -223,7 +235,7 @@ test("two phones count while the shop sells, and only what is really missing is 
   await boss.getByRole("row", { name: /Counted goods/ }).getByRole("link", { name: /^Review: SC-/ }).click();
   const found = (name: string) => boss.getByRole("table").first().getByRole("row", { name: new RegExp(name) });
   await expect(found(TEA.name)).toContainText("60 pieces missing");
-  await expect(found(COFFEE.name)).toContainText("3 pieces missing");
+  await expect(found(COFFEE.name)).toContainText("3 pieces missing"); // not 2: what was sold is no surplus
   await expect(found(SOAP.name)).toHaveCount(0);
   await mend();
   await boss.reload();
@@ -262,13 +274,13 @@ test("two phones count while the shop sells, and only what is really missing is 
   const mine = `('${Object.values(ids).join("','")}')`;
   expect(sql(`select status from stock_counts where id = '${countId}'`)).toBe("posted");
   expect(sql(`select p.sku, m.movement_type, m.quantity_delta from stock_movements m join products p on p.id = m.product_id where m.product_id in ${mine} order by p.sku, m.id`)).toBe([
-    "K-COFFEE|received|30", "K-COFFEE|count_correction|-3", "K-HONEY|received|6", "K-JAM|received|5", "K-JAM|count_correction|-5",
+    "K-COFFEE|received|30", "K-COFFEE|sold|-1", "K-COFFEE|count_correction|-3", "K-HONEY|received|6", "K-JAM|received|5", "K-JAM|count_correction|-5",
     "K-TEA|received|100", ...(sql(`select count(*) from stock_movements where product_id = '${ids.tea}' and movement_type = 'sold'`) === "2" ? ["K-TEA|sold|-1", "K-TEA|sold|-1"] : ["K-TEA|sold|-2"]), "K-TEA|receipt_correction|-60",
   ].join("\n"));
   expect(sql(`select p.sku, b.quantity from stock_balances b join products p on p.id = b.product_id where b.product_id in ${mine} order by 1`))
-    .toBe(["K-COFFEE|27", "K-HONEY|6", "K-JAM|0", "K-SOAP|0", "K-TEA|38"].join("\n"));
+    .toBe(["K-COFFEE|26", "K-HONEY|6", "K-JAM|0", "K-SOAP|0", "K-TEA|38"].join("\n"));
   expect(sql(`select p.sku, b.expiry_date, b.quantity_remaining from stock_batches b join products p on p.id = b.product_id where b.product_id in ${mine} order by 1`))
-    .toBe([`K-COFFEE|${day(100)}|27`, `K-HONEY|${day(60)}|6`, `K-JAM|${day(90)}|0`, `K-TEA|${day(200)}|38`].join("\n"));
+    .toBe([`K-COFFEE|${day(100)}|26`, `K-HONEY|${day(60)}|6`, `K-JAM|${day(90)}|0`, `K-TEA|${day(200)}|38`].join("\n"));
   expect(sql(`select p.sku, e.area, e.quantity from stock_count_entries e join products p on p.id = e.product_id where e.count_id = '${countId}' and e.replaced_at is null order by 1, 2`))
     .toBe(["K-COFFEE|shelf|15", "K-COFFEE|stockroom|12", "K-JAM|shelf|0", "K-TEA|shelf|10", "K-TEA|stockroom|30"].join("\n"));
   expect(sql(`select count(*) from stock_count_claims where count_id = '${countId}'`)).toBe("0");

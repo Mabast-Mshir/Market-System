@@ -83,6 +83,14 @@ describe("the review", () => {
     expect(await row("Yogurt")).toHaveTextContent(/4 pieces extra.*\$4\.00/);
     expect(await row("Yogurt")).toHaveTextContent("The records were corrected by 90 pieces less after the counting. That is already in this number.");
     expect(await row("Soap")).toHaveTextContent("✓ agrees");
+    expect(screen.queryByText(/after it was counted/)).toBeNull();
+  });
+
+  it("says how late an entry was sent, only to be known", async () => {
+    lines = [reviewLine({ late_seconds: 1500 }), reviewLine({ product_id: "p3", name: { en: "Yogurt" }, late_seconds: 60 })];
+    show();
+    expect(await row("Milk")).toHaveTextContent("Sent 25 minutes after it was counted");
+    expect(await row("Yogurt")).not.toHaveTextContent("Sent");
   });
 
   it("without costs.view there is no value anywhere", async () => {

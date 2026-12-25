@@ -28,6 +28,8 @@ export function EntryProblem({ countId, entry, onEdit }: { countId: string; entr
   else if (code === "entries_changed") {
     text = t("counts.attention.changed");
     choices = <>{onEdit && <button type="button" className="btn btn--primary" onClick={() => { void refreshEntries(client, countId); onEdit(); }}>{t("counts.attention.look")}</button>}{leave}</>;
+  } else if (code === "entry_too_old") {
+    choices = <>{onEdit && <button type="button" className="btn btn--primary" onClick={onEdit}>{t("counts.again")}</button>}{leave}</>;
   } else if (code === "idempotency_conflict") choices = <><button type="button" className="btn btn--primary" onClick={() => queue.addAgain(entry.id)}>{t("orders.tryAgain")}</button>{leave}</>;
   else if (code === "count_posted" || code === "count_cancelled") {
     text = t(code === "count_posted" ? "counts.attention.posted" : "counts.attention.cancelled");

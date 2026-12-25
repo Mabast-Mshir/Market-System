@@ -51,6 +51,9 @@ class CountEntryBody(BaseModel):
     # The entries of the product in this area that it replaces: every one the client knows of, as
     # in RecountBody. Left out: it is added to them.
     replaces: Annotated[list[UUID], Field(max_length=1000)] | None = None
+    # How long ago it was counted, for one that had to wait: it is judged by the stock of then.
+    # Not part of what makes a request the same one.
+    age_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0
 
 
 class RecountBody(BaseModel):
@@ -149,6 +152,9 @@ class ReviewLineOut(BaseModel):
     difference: int
     unit_cost_micro: int | None  # null without costs.view, or unknown, like the value
     value_minor: int | None  # of the difference, below 0 for goods that are missing
+    # How long the entry that came latest had waited on its phone. The figures are those of when
+    # it was counted, so this is only to be known.
+    late_seconds: int
     result: Literal["waiting", "posted", "failed"] | None  # once posting started, if it differs
     error: str | None  # why it failed: its stock was left alone
 
@@ -291,6 +297,7 @@ def _line_out(line: ReviewLine, costs: bool) -> ReviewLineOut:
         difference=line.difference,
         unit_cost_micro=cost,
         value_minor=_value(line.difference, cost),
+        late_seconds=line.late_seconds,
         result=line.result,
         error=line.error,
     )
@@ -369,6 +376,7 @@ def add_entry(count_id: UUID, entry_id: UUID, body: CountEntryBody, ctx: CountCt
         area=body.area,
         quantity=body.quantity,
         replaces=body.replaces,
+        age_seconds=body.age_seconds,
     )
     return _entry_out(ctx, counts.entry_row(ctx, entry))
 

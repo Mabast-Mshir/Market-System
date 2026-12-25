@@ -63,12 +63,15 @@ class StockCountEntry(Base):
     area: Mapped[str]  # shelf, stockroom
     quantity: Mapped[int] = mapped_column(BigInteger)
     not_found: Mapped[bool] = mapped_column(default=False)  # a zero set by the review
-    # Read together, under the lock of the product's balance (count_rules.CountEntry).
+    # Read together, under the lock of the product's balance (count_rules.CountEntry), as of when
+    # it was counted.
     balance_at_entry: Mapped[int] = mapped_column(BigInteger)
     received_at_entry: Mapped[int] = mapped_column(BigInteger)
     corrected_at_entry: Mapped[int] = mapped_column(BigInteger)
     # Its place among the product's movements and entries, like GoodsReceiptLine.ledger_position.
+    # That is when it was counted, not when it arrived.
     ledger_position: Mapped[UUID]
+    waited_seconds: Mapped[int] = mapped_column(default=0)  # until it arrived
     counted_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     counted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     replaced_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))

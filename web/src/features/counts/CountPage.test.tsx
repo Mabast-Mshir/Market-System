@@ -71,7 +71,7 @@ beforeEach(() => {
     if (path === "/api/stock-counts/c1/entries") return { items: entries, next_cursor: null } as never;
     const put = /^\/api\/stock-counts\/c1\/entries\/(.+)$/.exec(path);
     if (put) {
-      const { replaces = [], ...sent } = json as { replaces?: string[]; product_id: string };
+      const { replaces = [], age_seconds: _age, ...sent } = json as { replaces?: string[]; age_seconds: number; product_id: string };
       const { sku, name, unit_type } = PRODUCTS[sent.product_id];
       const made = entry({ sku, name, unit_type: unit_type as "each", ...sent, id: put[1], counted_by_name: "Mona" });
       entries = [made, ...entries.filter((e) => e.id !== made.id && !replaces.includes(e.id))];
@@ -129,7 +129,7 @@ describe("counting", () => {
     expect(screen.getByLabelText("How many pieces are here?")).toHaveValue(""); // one piece only says which it is
     await type("12");
     await press("Save");
-    await waitFor(() => expect(puts()).toEqual([{ id: expect.any(String), product_id: "p1", area: "stockroom", quantity: 12 }]));
+    await waitFor(() => expect(puts()).toEqual([{ id: expect.any(String), product_id: "p1", area: "stockroom", quantity: 12, age_seconds: 0 }]));
     expect(await screen.findByText("Milk: 12 pieces counted (Stockroom)")).toBeInTheDocument();
     expect(await counted("Milk")).toHaveTextContent(/12 pieces.*Stockroom.*Saved/);
     expect(screen.getByLabelText("Scan a barcode")).toHaveFocus();
@@ -175,7 +175,7 @@ describe("counting", () => {
     expect(button("Add to 12")).toHaveFocus();
     await userEvent.click(button("Add to 12"));
     await waitFor(() => expect(puts()).toHaveLength(1));
-    expect(puts()[0]).toEqual({ id: expect.any(String), product_id: "p1", area: "shelf", quantity: 3 });
+    expect(puts()[0]).toEqual({ id: expect.any(String), product_id: "p1", area: "shelf", quantity: 3, age_seconds: 0 });
 
     await scan(MILK);
     await screen.findByText("Add to 15 pieces, or replace?");
@@ -330,7 +330,7 @@ describe("without a connection", () => {
     expect(puts()).toEqual([]);
   });
 
-  it("an entry waits, says so, is sent once, and tells if it came late", async () => {
+  it("an entry waits, says so, is sent once, and tells the server how old it is", async () => {
     show();
     await at("Shelf");
     await scan(YOG); // so that this browser knows the code
@@ -356,10 +356,28 @@ describe("without a connection", () => {
     await waitFor(async () => expect(await counted("Milk")).toHaveTextContent("Saved"));
     expect(entries.map((e) => [e.product_id, e.quantity])).toEqual([["p3", 2], ["p1", 12]]);
     expect(new Set(puts().map((p) => p.id)).size).toBe(2);
-    const late = await screen.findByText(/Milk, 12 pieces: this was saved 14 minutes after you counted it/);
-    await userEvent.click(within(late.parentElement!).getByRole("button", { name: "Count again" }));
+    // it says itself how old it is, and the clerk is not bothered
+    expect(puts().filter((p) => (p as unknown as { product_id: string }).product_id === "p1").at(-1)).toMatchObject({ age_seconds: 840 });
+    expect(screen.queryByText(/minutes after/)).toBeNull();
+  });
+
+  it("one that waited too long is counted again", async () => {
+    extra = (path) => {
+      if (/entries\/[^?]/.test(path)) throw new ApiError(422, "entry_too_old", "x");
+    };
+    show();
+    await at("Shelf");
+    await scan(MILK_BOX);
     await form("Milk");
-    expect(screen.queryByText(/Milk, 12 pieces: this was saved/)).toBeNull();
+    await press("Save");
+    const row = await counted("Milk");
+    await waitFor(() => expect(row).toHaveTextContent("This was counted more than 12 hours ago. Count it again."));
+    extra = () => undefined;
+    await userEvent.click(within(row).getByRole("button", { name: "Count again" }));
+    await form("Milk");
+    await type("23");
+    await press("Save");
+    await waitFor(() => expect(puts().at(-1)).toMatchObject({ quantity: 23, age_seconds: 0 }));
   });
 
   it("one that another count has names that count, and can be left out", async () => {

@@ -17,7 +17,8 @@ const dropped = new Set<string>();
 let status: "open" | "review" | "posted" = "open";
 type Fate = "ok" | "lostBefore" | "lostAfter" | number;
 let fate: (n: number) => Fate = () => "ok";
-let requests: { id: string; body: EntryValues }[] = [];
+let requests: { id: string; body: EntryValues; age: number }[] = [];
+const ages = () => requests.map((r) => r.age);
 
 function serve(id: string, body: EntryValues): Stored {
   const refuse = (code: string, details: unknown = null) => new ApiError(409, code, code, details);
@@ -77,12 +78,13 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockImplementation(async (path: string, init: ApiInit = {}) => {
     const id = /^\/api\/stock-counts\/c1\/entries\/(.+)$/.exec(path)![1];
     expect(init.method).toBe("PUT");
-    requests.push({ id, body: init.json as EntryValues });
+    const { age_seconds: age, ...body } = init.json as EntryValues & { age_seconds: number };
+    requests.push({ id, body, age });
     const what = fate(requests.length);
     await Promise.resolve();
     if (typeof what === "number") throw new ApiError(what, `http_${what}`, "x");
     if (what === "lostBefore") throw new ApiError(0, "network_error", "x");
-    const answer = { ...serve(id, init.json as EntryValues) };
+    const answer = { ...serve(id, body) };
     if (what === "lostAfter") throw new ApiError(0, "network_error", "x");
     return answer as never;
   });
@@ -103,7 +105,7 @@ describe("entries of a stock count", () => {
     expect(allPending()).toEqual([{ id, state: "unsaved", page: "/stock/counts/c1", of: "count" }]);
     await vi.advanceTimersByTimeAsync(2000);
     expect(shown()).toEqual([]);
-    expect(requests).toEqual([{ id, body: values(12) }, { id, body: values(12) }]);
+    expect(requests).toEqual([{ id, body: values(12), age: 0 }, { id, body: values(12), age: 2 }]);
     expect(live("shelf")).toBe(12);
     expect(confirmed).toEqual([{ id, there: true, replaces: [] }]);
   });
@@ -115,7 +117,7 @@ describe("entries of a stock count", () => {
     fate = () => "ok";
     await reload();
     await settle();
-    expect(requests.at(-1)).toEqual({ id, body: values(12, { area: "stockroom" }) });
+    expect(requests.at(-1)).toMatchObject({ id, body: values(12, { area: "stockroom" }) });
     expect(live("stockroom")).toBe(12);
     fate = () => "lostBefore";
     queue().put(MILK, values(3));
@@ -168,20 +170,52 @@ describe("entries of a stock count", () => {
     expect(live("shelf")).toBe(6);
   });
 
-  it("tells about one that came long after it was counted, also over a reload", async () => {
+  it("says how old it is: at once is 0, and it grows while it waits", async () => {
+    fate = (n) => (n === 1 ? "lostBefore" : "ok");
+    queue().put(MILK, values(12));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(ages()).toEqual([0, 2]);
+  });
+
+  it("goes by the page's own clock while the page lives, and by the time of day after a reload", async () => {
     fate = () => "lostBefore";
-    const id = queue().put(MILK, values(12));
-    await vi.advanceTimersByTimeAsync(14 * 60_000);
-    await reload();
-    fate = () => "ok";
+    queue().put(MILK, values(12));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    vi.setSystemTime(Date.now() - 3_600_000); // the time of day is set back
+    requests = [];
     retryAll();
     await settle();
-    expect(queue().snapshot().late).toEqual([{ id, product: MILK, values: values(12), minutes: 14 }]);
-    queue().lateSeen([id]);
-    expect(queue().snapshot().late).toEqual([]);
-    queue().put(MILK, values(1));
+    expect(ages()).toEqual([600]);
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await reload();
     await settle();
-    expect(queue().snapshot().late).toEqual([]);
+    expect(ages().at(-1)).toBe(600);
+    // never younger than nothing
+    vi.setSystemTime(Date.now() - 7_200_000);
+    await reload();
+    await settle();
+    expect(ages().at(-1)).toBe(0);
+  });
+
+  it("counts the time that the phone slept, when the page's clock stood still", async () => {
+    fate = () => "lostBefore";
+    queue().put(MILK, values(12));
+    await settle();
+    vi.setSystemTime(Date.now() + 25 * 60_000);
+    requests = [];
+    retryAll();
+    await settle();
+    expect(ages()).toEqual([1500]);
+  });
+
+  it("one that was given a new id is as old as it was", async () => {
+    fate = () => "lostBefore";
+    const id = queue().put(MILK, values(12));
+    await vi.advanceTimersByTimeAsync(60_000);
+    fate = () => "ok";
+    queue().addAgain(id);
+    await settle();
+    expect(ages().at(-1)).toBe(60);
   });
 
   it("whatever the connection does, each area ends with what the clerk meant", async () => {

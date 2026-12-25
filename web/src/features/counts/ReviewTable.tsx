@@ -6,6 +6,9 @@ import { errorMessage } from "../../i18n";
 import { useWords } from "../goods-in/words";
 import type { ReviewLine, ReviewTotals } from "./types";
 
+/** An entry that waited shorter than this is not worth a word. */
+const LATE_S = 120;
+
 /** "3 pieces missing", "2 pieces extra", or that it agrees: never told by the colour alone. */
 export function useDifferenceText(): (line: Pick<ReviewLine, "difference" | "unit_type">) => string {
   const { t } = useTranslation();
@@ -39,7 +42,10 @@ export function ReviewTable({ lines, actions }: { lines: readonly ReviewLine[]; 
         className: line.result === "failed" ? "row--attention" : undefined,
         cells: [
           <><strong dir="auto">{words.name(line)}</strong><small className="line-note"><bdi dir="ltr">{line.sku}</bdi></small></>,
-          <span className="amount">{words.amount(line.counted, line.unit_type)}</span>,
+          <>
+            <span className="amount">{words.amount(line.counted, line.unit_type)}</span>
+            {line.late_seconds >= LATE_S && <small className="line-note">{t("counts.sentLater", { time: words.lasted(line.late_seconds) })}</small>}
+          </>,
           <>
             <span className="amount">{words.amount(line.expected, line.unit_type)}</span>
             {line.records_changed !== 0 && (

@@ -365,7 +365,8 @@
     "entries_changed": "Someone else added an entry for this product. Check it and try again.",
     "offer_changed": "Someone else changed this. Load it again.",
     "receipt_lines_changed": "The lines of this delivery changed since you looked at them. Check them again.",
-    "line_corrected": "A colleague corrected this line meanwhile. Look at the values now."
+    "line_corrected": "A colleague corrected this line meanwhile. Look at the values now.",
+    "entry_too_old": "This was counted more than 12 hours ago. Count it again."
   },
   "products": {
     "list": {
@@ -2612,8 +2613,6 @@
     "addsTo": "This is added to the {{quantity}} already counted here.",
     "saveNow": "Save",
     "takeBack": "Take back {{quantity}}",
-    "late": "{{name}}, {{quantity}}: this was saved {{minutes}} minutes after you counted it. If any was sold in that time, count it again.",
-    "notSold": "None was sold",
     "again": "Count again",
     "againNamed": "Count {{name}} again",
     "right": "It is right",
@@ -2751,6 +2750,7 @@
       "onlyDifferent": "Only the products with a difference.",
       "failed": "Not corrected",
       "signature": "Checked by"
-    }
+    },
+    "sentLater": "Sent {{time}} after it was counted"
   }
 }

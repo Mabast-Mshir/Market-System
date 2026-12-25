@@ -86,9 +86,21 @@ def start(client, scope="scanned", **extra):
     return ok(client.put(f"{URL}/{uuid4()}", json={"scope": scope} | extra))
 
 
-def enter(client, count, product, quantity, area="shelf", entry_id=None):
+def enter(client, count, product, quantity, area="shelf", entry_id=None, at=None):
+    """`at`: what moment() said when it was counted; None: just now."""
     sent = {"product_id": str(product.id), "area": area, "quantity": quantity}
+    if at is not None:
+        sent["age_seconds"] = timer.time() - at
     return client.put(f"{URL}/{count['id']}/entries/{entry_id or uuid4()}", json=sent)
+
+
+def moment(travel=0.15):
+    """Now, with a pause before and after it. An entry counted at this moment is taken to be
+    younger by as long as its request travels, so what happens next has to be later than that."""
+    timer.sleep(0.003)
+    now = timer.time()
+    timer.sleep(travel)
+    return now
 
 
 def redo(client, count, product, *entries):
@@ -909,6 +921,226 @@ def test_uncounted_products_page_by_sku(world, db, clock):
     assert [r["value_minor"] for r in first["items"]] == [None, 1000]  # at what ACME asks
 
 
+# ---- entries that arrive late -------------------------------------------------------------------
+
+
+def entry_of(db, **where):
+    return db.scalars(
+        select(StockCountEntry).filter_by(**where).execution_options(populate_existing=True)
+    ).one()
+
+
+def test_a_late_entry_is_judged_when_it_was_counted(world, db, clock):
+    """7 of 10 are there. Before that arrives, 2 are sold, 5 delivered, 1 sent back, 1 thrown
+    away and 1 brought back: they are neither missing nor extra."""
+    manager, clerk, store, acme, milk, *_ = world
+    delivered(manager, acme, milk, 10)
+    count = start(clerk)
+    at = moment()
+    move(db, clock, store, milk, -2)
+    delivered(manager, acme, milk, 5)
+    send_back(manager, acme, milk, 1)
+    move(db, clock, store, milk, -1, MovementType.DAMAGED)
+    move(db, clock, store, milk, 1, MovementType.CUSTOMER_RETURN)
+    entry_id = uuid4()
+    first = ok(enter(clerk, count, milk, 7, entry_id=entry_id, at=at))
+    kept = entry_of(db, id=entry_id)
+    assert (kept.balance_at_entry, kept.received_at_entry) == (10, 10)
+    # sent again it is older, and still the same entry, judged as at first
+    assert ok(enter(clerk, count, milk, 7, entry_id=entry_id, at=at - 600)) == first
+    assert ok(enter(clerk, count, milk, 7, entry_id=entry_id)) == first
+    assert entry_of(db, id=entry_id).ledger_position == kept.ledger_position
+    reviewed(clerk, count)
+    assert lines(manager, count) == {"MILK-1": (7, 10, -3)}
+    ok(post(manager, count))
+    assert stock(db, store, milk)[0] == 7 - 2 + 5 - 1 - 1 + 1
+    sound(db, store)
+
+
+def test_how_late_an_entry_came(world, db, clock):
+    """Told to the reviewer. It says when it was counted, and was not before the count began."""
+    manager, clerk, store, _, milk, rice, eggs = world
+    count = start(clerk)
+    ok(enter(clerk, count, milk, 1))
+    ok(enter(clerk, count, milk, 1, "stockroom", at=timer.time() - 1500))
+    late = ok(enter(clerk, count, rice, 1, at=timer.time() - 12 * 3600 + 60))
+    assert late["counted_at"] == ok(clerk.get(f"{URL}/{count['id']}"))["created_at"]
+    ok(enter(clerk, count, eggs, 1))
+    rows = {r["sku"]: r["late_seconds"] for r in review(manager, count)["items"]}
+    assert rows == {"MILK-1": 1500, "RICE-1": 12 * 3600 - 60, "EGGS-1": 0}
+    place = db.get(StockCount, UUID(count["id"])).start_position
+    assert entry_of(db, id=UUID(late["id"])).ledger_position > place
+
+
+def test_an_entry_that_is_too_old_is_counted_again(world):
+    _, clerk, _, _, milk, *_ = world
+    count = start(clerk)
+    entry_id = uuid4()
+    error(
+        enter(clerk, count, milk, 1, entry_id=entry_id, at=timer.time() - 43_260),
+        422,
+        "entry_too_old",
+    )
+    ok(enter(clerk, count, milk, 1, entry_id=entry_id))  # nothing was recorded under it
+    for age in (-1, "NaN", "Infinity"):
+        sent = {"product_id": str(milk.id), "area": "shelf", "quantity": 1, "age_seconds": age}
+        assert clerk.put(f"{URL}/{count['id']}/entries/{uuid4()}", json=sent).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "arrival", [(0, 1, 2), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1), (2, 1, 0)]
+)
+@pytest.mark.parametrize(
+    "order",
+    [
+        ("stockroom", "shelf", "shelf"),
+        ("shelf", "stockroom", "shelf"),
+        ("stockroom", "stockroom", "shelf"),
+    ],
+)
+def test_entries_out_of_order_give_the_same_result(world, db, clock, order, arrival):
+    """12 and 6 are there, the system says 20 too many of an old delivery. Between counting the
+    parts that is corrected, more is delivered, and some sold. Whichever part arrives first,
+    what is stored of each, and what comes of it, is the same as if each had come at once."""
+    manager, _, store, acme, milk, _, eggs = world
+    put_product(manager, acme, eggs, pack_size=12, pack_cost_minor=600)
+    found = []
+    counts_ = [start(manager), start(manager)]
+    documents = [delivered(manager, acme, product, 40) for product in (milk, eggs)]
+    parts = []
+    for n, area in enumerate(order):
+        ok(enter(manager, counts_[1], eggs, n + 5, area))  # the twin's come at once
+        parts.append((area, n + 5, moment()))
+        for product, (receipt, row) in zip((milk, eggs), documents, strict=True):
+            if n < 2:
+                ok(correct(manager, receipt, row, quantity=30 - 10 * n))
+                delivered(manager, acme, product, 3)
+            move(db, clock, store, product, -1)
+    for n in arrival:
+        area, quantity, at = parts[n]
+        ok(enter(manager, counts_[0], milk, quantity, area, at=at))
+    for count, product in zip(counts_, (milk, eggs), strict=True):
+        rows = db.execute(
+            select(
+                StockCountEntry.quantity,
+                StockCountEntry.balance_at_entry,
+                StockCountEntry.received_at_entry,
+                StockCountEntry.corrected_at_entry,
+            )
+            .where(StockCountEntry.product_id == product.id)
+            .order_by(StockCountEntry.ledger_position)
+        ).all()
+        reviewed(manager, count)
+        line = only_line(manager, count)
+        ok(post(manager, count))
+        found.append((rows, line["expected"], line["difference"], stock(db, store, product)[0]))
+    assert found[0] == found[1]
+    assert any(row.corrected_at_entry for row in found[0][0])
+    sound(db, store)
+
+
+def test_a_late_entry_after_another_count_corrected_the_product(world, db, clock):
+    """The system says 100 and 90 are there. That is counted without a connection; meanwhile
+    another count finds and corrects it, and 4 are sold. The 10 are not corrected twice, also if
+    the delivery behind them is corrected in between."""
+    manager, _, store, acme, milk, _, eggs = world
+    for product, mended in ((milk, False), (eggs, True)):
+        receipt, row = delivered(manager, acme, product, 100)
+        count = start(manager)
+        at = moment()
+        count_all(manager, product, 90)
+        if mended:
+            ok(correct(manager, receipt, row, quantity=90))
+        move(db, clock, store, product, -4)
+        ok(enter(manager, count, product, 90, at=at))
+        reviewed(manager, count)
+        assert only_line(manager, count)["difference"] == 0
+        ok(post(manager, count))
+        assert stock(db, store, product)[0] == 86
+    sound(db, store)
+
+
+def test_a_late_entry_takes_the_place_of_the_reviews_zero(world, db, clock):
+    """Counted before the review set the product to zero, it says that it was found."""
+    manager, clerk, store, _, milk, *_ = world
+    move(db, clock, store, milk, 10)
+    count = start(clerk, "all")
+    at = moment()
+    move(db, clock, store, milk, -1)
+    reviewed(clerk, count)
+    ok(act(manager, count, "set-to-zero"))
+    ok(act(clerk, count, "reopen"))
+    ok(enter(clerk, count, milk, 10, at=at))
+    reviewed(clerk, count)
+    assert lines(manager, count) == {"MILK-1": (10, 10, 0)}
+
+
+@pytest.mark.slow
+def test_a_late_entry_of_a_product_that_moves_a_lot(world, db, clock, capsys):
+    """200,000 movements, half of them within the 12 hours that an entry may be late."""
+    manager, _, store, _, milk, *_ = world
+    move(db, clock, store, milk, 1)
+    count = start(manager)
+    db.execute(
+        text(
+            """
+            INSERT INTO stock_movements
+                (id, occurred_at, store_id, product_id, movement_type, quantity_delta)
+            SELECT uuidv7(-back), CAST(:now AS timestamptz) - back, :store, :product, 'sold', -1
+            FROM (
+                SELECT CASE WHEN n % 2 = 0 THEN n * interval '43200 seconds' / 200000
+                            ELSE n * interval '60 days' / 200000 END AS back
+                FROM generate_series(1, 200000) n
+            ) moves
+            """
+        ),
+        {"now": clock.now(), "store": store.id, "product": milk.id},
+    )
+    db.execute(update(StockBalance).values(quantity=100_000))
+    db.execute(text("ANALYZE stock_movements"))
+    # the count began long ago, on the phone's clock and in the ledger
+    db.execute(
+        text(
+            "UPDATE stock_counts SET start_position = uuidv7(interval '-1 day'), "
+            "created_at = created_at - interval '1 day'"
+        )
+    )
+    db.expire_all()
+    ctx, seen = full_ctx(db, clock, store.id), []
+    for age in (0, 60, 600, 6 * 3600, 12 * 3600):
+        took = []
+        for _ in range(7):
+            began = timer.perf_counter()
+            entry = counts.add_entry(
+                ctx,
+                UUID(count["id"]),
+                uuid4(),
+                product_id=milk.id,
+                area="shelf",
+                quantity=1,
+                age_seconds=age,
+            )
+            took.append((timer.perf_counter() - began) * 1000)
+        seen.append(entry.balance_at_entry)
+        with capsys.disabled():
+            print(f"\nan entry {age} s late: median {sorted(took)[3]:.1f} ms", end="")
+    plan = "\n".join(
+        db.scalars(
+            text(f"EXPLAIN {counts._SINCE.text}"),
+            {
+                "store_id": store.id,
+                "product_id": milk.id,
+                "moment": clock.now() - timedelta(minutes=70),
+                "place": uuid4(),
+            },
+        )
+    )
+    assert "store_id_product_id_occurred_at_idx" in plan and "Seq Scan on stock_mov" not in plan
+    assert seen[0] == 100_000
+    # 100,000 of the half in 12 hours, and what the other half has in them
+    assert 200_000 <= seen[-1] <= 201_000 and seen == sorted(seen)
+
+
 # ---- records mended after the count -------------------------------------------------------------
 
 
@@ -1032,10 +1264,12 @@ def test_records_mended_after_both_areas(world, db, order, mend):
     sound(db, store)
 
 
+@pytest.mark.parametrize("late", [False, True])
 @pytest.mark.parametrize("seed", range(100))
-def test_the_stock_is_right_whenever_the_records_are_mended(world, db, clock, seed):
+def test_the_stock_is_right_whenever_the_records_are_mended(world, db, clock, seed, late):
     """The simulated shops of test_count_rules, on the real documents: the database works the
-    mends out as the rules do."""
+    mends out as the rules do. `late`: the entries arrive after more has happened, and in any
+    order."""
     manager, _, store, acme, milk, *_ = world
     rng, ctx = random.Random(seed), full_ctx(db, clock, store.id)
     there = {"shelf": rng.randint(200, 300), "stockroom": rng.randint(200, 300)}
@@ -1076,10 +1310,14 @@ def test_the_stock_is_right_whenever_the_records_are_mended(world, db, clock, se
             there["stockroom"] -= n
 
     def happen():
-        kind = rng.choice(["sale", "delivery", "return", "fix", "fix", "by hand"])
+        kinds = ["sale", "delivery", "return", "fix", "fix", "by hand"]
+        kind = rng.choice([*kinds, "till return"] if late else kinds)
         if kind == "sale":
             there["shelf"] -= 1
-            move(db, clock, store, milk, -1)
+            move(db, clock, store, milk, -1, rng.choice([MovementType.SOLD, MovementType.DAMAGED]))
+        elif kind == "till return":
+            there["shelf"] += 1
+            move(db, clock, store, milk, 1, MovementType.CUSTOMER_RETURN)
         elif kind == "delivery":
             deliver()
         elif kind == "return":
@@ -1096,16 +1334,37 @@ def test_the_stock_is_right_whenever_the_records_are_mended(world, db, clock, se
         elif wrong:
             wrong.pop(rng.randrange(len(wrong)))[2]()
 
+    waiting = []
+
+    def arrive():
+        area, quantity, at = waiting.pop(rng.randrange(len(waiting)))
+        age = timer.time() - at if at else 0
+        counts.add_entry(
+            ctx,
+            count.id,
+            uuid4(),
+            product_id=milk.id,
+            area=area,
+            quantity=quantity,
+            age_seconds=age,
+        )
+
     count = counts.create_count(ctx, uuid4(), "scanned")
     for area in rng.choice([["shelf", "stockroom"], ["stockroom", "shelf"]]):
         for _ in range(rng.randint(0, 4)):
             happen()
-        counts.add_entry(
-            ctx, count.id, uuid4(), product_id=milk.id, area=area, quantity=there[area]
-        )
+        part = rng.randint(0, there[area]) if late and rng.random() < 0.5 else 0
+        for quantity in (part, there[area] - part) if part else (there[area],):
+            waiting.append((area, quantity, moment(0.004) if late else None))
+            if not late:
+                arrive()
         stockroom_counted = stockroom_counted or area == "stockroom"
+        while waiting and rng.random() < 0.3:
+            arrive()
     for _ in range(rng.randint(0, 3)):
         happen()
+    while waiting:
+        arrive()
     version = counts.to_review(ctx, count.id).version
     for _ in range(rng.randint(0, 3)):
         happen()
@@ -1458,8 +1717,11 @@ def test_a_document_of_a_posted_count_corrected_during_the_next(world, db, order
 
 
 # In shop 1592 it matters what had left a batch before its date was changed.
-@pytest.mark.parametrize("seed", [*range(150), 1592])
-def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, clock, seed):
+# `late`: the entries arrive after more has happened, and in any order.
+@pytest.mark.parametrize(
+    ("seed", "late"), [(n, False) for n in (*range(150), 1592)] + [(n, True) for n in range(90)]
+)
+def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, clock, seed, late):
     """Up to three counts, and documents corrected at any moment, also long after them. After
     each step the stock is what is there, but for what is still wrong on documents that no
     posted count has seen. A second product lives through the same with every delivery typed
@@ -1617,6 +1879,7 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
         assert stock(db, store, eggs)[0] == sum(there.values())
         assert verify_ledger(db.connection(), store.id) == []
 
+    waiting: list[tuple[dict, float]] = []
     for _ in range(rng.randint(1, 3)):
         for _ in range(rng.randint(0, 4)):
             happen()
@@ -1631,16 +1894,24 @@ def test_the_stock_is_what_is_there_whenever_a_document_is_corrected(world, db, 
         for area in areas:
             step += 1
             for product in (milk, eggs):
-                quantity = there[area]
-                counts.add_entry(
-                    ctx, count.id, uuid4(), product_id=product.id, area=area, quantity=quantity
-                )
+                counted = {"product_id": product.id, "area": area, "quantity": there[area]}
+                if late and product is milk:
+                    waiting.append((counted, moment(0.004)))
+                else:
+                    counts.add_entry(ctx, count.id, uuid4(), **counted)
             if area == "stockroom":
                 now_seen = step
             if area != areas[-1] and rng.random() < 0.7:
                 deliver_or_mend = rng.choice([deliver, lambda: wrong and mend(rng.choice(wrong))])
                 step += 1
                 deliver_or_mend()
+        for _ in range(rng.randint(0, 3) if late else 0):
+            happen()
+        rng.shuffle(waiting)
+        while waiting:
+            counted, at = waiting.pop()
+            age = timer.time() - at
+            counts.add_entry(ctx, count.id, uuid4(), age_seconds=age, **counted)
         version = counts.to_review(ctx, count.id).version
         for _ in range(rng.randint(0, 2)):
             happen()
