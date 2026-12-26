@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pyrage
-from sqlalchemy import create_engine, text
+from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.engine import make_url
 
 from supermarket.core.settings import Settings
@@ -120,6 +120,20 @@ def _compare(settings: Settings, scratch: str, manifest: dict[str, Any]) -> list
     return problems
 
 
+def _drop_scratch(conn: Connection, scratch: str) -> None:
+    """End our own sessions, then drop. Not WITH (FORCE): that would also have to end an
+    autovacuum worker, which sm_owner may not. A plain drop stops autovacuum by itself, and
+    waits a few seconds for sessions that are ending."""
+    conn.execute(
+        text(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE datname = :name AND usename = current_user AND pid <> pg_backend_pid()"
+        ),
+        {"name": scratch},
+    )
+    conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch}"'))
+
+
 def run_restore_check(
     settings: Settings, dump_path: Path, manifest: dict[str, Any]
 ) -> RestoreCheckResult:
@@ -160,7 +174,7 @@ def run_restore_check(
         if created and admin is not None:
             try:
                 with admin.connect() as conn:
-                    conn.execute(text(f'DROP DATABASE IF EXISTS "{scratch}" WITH (FORCE)'))
+                    _drop_scratch(conn, scratch)
             except Exception as exc:
                 problems.append(f"could not drop scratch database {scratch}: {exc}")
         if admin is not None:

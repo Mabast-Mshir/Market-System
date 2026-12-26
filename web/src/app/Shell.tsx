@@ -1,60 +1,99 @@
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NavLink, Outlet } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
+import { Dialog } from "../components/Dialog";
+import { leaveSafely } from "../components/LeaveGuard";
 import { OpsBanner } from "../features/ops/OpsBanner";
 import { useAuth } from "./auth";
+import { currentEntry, menuFor } from "./menu";
+import { PendingLinesHost } from "./PendingLinesHost";
 
-export const NAV_ITEMS = [
-  { to: "/products", label: "nav.products", permission: "catalogue.view" },
-  { to: "/promotions", label: "nav.promotions", permission: "promotions.manage" },
-  { to: "/price-lists", label: "nav.priceLists", permission: "prices.edit" },
-  { to: "/prices/upcoming", label: "nav.upcomingPrices", permission: "catalogue.view" },
-  { to: "/labels/shelf", label: "nav.shelfLabels", permission: "catalogue.view" },
-  { to: "/labels/markdowns", label: "nav.markdowns", permission: "markdowns.create" },
-  { to: "/import", label: "nav.import", permission: "catalogue.import" },
-  { to: "/customers", label: "nav.customers", permission: "customers.view" },
-  { to: "/gift-cards/batches", label: "nav.giftCards", permission: "gift_cards.manage" },
-  { to: "/gift-cards/lookup", label: "nav.cardLookup", permission: "gift_cards.manage" },
-  { to: "/stock", label: "nav.stock", permission: "stock.view" },
-  { to: "/users", label: "nav.users", permission: "users.manage" },
-  { to: "/roles", label: "nav.roles", permission: "roles.manage" },
-  { to: "/tills", label: "nav.tills", permission: "tills.manage" },
-  { to: "/shifts", label: "nav.openShifts", permission: "shifts.force_close" },
-  { to: "/reports/z", label: "nav.zReport", permission: "reports.view" },
-  { to: "/reports/stored-value", label: "nav.moneyOwed", permission: "reports.view" },
-  { to: "/sales/manual", label: "nav.manualSales", permission: "sales.manual_entry" },
-  { to: "/settings/checkout", label: "nav.checkoutSettings", permission: "settings.manage" },
-] as const;
+function Menu() {
+  const { t } = useTranslation();
+  const { can } = useAuth();
+  const id = useId();
+  const nav = useRef<HTMLElement>(null);
+  const groups = menuFor(can);
+  const { pathname } = useLocation();
+  const current = currentEntry(groups.flatMap((g) => g.entries.map((e) => e.to)), pathname);
+  // A long menu scrolls by itself: start where the page's own entry can be seen.
+  useEffect(() => {
+    nav.current?.querySelector(".active")?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+  return (
+    <nav ref={nav} className="menu" aria-label={t("nav.label")}>
+      {groups.map((g) => (
+        <div key={g.title} className="menu__group">
+          <p id={id + g.title} className="menu__title">{t(g.title)}</p>
+          <ul aria-labelledby={id + g.title}>
+            {g.entries.map((e) => (
+              <li key={e.to}>
+                <Link
+                  to={e.to}
+                  className={e.to === current ? "nav-link active" : "nav-link"}
+                  aria-current={e.to === current ? "page" : undefined}
+                >
+                  {t(e.label)}{e.badge}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  );
+}
 
+/** The menu stands beside the page on a computer; on a phone a button opens it as a drawer (base.css
+ *  shows one or the other). */
 export function Shell() {
   const { t } = useTranslation();
-  const { me, can, logout } = useAuth();
+  const { me, logout } = useAuth();
+  const [open, setOpen] = useState(false);
+  // Every navigation makes a new key, also one to the same page.
+  const { key } = useLocation();
+  useEffect(() => setOpen(false), [key]);
   return (
     <div className="shell">
       <a className="skip-link" href="#main">
         {t("shell.skipToContent")}
       </a>
       <header className="shell__header">
+        <button
+          type="button"
+          className="btn btn--quiet shell__menu-button"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={(e) => {
+            e.currentTarget.focus(); // Safari does not on a click, and the drawer gives focus back here
+            setOpen(true);
+          }}
+        >
+          <span aria-hidden="true">☰</span> {t("shell.menu")}
+        </button>
         <span className="shell__brand">{t("app.name")}</span>
-        <span className="shell__store" title={t("shell.store")}>
+        <span className="shell__store" title={t("shell.store")} dir="auto">
           {me?.store.name}
         </span>
         <span className="shell__spacer" />
-        <span className="shell__user">{me?.display_name}</span>
-        <button type="button" className="btn btn--quiet" onClick={() => void logout()}>
+        <span className="shell__user" dir="auto">{me?.display_name}</span>
+        <button type="button" className="btn btn--quiet" onClick={() => leaveSafely(() => void logout())}>
           {t("shell.signOut")}
         </button>
       </header>
-      <nav className="shell__nav" aria-label={t("nav.label")}>
-        {NAV_ITEMS.filter((i) => can(i.permission)).map((i) => (
-          <NavLink key={i.to} to={i.to} className="nav-link">
-            {t(i.label)}
-          </NavLink>
-        ))}
-      </nav>
+      <div className="shell__side">
+        <Menu />
+      </div>
       <main id="main" className="shell__main" tabIndex={-1}>
         <OpsBanner />
+        <PendingLinesHost />
         <Outlet />
       </main>
+      {open && (
+        <Dialog side title={t("shell.menu")} onClose={() => setOpen(false)}>
+          <Menu />
+        </Dialog>
+      )}
     </div>
   );
 }

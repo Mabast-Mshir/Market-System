@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, withApproval, type ApprovalIn } from "../../api/client";
 import type { components } from "../../api/schema";
+import { timeoutSignal } from "../../lib/timeoutSignal";
 
 export type BasketOut = components["schemas"]["BasketOut"];
 export type BasketLine = BasketOut["lines"][number];
@@ -32,7 +33,7 @@ export function useBasket() {
     apiFetch<BasketOut>(`${BASE}/current/scan`, {
       method: "POST",
       json: { code },
-      ...(typeof AbortSignal.timeout === "function" ? { signal: AbortSignal.timeout(SCAN_TIMEOUT_MS) } : {}),
+      signal: timeoutSignal(SCAN_TIMEOUT_MS),
     }),
   );
   const attachCustomer = useReplacing((id: string) =>

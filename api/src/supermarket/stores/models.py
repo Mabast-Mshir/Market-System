@@ -25,9 +25,14 @@ class Store(Base):
 
 
 class StoreCounter(Base):
-    """The next manual-sale number for a store (receipt codes M-000001, M-000002, ...)."""
+    """The next numbers of a store: manual sales (M-000001), purchase orders (PO-), goods
+    receipts (GR-), supplier returns (SR-) and stock counts (SC-). Taken under the row's lock."""
 
     __tablename__ = "store_counters"
 
     store_id: Mapped[UUID] = mapped_column(primary_key=True)
     next_manual_number: Mapped[int] = mapped_column(server_default="1")
+    next_po_number: Mapped[int] = mapped_column(server_default="1")
+    next_gr_number: Mapped[int] = mapped_column(server_default="1")
+    next_sr_number: Mapped[int] = mapped_column(server_default="1")
+    next_sc_number: Mapped[int] = mapped_column(server_default="1")

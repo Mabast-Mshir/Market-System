@@ -1,21 +1,23 @@
 import { useMutation } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, ApprovalCancelled, withApproval } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
+import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
 import { formatQuantity } from "../../lib/format";
 import { useDebounced } from "../../lib/useDebounced";
 import { displayName, type Product } from "../products/types";
 import { useProductSearch } from "../products/useProductSearch";
 import { useTillSettings } from "./api";
-import { createReturn, fetchReturnable, findSaleByReceipt, printReturnReceipt, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
+import { createReturn, fetchReturnable, findSaleByReceipt, printReturnReceipt, type RefundLimits, type ReturnBody, type ReturnOut, type SaleOut } from "./checkoutApi";
 import { looksLikeCardNumber } from "./payRules";
 import { printDoc } from "./printDoc";
-import { clearReturnKey, markReturnUnknown, returnKey } from "./returnKey";
-import { isUnknownOutcome } from "./useScanQueue";
-import { useTillMoney } from "./useTillSession";
+import { returnKeys } from "./returnKey";
+import { isUnknownOutcome } from "../../lib/outcome";
+import { useFormKeys } from "../../lib/requestKeys";
+import { useTillMoney, useTillSession } from "./useTillSession";
 import { parseKgUnbounded } from "./weight";
 
 type Disposition = "sellable" | "waste";
@@ -26,6 +28,10 @@ type Phase = "edit" | "sending" | "unknown" | "done";
 
 const REASON_MAX = 200;
 const REFERENCE_MAX = 40;
+/** Payments that hold value in the shop: refunded the way they were paid, else cash with approval. */
+const CREDIT_KINDS = ["gift_card", "store_credit", "points"];
+/** Refusals that mean the money cannot go back on the card. */
+const CARD_UNUSABLE = ["stored_value_blocked", "stored_value_expired"];
 
 /** What the cashier typed as a quantity: "" is none; whole items, or kg (3 decimals) for weighed lines. null is invalid. */
 export function parseReturnQty(text: string, unit: Unit): number | null {
@@ -35,7 +41,13 @@ export function parseReturnQty(text: string, unit: Unit): number | null {
   return parseKgUnbounded(s);
 }
 
-/** Takes goods back: by receipt (with an original-tender option) or, cash only, without one. */
+type Attempt = { core: Omit<ReturnBody, "idempotency_key" | "approval">; permission: string };
+
+/**
+ * Takes goods back: by receipt or without one. A sale paid by gift card, store credit or points
+ * goes back that way first; the server's limits say how much, and more than the rest in cash or to a
+ * bank card needs a supervisor.
+ */
 export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const money = useTillMoney();
@@ -46,6 +58,8 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const [noReceipt, setNoReceipt] = useState(false);
   const [code, setCode] = useState("");
   const [sale, setSale] = useState<SaleOut | null>(null);
+  const saleShown = useRef<string | null>(null); // the sale a late refresh must still belong to
+  const [limits, setLimits] = useState<RefundLimits | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [method, setMethod] = useState("");
   const [reference, setReference] = useState("");
@@ -53,6 +67,10 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   const [cardCode, setCardCode] = useState("");
   const [reason, setReason] = useState("");
   const [phase, setPhase] = useState<Phase>("edit");
+  const keys = useFormKeys(returnKeys);
+  const { user } = useTillSession();
+  /** The refund being sent or left unanswered: Retry repeats exactly this. It may hold a card's code. */
+  const sent = useRef<Attempt | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ReturnOut | null>(null);
   const [printNote, setPrintNote] = useState<string | null>(null);
@@ -63,12 +81,12 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     gcTime: 0,
     mutationFn: async (receipt: string) => {
       const found = await findSaleByReceipt(receipt);
-      return { found, lines: await fetchReturnable(found.id) };
+      return { found, returnable: await fetchReturnable(found.id) };
     },
   });
   const submitReturn = useMutation({
     gcTime: 0,
-    mutationFn: (v: { key: string; core: Omit<ReturnBody, "idempotency_key" | "approval">; permission: string }) =>
+    mutationFn: (v: Attempt & { key: string }) =>
       withApproval((approval) => createReturn({ idempotency_key: v.key, ...v.core, approval }), v.permission),
   });
   const products = useProductSearch(term, { enabled: noReceipt });
@@ -80,23 +98,35 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     return x ? x.label[i18n.language] ?? x.label.en ?? Object.values(x.label)[0] ?? c : c;
   };
 
-  // Methods: cash always; with a receipt also each non-cash tender the sale was paid with. A new
-  // store credit note depends on the store's setting instead, not on how the sale was paid.
+  // Methods: cash always; with a receipt also each non-cash tender the sale was paid with, if it
+  // can still take a refund. A new store credit note may also be allowed by the store's setting.
   const creditRule = settings.data?.store_credit_refunds;
   const creditAllowed = creditRule === "always" || ((noReceipt || !sale) && creditRule === "no_receipt");
   const creditTender = creditAllowed ? tenders.find((x) => x.kind === "store_credit") : undefined;
   const used = noReceipt || !sale ? [] : [...new Set(sale.payments.filter((p) => !p.is_cash).map((p) => p.method))];
+  const openCredit = noReceipt || !sale ? [] : (limits?.methods ?? []);
+  const isOpen = (c: string) => !CREDIT_KINDS.includes(c) || openCredit.some((m) => m.method === c);
+  const closed = used.filter((c) => !isOpen(c));
   const methods = [
-    ...(cashTender ? [cashTender.code] : []),
-    ...used.filter((c) => tenders.some((x) => x.code === c && x.kind !== "store_credit")),
-    ...(creditTender ? [creditTender.code] : []),
+    ...new Set([
+      ...(cashTender ? [cashTender.code] : []),
+      ...used.filter((c) => isOpen(c) && tenders.some((x) => x.code === c)),
+      ...(creditTender ? [creditTender.code] : []),
+    ]),
   ];
-  const methodCode = methods.includes(method) ? method : methods[0] ?? "";
+  // The way the sale was paid comes first (the owner's rule), else cash.
+  const preselected = openCredit.find((m) => methods.includes(m.method))?.method ?? methods[0] ?? "";
+  const methodCode = methods.includes(method) ? method : preselected;
   const methodConf = tenders.find((x) => x.code === methodCode);
   const methodIsCash = methodConf?.kind === "cash";
   const needsCard = methodConf?.kind === "gift_card";
   // Cash, points and card refunds have no reference of the cashier's (the server writes its own).
   const needsReference = !methodIsCash && !["points", "gift_card", "store_credit"].includes(methodConf?.kind ?? "");
+
+  // null: the sale used no gift card, store credit or points, so there is nothing to show
+  const sharedMax = noReceipt || !sale ? null : (limits?.non_credit_max_minor ?? null);
+  // Cash and the recorded methods of the sale (bank card) share that one limit.
+  const sharedLabel = [cashTender?.code ?? "cash", ...used.filter((c) => !CREDIT_KINDS.includes(c))].map(tenderLabel).join(" + ");
 
   function chooseMethod(c: string) {
     setMethod(c);
@@ -124,7 +154,9 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
 
   function reset(toNoReceipt: boolean) {
     setNoReceipt(toNoReceipt);
+    saleShown.current = null;
     setSale(null);
+    setLimits(null);
     setRows([]);
     setMethod("");
     setReference("");
@@ -140,13 +172,15 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     if (receipt === "" || lookup.isPending) return;
     setError(null);
     try {
-      const { found, lines } = await lookup.mutateAsync(receipt);
+      const { found, returnable } = await lookup.mutateAsync(receipt);
       setSale(found);
+      saleShown.current = found.id;
+      setLimits(returnable.refund_limits);
       setMethod("");
       setReference("");
       setCardCode("");
       setRows(
-        lines.map((l) => ({
+        returnable.lines.map((l) => ({
           id: l.line.id,
           saleLineId: l.line.id,
           name: displayName(l.line.name as Record<string, string>, i18n.language),
@@ -159,11 +193,26 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return;
+      saleShown.current = null;
       setSale(null);
+      setLimits(null);
       setRows([]);
       setError(apiErrorText(err));
     } finally {
       lookup.reset(); // a credit note may be scanned here: drop the code from the mutation's state
+    }
+  }
+
+  /** Another till may have refunded part of the sale: read what is left again, keep what was typed. */
+  async function refresh(saleId: string) {
+    try {
+      const now = await fetchReturnable(saleId);
+      if (saleShown.current !== saleId) return;
+      setLimits(now.refund_limits);
+      const left = new Map(now.lines.map((l) => [l.line.id, l.remaining_quantity]));
+      setRows((list) => list.map((r) => ({ ...r, remaining: left.get(r.id) ?? r.remaining })));
+    } catch {
+      // the figures shown stay; the server checks the refund again anyway
     }
   }
 
@@ -176,9 +225,8 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
   }
   const patch = (id: string, change: Partial<Row>) => setRows((list) => list.map((r) => (r.id === id ? { ...r, ...change } : r)));
 
-  async function submit() {
-    if (!canSubmit && phase !== "unknown") return;
-    const core: Omit<ReturnBody, "idempotency_key" | "approval"> = {
+  function fromScreen(): Attempt {
+    const core: Attempt["core"] = {
       ...(noReceipt || !sale ? {} : { sale_id: sale.id }),
       lines: chosen.map((c) => ({
         ...(c.row.saleLineId ? { sale_line_id: c.row.saleLineId } : { product_id: c.row.productId }),
@@ -190,36 +238,54 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
       ...(needsCard ? { code: cardCode.trim() } : {}),
       ...(reasonText !== "" ? { reason: reasonText } : {}),
     };
+    return { core, permission: noReceipt ? "refunds.no_receipt" : "refunds.issue" };
+  }
+
+  async function submit() {
+    const retry = phase === "unknown" ? sent.current : null;
+    if (!canSubmit && !retry) return;
+    const attempt = retry ?? fromScreen();
+    sent.current = attempt;
+    const { core } = attempt;
     const sig = JSON.stringify(core);
-    const key = returnKey(sig); // same request, same key, even after a close and reopen
+    const key = keys.send(sig); // same request, same key, even after a close and reopen
     setError(null);
     setPhase("sending");
     try {
-      const ret = await submitReturn.mutateAsync({ key, core, permission: noReceipt ? "refunds.no_receipt" : "refunds.issue" });
-      clearReturnKey();
+      const ret = await submitReturn.mutateAsync({ key, ...attempt });
+      keys.recorded(sig);
+      sent.current = null;
       submitReturn.reset(); // drop the card code from the mutation's state
       setCardCode("");
       setResult(ret);
       setPhase("done");
       await printSlip(ret.id);
     } catch (err) {
-      if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) {
-        setPhase("edit");
-        return;
-      }
       if (isUnknownOutcome(err)) {
-        markReturnUnknown(); // kept even across a sign-out
+        keys.unanswered(sig); // kept even across a sign-out
         setPhase("unknown");
         setError(t("till.returns.unknown"));
         return;
       }
       // Refused, so nothing was paid: forget the key and the card code in its slot. A key whose
-      // earlier attempt went unanswered is kept, as that one may still have been paid.
-      clearReturnKey({ keepUnknown: true });
+      // earlier attempt went unanswered is kept, as that one may still have been paid; not one
+      // that the server knows from another refund, because then this refund was never recorded.
+      const conflict = err instanceof ApiError && err.code === "idempotency_conflict";
+      if (conflict) keys.recorded(sig);
+      else keys.refused(sig);
+      sent.current = null;
+      if (err instanceof ApprovalCancelled || (err instanceof ApiError && err.status === 401)) {
+        setPhase("edit");
+        if (err instanceof ApprovalCancelled && core.sale_id) void refresh(core.sale_id);
+        return;
+      }
       submitReturn.reset();
       setCardCode("");
       setPhase("edit");
-      setError(apiErrorText(err));
+      const useCash = err instanceof ApiError && CARD_UNUSABLE.includes(err.code);
+      if (err instanceof ApiError && err.code === "refund_over_tender" && core.sale_id) void refresh(core.sale_id);
+      if (conflict) setError(t("till.returns.otherRefund"));
+      else setError(useCash ? `${apiErrorText(err)}. ${t("till.returns.useCash")}` : apiErrorText(err));
     }
   }
 
@@ -238,7 +304,7 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
     return (
       <Dialog title={t("till.returns.title")} onClose={onClose}>
         <div className="till-dialog">
-          <p role="status">{t("till.returns.done")}</p>
+          <p role="status">{result.replayed_at ? alreadyRecorded(result.replayed_at, user?.store.timezone ?? "UTC") : t("till.returns.done")}</p>
           <div className="pay-figure">
             <span className="pay-figure__label">{t("till.returns.refunded")}</span>
             <strong data-testid="return-refund" className="pay-figure--large" dir="ltr">{money(result.refund_minor)}</strong>
@@ -364,6 +430,18 @@ export function ReturnsScreen({ onClose }: { onClose: () => void }) {
                   </select>
                 )}
               </Field>
+            )}
+            {sharedMax !== null && (
+              <div className="returns-limits">
+                <ul aria-label={t("till.returns.limits")}>
+                  {openCredit.map((m) => (
+                    <li key={m.method}>{t("till.returns.limit", { method: tenderLabel(m.method), amount: money(m.remaining_minor) })}</li>
+                  ))}
+                  <li>{t("till.returns.limit", { method: sharedLabel, amount: money(sharedMax) })}</li>
+                </ul>
+                {closed.map((c) => <p key={c}>{t("till.returns.closed", { method: tenderLabel(c) })}</p>)}
+                <p>{t("till.returns.overLimit")}</p>
+              </div>
             )}
             {needsReference && methodCode !== "" && (
               <Field label={t("till.pay.reference")} hint={methodConf?.requires_reference ? t("till.pay.referenceRequired") : t("till.pay.referenceOptional")}>

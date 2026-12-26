@@ -1,9 +1,17 @@
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
 from conftest import login
-from factories import make_store, make_tax_class, make_till, make_user, sign_in, system_ctx
+from factories import (
+    assert_replay,
+    make_store,
+    make_tax_class,
+    make_till,
+    make_user,
+    sign_in,
+    system_ctx,
+)
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from test_returns import staff
@@ -231,12 +239,34 @@ def test_manual_sale_replay_returns_the_same_sale(client, db, clock):
     store, _, milk = shop(db, clock, client)
     body = manual_body(clock, milk)
     first = post(client, body)
+    clock.advance(timedelta(minutes=2))
     again = post(client, body)
     assert first.status_code == 201 and again.status_code == 200
-    assert again.json() == first.json()
+    assert_replay(again.json(), first.json())
     assert len(db.scalars(select(Sale)).all()) == 1
     assert len(db.scalars(select(StockMovement)).all()) == 1
     assert counter_value(db, store) == 2
+
+
+def test_manual_sale_same_key_with_another_slip_is_409(client, db, clock):
+    store, _, milk = shop(db, clock, client)
+    body = manual_body(clock, milk)
+    first = post(client, body)
+    assert first.status_code == 201, first.text
+    for change in (
+        {"lines": [entry(milk, quantity=1, price=500)]},
+        {"lines": [entry(milk, price=300)], "tenders": [cash(600)]},
+        {"tenders": [cash(1000)]},
+        {"occurred_at": (clock.now() - timedelta(days=2)).isoformat()},
+        {"note": "Slip 18 by Amal"},
+    ):
+        err(post(client, body | change), 409, "idempotency_conflict")
+    # the same moment in another time zone is the same slip
+    moved = (clock.now() - timedelta(days=1)).astimezone(timezone(timedelta(hours=3))).isoformat()
+    again = post(client, body | {"occurred_at": moved, "note": " Slip 17 by Amal "})
+    assert again.status_code == 200
+    assert_replay(again.json(), first.json())
+    assert len(db.scalars(select(Sale)).all()) == 1 and counter_value(db, store) == 2
 
 
 def test_manual_sale_key_used_by_a_till_sale_is_409(client, db, clock):

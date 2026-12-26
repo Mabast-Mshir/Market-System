@@ -2,8 +2,9 @@
 
 Lock order (ruling L1, applied to returns): `authorize` first (own session, before any lock),
 then the actor's own shift row, then a per-sale advisory lock (sale lines are insert-only, so
-there is no FOR UPDATE), then this till's `till_counters` row, then stock inside
-`record_movement` in sorted product order. The refund is planned twice: an unlocked preview
+there is no FOR UPDATE), then this till's `till_counters` row, then the keys of the products
+returned in sorted id order (as in a sale), then stock inside `record_movement` in sorted
+product order. The refund is planned twice: an unlocked preview
 decides which approvals to ask for, and the plan under the lock is what gets written. The
 counter is locked and incremented only after every check has passed, so a refused return never
 consumes a receipt number; the write phase runs in a savepoint, so a failure part-way leaves
@@ -11,10 +12,17 @@ nothing behind. The member's `loyalty_accounts` row is locked after the counter 
 step 6): a return of a member's sale reverses its share of the points the sale earned, and a
 refund to `points` gives back its share of the points the sale spent. A refund to
 `gift_card` goes back to a card the sale was paid with; that card's `stored_value_accounts`
-row is locked after the points account (step 7). A refund to `store_credit` (allowed by the
-store's `store_credit_refunds` setting, not capped by the sale's payments, like cash) issues
-a new credit note: a new account, so nothing to wait for, inserted after those locks. Gift
-card loads are never returned: a return's lines are sale lines (goods) only.
+row is locked after the points account (step 7). A refund to `store_credit` issues a new
+credit note: a new account, so nothing to wait for, inserted after those locks. It is allowed
+by the store's `store_credit_refunds` setting, and for a sale that was paid with store credit
+whatever the setting says, then up to what was paid that way (uncapped when the setting is
+`always`). Gift card loads are never returned: a return's lines are sale lines (goods) only.
+
+For a sale paid with a gift card, store credit or points (its "credit tenders"), the refunds in
+cash and to recorded methods (bank card) share one limit: the part not paid with credit tenders
+(`refund_limits`); more needs `refunds.credit_as_cash`. The cap on each non-cash method applies
+as well, and no approval lifts it. Both are checked in the preview, before asking for an
+approval, and again under the per-sale lock. Amounts are compared before cash rounding.
 
 Quantities are grams for weight products and pieces for each products, like stock balances.
 Stores whose prices exclude tax refund the line tax on top of the amount, mirroring the sale
@@ -34,6 +42,7 @@ from sqlalchemy.exc import IntegrityError
 from supermarket.audit import service as audit
 from supermarket.auth.permissions import Permission
 from supermarket.catalogue.models import Product
+from supermarket.catalogue.service import lock_product_keys
 from supermarket.checkout import basket_service, rules
 from supermarket.checkout.approval import ApprovalIn, authorize
 from supermarket.checkout.free_text import refuse_card_text
@@ -50,6 +59,7 @@ from supermarket.core.errors import (
     PermissionDenied,
     ValidationFailed,
 )
+from supermarket.core.idempotency import hash_request
 from supermarket.core.money import MAX_AMOUNT_MINOR
 from supermarket.customers import loyalty
 from supermarket.customers.loyalty_rules import points_share
@@ -68,6 +78,9 @@ KEY_CONSTRAINT = "returns_idempotency_key_key"
 REASON_MAX = 200
 MAX_LINES = 100
 WASTE_REASON = "customer return: waste"
+# Tenders that hold value in the shop. Each kind has one tender, whose code is the kind (the
+# settings enforce it), so a sale payment's method tells them even if the tender was removed.
+CREDIT_TENDERS = frozenset({"gift_card", "store_credit", "points"})
 
 
 class ReturnLineBody(BaseModel):
@@ -130,8 +143,25 @@ def _by_key(ctx: Ctx, key: UUID) -> Return | None:
     ).scalar_one_or_none()
 
 
-def _replay_or_conflict(ctx: Ctx, ret: Return) -> tuple[Return, bool]:
-    if ret.store_id == ctx.store_id:
+def _request_hash(body: ReturnBody) -> str | None:
+    """What the cashier decided. Not the approval: the same refund is sent without one, with one
+    refused and with a new one. Of a card's code only the part that receipts show: the hash must
+    not be a way to find the rest."""
+    code = (body.code or "").strip().upper()
+    return hash_request(
+        {
+            "sale_id": str(body.sale_id) if body.sale_id else None,
+            "lines": [ln.model_dump(mode="json") for ln in body.lines],
+            "method": body.method,
+            "reference": (body.reference or "").strip(),
+            "code": mask_code(code) if code else "",
+            "reason": (body.reason or "").strip(),
+        }
+    )
+
+
+def _replay_or_conflict(ctx: Ctx, ret: Return, request_hash: str | None) -> tuple[Return, bool]:
+    if ret.store_id == ctx.store_id and ret.request_hash in (None, request_hash):
         return ret, False
     raise Conflict("This idempotency key was used for another return", code="idempotency_conflict")
 
@@ -177,11 +207,8 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
     is_points = conf is not None and conf["kind"] == "points"
     is_credit = conf is not None and conf["kind"] == "store_credit"
     allowed = is_cash
-    if is_credit:
-        # with a receipt only when the store says "always"; without one also "no_receipt"
-        allowed = cfg.store_credit_refunds == "always" or (
-            sale is None and cfg.store_credit_refunds == "no_receipt"
-        )
+    if is_credit and sale is None:
+        allowed = cfg.store_credit_refunds in ("always", "no_receipt")
     elif conf is not None and not is_cash and sale is not None:
         # A recorded method may only go back to where the money came from.
         used = set(
@@ -191,7 +218,7 @@ def _setup(ctx: Ctx, body: ReturnBody) -> _Setup:
                 )
             )
         )
-        allowed = body.method in used
+        allowed = body.method in used or (is_credit and cfg.store_credit_refunds == "always")
         if is_points:  # points go back only to a member who still exists (R21)
             allowed = allowed and _live_member(ctx, sale) is not None
     if conf is None or not allowed:
@@ -370,10 +397,113 @@ def _plan(ctx: Ctx, body: ReturnBody, setup: _Setup, *, lock: bool) -> _Plan:
     return _Plan(planned, refund, sum(p.tax_minor for p in planned))
 
 
+@dataclass
+class RefundLimits:
+    """How a sale's refunds may be paid: see `refund_limits`."""
+
+    # what may still go out in cash or to recorded methods, together; None: no limit, nothing
+    # was paid with a credit tender
+    non_credit_max_minor: int | None
+    methods: list[tuple[str, int]]  # each credit tender still open, with what may go back to it
+
+    def excess(self, refund_minor: int) -> int:
+        """How much of the refund is above the shared limit."""
+        if self.non_credit_max_minor is None:
+            return 0
+        return max(0, refund_minor - self.non_credit_max_minor)
+
+    def as_details(self) -> dict[str, Any]:
+        return {
+            "non_credit_max_minor": self.non_credit_max_minor,
+            "methods": [{"method": m, "remaining_minor": left} for m, left in self.methods],
+        }
+
+
+def refund_limits(ctx: Ctx, sale: Sale) -> RefundLimits:
+    """Refunds in cash and to recorded methods together are limited to the goods not paid with
+    credit tenders, less every earlier refund of that kind: one a supervisor approved above the
+    limit counts too, so the limit never grows back. Refunds to any credit tender, a new note
+    for a sale not paid by note included, do not count: the value stays in the shop. What a
+    credit tender may still take is what it paid less what went back to it, and never more than
+    the goods not refunded yet. Reads only: call it under the per-sale lock for an answer that
+    holds."""
+    paid: dict[str, int] = {}
+    cards: set[UUID] = set()
+    for pay in ctx.session.scalars(
+        select(SalePayment).where(SalePayment.sale_id == sale.id).order_by(SalePayment.id)
+    ):
+        if pay.method in CREDIT_TENDERS:
+            paid[pay.method] = paid.get(pay.method, 0) + pay.amount_minor
+            if pay.method == "gift_card" and pay.stored_value_account_id is not None:
+                cards.add(pay.stored_value_account_id)
+    if not paid:
+        return RefundLimits(None, [])
+    refunded: dict[str, int] = {
+        method: int(amount)
+        for method, amount in ctx.session.execute(
+            select(Return.method, func.sum(Return.refund_minor))
+            .where(Return.sale_id == sale.id)
+            .group_by(Return.method)
+        )
+    }
+    goods = sale.total_minor - sale.card_loads_minor
+    other = sum(amount for method, amount in refunded.items() if method not in CREDIT_TENDERS)
+    goods_left = goods - sum(refunded.values())
+    cfg = get_checkout_settings(ctx.session, sale.store_id)
+    configured = {t["code"] for t in cfg.tenders}
+    methods = []
+    for method, amount in paid.items():
+        left = min(amount - refunded.get(method, 0), goods_left)
+        if method == "store_credit" and cfg.store_credit_refunds == "always":
+            left = goods_left
+        usable = method in configured
+        if method == "points":
+            usable = usable and _live_member(ctx, sale) is not None
+        elif method == "gift_card":
+            usable = usable and _any_card_usable(ctx, cards)
+        if usable and left > 0:
+            methods.append((method, left))
+    return RefundLimits(max(0, goods - sum(paid.values()) - other), methods)
+
+
+def _any_card_usable(ctx: Ctx, card_ids: set[UUID]) -> bool:
+    now = ctx.clock.now()
+    for card in ctx.session.scalars(
+        select(StoredValueAccount).where(StoredValueAccount.id.in_(card_ids))
+    ):
+        try:
+            stored_value.refuse_unusable(card, now)
+        except Conflict:
+            continue
+        return True
+    return False
+
+
+def _credit_as_cash_required(limits: RefundLimits) -> PermissionDenied:
+    return PermissionDenied(
+        "Paying out what was paid with a gift card, store credit or points needs approval",
+        code="approval_required",
+        details={"permission": str(Permission.REFUNDS_CREDIT_AS_CASH), **limits.as_details()},
+    )
+
+
+def _approve_credit_as_cash(
+    ctx: Ctx, limits: RefundLimits, approval: ApprovalIn | None
+) -> UUID | None:
+    """authorize(refunds.credit_as_cash), whose refusal also says what may be refunded how."""
+    try:
+        return authorize(ctx, Permission.REFUNDS_CREDIT_AS_CASH, approval, escalate=True)
+    except PermissionDenied as exc:
+        if exc.code != "approval_required":
+            raise
+        raise _credit_as_cash_required(limits) from None
+
+
 def _check_tender_cap(ctx: Ctx, sale: Sale, method: str, refund_minor: int) -> None:
     """Ruling F-4: a refund to a non-cash method is capped at what the sale took by that method
     less what earlier returns already sent back to it. Called under the per-sale lock, so the
-    earlier returns read here are all of them. Cash is always allowed."""
+    earlier returns read here are all of them; the preview calls it unlocked, to refuse before
+    asking for an approval. Cash is only held by the shared limit (`refund_limits`)."""
     taken = ctx.session.scalar(
         select(func.coalesce(func.sum(SalePayment.amount_minor), 0)).where(
             SalePayment.sale_id == sale.id, SalePayment.method == method
@@ -391,6 +521,25 @@ def _check_tender_cap(ctx: Ctx, sale: Sale, method: str, refund_minor: int) -> N
             code="refund_over_tender",
             details={"method": method, "available_minor": max(available, 0)},
         )
+
+
+def _check_method_cap(ctx: Ctx, setup: _Setup, method: str, refund_minor: int) -> None:
+    """The cap of a non-cash method of a receipted return; a credit note has none when the
+    store's setting is `always`."""
+    if setup.sale is None or setup.is_cash:
+        return
+    if setup.is_store_credit and setup.cfg.store_credit_refunds == "always":
+        return
+    _check_tender_cap(ctx, setup.sale, method, refund_minor)
+
+
+def _shared_limits(ctx: Ctx, setup: _Setup) -> RefundLimits:
+    """The limits a refund in cash or to a recorded method must keep; no limit for a refund to
+    a credit tender or without a receipt."""
+    to_credit = setup.is_points or setup.is_store_credit or setup.card_id is not None
+    if setup.sale is None or to_credit:
+        return RefundLimits(None, [])
+    return refund_limits(ctx, setup.sale)
 
 
 @dataclass
@@ -507,24 +656,21 @@ def _preview_refund(ctx: Ctx, body: ReturnBody, setup: _Setup) -> int:
     return _plan(ctx, body, setup, lock=False).refund_minor
 
 
-def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
-    assert ctx.store_id is not None
-    # A late retry must get the stored return even after the shift closed, so look before any
-    # lock (no shift needed). The locked re-check below stays.
-    early = _by_key(ctx, body.idempotency_key)
-    if early is not None:
-        return _replay_or_conflict(ctx, early)
-
-    setup = _setup(ctx, body)
-    try:
-        preview = _preview_refund(ctx, body, setup)
-    except DomainError:
-        # The first request may have committed since the look above, leaving nothing to return.
-        if (found := _by_key(ctx, body.idempotency_key)) is not None:
-            return _replay_or_conflict(ctx, found)
-        raise
+def _preview_and_authorize(
+    ctx: Ctx, body: ReturnBody, setup: _Setup
+) -> tuple[UUID | None, bool, bool]:
+    """Before any lock (the approval checks use their own session): refuse what cannot be done
+    whoever approves it, then ask for the approvals. The one approval in the request must
+    satisfy every permission it is needed for. Returns the approver, and whether
+    refunds.large and refunds.credit_as_cash are cleared."""
+    preview = _preview_refund(ctx, body, setup)
+    _check_method_cap(ctx, setup, body.method, preview)
+    limits = _shared_limits(ctx, setup)
+    over_shared = limits.excess(preview) > 0
+    if over_shared and body.approval is None:
+        # Named before refunds.issue, so the supervisor sees what they are asked to approve.
+        _approve_credit_as_cash(ctx, limits, None)
     issue_perm = Permission.REFUNDS_ISSUE if setup.sale else Permission.REFUNDS_NO_RECEIPT
-    # Before any lock: the approval check uses its own session.
     approver = authorize(ctx, issue_perm, body.approval)
     limit = setup.cfg.refund_limit_minor
     large_cleared = Permission.REFUNDS_LARGE in ctx.permissions
@@ -533,20 +679,47 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
         # escalate: a supervisor's valid PIN without refunds.large asks for a manager (M3)
         large_approver = authorize(ctx, Permission.REFUNDS_LARGE, body.approval, escalate=True)
         large_cleared = True
-    approved_by = large_approver or approver
+    credit_cleared = Permission.REFUNDS_CREDIT_AS_CASH in ctx.permissions
+    credit_approver: UUID | None = None
+    if over_shared:
+        credit_approver = _approve_credit_as_cash(ctx, limits, body.approval)
+        credit_cleared = True
+    return large_approver or credit_approver or approver, large_cleared, credit_cleared
+
+
+def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
+    assert ctx.store_id is not None
+    request_hash = _request_hash(body)
+    # A late retry must get the stored return even after the shift closed, so look before any
+    # lock (no shift needed). The locked re-check below stays.
+    early = _by_key(ctx, body.idempotency_key)
+    if early is not None:
+        return _replay_or_conflict(ctx, early, request_hash)
+
+    setup = _setup(ctx, body)
+    try:
+        approved_by, large_cleared, credit_cleared = _preview_and_authorize(ctx, body, setup)
+    except DomainError:
+        # The first request may have committed since the look above, leaving nothing to return
+        # or using up a limit: its retry gets the stored return, not a refusal.
+        if (found := _by_key(ctx, body.idempotency_key)) is not None:
+            return _replay_or_conflict(ctx, found, request_hash)
+        raise
 
     shift = require_own_shift(ctx, lock=True)
     existing = _by_key(ctx, body.idempotency_key)
     if existing is not None:
-        return _replay_or_conflict(ctx, existing)
+        return _replay_or_conflict(ctx, existing, request_hash)
     try:
         with ctx.session.begin_nested():
-            ret = _write(ctx, body, setup, shift, approved_by, large_cleared)
+            ret = _write(
+                ctx, body, request_hash, setup, shift, approved_by, large_cleared, credit_cleared
+            )
     except DomainError:
         # Planned under the sale's lock: a request with this key from another till, whose shift
         # lock is not ours, may have committed while we waited for it.
         if (found := _by_key(ctx, body.idempotency_key)) is not None:
-            return _replay_or_conflict(ctx, found)
+            return _replay_or_conflict(ctx, found, request_hash)
         raise
     except IntegrityError as exc:
         if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) != KEY_CONSTRAINT:
@@ -555,17 +728,19 @@ def create_return(ctx: Ctx, body: ReturnBody) -> tuple[Return, bool]:
         found = _by_key(ctx, body.idempotency_key)
         if found is None:
             raise
-        return _replay_or_conflict(ctx, found)
+        return _replay_or_conflict(ctx, found, request_hash)
     return ret, True
 
 
 def _write(
     ctx: Ctx,
     body: ReturnBody,
+    request_hash: str | None,
     setup: _Setup,
     shift: Any,
     approved_by: UUID | None,
     large_cleared: bool,
+    credit_cleared: bool,
 ) -> Return:
     session = ctx.session
     store = setup.store
@@ -580,11 +755,15 @@ def _write(
             code="approval_required",
             details={"permission": str(Permission.REFUNDS_LARGE)},
         )
-    if not setup.is_cash and not setup.is_store_credit and setup.sale is not None:
-        _check_tender_cap(ctx, setup.sale, body.method, plan.refund_minor)
+    # Both again under the lock: another till may have refunded part of this sale meanwhile.
+    _check_method_cap(ctx, setup, body.method, plan.refund_minor)
+    limits = _shared_limits(ctx, setup)
+    credit_as_cash = limits.excess(plan.refund_minor)
+    if credit_as_cash > 0 and not credit_cleared:
+        raise _credit_as_cash_required(limits)
     if (setup.is_store_credit or setup.card_id is not None) and plan.refund_minor <= 0:
         # a line sold for nothing: no money to put on a note or a card (cash pays 0)
-        raise ValidationFailed("Nothing to put on a card or credit note", code="amount_invalid")
+        raise ValidationFailed("Nothing to put on a card or credit note", code="nothing_to_refund")
     if setup.is_cash:
         payout = rules.cash_due(plan.refund_minor, setup.cfg.cash_rounding_minor)
         rounding = payout - plan.refund_minor
@@ -621,6 +800,7 @@ def _write(
         shift_id=shift.id,
         sale_id=setup.sale.id if setup.sale else None,
         idempotency_key=body.idempotency_key,
+        request_hash=request_hash,
         receipt_code=f"{till.code}-R{number:06d}",
         receipt_number=number,
         business_day=rules.business_day(now, store.timezone, store.business_day_cutoff),
@@ -638,6 +818,7 @@ def _write(
     )
     session.add(ret)
     session.flush()  # a key collision surfaces here, before any stock or counter change
+    lock_product_keys(session, [p.product_id for p in plan.lines])
     for p in plan.lines:
         session.add(
             ReturnLine(
@@ -656,7 +837,7 @@ def _write(
     # Sorted product order (then line order), like sales, so two tills never deadlock.
     ordered = sorted(enumerate(plan.lines), key=lambda x: (x[1].product_id, x[0]))
     for _, p in ordered:
-        record_movement(
+        returned = record_movement(
             ctx,
             product_id=p.product_id,
             movement_type=MovementType.CUSTOMER_RETURN,
@@ -672,6 +853,7 @@ def _write(
                 quantity_delta=-p.quantity,
                 reason=WASTE_REASON,
                 reference=("return", ret.id),
+                wasted_return=returned,
             )
     if setup.is_cash and payout > 0:
         add_drawer_entry(
@@ -697,6 +879,7 @@ def _write(
             "tax_minor": ret.tax_minor,
             "method": ret.method,
             "cash_rounding_minor": ret.cash_rounding_minor,
+            "credit_as_cash_minor": credit_as_cash,  # the amount above the shared limit
             "lines": len(plan.lines),
             "points": {"reversed": points.reversed, "refunded": points.refunded},
             "stored_value_account_id": note.id if note is not None else None,
@@ -729,11 +912,11 @@ class Returnable:
     remaining_quantity: int
 
 
-def returnable(ctx: Ctx, sale_id: UUID) -> list[Returnable]:
+def returnable(ctx: Ctx, sale_id: UUID) -> tuple[list[Returnable], RefundLimits]:
     sale = get_sale(ctx, sale_id)
     lines = _sale_lines(ctx, sale, lock=False)
     hist: dict[UUID, tuple[int, int, int]] = defaultdict(
         lambda: (0, 0, 0), _history(ctx, list(lines))
     )
     out = [Returnable(ln, hist[ln.id][0], ln.quantity - hist[ln.id][0]) for ln in lines.values()]
-    return sorted(out, key=lambda r: r.line.position)
+    return sorted(out, key=lambda r: r.line.position), refund_limits(ctx, sale)

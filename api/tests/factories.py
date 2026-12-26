@@ -1,3 +1,4 @@
+import re
 from uuid import UUID
 
 from sqlalchemy import select
@@ -148,6 +149,69 @@ def purge_store(
             )
             conn.execute(text("delete from returns where store_id = :s"), p)
             conn.execute(text("delete from store_counters where store_id = :s"), p)
+            for table in (
+                "stock_count_offsets",
+                "stock_count_results",
+                "stock_count_marks",
+                "stock_count_dropped_entries",
+                "stock_count_entries",
+                "stock_count_claims",
+                "stock_count_products",
+            ):
+                conn.execute(
+                    text(
+                        f"delete from {table} where count_id in "
+                        "(select id from stock_counts where store_id = :s)"
+                    ),
+                    p,
+                )
+            conn.execute(text("delete from stock_counts where store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from supplier_return_lines where return_id in "
+                    "(select id from supplier_returns where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from supplier_returns where store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from stock_batch_entries where correction_id in "
+                    "(select c.id from goods_receipt_corrections c "
+                    "join goods_receipts r on r.id = c.receipt_id where r.store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
+                    "delete from goods_receipt_corrections where receipt_id in "
+                    "(select id from goods_receipts where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
+                    "delete from goods_receipt_lines where receipt_id in "
+                    "(select id from goods_receipts where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(
+                text(
+                    "delete from goods_receipt_deleted_lines where receipt_id in "
+                    "(select id from goods_receipts where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from goods_receipts where store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from purchase_order_lines where order_id in "
+                    "(select id from purchase_orders where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from purchase_orders where store_id = :s"), p)
             # stickers reference sales and basket lines reference stickers: unlink, then delete
             conn.execute(
                 text(
@@ -204,12 +268,41 @@ def purge_store(
                 {"b": [b for b in batches if b is not None]},
             )
             conn.execute(text("delete from customers where created_store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from stock_batch_entries where batch_id in "
+                    "(select id from stock_batches where store_id = :s)"
+                ),
+                p,
+            )
+            conn.execute(text("delete from stock_batches where store_id = :s"), p)
+            for table in (
+                "purchase_suggestions",
+                "suggestion_refreshes",
+                "product_daily_sales",
+                "daily_sales_days",
+                "product_stock_levels",
+            ):
+                conn.execute(text(f"delete from {table} where store_id = :s"), p)
+            conn.execute(
+                text(
+                    "delete from stock_adjustment_keys where movement_id in "
+                    "(select id from stock_movements where store_id = :s)"
+                ),
+                p,
+            )
             conn.execute(text("delete from stock_movements where store_id = :s"), p)
             conn.execute(text("delete from stock_balances where store_id = :s"), p)
             conn.execute(text("delete from prices where store_id = :s"), p)
         for sku in skus:
             k = {"k": sku}
-            for table in ("stock_movements", "stock_balances", "prices", "barcodes"):
+            for table in (
+                "stock_movements",
+                "stock_balances",
+                "prices",
+                "barcodes",
+                "supplier_products",
+            ):
                 conn.execute(
                     text(
                         f"delete from {table} where product_id in "
@@ -298,12 +391,20 @@ def assert_purged(owner_engine, store_id: UUID | None, *, skus=(), tax_codes=())
             ("select count(*) from prices where store_id = :s", p),
             ("select count(*) from stock_movements where store_id = :s", p),
             ("select count(*) from stock_balances where store_id = :s", p),
+            ("select count(*) from stock_batches where store_id = :s", p),
+            ("select count(*) from product_stock_levels where store_id = :s", p),
+            ("select count(*) from purchase_suggestions where store_id = :s", p),
+            ("select count(*) from daily_sales_days where store_id = :s", p),
             ("select count(*) from checkout_settings where store_id = :s", p),
             ("select count(*) from tills where store_id = :s", p),
             ("select count(*) from baskets where store_id = :s", p),
             ("select count(*) from sales where store_id = :s", p),
             ("select count(*) from returns where store_id = :s", p),
             ("select count(*) from store_counters where store_id = :s", p),
+            ("select count(*) from purchase_orders where store_id = :s", p),
+            ("select count(*) from goods_receipts where store_id = :s", p),
+            ("select count(*) from stock_counts where store_id = :s", p),
+            ("select count(*) from supplier_returns where store_id = :s", p),
             ("select count(*) from markdowns where store_id = :s", p),
             ("select count(*) from stored_value_accounts where issued_store_id = :s", p),
         ]
@@ -350,3 +451,15 @@ def open_shift_api(client, amount: int = 100_000) -> dict:
     r = client.post("/api/shifts/open", json={"opening_float_minor": amount})
     assert r.status_code == 200, r.text
     return r.json()
+
+
+def assert_replay(again: dict, first: dict, at: str = "2026-12-18T10:00:00Z") -> None:
+    """The answer to a repeated request: the first one, and when that was recorded (by default
+    the moment of the clock fixture)."""
+    assert first["replayed_at"] is None
+    assert again == first | {"replayed_at": at}
+
+
+def without_ids(answer: object) -> str:
+    """As text, without the ids: their digits could look like an amount, a PIN or a code."""
+    return re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "", str(answer))

@@ -218,7 +218,8 @@ def record_cash_movement(
     amount_minor: int,
     reason: str,
     approval: ApprovalIn | None,
-) -> CashMovement:
+) -> tuple[CashMovement, bool]:
+    """The movement, and whether this request recorded it (False: a retry of one recorded)."""
     if kind not in MOVEMENT_KINDS:
         raise ValidationFailed("Invalid cash movement kind", code="movement_kind_invalid")
     if not 0 < amount_minor <= MAX_AMOUNT_MINOR:
@@ -231,13 +232,13 @@ def record_cash_movement(
     # A late retry gets the stored row even after the shift closed: look before any lock.
     early = _movement_by_key(ctx, idempotency_key)
     if early is not None:
-        return _movement_replay(ctx, early, **same)
+        return _movement_replay(ctx, early, **same), False
     # Before any lock of ours: the approval check locks the approver's row in its own session.
     approved_by = authorize(ctx, Permission.TILL_CASH_MOVEMENT, approval)
     shift = require_own_shift(ctx, lock=True)
     existing = _movement_by_key(ctx, idempotency_key)  # under the shift lock: same till raced
     if existing is not None:
-        return _movement_replay(ctx, existing, **same)
+        return _movement_replay(ctx, existing, **same), False
     movement = CashMovement(
         shift_id=shift.id,
         idempotency_key=idempotency_key,
@@ -257,7 +258,7 @@ def record_cash_movement(
         found = _movement_by_key(ctx, idempotency_key)
         if constraint != MOVEMENT_KEY_CONSTRAINT or found is None:
             raise
-        return _movement_replay(ctx, found, **same)
+        return _movement_replay(ctx, found, **same), False
     add_drawer_entry(
         ctx,
         shift,
@@ -274,7 +275,7 @@ def record_cash_movement(
         reason=reason,
         approved_by=approved_by,
     )
-    return movement
+    return movement, True
 
 
 def close_shift(

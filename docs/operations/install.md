@@ -118,11 +118,23 @@ cluster with a different `--wal-segsize`; if you ever do, set the variable to ma
 
 ## Updating
 
+**Close the tills first**: every shift is closed, and nobody sells until the update is done. Then:
+
 ```bash
 git pull
 docker compose build
 docker compose up -d      # the migrate service applies database migrations first
 ```
+
+Right after the update that brings suppliers and deliveries, run a backup:
+
+```bash
+docker compose exec worker supermarket backup
+```
+
+A restore check of a backup made before that update fails, so without a new backup the weekly
+check may report one false alarm. What staff do next is in
+[Stock, suppliers and deliveries](stock-and-suppliers.md).
 
 ## Keeping the server running: UPS (§7.10)
 

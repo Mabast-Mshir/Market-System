@@ -97,6 +97,28 @@ def test_verify_ledger_reports_mismatch(settings, owner_engine, monkeypatch):
     assert_purged(owner_engine, store_id, skus=["CLILEDG-1"], tax_codes=["STD"])
 
 
+def test_verify_ledger_prints_batch_problems(settings, monkeypatch):
+    from uuid import UUID
+
+    from supermarket import cli
+    from supermarket.stock.ledger_check import LedgerMismatch
+
+    _cli_env(settings, monkeypatch)
+    store, product, batch = (UUID(int=n) for n in (1, 2, 3))
+    found = [
+        LedgerMismatch(store, product, 6, 7, kind="batch", batch_id=batch),
+        LedgerMismatch(store, product, 5, 7, kind="batches_over_stock"),
+    ]
+    monkeypatch.setattr(cli, "verify_ledger", lambda conn: found)
+    result = CliRunner().invoke(app, ["verify-ledger"])
+    assert result.exit_code == 1, result.output
+    where = f"store={store} product={product}"
+    assert result.output.strip().splitlines() == [
+        f"BATCH MISMATCH {where} batch={batch} remaining=6 entries_sum=7",
+        f"BATCHES OVER STOCK {where} balance=5 in_batches=7",
+    ]
+
+
 def test_openapi_prints_schema_without_database_or_environment(monkeypatch):
     for name in ("SUPERMARKET_DATABASE_URL", "SUPERMARKET_OWNER_DATABASE_URL"):
         monkeypatch.delenv(name, raising=False)

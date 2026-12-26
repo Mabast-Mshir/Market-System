@@ -1,26 +1,9 @@
-import type { UnitType } from "../products/types";
+import type { components } from "../../api/schema";
 
-/** Shapes of the stock routes (plain dicts, so not in schema.ts). */
-export type Balance = {
-  product_id: string;
-  sku: string;
-  name: string;
-  unit_type: UnitType;
-  unit: "piece" | "g";
-  quantity: number;
-};
-export type BalancePage = { items: Balance[]; next_cursor: string | null };
+/** Shapes of the stock routes, from the generated API schema. */
+type Schemas = components["schemas"];
 
-export type Movement = {
-  id: string;
-  product_id: string;
-  movement_type: string;
-  quantity_delta: number;
-  reason: string | null;
-  reference_type: string | null;
-  reference_id: string | null;
-  created_by: string | null;
-  created_by_username: string | null;
-  occurred_at: string;
-};
-export type MovementPage = { items: Movement[]; next_cursor: string | null };
+export type Balance = Schemas["BalanceOut"];
+export type BalancePage = Schemas["BalancePage"];
+export type Movement = Schemas["MovementOut"];
+export type MovementPage = Schemas["MovementPage"];

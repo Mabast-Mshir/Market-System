@@ -7,7 +7,7 @@ import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import { apiErrorText } from "../../lib/errors";
 import type { TillCustomer } from "./CustomerDialog";
-import { isUnknownOutcome } from "./useScanQueue";
+import { isUnknownOutcome } from "../../lib/outcome";
 
 type Enrol = components["schemas"]["EnrolBody"];
 

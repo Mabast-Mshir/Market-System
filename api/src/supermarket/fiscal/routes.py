@@ -1,8 +1,11 @@
+from dataclasses import fields
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from pydantic.dataclasses import dataclass
 from sqlalchemy import func, select
 
 from supermarket.audit import service as audit
@@ -30,6 +33,12 @@ NO_SALE_ACTION = "drawer.no_sale"
 # A replay hands the slip out again and printing it opens the drawer, so every replay is
 # audited and the Z report counts it as a drawer opening (never a silent second opening).
 NO_SALE_REPLAY_ACTION = "drawer.no_sale_replay"
+
+
+@dataclass
+class NoSaleSlip(ReceiptDoc):
+    # When it was first recorded, if this request was a repeat and recorded nothing new.
+    replayed_at: datetime | None = None
 
 
 class NoSaleBody(BaseModel):
@@ -162,8 +171,8 @@ def print_return_receipt(
     return _return_doc(ctx, return_id, body.approval)
 
 
-@router.post("/till/no-sale", response_model=ReceiptDoc)
-def no_sale(body: NoSaleBody, ctx: TillCtx) -> ReceiptDoc:
+@router.post("/till/no-sale", response_model=NoSaleSlip)
+def no_sale(body: NoSaleBody, ctx: TillCtx) -> NoSaleSlip:
     reason = body.reason.strip()
     if not 1 <= len(reason) <= REASON_MAX:
         raise ValidationFailed("A reason of 1-200 characters is required", code="reason_required")
@@ -194,7 +203,14 @@ def no_sale(body: NoSaleBody, ctx: TillCtx) -> ReceiptDoc:
         reason=reason,
         approved_by=approved_by,
     )
-    return active_module().no_sale_slip(ctx, reason)
+    return _no_sale_slip(ctx, reason)
+
+
+def _no_sale_slip(ctx: Ctx, reason: str, replayed_at: datetime | None = None) -> NoSaleSlip:
+    doc = active_module().no_sale_slip(ctx, reason, at=replayed_at)
+    return NoSaleSlip(
+        **{f.name: getattr(doc, f.name) for f in fields(doc)}, replayed_at=replayed_at
+    )
 
 
 def _no_sale_by_key(ctx: Ctx, key: str) -> AuditLog | None:
@@ -207,7 +223,7 @@ def _no_sale_by_key(ctx: Ctx, key: str) -> AuditLog | None:
     ).scalar_one_or_none()
 
 
-def _no_sale_replay(ctx: Ctx, row: AuditLog, reason: str) -> ReceiptDoc:
+def _no_sale_replay(ctx: Ctx, row: AuditLog, reason: str) -> NoSaleSlip:
     if (row.store_id, row.till_id, row.reason) != (ctx.store_id, ctx.till_id, reason):
         raise Conflict(
             "This idempotency key was used for another no-sale", code="idempotency_conflict"
@@ -220,4 +236,4 @@ def _no_sale_replay(ctx: Ctx, row: AuditLog, reason: str) -> ReceiptDoc:
         after={"till_id": str(ctx.till_id), "first_at": row.occurred_at.isoformat()},
         reason=reason,
     )
-    return active_module().no_sale_slip(ctx, reason, at=row.occurred_at)
+    return _no_sale_slip(ctx, reason, row.occurred_at)

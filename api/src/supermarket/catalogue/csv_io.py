@@ -8,7 +8,7 @@ followed by one of those characters loses that single ``'``, so an export import
 import csv
 import io
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from supermarket.catalogue.barcodes import InvalidBarcode, display_barcode, normalise_barcode
@@ -96,7 +96,7 @@ def unescape_cell(value: str) -> str:
     return value
 
 
-def _escape(value: str) -> str:
+def escape_cell(value: str) -> str:
     return "'" + value if _QUOTED_FORMULA.match(value) else value
 
 
@@ -148,6 +148,76 @@ class ErrorList:
     @property
     def full(self) -> bool:
         return len(self.items) >= MAX_ERRORS
+
+
+def read_table(
+    data: bytes,
+    errors: ErrorList,
+    *,
+    columns: Collection[str],
+    required: Sequence[str],
+    max_rows: int,
+    forbidden: Mapping[str, str] | None = None,
+) -> tuple[list[tuple[int, dict[str, str]]], int]:
+    """The data rows as {column: cell} with their line numbers, and how many rows were seen.
+    A column in `forbidden` (column: why) is refused if the file has it."""
+    text = decode_csv_bytes(data)
+    rows: list[tuple[int, dict[str, str]]] = []
+    keys: list[str] | None = None
+    count = 0
+    try:
+        for line, cells in iter_records(text):
+            if keys is None:
+                keys = [c.strip().lower() for c in cells]
+                if not _check_header(keys, line, errors, columns, required, forbidden or {}):
+                    return [], 0
+                continue
+            if count >= max_rows:
+                errors.add(line, None, "too_many_rows", f"More than {max_rows} rows")
+                break
+            count += 1
+            if len(cells) > len(keys):
+                message = f"{len(cells)} cells but {len(keys)} columns"
+                errors.add(line, None, "column_count", message)
+                continue
+            values: dict[str, str] = {}
+            for key, raw in zip(keys, cells + [""] * (len(keys) - len(cells)), strict=True):
+                if "\x00" in raw:
+                    errors.add(line, key, "invalid_text", "Cell contains an invalid character")
+                    break
+                values[key] = unescape_cell(raw.strip())
+            else:
+                rows.append((line, values))
+    except MalformedCsv as exc:
+        errors.add(exc.line, None, "malformed_csv", str(exc))
+    else:
+        if keys is None:
+            errors.add(1, None, "empty_file", "The file is empty")
+        elif count == 0:
+            errors.add(1, None, "no_rows", "The file has a header but no rows")
+    return rows, count
+
+
+def _check_header(
+    keys: list[str],
+    line: int,
+    errors: ErrorList,
+    columns: Collection[str],
+    required: Sequence[str],
+    forbidden: Mapping[str, str],
+) -> bool:
+    before = errors.total
+    for i, key in enumerate(keys):
+        if key not in columns:
+            errors.add(line, key[:40], "unknown_column", f"Unknown column {key[:40]!r}")
+        elif key in keys[:i]:
+            errors.add(line, key, "duplicate_column", f"Column {key!r} appears twice")
+        elif key in forbidden:
+            errors.add(line, key, "forbidden_column", forbidden[key])
+    for key in required:
+        if key not in keys:
+            errors.add(line, key, "missing_column", f"Column {key} is required")
+    return errors.total == before
 
 
 def _parse_header(
@@ -387,5 +457,5 @@ def write_product_csv(
             price,
             r.status,
         ]
-        writer.writerow([_escape(c) for c in cells])
+        writer.writerow([escape_cell(c) for c in cells])
     return out.getvalue()

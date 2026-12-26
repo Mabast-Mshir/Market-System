@@ -19,6 +19,7 @@ class Return(Base):
     shift_id: Mapped[UUID] = mapped_column(ForeignKey("shifts.id"))
     sale_id: Mapped[UUID | None] = mapped_column(ForeignKey("sales.id"))
     idempotency_key: Mapped[UUID]
+    request_hash: Mapped[str | None]  # None: from before this was kept
     receipt_code: Mapped[str]
     receipt_number: Mapped[int]
     business_day: Mapped[date]

@@ -1,32 +1,27 @@
-import type { ReactElement } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from "react-router-dom";
 import { TillApp } from "../features/till/TillApp";
 import { LoginPage } from "../features/auth/LoginPage";
+import { CountPage } from "../features/counts/CountPage";
+import { NewCountPage } from "../features/counts/NewCountPage";
+import { COUNT, COUNT_READ } from "../features/counts/types";
 import { CustomerDetailPage } from "../features/customers/CustomerDetailPage";
-import { CustomerListPage } from "../features/customers/CustomerListPage";
-import { ImportPage } from "../features/import/ImportPage";
-import { MarkdownPage } from "../features/labels/MarkdownPage";
-import { ShelfLabelsPage } from "../features/labels/ShelfLabelsPage";
-import { CardLookupPage } from "../features/stored-value/CardLookupPage";
-import { GiftCardBatchesPage } from "../features/stored-value/GiftCardBatchesPage";
-import { StoredValueReportPage } from "../features/stored-value/StoredValueReportPage";
-import { PriceListPage } from "../features/price-lists/PriceListPage";
-import { UpcomingPricesPage } from "../features/price-lists/UpcomingPricesPage";
+import { DifferencesPage } from "../features/goods-in/DifferencesPage";
+import { ReceivePage } from "../features/goods-in/ReceivePage";
+import { StartReceiptPage } from "../features/goods-in/StartReceiptPage";
+import { SupplierReturnPage } from "../features/goods-in/SupplierReturnPage";
 import { PromotionEditor } from "../features/promotions/PromotionEditor";
-import { PromotionListPage } from "../features/promotions/PromotionListPage";
 import { ProductDetailPage } from "../features/products/ProductDetailPage";
-import { ProductListPage } from "../features/products/ProductListPage";
-import { CheckoutSettingsPage } from "../features/tills/CheckoutSettingsPage";
-import { TillsPage } from "../features/tills/TillsPage";
-import { RolesPage } from "../features/users/RolesPage";
-import { UsersPage } from "../features/users/UsersPage";
-import { ManualSalePage } from "../features/manual-sales/ManualSalePage";
-import { OpenShiftsPage } from "../features/shifts/OpenShiftsPage";
-import { ZReportPage } from "../features/reports/ZReportPage";
-import { StockPage } from "../features/stock/StockPage";
+import { OrderPage } from "../features/purchasing/OrderPage";
+import { ORDER_READ } from "../features/purchasing/types";
+import { COUNTS } from "../features/stock/StockPage";
+import { SupplierPage } from "../features/suppliers/SupplierPage";
+import { SUPPLIER_READ } from "../features/suppliers/types";
 import { useAuth } from "./auth";
-import { NAV_ITEMS, Shell } from "./Shell";
+import { allowed, menuFor } from "./menu";
+import { PageFailed } from "./PageFailed";
+import { Shell } from "./Shell";
 
 /** Fallback for a signed-in user whose role has no screens. */
 function ComingSoon() {
@@ -34,41 +29,32 @@ function ComingSoon() {
   return <p>{t("app.comingSoon")}</p>;
 }
 
-const PAGES: Record<string, ReactElement> = {
-  "/products": <ProductListPage />,
-  "/promotions": <PromotionListPage />,
-  "/price-lists": <PriceListPage />,
-  "/prices/upcoming": <UpcomingPricesPage />,
-  "/labels/markdowns": <MarkdownPage />,
-  "/labels/shelf": <ShelfLabelsPage />,
-  "/customers": <CustomerListPage />,
-  "/import": <ImportPage />,
-  "/gift-cards/batches": <GiftCardBatchesPage />,
-  "/gift-cards/lookup": <CardLookupPage />,
-  "/reports/stored-value": <StoredValueReportPage />,
-  "/stock": <StockPage />,
-  "/users": <UsersPage />,
-  "/roles": <RolesPage />,
-  "/tills": <TillsPage />,
-  "/shifts": <OpenShiftsPage />,
-  "/reports/z": <ZReportPage />,
-  "/sales/manual": <ManualSalePage />,
-  "/settings/checkout": <CheckoutSettingsPage />,
-};
+/** Nobody was signed out: the server just does not answer. The page tries again by itself. */
+function Unreachable({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <main className="login">
+      <div className="card login__form" role="status">
+        <h1>{t("unreachable.title")}</h1>
+        <p>{t("unreachable.text")}</p>
+        <button type="button" className="btn btn--primary" onClick={onRetry}>{t("unreachable.retry")}</button>
+      </div>
+    </main>
+  );
+}
 
 /** The back office: sign-in gate, then the Shell with its pages. */
 function BackOffice() {
   const { t } = useTranslation();
-  const { me, loading, can } = useAuth();
+  const { me, loading, unreachable, can } = useAuth();
   if (loading) return <p className="center-note" role="status">{t("app.loading")}</p>;
+  if (!me && unreachable) return <Unreachable onRetry={unreachable.retry} />;
   if (!me) return <LoginPage />;
-  const first = NAV_ITEMS.find((i) => can(i.permission));
+  const entries = menuFor(can).flatMap((g) => g.entries);
   return (
     <Routes>
       <Route element={<Shell />}>
-        {NAV_ITEMS.filter((i) => can(i.permission)).map((i) => (
-          <Route key={i.to} path={i.to} element={PAGES[i.to] ?? <ComingSoon />} />
-        ))}
+        {entries.map((e) => <Route key={e.to} path={e.to} element={e.page} />)}
         {can("catalogue.view") && <Route path="/products/:id" element={<ProductDetailPage />} />}
         {can("catalogue.view") && (
           <Route
@@ -79,20 +65,45 @@ function BackOffice() {
         {can("promotions.manage") && <Route path="/promotions/new" element={<PromotionEditor />} />}
         {can("promotions.manage") && <Route path="/promotions/:id" element={<PromotionEditor />} />}
         {can("customers.view") && <Route path="/customers/:id" element={<CustomerDetailPage />} />}
-        <Route path="*" element={first ? <Navigate to={first.to} replace /> : <ComingSoon />} />
+        {allowed(can, SUPPLIER_READ) && <Route path="/suppliers/:id" element={<SupplierPage />} />}
+        {allowed(can, SUPPLIER_READ) && (
+          <Route
+            path="/suppliers/new"
+            element={can("suppliers.manage") ? <SupplierPage /> : <Navigate to="/suppliers" replace />}
+          />
+        )}
+        {allowed(can, ORDER_READ) && <Route path="/orders/:id" element={<OrderPage />} />}
+        {allowed(can, ORDER_READ) && (
+          <Route
+            path="/orders/new"
+            element={can("purchase_orders.manage") ? <OrderPage /> : <Navigate to="/orders" replace />}
+          />
+        )}
+        {can("goods_in.receive") && <Route path="/goods-in/new" element={<StartReceiptPage />} />}
+        {can("goods_in.receive") && <Route path="/goods-in/:id" element={<ReceivePage />} />}
+        {can("goods_in.receive") && <Route path="/goods-in/:id/differences" element={<DifferencesPage />} />}
+        {can("supplier_returns.manage") && <Route path="/supplier-returns/:id" element={<SupplierReturnPage />} />}
+        {can("supplier_returns.manage") && <Route path="/supplier-returns/new" element={<SupplierReturnPage />} />}
+        {allowed(can, COUNT_READ) && <Route path={`${COUNTS}/:id`} element={<CountPage />} />}
+        {allowed(can, COUNT_READ) && <Route path={`${COUNTS}/new`} element={can(COUNT) ? <NewCountPage /> : <Navigate to={COUNTS} replace />} />}
+        <Route path="*" element={entries.length > 0 ? <Navigate to={entries[0].to} replace /> : <ComingSoon />} />
       </Route>
     </Routes>
   );
 }
 
 /** `/till/*` is the till app (its own PIN sign-in, no Shell); everything else is the back office. */
-export function App() {
+function Pages() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/till/*" element={<TillApp />} />
-        <Route path="*" element={<BackOffice />} />
-      </Routes>
-    </BrowserRouter>
+    <Routes>
+      <Route path="/till/*" element={<TillApp />} />
+      <Route path="*" element={<BackOffice />} />
+    </Routes>
   );
+}
+
+/** A data router with one route: only such a router can hold a navigation back (LeaveGuard). */
+export function App() {
+  const [router] = useState(() => createBrowserRouter([{ path: "*", element: <Pages />, errorElement: <PageFailed /> }]));
+  return <RouterProvider router={router} />;
 }

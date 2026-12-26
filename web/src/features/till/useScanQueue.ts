@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
+import { isUnknownOutcome } from "../../lib/outcome";
 
 export const DUPLICATE_WINDOW_MS = 50;
 
@@ -20,11 +21,6 @@ type Options = {
  * unlock; an unknown outcome is never re-sent. Empty input and a repeat of the previous code
  * within 50 ms are ignored.
  */
-/** No answer, or an answer that may come after the server committed the scan: never re-send these. */
-export function isUnknownOutcome(e: unknown): boolean {
-  return e instanceof ApiError && (e.status === 0 || e.status >= 502 || e.code === "invalid_response");
-}
-
 export function useScanQueue(options: Options): { push: (raw: string) => void; waiting: number; busy: boolean } {
   const opts = useRef(options);
   opts.current = options;

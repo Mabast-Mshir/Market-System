@@ -44,6 +44,8 @@ export class FakeCheckout {
   sale: Record<string, unknown> | null = null;
   remaining = 3;
   lookupError: ApiError | null = null;
+  /** The server's refund limits; by default those of a sale nothing was returned from. */
+  limits: { non_credit_max_minor: number | null; methods: { method: string; remaining_minor: number }[] } | null = null;
   basket: FakeBasket | null = null;
 
   saleOut(body: Record<string, unknown>) {
@@ -55,6 +57,16 @@ export class FakeCheckout {
       id: "sale1", receipt_code: "R0001", total_minor: total, amount_minor: total, tax_minor: 0,
       cash_tendered_minor: cash, change_minor: cash > 0 ? Math.max(0, cash - (total - non)) : 0,
       cash_rounding_minor: 0, basket_id: body.basket_id, idempotency_key: body.idempotency_key, lines: [], payments: [],
+    };
+  }
+
+  saleLimits() {
+    const { payments, total_minor } = this.soldSale();
+    const credit = payments.filter((p) => ["gift_card", "store_credit", "points"].includes(p.method));
+    if (credit.length === 0) return { non_credit_max_minor: null, methods: [] };
+    return {
+      non_credit_max_minor: Math.max(0, total_minor - credit.reduce((n, p) => n + p.amount_minor, 0)),
+      methods: credit.map((p) => ({ method: p.method, remaining_minor: p.amount_minor })),
     };
   }
 
@@ -107,10 +119,13 @@ export class FakeCheckout {
     }
     if (method === "GET" && /^\/api\/sales\/[^/]+\/returnable$/.test(path)) {
       const s = this.soldSale();
-      return [
-        { line: s.lines[0], returned_quantity: 4 - this.remaining, remaining_quantity: this.remaining },
-        { line: s.lines[1], returned_quantity: 0, remaining_quantity: 1500 },
-      ];
+      return {
+        lines: [
+          { line: s.lines[0], returned_quantity: 4 - this.remaining, remaining_quantity: this.remaining },
+          { line: s.lines[1], returned_quantity: 0, remaining_quantity: 1500 },
+        ],
+        refund_limits: this.limits ?? this.saleLimits(),
+      };
     }
     if (method === "POST" && path === "/api/returns") {
       this.returnBodies.push(body);

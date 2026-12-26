@@ -102,7 +102,9 @@ def test_enrol_validation(client, db, clock):
         ({"card_code": "AB-12345"}, "card_code_invalid"),
         ({"card_code": "A" * 21}, "card_code_invalid"),
         ({"card_code": "4111111111111111"}, "card_code_invalid"),  # a payment card number
-        ({"phone": "+378 282246310005"}, "phone_invalid"),  # 15 digits passing Luhn
+        ({"phone": "378 282246310005"}, "phone_invalid"),  # 15 digits passing Luhn
+        ({"phone": "4111 1111 1111 9"}, "phone_invalid"),
+        ({"phone": "+4111 1111 1111 1111"}, "phone_invalid"),  # 16 digits: no phone
         ({}, "contact_required"),
         ({"phone": " ", "email": ""}, "contact_required"),
     ):
@@ -396,3 +398,27 @@ def test_codes_never_in_urls(client):
         path = getattr(route, "path", "")
         if "customers" in path:
             assert "{code" not in path and "{phone" not in path, path
+
+
+def test_an_international_number_is_a_phone_whatever_the_card_check_says(
+    client, db, clock, client_as
+):
+    """R62: about one number in ten passes the card check by chance."""
+    setup(db, clock, client)
+    assert is_card_number("9647700000002")
+    c = enrol(client, phone="+9647700000002")
+    assert c["phone_last4"] == "0002"
+    for typed in ("+9647700000002", "+964 (770) 000-0002", "(+964) 7700000002"):
+        assert [f["id"] for f in lookup(client, phone=typed)] == [c["id"]]
+    assert lookup(client, phone="009647700000002") == []  # other digits, but a phone
+    # without a prefix the same digits could be a card
+    for bare in ("9647700000002", "964+7700000002", "0+9647700000002"):
+        err(client.post(LOOKUP, json={"phone": bare}), 422, "phone_invalid")
+
+    manager = client_as("manager")
+    url = f"/api/customers/{enrol(client, name='Omar', phone='0770 123 4567')['id']}"
+    edited = manager.put(url, json={"phone": "+9647700000002"})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["phone"] == "+9647700000002"
+    err(manager.put(url, json={"phone": "9647700000002"}), 422, "phone_invalid")
+    err(manager.put(url, json={"name": "+9647700000002"}), 422, "card_number")

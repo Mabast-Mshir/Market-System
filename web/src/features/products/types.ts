@@ -1,23 +1,14 @@
-export type UnitType = "each" | "weight";
-export type ProductStatus = "active" | "discontinued";
+import type { components } from "../../api/schema";
 
-/** Shapes of the catalogue and price routes (they return plain dicts, so not in schema.ts). */
-export type Product = {
-  id: string;
-  sku: string;
-  name: Record<string, string>;
-  brand: string | null;
-  plu: string | null;
-  category_id: string | null;
-  unit_type: UnitType;
-  tax_class_code: string;
-  status: ProductStatus;
-  barcodes: string[];
-  current_price_minor: number | null;
-};
+type Schemas = components["schemas"];
 
-export type ProductPage = { items: Product[]; next_cursor: string | null };
-export type Category = { id: string; parent_id: string | null; name: Record<string, string> };
+export type Product = Schemas["ProductOut"];
+export type ProductPage = Schemas["ProductPageOut"];
+export type UnitType = Product["unit_type"];
+export type ProductStatus = Product["status"];
+export type Category = Schemas["CategoryOut"];
+
+/** Shapes of the price and tax class routes (they return plain dicts, so not in schema.ts). */
 export type TaxClass = { code: string; name: string };
 
 export type Price = {

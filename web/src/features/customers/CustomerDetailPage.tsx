@@ -7,10 +7,12 @@ import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
+import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
 import { formatDateTime, formatMoney } from "../../lib/format";
-import { isUnknownOutcome } from "../till/useScanQueue";
-import { adjustKey, dropAdjustKey, markAdjustUnknown } from "./adjustKey";
+import { isUnknownOutcome } from "../../lib/outcome";
+import { useFormKeys } from "../../lib/requestKeys";
+import { adjustKeys } from "./adjustKey";
 import { CustomerForm, type Customer, type CustomerPatch } from "./CustomerForm";
 
 type History = components["schemas"]["HistoryPageOut"];
@@ -25,13 +27,15 @@ const withCursor = (path: string, cursor: string | null) =>
 
 function AdjustForm({ id, onDone }: { id: string; onDone: () => void }) {
   const { t } = useTranslation();
+  const store = useAuth().me!.store;
+  const keys = useFormKeys(adjustKeys);
   const [points, setPoints] = useState("");
   const [reason, setReason] = useState("");
   const [note, setNote] = useState<{ error: boolean; text: string } | null>(null);
   const adjust = useMutation({
     gcTime: 0,
     mutationFn: (body: components["schemas"]["AdjustBody"]) =>
-      apiFetch(`/api/customers/${id}/points/adjust`, { method: "POST", json: body }),
+      apiFetch<components["schemas"]["PointsAdjustedOut"]>(`/api/customers/${id}/points/adjust`, { method: "POST", json: body }),
   });
   const text = points.trim();
   const n = WHOLE.test(text) ? Number(text) : 0;
@@ -43,22 +47,23 @@ function AdjustForm({ id, onDone }: { id: string; onDone: () => void }) {
     if (!ready) return;
     setNote(null);
     const body = { points: n, reason: reason.trim() };
-    const sig = JSON.stringify([id, body.points, body.reason]);
+    const sig = JSON.stringify([store.id, id, body.points, body.reason]);
     try {
-      await adjust.mutateAsync({ ...body, idempotency_key: adjustKey(sig) });
-      dropAdjustKey(sig);
+      const entry = await adjust.mutateAsync({ ...body, idempotency_key: keys.send(sig) });
+      keys.recorded(sig);
       setPoints("");
       setReason("");
-      setNote({ error: false, text: t("customers.adjusted") });
+      const at = entry.replayed_at;
+      setNote({ error: false, text: at ? alreadyRecorded(at, store.timezone) : t("customers.adjusted") });
       onDone();
     } catch (err) {
       if (isUnknownOutcome(err)) {
-        markAdjustUnknown(sig); // the same entry sent again reuses the key
+        keys.unanswered(sig); // the same entry sent again reuses the key
         setNote({ error: true, text: t("customers.adjustUnknown") });
         onDone();
         return;
       }
-      dropAdjustKey(sig);
+      keys.refused(sig);
       setNote({ error: true, text: apiErrorText(err) });
     }
   }

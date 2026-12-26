@@ -49,6 +49,9 @@ class CheckoutSettingsOut(BaseModel):
     store_credit_refunds: str
     store_credit_expiry_months: int
     receipt_email_enabled: bool
+    reorder_sales_days: int
+    reorder_cover_days: int
+    expiry_alert_days: int
 
 
 def settings_out(row: CheckoutSettings) -> CheckoutSettingsOut:

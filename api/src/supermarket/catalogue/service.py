@@ -2,6 +2,7 @@ import base64
 import binascii
 import json
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
@@ -20,8 +21,12 @@ from supermarket.core.errors import Conflict, NotFound, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.pricing.codes import code_in_use
 from supermarket.pricing.models import TaxClass
+from supermarket.purchasing.order_models import PurchaseOrderLine
+from supermarket.purchasing.receipt_models import GoodsReceiptLine
+from supermarket.stock.count_models import StockCountClaim
 from supermarket.stock.models import StockMovement
 from supermarket.stores.models import Store
+from supermarket.suppliers.models import ProductStockLevel, SupplierProduct
 
 SKU_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,40}")
 LOCALE_PATTERN = re.compile(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*")
@@ -46,6 +51,7 @@ class ProductInput(BaseModel):
     unit_type: UnitType
     tax_class_code: str
     status: Status = "active"
+    track_expiry: bool | None = None  # None: as the category says
 
 
 class ProductPatch(BaseModel):
@@ -60,6 +66,7 @@ class ProductPatch(BaseModel):
     unit_type: UnitType | None = None
     tax_class_code: str | None = None
     status: Status | None = None
+    track_expiry: bool | None = None
 
     @model_validator(mode="after")
     def _no_null_for_required(self) -> ProductPatch:
@@ -149,6 +156,7 @@ def product_snapshot(
     unit_type: str,
     tax_class_code: str,
     status: str,
+    track_expiry: bool | None,
 ) -> dict[str, Any]:
     """The audit payload of a product; shared with the bulk import path."""
     return {
@@ -160,6 +168,7 @@ def product_snapshot(
         "unit_type": unit_type,
         "tax_class_code": tax_class_code,
         "status": status,
+        "track_expiry": track_expiry,
     }
 
 
@@ -173,6 +182,7 @@ def _snapshot(p: Product) -> dict[str, Any]:
         unit_type=p.unit_type,
         tax_class_code=p.tax_class.code,
         status=p.status,
+        track_expiry=p.track_expiry,
     )
 
 
@@ -213,6 +223,7 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
         unit_type=data.unit_type,
         tax_class_id=tax_class.id,
         status=data.status,
+        track_expiry=data.track_expiry,
         search_text=build_search_text(sku, names, brand),
         created_at=now,
         updated_at=now,
@@ -237,6 +248,18 @@ def create_product(ctx: Ctx, data: ProductInput) -> Product:
     return product
 
 
+def lock_product_keys(session: Session, product_ids: Collection[UUID]) -> None:
+    """What the foreign keys of lines of these products lock one by one, in the lines' order: here
+    in id order, as the import locks the products it changes, so that neither waits in a ring.
+    Call it just before writing lines of several products."""
+    session.execute(
+        select(Product.id)
+        .where(Product.id.in_(set(product_ids)))
+        .order_by(Product.id)
+        .with_for_update(read=True, key_share=True)
+    )
+
+
 def _ensure_no_movements(session: Session, product_id: UUID) -> None:
     """Quantities already recorded are in the old unit, so the unit type is fixed once stock
     has moved (same rule as the import). Called with the product row locked FOR UPDATE;
@@ -249,6 +272,29 @@ def _ensure_no_movements(session: Session, product_id: UUID) -> None:
             "The unit type cannot change once the product has stock movements",
             code="unit_type_locked",
         )
+
+
+UNIT_TYPE_IN_USE = (
+    "Remove the product's suppliers and stock levels before changing its unit type. "
+    "If it is being counted, post or cancel the count first. "
+    "If it is on a purchase order or a delivery, make a new product instead"
+)
+
+
+def supplied_products(session: Session, product_ids: Collection[UUID]) -> set[UUID]:
+    """Those with supplier rows, stock levels, purchase order lines, delivery lines or entries in
+    an unposted stock count: their pack sizes, levels and quantities are in the product's unit,
+    so the unit type is fixed while they exist (order lines for ever)."""
+    found: set[UUID] = set()
+    for column in (
+        SupplierProduct.product_id,
+        ProductStockLevel.product_id,
+        PurchaseOrderLine.product_id,
+        GoodsReceiptLine.product_id,
+        StockCountClaim.product_id,
+    ):
+        found.update(session.scalars(select(column).where(column.in_(product_ids)).distinct()))
+    return found
 
 
 def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
@@ -267,6 +313,8 @@ def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
     sent = patch.model_fields_set
     if "unit_type" in sent and patch.unit_type != product.unit_type:
         _ensure_no_movements(ctx.session, product.id)  # before anything is changed
+        if supplied_products(ctx.session, [product.id]):
+            raise Conflict(UNIT_TYPE_IN_USE, code="unit_type_in_use")
     if "name" in sent:
         assert patch.name is not None
         product.name = _clean_names(patch.name, locale)
@@ -284,6 +332,8 @@ def update_product(ctx: Ctx, product_id: UUID, patch: ProductPatch) -> Product:
     if "status" in sent:
         assert patch.status is not None
         product.status = patch.status
+    if "track_expiry" in sent:
+        product.track_expiry = patch.track_expiry
     product.search_text = build_search_text(product.sku, product.name, product.brand)
     product.updated_at = ctx.clock.now()
     if "plu" in sent:
@@ -533,6 +583,31 @@ def get_or_create_category_path(ctx: Ctx, path: list[str]) -> Category:
             category = _insert_category(ctx, parent_id, {locale: segment}, locale)
         parent_id = category.id
     assert category is not None
+    return category
+
+
+def update_category(ctx: Ctx, category_id: UUID, *, track_expiry: bool | None) -> Category:
+    """Set whether the category's products track expiry (None: as its parent says). Stock and
+    batches already recorded are left as they are."""
+    category = ctx.session.scalar(
+        select(Category)
+        .where(Category.id == category_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if category is None:
+        raise NotFound("Category not found")
+    before = {"track_expiry": category.track_expiry}
+    category.track_expiry = track_expiry
+    ctx.session.flush()
+    audit.record(
+        ctx,
+        action="category.updated",
+        entity_type="category",
+        entity_id=category.id,
+        before=before,
+        after={"track_expiry": track_expiry},
+    )
     return category
 
 

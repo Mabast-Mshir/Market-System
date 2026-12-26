@@ -17,6 +17,7 @@ def test_store_creation_adds_default_settings(db, clock):
     assert [t["code"] for t in row.tenders] == ["cash", "card"]
     assert row.price_override_max_bp == 5000 and row.blind_close is True
     assert row.till_idle_lock_minutes == 5 and row.scale_layouts == []
+    assert (row.reorder_sales_days, row.reorder_cover_days) == (28, 7)
 
 
 def test_get_allowed_for_cashier_but_put_needs_settings_manage(client_as):
@@ -37,6 +38,9 @@ def test_checkout_settings_update_roundtrip(client_as):
         "receipt_header": {"legal_name": "ACME", "footer": "Thanks"},
         "scale_layouts": [{"pattern": "21IIIIIVVVVVC", "value_kind": "weight_g"}],
         "tax_rounding": "half_even",
+        "reorder_sales_days": 90,
+        "reorder_cover_days": 60,
+        "expiry_alert_days": 0,
     }
     r = admin.put(URL, json=patch)
     assert r.status_code == 200, r.text
@@ -66,6 +70,12 @@ def test_checkout_settings_update_roundtrip(client_as):
         ({"denominations": [2**63]}, "denominations_invalid"),
         ({"refund_limit_minor": 2**53}, "refund_limit_invalid"),
         ({"refund_limit_minor": 2**63}, "refund_limit_invalid"),
+        ({"reorder_sales_days": 6}, "reorder_days_invalid"),
+        ({"reorder_sales_days": 91}, "reorder_days_invalid"),
+        ({"reorder_cover_days": 0}, "reorder_days_invalid"),
+        ({"reorder_cover_days": 61}, "reorder_days_invalid"),
+        ({"expiry_alert_days": -1}, "expiry_alert_invalid"),
+        ({"expiry_alert_days": 61}, "expiry_alert_invalid"),
         ({"tax_rounding": "banker"}, "tax_rounding_invalid"),
         ({"denominations": [5, 5]}, "denominations_invalid"),
         ({"denominations": [0]}, "denominations_invalid"),

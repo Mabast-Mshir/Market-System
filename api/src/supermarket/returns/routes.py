@@ -58,10 +58,32 @@ class ReturnOut(BaseModel):
     lines: list[ReturnLineOut]
 
 
+class ReturnMadeOut(ReturnOut):
+    # When it was first recorded, if this request was a repeat and recorded nothing new.
+    replayed_at: datetime | None = None
+
+
 class ReturnableLineOut(BaseModel):
     line: SaleLineOut
     returned_quantity: int
     remaining_quantity: int
+
+
+class RefundMethodOut(BaseModel):
+    method: str
+    remaining_minor: int
+
+
+class RefundLimitsOut(BaseModel):
+    # what may still go out in cash or by bank card, together; null: the sale used no gift card,
+    # store credit or points
+    non_credit_max_minor: int | None
+    methods: list[RefundMethodOut]  # those of them that can still take a refund
+
+
+class ReturnableOut(BaseModel):
+    lines: list[ReturnableLineOut]
+    refund_limits: RefundLimitsOut
 
 
 def return_out(ctx: Ctx, ret: Return) -> ReturnOut:
@@ -75,21 +97,26 @@ def return_out(ctx: Ctx, ret: Return) -> ReturnOut:
     )
 
 
-@router.post("/returns", response_model=ReturnOut, status_code=201)
-def create(body: ReturnBody, ctx: TillCtx, response: Response) -> ReturnOut:
+@router.post("/returns", response_model=ReturnMadeOut, status_code=201)
+def create(body: ReturnBody, ctx: TillCtx, response: Response) -> ReturnMadeOut:
     ret, created = service.create_return(ctx, body)
     if not created:
         response.status_code = 200
-    return return_out(ctx, ret)
+    stored = dict(return_out(ctx, ret))
+    return ReturnMadeOut(**stored, replayed_at=None if created else ret.occurred_at)
 
 
-@router.get("/sales/{sale_id}/returnable", response_model=list[ReturnableLineOut])
-def returnable(sale_id: UUID, ctx: ReturnableCtx) -> list[ReturnableLineOut]:
-    return [
-        ReturnableLineOut(
-            line=SaleLineOut.model_validate(r.line, from_attributes=True),
-            returned_quantity=r.returned_quantity,
-            remaining_quantity=r.remaining_quantity,
-        )
-        for r in service.returnable(ctx, sale_id)
-    ]
+@router.get("/sales/{sale_id}/returnable", response_model=ReturnableOut)
+def returnable(sale_id: UUID, ctx: ReturnableCtx) -> ReturnableOut:
+    lines, limits = service.returnable(ctx, sale_id)
+    return ReturnableOut(
+        lines=[
+            ReturnableLineOut(
+                line=SaleLineOut.model_validate(r.line, from_attributes=True),
+                returned_quantity=r.returned_quantity,
+                remaining_quantity=r.remaining_quantity,
+            )
+            for r in lines
+        ],
+        refund_limits=RefundLimitsOut.model_validate(limits.as_details()),
+    )

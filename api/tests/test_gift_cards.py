@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from factories import make_product, make_store, make_user, sign_in, system_ctx
+from factories import assert_replay, make_product, make_store, make_user, sign_in, system_ctx
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
@@ -518,7 +518,7 @@ def test_refund_of_a_free_line_to_a_gift_card_is_refused(client, db, clock):
     err(
         refund(client, sale, [(1, 1, "sellable")], method="gift_card", code=CARD_A),
         422,
-        "amount_invalid",
+        "nothing_to_refund",
     )
     assert next_number(db, till) == 3  # no receipt number used
     assert ledger(db, CARD_A)[-1] == ("redeemed", -500, 500)
@@ -607,7 +607,7 @@ def test_codes_never_in_audit_in_clear(client, db, clock, client_as):
     r = manager.post(BATCHES, json={"name": "Codes", "codes": [CARD_A, CARD_B]})
     assert r.status_code == 201
     p = product(db, clock, store, "PEN", "3.00")
-    sell_load(client, CARD_A, 1000)
+    first = sell_load(client, CARD_A, 1000)
     b = loaded(client, CARD_B, 1000)
     client.post(f"{LOADS}/{b['card_loads'][0]['id']}/void")
     sale = sell(client, p, 2, [gift(CARD_A, 600)])
@@ -642,7 +642,12 @@ def test_codes_never_in_audit_in_clear(client, db, clock, client_as):
         "gift_cards.adjust",
         "stored_value.lookup_failed",
     } <= actions
-    done = db.scalar(select(AuditLog).where(AuditLog.action == "sale.complete"))
+    # of three sales, the first one: the card's
+    done = db.scalar(
+        select(AuditLog).where(
+            AuditLog.action == "sale.complete", AuditLog.entity_id == str(first["id"])
+        )
+    )
     assert done.after["card_loads"] == [{"code": "•••• AAAA", "amount_minor": 1000}]
 
 
@@ -715,7 +720,8 @@ def test_adjust_balance_is_idempotent_and_never_negative(client, db, clock, clie
         750,
     )
     again = adj(-250, " typo ", key=key)
-    assert (again.status_code, again.json()) == (200, r.json())
+    assert again.status_code == 200
+    assert_replay(again.json(), r.json())
     err(adj(-251, key=key), 409, "idempotency_conflict")
     err(adj(-250, "another", key=key), 409, "idempotency_conflict")
     err(
@@ -770,6 +776,28 @@ def test_replayed_sale_and_refund_write_no_second_entries(client, db, clock):
     assert [k for k, *_ in ledger(db, CARD_A)] == ["issued", "redeemed", "refunded"]
     assert card(db, CARD_A).balance_minor == 700
     assert len(db.scalars(select(SaleCardLoad)).all()) == 1
+
+
+def test_a_key_sent_again_with_another_card_is_a_conflict_and_no_code_is_kept(client, db, clock):
+    """The card is part of what is compared, by the part of its code that receipts show."""
+    store, _, _ = gifted(db, clock, client)
+    staff(db, clock, store)
+    register(db, clock, store)
+    p = product(db, clock, store, "TOWEL", "3.00")
+    for code in (CARD_A, CARD_B):
+        assert complete(client, loaded(client, code, 1000), [cash(1000)]).status_code == 201
+    b, key = add(client, p, 2), uuid4()
+    sale = complete(client, b, [gift(CARD_A, 300), gift(CARD_B, 300)], key=key)
+    assert sale.status_code == 201, sale.text
+    typed = [gift(CARD_B, 300), gift(f" {CARD_A.lower()} ", 300)]
+    assert complete(client, b, typed, key=key, expected=600).status_code == 200
+    other = [gift(CARD_A, 400), gift(CARD_B, 200)]
+    err(complete(client, b, other, key=key, expected=600), 409, "idempotency_conflict")
+    rkey, lines = uuid4(), [(0, 1, "sellable")]
+    how = {"method": "gift_card", "key": rkey}
+    assert refund(client, sale.json(), lines, code=CARD_A, **how).status_code == 201
+    assert refund(client, sale.json(), lines, code=CARD_A, **how).status_code == 200
+    err(refund(client, sale.json(), lines, code=CARD_B, **how), 409, "idempotency_conflict")
 
 
 def test_manual_sale_refuses_gift_card(db, clock):

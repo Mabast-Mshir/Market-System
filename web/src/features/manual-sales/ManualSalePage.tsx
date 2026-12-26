@@ -1,22 +1,18 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../../api/client";
-import type { components } from "../../api/schema";
 import { useAuth } from "../../app/auth";
 import { Dialog } from "../../components/Dialog";
+import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
 import { amountExample, formatMajor, parseMoney } from "../../lib/format";
 import { useDebounced } from "../../lib/useDebounced";
 import { storeLocalInput, storeLocalToIso } from "../reports/storeTime";
 import { useCheckoutSettings } from "../tills/api";
 import { looksLikeCardNumber } from "../till/payRules";
-import { isUnknownOutcome } from "../till/useScanQueue";
 import { displayName, type Product } from "../products/types";
 import { useProductSearch } from "../products/useProductSearch";
-import { dropManualSaleKey, manualSaleKey, parkManualSale, pendingManualSale } from "./manualSaleKey";
+import { answerSeen, forgetAnswer, forgetSeenAnswer, sendManualSale, useManualSaleState, type ManualSale } from "./manualSaleKey";
 
-type SaleOut = components["schemas"]["SaleOut"];
-type ManualSaleBody = components["schemas"]["ManualSaleBody"];
 
 /** The server's effective note limit (the body schema allows more, the service enforces this). */
 export const NOTE_MAX = 500;
@@ -82,10 +78,14 @@ export function ManualSalePage() {
   const [picking, setPicking] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // The body whose outcome is unknown. While it is set the form is locked and only Retry is offered.
-  const [pending, setPending] = useState<ManualSaleBody | null>(() => pendingManualSale());
-  const [done, setDone] = useState<SaleOut | null>(null);
+  useState(() => forgetSeenAnswer(store.id));
+  const { parked, recorded: done, failure } = useManualSaleState(store.id);
+  // The sale whose outcome is unknown. While it is set the form is locked and only Retry is offered.
+  const pending = parked?.sale ?? null;
+  const error = failure ? apiErrorText(failure) : null;
+  useEffect(() => {
+    if (done || failure) answerSeen(store.id);
+  }, [done, failure, store.id]);
 
   // No member and no card scan on a manual sale: the server refuses points, gift card and store credit.
   const tenderConf = (settings.data?.tenders ?? []).filter((x) => !["points", "gift_card", "store_credit"].includes(x.kind));
@@ -119,27 +119,10 @@ export function ManualSalePage() {
   if (lines.length === 0) problems.push("noLines");
   if (noteText === "" || noteText.length > NOTE_MAX || noteCard) problems.push("note");
 
-  async function send(body: ManualSaleBody) {
+  async function send(sale: ManualSale) {
     setBusy(true);
-    setError(null);
-    try {
-      const sale = await apiFetch<SaleOut>("/api/sales/manual", { method: "POST", json: body });
-      dropManualSaleKey();
-      setPending(null);
-      setDone(sale);
-    } catch (err) {
-      if (isUnknownOutcome(err)) {
-        // The sale may be recorded: only this exact body (it carries the key) may be sent again.
-        parkManualSale(body);
-        setPending(body);
-      } else {
-        dropManualSaleKey();
-        setPending(null);
-      }
-      setError(apiErrorText(err));
-    } finally {
-      setBusy(false);
-    }
+    await sendManualSale(store.id, sale);
+    setBusy(false);
   }
 
   function submit(e: FormEvent) {
@@ -148,7 +131,6 @@ export function ManualSalePage() {
     setShowErrors(true);
     if (problems.length > 0 || busy) return;
     void send({
-      idempotency_key: manualSaleKey(),
       occurred_at: iso!,
       lines: bodyLines,
       tenders: bodyTenders,
@@ -157,12 +139,11 @@ export function ManualSalePage() {
   }
 
   function reset() {
-    setDone(null);
+    forgetAnswer(store.id);
     setLines([]);
     setTenders([{ method: "", amount: "", reference: "" }]);
     setNote("");
     setShowErrors(false);
-    setPending(null);
     setWhen(storeLocalInput(new Date(), store.timezone));
   }
 
@@ -171,7 +152,8 @@ export function ManualSalePage() {
       <div>
         <h1>{t("manual.title")}</h1>
         <p role="status">
-          {t("manual.saved")} <strong><bdi dir="ltr" data-testid="manual-code">{done.receipt_code}</bdi></strong>
+          {done.replayed_at ? alreadyRecorded(done.replayed_at, store.timezone) : t("manual.saved")}{" "}
+          <strong><bdi dir="ltr" data-testid="manual-code">{done.receipt_code}</bdi></strong>
         </p>
         <button type="button" className="btn" onClick={reset}>{t("manual.another")}</button>
       </div>
@@ -183,7 +165,7 @@ export function ManualSalePage() {
     return (
       <form onSubmit={submit}>
         <h1>{t("manual.title")}</h1>
-        <p role="status" className="form-note">{t("manual.unknownOutcome")}</p>
+        <p role="status" className="form-note">{t(parked?.unanswered ? "manual.unknownOutcome" : "manual.saving")}</p>
         <fieldset disabled>
           <div className="field">
             <label htmlFor="manual-note-locked">{t("manual.note")}</label>
@@ -331,7 +313,7 @@ export function ManualSalePage() {
       </fieldset>
 
       {error && <p role="alert" className="form-error">{error}</p>}
-      {pending && <p role="status" className="form-note">{t("manual.unknownOutcome")}</p>}
+      {parked?.unanswered && <p role="status" className="form-note">{t("manual.unknownOutcome")}</p>}
       <button type="submit" className="btn btn--primary" disabled={busy}>
         {busy ? t("manual.saving") : pending ? t("manual.retry") : t("manual.save")}
       </button>

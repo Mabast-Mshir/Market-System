@@ -1,8 +1,9 @@
 """I4: cash movements and no-sale are replay-safe by idempotency key."""
 
+from datetime import timedelta
 from uuid import uuid4
 
-from factories import make_pin_user
+from factories import assert_replay, make_pin_user
 from sqlalchemy import func, select
 from test_sales import err, setup
 
@@ -36,7 +37,7 @@ def test_cash_movement_replay_returns_the_stored_row_once(client, db, clock):
     assert first.status_code == 200, first.text
     again = client.post(MOVE_URL, json=_move(key, reason="  ice "))
     assert again.status_code == 200, again.text
-    assert again.json() == first.json()
+    assert_replay(again.json(), first.json())
     assert _count(db, CashMovement) == 1
     assert _count(db, DrawerEntry, DrawerEntry.kind == "paid_out") == 1
     assert _count(db, AuditLog, AuditLog.action == "cash.paid_out") == 1
@@ -101,9 +102,10 @@ def test_no_sale_replay_is_recorded_once(client, db, clock):
     key = uuid4()
     first = client.post("/api/till/no-sale", json=_no_sale(key))
     assert first.status_code == 200, first.text
+    clock.advance(timedelta(minutes=2))
     again = client.post("/api/till/no-sale", json=_no_sale(key))
     assert again.status_code == 200, again.text
-    assert again.json() == first.json()
+    assert_replay(again.json(), first.json())
     assert _count(db, AuditLog, AuditLog.action == "drawer.no_sale") == 1
 
 

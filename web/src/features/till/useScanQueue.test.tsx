@@ -144,6 +144,7 @@ describe("useScanQueue", () => {
   });
 
   it.each([
+    ["500", new ApiError(500, "internal_error", "x")],
     ["502", new ApiError(502, "http_502", "x")],
     ["503", new ApiError(503, "http_503", "x")],
     ["504", new ApiError(504, "http_504", "x")],
@@ -161,8 +162,8 @@ describe("useScanQueue", () => {
     expect(onFailure).not.toHaveBeenCalled();
   });
 
-  it("a 500 or a 409 still opens a prompt", async () => {
-    const { result, onFailure } = setup(async () => { throw new ApiError(500, "internal_error", "x"); });
+  it("a 409 still opens a prompt", async () => {
+    const { result, onFailure } = setup(async () => { throw new ApiError(409, "no_price", "x"); });
     act(() => result.current.push("A"));
     await flush();
     expect(onFailure).toHaveBeenCalledTimes(1);

@@ -4,6 +4,8 @@ The importer has already loaded and validated everything, so this applies the pl
 Core statements (no per-row lookups, no ORM objects in the identity map). It writes exactly what
 the catalogue and pricing services write, built from the same helpers (search text, audit
 payloads), and takes the same locks: existing products are locked FOR UPDATE before they change.
+Before any product it takes the supply lock exclusively (R24): the supply import (suppliers/
+supply_csv.py) locks products in two passes, so the two imports must not run side by side.
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -17,18 +19,21 @@ from supermarket.audit import service as audit
 from supermarket.catalogue.csv_io import ProductRow
 from supermarket.catalogue.models import Barcode, Product
 from supermarket.catalogue.service import (
+    UNIT_TYPE_IN_USE,
     barcode_audit_after,
     build_search_text,
     get_or_create_category_path,
     product_snapshot,
+    supplied_products,
 )
 from supermarket.core.context import Ctx
-from supermarket.core.errors import ValidationFailed
+from supermarket.core.errors import Conflict, ValidationFailed
 from supermarket.core.ids import uuid7
 from supermarket.pricing.models import Price
 from supermarket.pricing.service import price_snapshot
 from supermarket.stock.models import StockMovement
 from supermarket.stores.models import Store
+from supermarket.suppliers.service import lock_all_supply
 
 WRITE_CHUNK = 2000
 LOCK_CHUNK = 5000
@@ -47,6 +52,7 @@ class Existing:
     tax_class_id: UUID
     status: str
     plu: str | None
+    track_expiry: bool | None  # never changed by the import; for the audit payload
 
 
 @dataclass
@@ -124,6 +130,7 @@ def apply_plans(
     tax_codes: dict[UUID, str],
     categories: dict[CategoryKey, UUID],
 ) -> None:
+    lock_all_supply(ctx.session)
     category_of = _Categories(ctx, categories)
     # Existing products first, in id order over every chunk (then the new ones, in file order):
     # a price list being scheduled share-locks products in id order, so neither waits in a ring.
@@ -156,6 +163,7 @@ def _lock_and_refresh(
                 t.tax_class_id,
                 t.status,
                 t.plu,
+                t.track_expiry,
             )
             .where(t.id.in_(ids_chunk))
             .order_by(t.id)
@@ -181,6 +189,8 @@ def _lock_and_refresh(
                     "The unit type cannot change once the product has stock movements",
                     code="unit_type_locked",
                 )
+            if supplied_products(ctx.session, locked):
+                raise Conflict(UNIT_TYPE_IN_USE, code="unit_type_in_use")
 
 
 def _write_chunk(
@@ -237,6 +247,7 @@ def _write_chunk(
                     unit_type=row.unit_type,
                     tax_class_code=row.tax_class,
                     status=status,
+                    track_expiry=None,
                 ),
             )
         else:
@@ -275,6 +286,7 @@ def _write_chunk(
                         unit_type=ex.unit_type,
                         tax_class_code=tax_codes[ex.tax_class_id],
                         status=ex.status,
+                        track_expiry=ex.track_expiry,
                     ),
                     after=product_snapshot(
                         sku=sku,
@@ -285,6 +297,7 @@ def _write_chunk(
                         unit_type=new["unit_type"],
                         tax_class_code=tax_codes[new["tax_class_id"]],
                         status=new["status"],
+                        track_expiry=ex.track_expiry,
                     ),
                 )
         for code in plan.new_barcodes:

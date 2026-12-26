@@ -1,11 +1,12 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
 import { ApiError } from "../../api/client";
+import { clearSessionKeys } from "../../app/clearKeys";
 import { initI18n } from "../../i18n";
 import { renderAt } from "../products/testUtils";
-import { clearAdjustKeys } from "./adjustKey";
+import { adjustKeys } from "./adjustKey";
 import { CustomerDetailPage } from "./CustomerDetailPage";
 import { CUSTOMER, HISTORY, POINTS } from "./testData";
 
@@ -22,7 +23,7 @@ let customer: typeof CUSTOMER | Record<string, unknown>;
 let adjustErrors: ApiError[];
 
 beforeEach(() => {
-  clearAdjustKeys();
+  adjustKeys.clear();
   customer = { ...CUSTOMER };
   adjustErrors = [];
   mocked.mockReset();
@@ -129,6 +130,52 @@ describe("CustomerDetailPage", () => {
     await adjust("30", "goodwill");
     expect(await screen.findByRole("alert")).toHaveTextContent("may have been recorded");
     first.unmount();
+    open();
+    await adjust("30", "goodwill");
+    await waitFor(() => expect(keys()).toHaveLength(2));
+    expect(keys()[1]).toBe(keys()[0]);
+  });
+
+  it("a refused retry keeps the key of an unanswered adjustment", async () => {
+    adjustErrors = [new ApiError(0, "network_error", "x"), new ApiError(401, "not_authenticated", "x")];
+    open();
+    for (let i = 1; i <= 3; i++) {
+      await adjust("30", "goodwill");
+      await waitFor(() => expect(keys()).toHaveLength(i));
+    }
+    expect(new Set(keys()).size).toBe(1);
+  });
+
+  it("an answer that comes after the page was left is not lost: the same entry is not recorded again", async () => {
+    const usual = mocked.getMockImplementation()!;
+    let answer = (_: unknown) => {};
+    mocked.mockImplementation((path, init) => path.endsWith("/adjust") ? new Promise((r) => (answer = r)) : usual(path, init));
+    const first = open();
+    await adjust("30", "goodwill");
+    await waitFor(() => expect(keys()).toHaveLength(1));
+    first.unmount();
+    clearSessionKeys();
+    await act(async () => answer({ ...POINTS.entries[0], replayed_at: null }));
+    mocked.mockImplementation(async (path, init) =>
+      path.endsWith("/adjust") ? { ...POINTS.entries[0], replayed_at: "2026-12-20T09:30:00Z" } : usual(path, init));
+    open();
+    await adjust("30", "goodwill");
+    expect(await screen.findByText(/Already recorded at .*; nothing new was recorded/)).toBeInTheDocument();
+    await adjust("30", "goodwill"); // told so, the user means another one
+    await waitFor(() => expect(keys()).toHaveLength(3));
+    expect(keys()[1]).toBe(keys()[0]);
+    expect(keys()[2]).not.toBe(keys()[0]);
+  });
+
+  it("a sign-out while it is being sent keeps the key", async () => {
+    const usual = mocked.getMockImplementation()!;
+    mocked.mockImplementation((path, init) => path.endsWith("/adjust") ? new Promise(() => {}) : usual(path, init));
+    const first = open();
+    await adjust("30", "goodwill");
+    await waitFor(() => expect(keys()).toHaveLength(1));
+    first.unmount();
+    clearSessionKeys();
+    mocked.mockImplementation(usual);
     open();
     await adjust("30", "goodwill");
     await waitFor(() => expect(keys()).toHaveLength(2));

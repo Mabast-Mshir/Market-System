@@ -12,7 +12,7 @@ from supermarket.checkout.approval import ApprovalIn
 from supermarket.checkout.settings_service import get_checkout_settings
 from supermarket.core.context import Ctx
 from supermarket.shifts import service
-from supermarket.shifts.models import CashMovement, Shift
+from supermarket.shifts.models import Shift
 
 router = APIRouter(prefix="/api/shifts", tags=["shifts"])
 
@@ -83,6 +83,8 @@ class CashMovementOut(BaseModel):
     created_by: UUID
     approved_by: UUID | None
     created_at: datetime
+    # When it was first recorded, if this request was a repeat and recorded nothing new.
+    replayed_at: datetime | None = None
 
 
 def _may_see_expected(ctx: Ctx, session: Session) -> bool:
@@ -128,8 +130,8 @@ def get_current(ctx: TillCtx) -> ShiftOut | None:
 
 
 @router.post("/current/cash-movements", response_model=CashMovementOut)
-def cash_movement(body: CashMovementBody, ctx: TillCtx) -> CashMovement:
-    return service.record_cash_movement(
+def cash_movement(body: CashMovementBody, ctx: TillCtx) -> CashMovementOut:
+    movement, created = service.record_cash_movement(
         ctx,
         idempotency_key=body.idempotency_key,
         kind=body.kind,
@@ -137,6 +139,8 @@ def cash_movement(body: CashMovementBody, ctx: TillCtx) -> CashMovement:
         reason=body.reason,
         approval=body.approval,
     )
+    out = CashMovementOut.model_validate(movement, from_attributes=True)
+    return out.model_copy(update={"replayed_at": None if created else movement.created_at})
 
 
 @router.post("/current/close", response_model=ShiftOut)

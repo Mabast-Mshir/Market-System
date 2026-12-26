@@ -42,12 +42,14 @@ export async function apiFetch<T>(path: string, init: ApiInit = {}): Promise<T> 
     headers.set("content-type", "application/json");
   }
   let res: Response;
+  let answer: Body;
   try {
     res = await fetch(path, { ...rest, body, headers, credentials: "same-origin" });
+    answer = await readBody(res); // the connection may also break here
   } catch {
     throw new ApiError(0, "network_error", "Could not reach the server");
   }
-  const { data, invalid } = await readBody(res);
+  const { data, invalid } = answer;
   if (!res.ok) {
     const err = (data as { error?: { code?: string; message?: string; details?: unknown } } | undefined)?.error;
     throw new ApiError(
@@ -63,11 +65,17 @@ export async function apiFetch<T>(path: string, init: ApiInit = {}): Promise<T> 
 
 export type ApprovalIn = components["schemas"]["ApprovalIn"];
 
-/** Thrown by withApproval when the supervisor dialog was cancelled; callers may ignore it. */
+/**
+ * Thrown by withApproval when the supervisor dialog was cancelled; callers may ignore it, unless
+ * `unanswered`: the approved request was already on its way, so it may have been carried out.
+ */
 export class ApprovalCancelled extends Error {
-  constructor() {
+  unanswered: boolean;
+
+  constructor(unanswered = false) {
     super("Approval cancelled");
     this.name = "ApprovalCancelled";
+    this.unanswered = unanswered;
   }
 }
 

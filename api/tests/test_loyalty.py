@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 from factories import (
     assert_purged,
+    assert_replay,
     make_pin_user,
     make_product,
     make_store,
@@ -473,6 +474,7 @@ def test_verify_ledger_detects_points_mismatch(db, clock):
     assert loyalty.verify_points_ledger(db.connection()) == []
     assert jobs.job_verify_ledger(engine) == {
         "mismatches": 0,
+        "batch_mismatches": 0,
         "points_mismatches": 0,
         "stored_value_mismatches": 0,
     }
@@ -534,7 +536,8 @@ def test_adjust_view_and_export_points(client, db, clock, client_as):
     assert (r.json()["kind"], r.json()["points"], r.json()["balance_after"]) == ("adjusted", -1, 1)
     # a retry with the key returns the stored entry; nothing is written twice
     again = adj(-1, key=key)
-    assert (again.status_code, again.json()) == (200, r.json())
+    assert again.status_code == 200
+    assert_replay(again.json(), r.json())
     err(adj(-2, key=key), 409, "idempotency_conflict")
     err(adj(-1, "another reason", key=key), 409, "idempotency_conflict")
     assert adj(-1, " typo ", key=key).status_code == 200  # the cleaned reason matches

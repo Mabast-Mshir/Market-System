@@ -91,6 +91,7 @@ export function ApprovalHost({ children, locked = false }: { children: ReactNode
   const [pending, setPending] = useState<Pending[]>([]);
   const ref = useRef<Pending[]>([]);
   ref.current = pending;
+  const sending = useRef(new Set<number>()); // items whose approved request has no answer yet
 
   useEffect(
     () =>
@@ -108,7 +109,7 @@ export function ApprovalHost({ children, locked = false }: { children: ReactNode
   }
   function cancel(item: Pending) {
     finish(item);
-    item.reject(new ApprovalCancelled());
+    item.reject(new ApprovalCancelled(sending.current.has(item.id)));
   }
   const cancelAll = useRef(() => {});
   cancelAll.current = () => {
@@ -120,8 +121,9 @@ export function ApprovalHost({ children, locked = false }: { children: ReactNode
   useEffect(() => () => cancelAll.current(), []);
 
   async function approved(item: Pending, approval: ApprovalIn) {
+    sending.current.add(item.id);
     try {
-      const result = await item.run(approval);
+      const result = await item.run(approval).finally(() => sending.current.delete(item.id));
       finish(item);
       item.resolve(result);
     } catch (e) {

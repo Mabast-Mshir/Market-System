@@ -26,6 +26,8 @@ export type Me = {
 export type AuthValue = {
   me: Me | null;
   loading: boolean;
+  /** The server has not said yet who is signed in, if anyone: it cannot be reached. */
+  unreachable?: { retry: () => void } | null;
   can: (permission: string) => boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;

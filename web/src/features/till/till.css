@@ -148,3 +148,6 @@
 .returns-table select, .returns-qty { font-size: 1.125rem; min-block-size: 48px; box-sizing: border-box; }
 .returns-qty { inline-size: 7rem; margin-inline-end: 0.5rem; padding-inline: 0.5rem; }
 .returns-cash-only { margin: 0; font-weight: 700; }
+.returns-limits { display: grid; gap: 0.25rem; }
+.returns-limits ul, .returns-limits p { margin: 0; }
+.returns-limits ul { padding-inline-start: 1.25rem; font-weight: 700; }

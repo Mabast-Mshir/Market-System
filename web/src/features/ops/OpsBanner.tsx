@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
@@ -15,15 +16,25 @@ type JobStatus = {
   stale: boolean;
 };
 
+/** What cannot wait first: no good backup, a full disk, then other failures, then what is late. */
+function urgency(j: JobStatus): number {
+  if (j.last_ok === false) return j.name === "backup" ? 0 : j.name === "disk_space" ? 1 : 3;
+  return j.name === "backup" ? 2 : 4;
+}
+
 /**
  * Warning for a failed or overdue background job. It is a polite live region (role="status"),
  * not an alert: it is standing state that can sit on every screen for days, and an assertive
  * announcement on every poll would interrupt the work in progress.
+ * Several problems take one line: how many, and by name the most urgent, or two if two have failed;
+ * a button shows the rest.
  * Fetches only for users who may manage settings; for everyone else no request is made.
  */
 export function OpsBanner() {
   const { t } = useTranslation();
   const { can } = useAuth();
+  const [open, setOpen] = useState(false);
+  const listId = useId();
   const allowed = can("settings.manage");
   const query = useQuery({
     queryKey: ["ops", "status"],
@@ -35,7 +46,8 @@ export function OpsBanner() {
   if (query.isError && !query.data) {
     return <div role="status" className="banner banner--warning">{t("ops.unavailable")}</div>;
   }
-  const problems = (query.data?.jobs ?? []).filter((j) => j.stale || j.last_ok === false);
+  const problems = (query.data?.jobs ?? []).filter((j) => j.stale || j.last_ok === false)
+    .sort((a, b) => urgency(a) - urgency(b));
   if (problems.length === 0) return null;
 
   const line = (j: JobStatus) => {
@@ -50,14 +62,27 @@ export function OpsBanner() {
     return j.last_ok_at === null ? t("ops.jobNever", { job }) : t("ops.jobStale", { job });
   };
 
+  const expanded = open && problems.length > 1; // when all but one are solved, that one is named again
+  // What failed, and a missing backup, is named, up to two; what is only late, if nothing else is.
+  const named = problems.filter((j, i) => i === 0 || (i === 1 && urgency(j) <= 3));
+  const rest = problems.length - named.length;
   return (
     <div role="status" className="banner banner--warning">
-      <strong>{t("ops.title", { count: problems.length })}</strong>
-      <ul>
-        {problems.map((j) => (
-          <li key={j.name}>{line(j)}</li>
-        ))}
-      </ul>
+      <div className="banner__line">
+        <span>
+          <strong>{t("ops.title", { count: problems.length })}{!expanded && ":"}</strong> {!expanded && [...named.map(line), ...(rest > 0 ? [t("ops.more", { count: rest })] : [])].join(" ")}
+        </span>
+        {problems.length > 1 && (
+          <button type="button" className="btn banner__more" aria-expanded={expanded} aria-controls={listId} onClick={() => setOpen(!expanded)}>
+            {t(expanded ? "ops.hide" : "ops.show")}
+          </button>
+        )}
+      </div>
+      {problems.length > 1 && (
+        <ul id={listId} hidden={!expanded}>
+          {expanded && problems.map((j) => <li key={j.name}>{line(j)}</li>)}
+        </ul>
+      )}
     </div>
   );
 }

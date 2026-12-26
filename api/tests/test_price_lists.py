@@ -5,7 +5,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
-from factories import make_product, make_store, set_price
+from factories import assert_replay, make_product, make_store, set_price
 from sqlalchemy import func, select
 
 from supermarket.audit import service as audit_service
@@ -171,7 +171,7 @@ def test_apply_schedules_all_or_nothing(env, db):
     r = apply(client, good, 2, name="january.csv")
     assert r.status_code == 200, r.text
     batch_id = r.json()["batch_id"]
-    assert r.json() == {"scheduled": 2, "batch_id": batch_id}
+    assert r.json() == {"scheduled": 2, "batch_id": batch_id, "replayed_at": None}
     rows = scheduled(db)
     assert [(str(p.batch_id), p.amount_minor) for p in rows] == [(batch_id, 150), (batch_id, 200)]
     assert rows[1].effective_to == when("2027-01-10T01:00+00:00")
@@ -389,11 +389,15 @@ def test_apply_replays_by_batch_id_without_writing(env, db, clock):
     text = HEADER + f"A1,1.50,{soon:%Y-%m-%dT%H:%M},\nB2,2.00,2027-01-06,\n"
     first = apply(client, text, 2, batch_id=batch_id)
     assert first.status_code == 200, first.text
-    assert first.json() == {"scheduled": 2, "batch_id": str(batch_id)}
+    assert first.json() == {
+        "scheduled": 2,
+        "batch_id": str(batch_id),
+        "replayed_at": None,
+    }
     clock.advance(timedelta(minutes=10))  # a row is now in the past: still the stored result
     again = apply(client, text, 2, batch_id=batch_id)
     assert again.status_code == 200, again.text
-    assert again.json() == first.json()
+    assert_replay(again.json(), first.json())
     assert len(scheduled(db)) == 2
     assert len(audits(db, "price_list.apply")) == 1
     assert len([e for e in audits(db, "price.scheduled") if e.after.get("batch_id")]) == 2

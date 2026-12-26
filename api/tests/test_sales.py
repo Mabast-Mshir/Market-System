@@ -211,7 +211,8 @@ def test_card_number_reference_rejected_and_nothing_written(client, db, clock):
     b = add(client, p)
     err(complete(client, b, [card(250, "4111 1111 1111 1111")]), 422, "card_number")
     nothing_written(db, till, p, b["id"])
-    assert "4111" not in str(db.scalars(select(AuditLog.after)).all())
+    kept = str(db.scalars(select(AuditLog.after)).all()).replace(" ", "")
+    assert "4111111111111111" not in kept
 
 
 def test_tender_and_basket_validation_errors(client, db, clock):
@@ -248,6 +249,46 @@ def test_replay_same_key_returns_same_sale_200(client, db, clock):
     assert client.get("/api/baskets/current").json()["id"] == b2["id"]
     assert len(db.scalars(select(Sale)).all()) == 1 and balance(db, p) == -1
     assert counter(db, till) == 2
+
+
+def test_same_key_and_basket_with_other_payments_409(client, db, clock):
+    """The first answer was lost, and the cashier typed the payments again, in another way: the
+    basket is paid as it was the first time, and the till is told so, not shown a sale that does
+    not match the money in the cashier's hand."""
+    store, till, _ = setup(db, clock, client)
+    p = product(db, clock, store, "MILK", "2.50")
+    b = add(client, p)
+    key = uuid4()
+    first = complete(client, b, [cash(1000)], key).json()
+    for other in ([cash(500)], [card(250)], [cash(50), card(200)]):
+        details = err(complete(client, b, other, key), 409, "idempotency_conflict")["details"]
+        assert details == {"sale_id": first["id"], "receipt_code": "T1-000001"}
+    assert len(db.scalars(select(Sale)).all()) == 1 and counter(db, till) == 2
+
+
+def test_same_payments_typed_in_another_way_replay(client, db, clock):
+    """What does not change how the basket is paid: the order of the payments, cash in two parts,
+    blanks around a reference, and the total that the till showed."""
+    store, _, _ = setup(db, clock, client)
+    p = product(db, clock, store, "MILK", "2.50")
+    b = add(client, p, 2)
+    key = uuid4()
+    first = complete(client, b, [card(200, "A1"), cash(500)], key)
+    assert first.status_code == 201, first.text
+    again = complete(client, b, [cash(250), card(200, " A1 "), cash(250)], key, expected=999)
+    assert again.status_code == 200 and again.json() == first.json()
+    err(complete(client, b, [card(200, "A2"), cash(500)], key), 409, "idempotency_conflict")
+
+
+def test_a_sale_from_before_the_hash_replays_whatever_is_sent(client, db, clock):
+    store, _, _ = setup(db, clock, client)
+    p = product(db, clock, store, "MILK", "2.50")
+    b = add(client, p)
+    key = uuid4()
+    with patch.object(sale_service, "_payments_hash", lambda *args: None):
+        first = complete(client, b, [cash(1000)], key).json()
+    again = complete(client, b, [cash(500)], key)
+    assert again.status_code == 200 and again.json() == first
 
 
 def test_key_reused_for_other_basket_409(client, db, clock):

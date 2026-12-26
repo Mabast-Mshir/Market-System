@@ -63,3 +63,33 @@ def test_bounds_are_utc_regardless_of_session_timezone(owner_conn):
         )
     )
     assert "2031-05-01 00:00:00+00'" in bound
+
+
+def test_every_movement_partition_has_the_index_on_time(owner_conn):
+    """The ones there were, the default one, and those attached later."""
+    made = ensure_monthly_partitions(
+        owner_conn, "stock_movements", start=date(2031, 1, 1), through=date(2031, 1, 1)
+    )
+    assert made == ["stock_movements_p203101"]
+    partitions = set(
+        owner_conn.scalars(
+            text(
+                "select inhrelid::regclass::text from pg_inherits "
+                "where inhparent = 'stock_movements'::regclass"
+            )
+        )
+    )
+    indexed = {
+        table: options
+        for table, options in owner_conn.execute(
+            text(
+                "select i.indrelid::regclass::text, c.reloptions from pg_inherits h "
+                "join pg_index i on i.indexrelid = h.inhrelid "
+                "join pg_class c on c.oid = i.indexrelid join pg_am a on a.oid = c.relam "
+                "where h.inhparent = 'stock_movements_occurred_idx'::regclass "
+                "and a.amname = 'brin' and i.indisvalid"
+            )
+        )
+    }
+    assert len(partitions) >= 6 and set(indexed) == partitions
+    assert all(options == ["autosummarize=on"] for options in indexed.values())

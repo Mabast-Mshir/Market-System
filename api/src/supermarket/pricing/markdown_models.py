@@ -23,13 +23,17 @@ class Markdown(Base):
     shelf_price_minor: Mapped[int] = mapped_column(BigInteger)
     original_minor: Mapped[int] = mapped_column(BigInteger)
     price_minor: Mapped[int] = mapped_column(BigInteger)
-    use_by: Mapped[date | None]
+    use_by: Mapped[date | None]  # made from a batch: its expiry date at that moment
+    batch_id: Mapped[UUID | None] = mapped_column(ForeignKey("stock_batches.id"))
     reason: Mapped[str]
     label_count: Mapped[int]
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime]
     cancelled_at: Mapped[datetime | None]
     cancelled_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    # Null for those made before migration 0036.
+    idempotency_key: Mapped[UUID | None] = mapped_column(unique=True)
+    request_hash: Mapped[str | None]
 
 
 class MarkdownLabel(Base):

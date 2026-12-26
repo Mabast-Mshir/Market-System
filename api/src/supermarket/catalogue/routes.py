@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from supermarket.auth.deps import require
 from supermarket.auth.permissions import Permission
@@ -39,6 +39,7 @@ class ProductOut(BaseModel):
     unit_type: Literal["each", "weight"]
     tax_class_code: str
     status: Status
+    track_expiry: bool | None  # null: as the category says
     barcodes: list[str]
     current_price_minor: int | None
 
@@ -53,6 +54,19 @@ class CategoryBody(BaseModel):
     name: dict[str, str]
 
 
+class CategoryPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    track_expiry: bool | None  # null: as the parent category says
+
+
+class CategoryOut(BaseModel):
+    id: UUID
+    parent_id: UUID | None
+    name: dict[str, str]
+    track_expiry: bool | None
+
+
 def product_json(p: Product, price_minor: int | None = None) -> dict:
     return {
         "id": p.id,
@@ -64,6 +78,7 @@ def product_json(p: Product, price_minor: int | None = None) -> dict:
         "unit_type": p.unit_type,
         "tax_class_code": p.tax_class.code,
         "status": p.status,
+        "track_expiry": p.track_expiry,
         "barcodes": service.barcodes_for_display(p),
         "current_price_minor": price_minor,
     }
@@ -82,10 +97,10 @@ def products_json(ctx: Ctx, products: list[Product]) -> list[dict]:
 
 
 def category_json(c: Category) -> dict:
-    return {"id": c.id, "parent_id": c.parent_id, "name": c.name}
+    return {"id": c.id, "parent_id": c.parent_id, "name": c.name, "track_expiry": c.track_expiry}
 
 
-@router.get("/products")
+@router.get("/products", response_model=ProductPageOut)
 def list_products(
     ctx: ViewCtx,
     search: str | None = None,
@@ -109,17 +124,17 @@ def search_products(body: ProductSearchBody, ctx: ViewCtx) -> dict:
     return {"items": products_json(ctx, page.items), "next_cursor": page.next_cursor}
 
 
-@router.post("/products", status_code=201)
+@router.post("/products", response_model=ProductOut, status_code=201)
 def create_product(body: ProductInput, ctx: EditCtx) -> dict:
     return products_json(ctx, [service.create_product(ctx, body)])[0]
 
 
-@router.get("/products/{product_id}")
+@router.get("/products/{product_id}", response_model=ProductOut)
 def get_product(product_id: UUID, ctx: ViewCtx) -> dict:
     return products_json(ctx, [service.get_product(ctx.session, product_id)])[0]
 
 
-@router.patch("/products/{product_id}")
+@router.patch("/products/{product_id}", response_model=ProductOut)
 def update_product(product_id: UUID, body: ProductPatch, ctx: EditCtx) -> dict:
     return products_json(ctx, [service.update_product(ctx, product_id, body)])[0]
 
@@ -136,7 +151,7 @@ def remove_barcode(product_id: UUID, code: str, ctx: EditCtx) -> Response:
     return Response(status_code=204)
 
 
-@router.get("/barcodes/{raw}")
+@router.get("/barcodes/{raw}", response_model=ProductOut)
 def lookup_barcode(raw: str, ctx: ViewCtx) -> dict:
     product = service.find_by_barcode(ctx.session, raw)
     if product is None:
@@ -144,11 +159,16 @@ def lookup_barcode(raw: str, ctx: ViewCtx) -> dict:
     return products_json(ctx, [product])[0]
 
 
-@router.get("/categories")
+@router.get("/categories", response_model=list[CategoryOut])
 def list_categories(ctx: ViewCtx) -> list[dict]:
     return [category_json(c) for c in service.list_categories(ctx.session)]
 
 
-@router.post("/categories", status_code=201)
+@router.post("/categories", response_model=CategoryOut, status_code=201)
 def create_category(body: CategoryBody, ctx: EditCtx) -> dict:
     return category_json(service.create_category(ctx, parent_id=body.parent_id, name=body.name))
+
+
+@router.patch("/categories/{category_id}", response_model=CategoryOut)
+def update_category(category_id: UUID, body: CategoryPatch, ctx: EditCtx) -> dict:
+    return category_json(service.update_category(ctx, category_id, track_expiry=body.track_expiry))

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route } from "react-router-dom";
@@ -258,6 +258,22 @@ describe("product form", () => {
         json: { name: { en: "Skimmed Milk", ar: "حليب" } },
       }),
     );
+  });
+
+  it("a failed refetch leaves the form and what was typed", async () => {
+    let fails = false;
+    backend((path) => {
+      if (fails && path === "/api/products/p1") throw new ApiError(400, "conflict", "x", null);
+    });
+    const { queryClient } = renderAt("/products/p1", routes, EDITOR);
+    await userEvent.type(await screen.findByLabelText("Brand"), " typed");
+    fails = true;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["products", "detail"] });
+      await new Promise((r) => setTimeout(r, 20)); // the page hears of it a moment later
+    });
+    expect(queryClient.getQueryState(["products", "detail", "p1"])?.status).toBe("error");
+    expect(screen.getByLabelText("Brand")).toHaveValue("Dairyco typed");
   });
 
   it("edits the PLU as a left-to-right numeric field and sends only it", async () => {

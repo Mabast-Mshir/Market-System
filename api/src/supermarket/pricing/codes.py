@@ -1,5 +1,6 @@
-"""Shop-issued codes (markdown stickers, member cards, gift cards and store credit notes) share one
-namespace with product barcodes: a code is refused at registration if another kind holds it.
+"""Shop-issued codes (markdown stickers, member cards, gift cards and store credit notes) and
+suppliers' case barcodes share one namespace with product barcodes: a code is refused at
+registration if another kind holds it.
 
 A code is compared exactly, upper-cased, and in its GTIN-equivalent forms (the 14-digit form
 product barcodes are stored in, and the 13-, 12- and 8-digit forms the same number can be
@@ -17,8 +18,9 @@ from supermarket.catalogue.models import Barcode
 from supermarket.customers.models import Customer
 from supermarket.pricing.markdown_models import MarkdownLabel
 from supermarket.stored_value.models import StoredValueAccount
+from supermarket.suppliers.models import SupplierProduct
 
-CodeKind = Literal["product", "markdown", "member_card", "stored_value"]
+CodeKind = Literal["product", "case", "markdown", "member_card", "stored_value"]
 CHUNK = 5000
 MASK = "•"
 
@@ -63,6 +65,10 @@ def code_in_use(session: Session, code: str) -> CodeKind | None:
         return None
     if session.scalar(select(Barcode.code).where(Barcode.code.in_(forms)).limit(1)):
         return "product"
+    if session.scalar(
+        select(SupplierProduct.product_id).where(SupplierProduct.case_barcode.in_(forms)).limit(1)
+    ):
+        return "case"
     eans = _eans(forms)
     if eans and session.scalar(select(MarkdownLabel.id).where(MarkdownLabel.code.in_(eans))):
         return "markdown"
@@ -96,6 +102,7 @@ def shop_codes_in_use(
     all_forms = sorted({f for forms in forms_of.values() for f in forms})
 
     held_products = _held(session, Barcode.code, all_forms) if products else set()
+    held_case = _held(session, SupplierProduct.case_barcode, all_forms)
     held_eans = _held(session, MarkdownLabel.code, _eans(all_forms))
     cards = _cards(all_forms)
     held_cards = _held(session, Customer.card_code, cards)
@@ -104,6 +111,8 @@ def shop_codes_in_use(
         upper = {f.upper() for f in forms}
         if held_products.intersection(forms):
             found[code] = "product"
+        elif held_case.intersection(forms):
+            found[code] = "case"
         elif held_eans.intersection(forms):
             found[code] = "markdown"
         elif held_cards.intersection(upper):

@@ -53,7 +53,7 @@ export function storeLocalInput(at: Date, timezone: string): string {
  * The business day `at` falls in: the store's local date, or the day before while the local time
  * is earlier than the cut-off ("HH:MM"). Mirrors the server's rule; the server stays the authority.
  */
-export function businessDayAt(at: Date, timezone: string, cutoff: string): string {
+export function businessDayAt(at: Date, timezone: string, cutoff: string = "04:00"): string {
   const w = wallParts(at, timezone);
   const [ch, cm] = cutoff.split(":").map(Number);
   let day = Date.UTC(w.y, w.mo - 1, w.d);

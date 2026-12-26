@@ -11,6 +11,7 @@ import logging
 import re
 import shutil
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -38,6 +39,8 @@ from supermarket.ops.retention import (
     wal_segment_precedes,
 )
 from supermarket.ops.targets import WAL_PREFIX, target_from_url
+from supermarket.purchasing import suggestions
+from supermarket.stock import counts, daily_sales
 from supermarket.stock.ledger_check import verify_ledger
 from supermarket.stored_value.service import expire_due, verify_stored_value_ledger
 
@@ -83,6 +86,10 @@ def _mail_idle(detail: dict[str, Any]) -> bool:
     return not detail.get("attempted")
 
 
+def _counts_idle(detail: dict[str, Any]) -> bool:
+    return not detail.get("counts")
+
+
 JOB_SCHEDULE: dict[str, JobSpec] = {
     "partitions": JobSpec(timedelta(hours=48), cron={"hour": 1, "minute": 0}),
     "backup": JobSpec(timedelta(hours=36), cron={"hour": 2, "minute": 30}),
@@ -93,12 +100,21 @@ JOB_SCHEDULE: dict[str, JobSpec] = {
     "verify_ledger": JobSpec(timedelta(hours=36), cron={"hour": 5, "minute": 0}),
     "loyalty_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 30}),
     "stored_value_expiry": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 45}),
+    "daily_sales": JobSpec(timedelta(hours=36), cron={"hour": 4, "minute": 30}),
+    "suggestions": JobSpec(timedelta(hours=36), cron={"hour": 5, "minute": 0}),
     "mail_retention": JobSpec(timedelta(hours=36), cron={"hour": 1, "minute": 15}),
     # Every minute; a run that had nothing to send is recorded only every 12 h.
     "send_receipt_emails": JobSpec(
         timedelta(hours=24),
         interval_minutes=1,
         idle=_mail_idle,
+        heartbeat=timedelta(hours=12),
+    ),
+    # Every minute; recorded every 12 h while no large stock count is being posted.
+    "post_counts": JobSpec(
+        timedelta(hours=24),
+        interval_minutes=1,
+        idle=_counts_idle,
         heartbeat=timedelta(hours=12),
     ),
     # Runs every 5 minutes but records a run only when it uploaded something or failed
@@ -319,22 +335,33 @@ def job_partitions(owner_engine: Engine, clock: Clock) -> dict[str, Any]:
 
 
 def job_verify_ledger(engine: Engine) -> dict[str, Any]:
-    """Stock balances against their movements, points balances against their entries, and
-    card balances against the stored-value ledger."""
+    """Stock balances against their movements, batches against their entries and the stock,
+    points balances against their entries, and card balances against the stored-value ledger."""
     with engine.connect() as conn:
-        mismatches = verify_ledger(conn)
+        found = Counter(m.kind for m in verify_ledger(conn))
         points = verify_points_ledger(conn)
         cards = verify_stored_value_ledger(conn)
     problems = []
-    if mismatches:
-        problems.append(f"{len(mismatches)} stock balance(s) differ from the movement ledger")
+    if found["balance"]:
+        problems.append(f"{found['balance']} stock balance(s) differ from the movement ledger")
+    if found["batch"]:
+        problems.append(f"{found['batch']} batch(es) differ from their entries")
+    if found["batches_over_stock"]:
+        problems.append(
+            f"{found['batches_over_stock']} product(s) have more in batches than in stock"
+        )
     if points:
         problems.append(f"{len(points)} points balance(s) differ from the points ledger")
     if cards:
         problems.append(f"{len(cards)} card balance(s) differ from the stored-value ledger")
     if problems:
         raise RuntimeError("; ".join(problems))
-    return {"mismatches": 0, "points_mismatches": 0, "stored_value_mismatches": 0}
+    return {
+        "mismatches": 0,
+        "batch_mismatches": 0,
+        "points_mismatches": 0,
+        "stored_value_mismatches": 0,
+    }
 
 
 def job_loyalty_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
@@ -353,6 +380,71 @@ def job_stored_value_expiry(engine: Engine, clock: Clock) -> dict[str, Any]:
         detail = expire_due(session, clock.now())
         session.commit()
     return detail
+
+
+def _fail_if_any(failures: list[dict[str, str]], detail: dict[str, Any]) -> dict[str, Any]:
+    """The detail of a run over every store; `JobFailed`, with what it did manage, if a store
+    failed."""
+    if not failures:
+        return detail
+    listed = "; ".join(" ".join(failure.values()) for failure in failures)
+    raise JobFailed(f"failed for {listed}", detail | {"failures": failures})
+
+
+def job_daily_sales(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Sum up the sales of every business day that is over and not done yet, up to 90 days back:
+    one transaction a day, oldest first (see `daily_sales`). A store that fails does not stop
+    the others."""
+    filled = daily_sales.fill_missing_days(engine, clock.now())
+    return _fail_if_any(filled.failures, {"days": filled.days, "product_days": filled.product_days})
+
+
+def job_suggestions(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Rebuild every store's reorder suggestions, one transaction a store. The day that ended at
+    a 04:00 cut-off is summed up first: at 04:30 it was too fresh (see `daily_sales.GRACE`).
+    Suggestions are rebuilt also if that failed, from the days there are, and a store that
+    fails does not stop the others."""
+    filled = daily_sales.fill_missing_days(engine, clock.now())
+    failures = list(filled.failures)
+    counts = {"stores": 0, "days": filled.days, "suggestions": 0, "without_supplier": 0}
+    for store_id, code in daily_sales.store_codes(engine):
+        try:
+            with engine.connect() as conn, Session(bind=conn) as session:
+                refreshed = suggestions.refresh(session, store_id, clock.now())
+                session.commit()
+        except Exception as exc:
+            failures.append({"store": code, "error": repr(exc)})
+            continue
+        counts["stores"] += 1
+        counts["suggestions"] += refreshed.products
+        counts["without_supplier"] += refreshed.without_supplier
+    return _fail_if_any(failures, counts)
+
+
+def job_post_counts(engine: Engine, clock: Clock) -> dict[str, Any]:
+    """Go on posting the stock counts that are too large for one request, a few products a
+    transaction (see `counts.post_next`), until they are done. What a stopped run did stays
+    done. A count that cannot go on does not stop the others; products that could not be
+    corrected are shown on their count, and do not fail the run."""
+    with engine.connect() as conn, Session(bind=conn) as session:
+        waiting = counts.waiting_counts(session)
+    detail = {"counts": 0, "products": 0, "failed_products": 0}
+    failures = []
+    for count in waiting:
+        finished = False
+        try:
+            while not finished:
+                with engine.connect() as conn, Session(bind=conn) as session:
+                    done = counts.post_next(session, clock, count)
+                    session.commit()
+                detail["products"] += done.products
+                detail["failed_products"] += done.failed
+                finished = done.finished
+        except Exception as exc:
+            failures.append({"count": count.number, "error": repr(exc)})
+            continue
+        detail["counts"] += 1
+    return _fail_if_any(failures, detail)
 
 
 # At most this many messages are sent in one run.

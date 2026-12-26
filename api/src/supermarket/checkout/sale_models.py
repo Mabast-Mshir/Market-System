@@ -21,6 +21,7 @@ class Sale(Base):
     shift_id: Mapped[UUID | None] = mapped_column(ForeignKey("shifts.id"))
     basket_id: Mapped[UUID | None] = mapped_column(ForeignKey("baskets.id"))
     idempotency_key: Mapped[UUID]
+    request_hash: Mapped[str | None]  # None: from before this was kept
     receipt_code: Mapped[str]
     receipt_number: Mapped[int | None]
     business_day: Mapped[date]

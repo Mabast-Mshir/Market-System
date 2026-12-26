@@ -7,7 +7,7 @@ import { clearSessionKeys } from "../../app/clearKeys";
 import { initI18n } from "../../i18n";
 import { renderAt } from "../products/testUtils";
 import { PriceListPage } from "./PriceListPage";
-import { clearPriceListKey } from "./priceListKey";
+import { priceListKeys } from "./priceListKey";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -30,7 +30,7 @@ const bad = {
 beforeAll(() => initI18n("en"));
 beforeEach(() => {
   mocked.mockReset();
-  clearPriceListKey();
+  priceListKeys.clear();
 });
 
 const show = () =>
@@ -152,6 +152,61 @@ describe("PriceListPage", () => {
     await schedule();
     await screen.findByText("b-123");
     expect(ids()[1]).toBe(ids()[0]);
+  });
+
+  it.each([[401, "not_authenticated"], [403, "forbidden"], [409, "price_list_changed"]])(
+    "a retry refused with %s after no answer keeps the id", async (status, code) => {
+      applyFails(new ApiError(0, "network_error", "gone"), new ApiError(status, code, "x"));
+      show();
+      await pick();
+      await screen.findByText("A1");
+      for (let i = 1; i <= 3; i++) {
+        await waitFor(() => expect(screen.getByRole("button", { name: "Schedule 2 price changes" })).toBeEnabled());
+        await schedule();
+        await waitFor(() => expect(ids()).toHaveLength(i));
+        if (i < 3) expect(await screen.findByText(MAYBE)).toBeInTheDocument();
+      }
+      await screen.findByText("b-123");
+      expect(new Set(ids()).size).toBe(1);
+    },
+  );
+
+  it("says that a repeated list was already scheduled", async () => {
+    mocked.mockImplementation(async (path: string) =>
+      path.endsWith("/check") ? good : { scheduled: 2, batch_id: "b-123", replayed_at: "2026-12-20T09:30:00Z" });
+    show();
+    await pick();
+    await screen.findByText("A1");
+    await schedule();
+    expect(await screen.findByText(/Already recorded at .*; nothing new was recorded/)).toBeInTheDocument();
+  });
+
+  it("takes idempotency_conflict as the answer: the unanswered list was stored", async () => {
+    applyFails(new ApiError(0, "network_error", "gone"), new ApiError(409, "idempotency_conflict", "x"));
+    show();
+    await pick();
+    await screen.findByText("A1");
+    await schedule();
+    await screen.findByText(MAYBE);
+    await schedule();
+    await waitFor(() => expect(screen.queryByText(MAYBE)).toBeNull());
+    await schedule();
+    await screen.findByText("b-123");
+    expect(ids()[1]).toBe(ids()[0]);
+    expect(ids()[2]).not.toBe(ids()[0]);
+  });
+
+  it("another file in between does not push out the id of an unanswered one", async () => {
+    applyFails(new ApiError(0, "network_error", "gone"));
+    show();
+    for (const content of ["one", "two", "one"]) {
+      await userEvent.upload(screen.getByLabelText("CSV file"), new File([content], "p.csv", { type: "text/csv" }));
+      await screen.findByText("A1");
+      await schedule();
+      await screen.findByText(content === "one" && ids().length === 1 ? MAYBE : "b-123");
+    }
+    expect(ids()[2]).toBe(ids()[0]);
+    expect(ids()[1]).not.toBe(ids()[0]);
   });
 
   it("uses a new batch id for a new file, and after success", async () => {

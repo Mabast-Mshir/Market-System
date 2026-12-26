@@ -33,6 +33,22 @@ describe("App route guard", () => {
   });
 });
 
+it("says that the server cannot be reached, and never asks to sign in for that", async () => {
+  window.history.pushState({}, "", "/goods-in/r1");
+  const retry = vi.fn();
+  const value: AuthValue = { me: null, loading: false, unreachable: { retry }, can: () => false, login: async () => {}, logout: async () => {} };
+  render(
+    <QueryClientProvider client={createQueryClient()}>
+      <AuthContext.Provider value={value}><App /></AuthContext.Provider>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("heading", { name: "Cannot reach the shop's server" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("Password")).toBeNull();
+  screen.getByRole("button", { name: "Try again" }).click();
+  expect(retry).toHaveBeenCalled();
+  expect(window.location.pathname).toBe("/goods-in/r1");
+});
+
 describe("App /till route", () => {
   afterEach(() => vi.unstubAllGlobals());
 

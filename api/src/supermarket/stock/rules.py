@@ -21,6 +21,7 @@ class MovementType(StrEnum):
     TRANSFER_IN = "transfer_in"
     TRANSFER_OUT = "transfer_out"
     OPENING_BALANCE = "opening_balance"
+    RECEIPT_CORRECTION = "receipt_correction"  # of a posted delivery or supplier return
 
 
 _POSITIVE, _NEGATIVE, _ANY = 1, -1, 0
@@ -37,6 +38,7 @@ _SIGNS: dict[MovementType, int] = {
     MovementType.TRANSFER_IN: _POSITIVE,
     MovementType.TRANSFER_OUT: _NEGATIVE,
     MovementType.OPENING_BALANCE: _POSITIVE,
+    MovementType.RECEIPT_CORRECTION: _ANY,
 }
 
 ADJUSTMENT_PERMISSIONS: dict[MovementType, Permission] = {

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../api/client";
 import { useAuth } from "../../app/auth";
 import { Field } from "../../components/Field";
+import { StackTable } from "../../components/StackTable";
 import { localInputToIso } from "../../lib/datetime";
 import { apiErrorText } from "../../lib/errors";
 import { amountExample, formatMoney } from "../../lib/format";
@@ -77,38 +78,36 @@ export function PricePanel({ productId }: { productId: string }) {
           {prices.data.history.length === 0 ? (
             <p>{t("products.prices.noHistory")}</p>
           ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th className="num">{t("products.prices.amount")}</th>
-                  <th>{t("products.prices.from")}</th>
-                  <th>{t("products.prices.to")}</th>
-                  <th>{t("products.prices.setBy")}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {prices.data.history.map((p) => {
-                  const cancelled = p.cancelled_at !== null;
-                  return (
-                    <tr key={p.id} className={cancelled ? "price--cancelled" : undefined}>
-                      <td className="num">{cancelled ? <del>{money(p.amount_minor)}</del> : money(p.amount_minor)}</td>
-                      <td>{when(p.effective_from)}</td>
-                      <td>{p.effective_to ? when(p.effective_to) : t("products.prices.openEnded")}</td>
-                      <td dir="auto">{p.created_by_username ?? "—"}</td>
-                      <td>
-                        {cancelled && <span className="badge">{t("products.prices.cancelled")}</span>}
-                        {isFuture(p) && can("prices.edit") && (
-                          <button type="button" className="btn" disabled={cancel.isPending} onClick={() => cancel.mutate(p.id)}>
-                            {t("products.prices.cancel")}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <StackTable
+              columns={[
+                { label: t("products.prices.amount"), num: true },
+                { label: t("products.prices.from") },
+                { label: t("products.prices.to") },
+                { label: t("products.prices.setBy") },
+                { label: t("app.actions"), hidden: true },
+              ]}
+              rows={prices.data.history.map((p) => {
+                const cancelled = p.cancelled_at !== null;
+                return {
+                  key: p.id,
+                  className: cancelled ? "price--cancelled" : undefined,
+                  cells: [
+                    cancelled ? <del>{money(p.amount_minor)}</del> : money(p.amount_minor),
+                    when(p.effective_from),
+                    p.effective_to ? when(p.effective_to) : t("products.prices.openEnded"),
+                    <bdi>{p.created_by_username ?? "—"}</bdi>,
+                    <>
+                      {cancelled && <span className="badge">{t("products.prices.cancelled")}</span>}
+                      {isFuture(p) && can("prices.edit") && (
+                        <button type="button" className="btn" disabled={cancel.isPending} onClick={() => cancel.mutate(p.id)}>
+                          {t("products.prices.cancel")}
+                        </button>
+                      )}
+                    </>,
+                  ],
+                };
+              })}
+            />
           )}
           {cancelError && <p role="alert" className="form-error">{cancelError}</p>}
         </>

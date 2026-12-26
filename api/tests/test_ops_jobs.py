@@ -98,8 +98,11 @@ def test_job_schedule_values():
         "verify_ledger": timedelta(hours=36),
         "loyalty_expiry": timedelta(hours=36),
         "stored_value_expiry": timedelta(hours=36),
+        "daily_sales": timedelta(hours=36),
+        "suggestions": timedelta(hours=36),
         "mail_retention": timedelta(hours=36),
         "send_receipt_emails": timedelta(hours=24),
+        "post_counts": timedelta(hours=24),
         "wal_offsite_sync": None,  # never stale by age: a closed shop makes no WAL (R37c)
         "disk_space": timedelta(hours=3),
     }
@@ -122,6 +125,8 @@ def test_scheduler_registers_expected_jobs(settings, clock):
     assert fire("verify_ledger") == datetime(2026, 12, 19, 2, 0, tzinfo=UTC)  # 05:00
     assert fire("loyalty_expiry") == datetime(2026, 12, 18, 22, 30, tzinfo=UTC)  # 01:30
     assert fire("stored_value_expiry") == datetime(2026, 12, 18, 22, 45, tzinfo=UTC)  # 01:45
+    assert fire("daily_sales") == datetime(2026, 12, 19, 1, 30, tzinfo=UTC)  # 04:30
+    assert fire("suggestions") == datetime(2026, 12, 19, 2, 0, tzinfo=UTC)  # 05:00
     assert fire("base_backup") == datetime(2026, 12, 20, 0, 0, tzinfo=UTC)  # Sunday 03:00
     assert fire("restore_check") == datetime(2026, 12, 20, 1, 30, tzinfo=UTC)  # Sunday 04:30
     assert registered["wal_offsite_sync"].trigger.interval == timedelta(minutes=5)
@@ -174,6 +179,7 @@ def test_job_verify_ledger_ok_and_failing(db, clock):
     engine = RolledBackEngine(db.connection())
     assert jobs.job_verify_ledger(engine) == {
         "mismatches": 0,
+        "batch_mismatches": 0,
         "points_mismatches": 0,
         "stored_value_mismatches": 0,
     }
@@ -188,6 +194,24 @@ def test_job_verify_ledger_ok_and_failing(db, clock):
     )
     with pytest.raises(RuntimeError, match="1 stock balance"):
         jobs.job_verify_ledger(engine)
+
+
+def test_job_verify_ledger_names_batch_problems(db, clock):
+    store = make_store(db, clock)
+    product = make_product(db, clock, store)
+    db.execute(
+        text(
+            "insert into stock_batches (id, store_id, product_id, expiry_date, received_at, "
+            "quantity_received, quantity_remaining) "
+            "values (gen_random_uuid(), :s, :p, '2027-01-01', now(), 5, 5)"
+        ),
+        {"s": store.id, "p": product.id},
+    )
+    with pytest.raises(RuntimeError) as failed:
+        jobs.job_verify_ledger(RolledBackEngine(db.connection()))
+    assert str(failed.value) == (
+        "1 batch(es) differ from their entries; 1 product(s) have more in batches than in stock"
+    )
 
 
 def insert_run(db, job: str, at: datetime, *, ok: bool, detail: dict | None = None) -> None:

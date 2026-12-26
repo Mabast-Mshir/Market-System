@@ -66,8 +66,11 @@ def build_scheduler(
         "verify_ledger": lambda: jobs.job_verify_ledger(app_engine),
         "loyalty_expiry": lambda: jobs.job_loyalty_expiry(app_engine, clock),
         "stored_value_expiry": lambda: jobs.job_stored_value_expiry(app_engine, clock),
+        "daily_sales": lambda: jobs.job_daily_sales(app_engine, clock),
+        "suggestions": lambda: jobs.job_suggestions(app_engine, clock),
         "mail_retention": lambda: jobs.job_mail_retention(app_engine, clock),
         "send_receipt_emails": lambda: jobs.job_send_receipt_emails(app_engine, settings, clock),
+        "post_counts": lambda: jobs.job_post_counts(app_engine, clock),
         "wal_offsite_sync": lambda: jobs.job_wal_offsite_sync(settings, clock),
         "disk_space": lambda: jobs.job_disk_space(settings),
     }

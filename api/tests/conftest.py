@@ -8,12 +8,14 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from supermarket.app import create_app
+from supermarket.auth import passwords
 from supermarket.core.clock import FixedClock
 from supermarket.core.db import get_session
 from supermarket.core.settings import Settings
@@ -26,6 +28,11 @@ API_DIR = Path(__file__).resolve().parent.parent
 PG_BIN_DIR = Path(
     os.environ.get("SUPERMARKET_TEST_PG_BIN_DIR") or API_DIR.parent / "scripts" / "pg18-bin"
 )
+
+
+# Argon2 is slow on purpose and most tests sign someone in: the suite hashes with the cheapest
+# parameters. test_production_hasher.py checks the ones the application really uses.
+passwords._hasher = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 
 
 @dataclass(frozen=True)

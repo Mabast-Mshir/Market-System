@@ -1,76 +1,90 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { dropManualSaleKey, manualSaleKey, parkManualSale, pendingManualSale } from "../features/manual-sales/manualSaleKey";
-import {
-  cashMovementKey,
-  clearCashMovementKey,
-  clearNoSaleKey,
-  markCashMovementUnknown,
-  markNoSaleUnknown,
-  noSaleKey,
-} from "../features/till/drawerKeys";
-import { clearPriceListKey, markPriceListUnknown, priceListKey } from "../features/price-lists/priceListKey";
-import { paymentKey } from "../features/till/paymentKey";
-import { clearReturnKey, markReturnUnknown, returnKey } from "../features/till/returnKey";
-import { adjustKey, clearAdjustKeys, markAdjustUnknown } from "../features/customers/adjustKey";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { adjustKeys } from "../features/customers/adjustKey";
+import { markdownKeys } from "../features/labels/markdownKeys";
+import { answerSeen, clearManualSales, manualSaleState, sendManualSale } from "../features/manual-sales/manualSaleKey";
+import { priceListKeys } from "../features/price-lists/priceListKey";
+import { orderKeys } from "../features/purchasing/orderKeys";
+import { stockAdjustKeys } from "../features/stock/stockAdjustKey";
+import { cardAdjustKeys } from "../features/stored-value/cardAdjustKey";
+import { cashMovementKeys, noSaleKeys } from "../features/till/drawerKeys";
+import { paymentKey, resetPaymentKey } from "../features/till/paymentKey";
+import { supplyImportKeys } from "../features/suppliers/supplyImportKey";
+import { returnKeys } from "../features/till/returnKey";
 import { clearSessionKeys } from "./clearKeys";
 
+const SLOTS = [
+  ["return", returnKeys],
+  ["cash movement", cashMovementKeys],
+  ["no-sale", noSaleKeys],
+  ["price list", priceListKeys],
+  ["supply import", supplyImportKeys],
+  ["purchase order", orderKeys],
+  ["points adjustment", adjustKeys],
+  ["stock adjustment", stockAdjustKeys],
+  ["set of stickers", markdownKeys],
+  ["card balance adjustment", cardAdjustKeys],
+] as const;
+const SLIP = { occurred_at: "2026-12-20T09:30:00Z", lines: [], tenders: [], note: "slip" };
+
 afterEach(() => {
-  clearReturnKey();
-  clearCashMovementKey();
-  clearNoSaleKey();
-  dropManualSaleKey();
-  clearPriceListKey();
-  clearAdjustKeys();
+  resetPaymentKey();
+  for (const [, keys] of SLOTS) keys.clear();
+  clearManualSales();
+  vi.restoreAllMocks();
 });
 
 describe("clearSessionKeys (M13)", () => {
-  it("forgets every settled key, so the next user starts clean", () => {
-    const before = {
-      pay: paymentKey("b1"), ret: returnKey("sig"), cash: cashMovementKey("c"), noSale: noSaleKey("n"), manual: manualSaleKey(),
-    };
-    const list = priceListKey("csv");
+  it.each(SLOTS)("keeps the key of a %s that is unanswered or being sent, and only those", (_, keys) => {
+    const unsure = keys.send("unsure");
+    keys.unanswered("unsure");
+    const sending = keys.send("sending");
+    const settled = keys.send("settled");
+    keys.recorded("settled");
     clearSessionKeys();
-    expect(priceListKey("csv")).not.toBe(list);
-    expect(paymentKey("b1")).not.toBe(before.pay);
-    expect(returnKey("sig")).not.toBe(before.ret);
-    expect(cashMovementKey("c")).not.toBe(before.cash);
-    expect(noSaleKey("n")).not.toBe(before.noSale);
-    expect(manualSaleKey()).not.toBe(before.manual);
+    expect(keys.send("unsure")).toBe(unsure);
+    expect(keys.send("sending")).toBe(sending);
+    expect(keys.send("settled")).not.toBe(settled);
   });
 
-  it("keeps a key whose outcome is unknown, so the same entry typed again cannot be recorded twice", () => {
-    const ret = returnKey("sig");
-    markReturnUnknown();
-    const cash = cashMovementKey("c");
-    markCashMovementUnknown();
-    const noSale = noSaleKey("n");
-    markNoSaleUnknown();
-    const manual = manualSaleKey();
-    parkManualSale({ idempotency_key: manual } as never);
-    const list = priceListKey("csv");
-    markPriceListUnknown("csv", list);
+  it("forgets the payment key: a basket is paid only once, whatever the key", () => {
+    const key = paymentKey("b1");
     clearSessionKeys();
-    expect(priceListKey("csv")).toBe(list);
-    expect(returnKey("sig")).toBe(ret);
-    expect(cashMovementKey("c")).toBe(cash);
-    expect(noSaleKey("n")).toBe(noSale);
-    expect(manualSaleKey()).toBe(manual);
-    expect(pendingManualSale()).not.toBeNull();
+    expect(paymentKey("b1")).not.toBe(key);
   });
 
-  it("drops a kept key once its request is settled", () => {
-    const cash = cashMovementKey("c");
-    markCashMovementUnknown();
-    clearCashMovementKey(); // success or a definite refusal
-    expect(cashMovementKey("c")).not.toBe(cash);
+  /** The answers of the server to the next manual sales; null: none yet. */
+  function serverAnswers(...answers: ([number, unknown] | null)[]) {
+    const bodies: { idempotency_key: string }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((_, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      const next = answers.shift();
+      return next ? Promise.resolve(new Response(JSON.stringify(next[1]), { status: next[0] })) : new Promise(() => {});
+    });
+    return bodies;
+  }
+
+  it.each(["being sent", "unanswered"])("keeps a manual sale that is %s for Retry, with its key", async (state) => {
+    const bodies = serverAnswers(state === "unanswered" ? [502, {}] : null, null);
+    const sent = sendManualSale("s1", SLIP);
+    if (state === "unanswered") await sent;
+    clearSessionKeys();
+    expect(manualSaleState("s1").parked?.sale).toEqual(SLIP);
+    expect(manualSaleState("s2").parked).toBeNull(); // another store's sales are not this one's
+    void sendManualSale("s1", SLIP);
+    expect(bodies[1]).toEqual(bodies[0]);
   });
 
-  it("keeps a points adjustment whose outcome is unknown, and only that one", () => {
-    const unsure = adjustKey("unsure");
-    const settled = adjustKey("settled");
-    markAdjustUnknown("unsure");
+  it("forgets a manual sale that was answered, once a page has shown the answer", async () => {
+    const bodies = serverAnswers([201, { receipt_code: "M-1" }], [401, {}], null);
+    await sendManualSale("s1", SLIP);
     clearSessionKeys();
-    expect(adjustKey("unsure")).toBe(unsure);
-    expect(adjustKey("settled")).not.toBe(settled);
+    expect(manualSaleState("s1").recorded).toMatchObject({ receipt_code: "M-1" });
+    answerSeen("s1");
+    clearSessionKeys();
+    expect(manualSaleState("s1")).toEqual({ parked: null, recorded: null, failure: null });
+    await sendManualSale("s1", SLIP);
+    expect(manualSaleState("s1").parked).toBeNull();
+    void sendManualSale("s1", SLIP);
+    expect(new Set(bodies.map((x) => x.idempotency_key)).size).toBe(3);
   });
 });

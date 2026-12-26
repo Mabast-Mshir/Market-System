@@ -90,6 +90,11 @@ class SaleOut(BaseModel):
     payments: list[SalePaymentOut]
 
 
+class ManualSaleOut(SaleOut):
+    # When it was first recorded, if this request was a repeat and recorded nothing new.
+    replayed_at: datetime | None = None
+
+
 def sale_out(ctx: Ctx, sale: Sale) -> SaleOut:
     cols = {c.key: getattr(sale, c.key) for c in Sale.__table__.columns}
     return SaleOut(
@@ -119,12 +124,13 @@ def complete(body: CompleteBody, ctx: TillCtx, response: Response) -> SaleOut:
     return sale_out(ctx, sale)
 
 
-@router.post("/sales/manual", response_model=SaleOut, status_code=201)
-def create_manual(body: ManualSaleBody, ctx: ManualCtx, response: Response) -> SaleOut:
+@router.post("/sales/manual", response_model=ManualSaleOut, status_code=201)
+def create_manual(body: ManualSaleBody, ctx: ManualCtx, response: Response) -> ManualSaleOut:
     sale, created = service.create_manual_sale(ctx, body)
     if not created:
         response.status_code = 200
-    return sale_out(ctx, sale)
+    stored = dict(sale_out(ctx, sale))
+    return ManualSaleOut(**stored, replayed_at=None if created else sale.recorded_at)
 
 
 @router.post("/sales/lookup", response_model=SaleOut)

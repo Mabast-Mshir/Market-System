@@ -1,9 +1,9 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from factories import make_pin_user, make_store, make_user, system_ctx
+from factories import assert_replay, make_pin_user, make_store, make_user, system_ctx
 from sqlalchemy import select, text
 from sqlalchemy.exc import ProgrammingError
 from test_sales import add, card, cash, complete, err, product, setup
@@ -18,8 +18,13 @@ from supermarket.returns.models import Return, ReturnLine
 from supermarket.returns.service import ReturnBody
 from supermarket.shifts.models import DrawerEntry, Shift
 from supermarket.shifts.service import expected_cash
-from supermarket.stock.models import StockBalance, StockMovement
+from supermarket.stock.batches import NewBatch
+from supermarket.stock.ledger_check import verify_ledger
+from supermarket.stock.models import StockBalance, StockBatch, StockBatchEntry, StockMovement
+from supermarket.stock.rules import MovementType
+from supermarket.stock.service import record_movement
 
+KEY_USED = "idempotency_conflict"
 SUE = {"username": "sue", "pin": "4821"}
 MAX = {"username": "max", "pin": "4821"}
 
@@ -255,6 +260,63 @@ def test_waste_disposition_writes_return_and_damage(client, db, clock):
     assert balance(db, p) == -2  # sold 2, back 2, written off 2
 
 
+def test_wasted_return_leaves_the_batches_alone(client, db, clock):
+    """Batch of 10, sell 2, return both as waste: 8 are left, of the batch and in stock."""
+    store, till, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    a = product(db, clock, store, "A", "1.00")
+    record_movement(
+        system_ctx(db, clock, store.id),
+        product_id=a.id,
+        movement_type=MovementType.RECEIVED,
+        quantity_delta=10,
+        reason=None,
+        new_batch=NewBatch(None, date(2027, 1, 10)),
+    )
+    sale = sell(client, a, 2, [cash(200)])
+    assert refund(client, sale, [(0, 2, "waste")]).status_code == 201
+    assert db.scalar(select(StockBalance.quantity).where(StockBalance.product_id == a.id)) == 8
+    assert db.scalars(select(StockBatch.quantity_remaining)).all() == [8]
+    changes = select(StockBatchEntry.quantity_delta).order_by(StockBatchEntry.id)
+    assert db.scalars(changes).all() == [10, -2]
+    assert verify_ledger(db.connection(), store.id) == []
+
+
+def test_two_wasted_lines_of_one_product_leave_the_batches_alone(client, db, clock):
+    """Two sale lines of one product in one return: each write-off takes its own units."""
+    store, till, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    a = product(db, clock, store, "A", "1.00")
+    record_movement(
+        system_ctx(db, clock, store.id),
+        product_id=a.id,
+        movement_type=MovementType.RECEIVED,
+        quantity_delta=10,
+        reason=None,
+        new_batch=NewBatch(None, date(2027, 1, 10)),
+    )
+    add(client, a, 2)
+    b = client.get("/api/baskets/current").json()
+    first = b["lines"][0]["id"]
+    override = {"unit_price_minor": 90, "reason": "dented", "approval": SUE}
+    r = client.post(f"/api/baskets/current/lines/{first}/override", json=override)
+    assert r.status_code == 200, r.text
+    sale = complete(client, add(client, a, 3), [cash(480)]).json()
+    assert sorted(ln["quantity"] for ln in sale["lines"]) == [2, 3]
+    r = refund(client, sale, [(0, 2, "waste"), (1, 3, "waste")])
+    assert r.status_code == 201, r.text
+    assert db.scalar(select(StockBalance.quantity).where(StockBalance.product_id == a.id)) == 5
+    assert db.scalars(select(StockBatch.quantity_remaining)).all() == [5]
+    changes = select(StockBatchEntry.quantity_delta).order_by(StockBatchEntry.id)
+    assert db.scalars(changes).all()[0] == 10
+    assert sum(db.scalars(changes).all()[1:]) == -5  # only the sale drew from the batch
+    moves = select(StockMovement.movement_type, StockMovement.quantity_delta)
+    moves = moves.where(StockMovement.reference_type == "return").order_by(StockMovement.id)
+    signs = [(kind, delta > 0) for kind, delta in db.execute(moves)]
+    assert signs == [("customer_return", True), ("damaged", False)] * 2
+    assert verify_ledger(db.connection(), store.id) == []
+
+
 def test_sellable_disposition_returns_to_stock(client, db, clock):
     store, till, _ = setup(db, clock, client)
     staff(db, clock, store)
@@ -360,7 +422,7 @@ def test_replay_returns_stored_return_once(client, db, clock):
     first = refund(client, sale, [(0, 1, "sellable")], key=key)
     second = refund(client, sale, [(0, 1, "sellable")], key=key, approval=None)
     assert (first.status_code, second.status_code) == (201, 200)
-    assert first.json() == second.json()
+    assert_replay(second.json(), first.json())
     db.expire_all()
     assert len(db.scalars(select(Return)).all()) == 1
     assert len(db.scalars(select(DrawerEntry).where(DrawerEntry.kind == "refund")).all()) == 1
@@ -392,11 +454,70 @@ def test_retry_that_lost_the_race_gets_the_stored_return(client, db, clock, miss
         patch.object(return_service, "_preview_refund", preview),
     ):
         again = refund(client, sale, [(0, 1, "sellable")], key=key)
-    assert (again.status_code, again.json()) == (200, first.json())
+    assert again.status_code == 200
+    assert_replay(again.json(), first.json())
     # another key is still refused
     err(refund(client, sale, [(0, 1, "sellable")]), 409, "over_return")
     assert len(db.scalars(select(Return)).all()) == 1
     assert next_number(db, till) == 3
+
+
+def test_same_key_with_another_refund_is_a_conflict(client, db, clock):
+    store, till, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "MILK", "2.50")
+    sale = sell(client, p, 3, [cash(750)])
+    key = uuid4()
+    first = refund(client, sale, [(0, 1, "sellable")], key=key, reason="too many")
+    assert first.status_code == 201, first.text
+    for lines, extra in (
+        ([(0, 2, "sellable")], {"reason": "too many"}),
+        ([(0, 1, "waste")], {"reason": "too many"}),
+        ([(0, 1, "sellable")], {"reason": "broken"}),
+        ([(0, 1, "sellable")], {"reason": "too many", "method": "card"}),
+    ):
+        err(refund(client, sale, lines, key=key, **extra), 409, "idempotency_conflict")
+    err(refund(client, None, [(p, 1, "sellable")], key=key, reason="too many"), 409, KEY_USED)
+    # the same refund, with whatever approval the till has now, or none
+    for approval in (SUE, MAX, SUE | {"pin": "0000"}, None):
+        again = refund(
+            client, sale, [(0, 1, "sellable")], key=key, reason=" too many ", approval=approval
+        )
+        assert again.status_code == 200
+        assert_replay(again.json(), first.json())
+    db.expire_all()
+    assert len(db.scalars(select(Return)).all()) == 1 and next_number(db, till) == 3
+
+
+def test_a_refund_refused_first_and_approved_then_is_replayed_without_approval(client, db, clock):
+    """What the till does: it asks without an approval, then with a wrong PIN, then with the
+    right one, whose answer is lost; Retry starts again without one."""
+    store, _, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "MILK", "2.50")
+    sale = sell(client, p, 1, [cash(250)])
+    key, lines = uuid4(), [(0, 1, "sellable")]
+    err(refund(client, sale, lines, key=key, approval=None), 403, "approval_required")
+    wrong = refund(client, sale, lines, key=key, approval=SUE | {"pin": "9999"})
+    assert wrong.status_code == 403
+    first = refund(client, sale, lines, key=key)
+    assert first.status_code == 201, first.text
+    again = refund(client, sale, lines, key=key, approval=None)
+    assert again.status_code == 200
+    assert_replay(again.json(), first.json())
+
+
+def test_a_refund_from_before_the_hash_replays_whatever_is_sent(client, db, clock):
+    store, _, _ = setup(db, clock, client)
+    staff(db, clock, store)
+    p = product(db, clock, store, "MILK", "2.50")
+    sale = sell(client, p, 2, [cash(500)])
+    key = uuid4()
+    with patch.object(return_service, "_request_hash", lambda body: None):
+        first = refund(client, sale, [(0, 1, "sellable")], key=key).json()
+    again = refund(client, sale, [(0, 2, "sellable")], key=key)
+    assert again.status_code == 200
+    assert_replay(again.json(), first)
 
 
 def test_key_from_another_store_is_a_conflict(client, db, clock):
@@ -472,7 +593,8 @@ def test_returnable_lists_remaining_quantities(client, db, clock):
     refund(client, sale, [(0, 2, "sellable")])
     r = client.get(f"/api/sales/{sale['id']}/returnable")
     assert r.status_code == 200, r.text
-    (row,) = r.json()
+    assert r.json()["refund_limits"] == {"non_credit_max_minor": None, "methods": []}
+    (row,) = r.json()["lines"]
     assert (row["returned_quantity"], row["remaining_quantity"]) == (2, 1)
     assert row["line"]["id"] == sale["lines"][0]["id"]
 

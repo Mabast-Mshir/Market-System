@@ -1,12 +1,14 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import { initI18n } from "../../i18n";
 import { CREDIT_TENDER, FakeCheckout, GIFT_TENDER, POINTS_TENDER, RECEIPT, TENDERS } from "./checkoutTestUtils";
-import { clearReturnKey } from "./returnKey";
+import { noSaleKeys } from "./drawerKeys";
+import { returnKeys } from "./returnKey";
 import { FakeBasket } from "./sellTestUtils";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
+import { withoutIds } from "../../test/withoutIds";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -17,7 +19,8 @@ let server: FakeServer;
 let checkout: FakeCheckout;
 let print: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
-  clearReturnKey();
+  returnKeys.clear();
+  noSaleKeys.clear();
   server = new FakeServer();
   server.attach(mocked);
   server.signedIn = true;
@@ -41,6 +44,22 @@ async function openReturns() {
 async function lookup(dlg: HTMLElement, code = "R0001") {
   await userEvent.type(within(dlg).getByLabelText("Receipt code"), `${code}{Enter}`);
   await within(dlg).findByRole("table", { name: "Sold items" });
+}
+/** Keeps the first request to `path` waiting until `answer` is called; later ones go on as usual. */
+function holdFirst(path: string, seen: (body: Record<string, unknown>) => void) {
+  let answer = (_: unknown) => {};
+  let arrived = () => {};
+  const first = new Promise<void>((r) => (arrived = r));
+  let held = false;
+  const handle = checkout.handle.bind(checkout);
+  checkout.handle = (c) => {
+    if (held || c.path !== path) return handle(c);
+    held = true;
+    seen((c.json ?? {}) as Record<string, unknown>);
+    arrived();
+    return new Promise((r) => (answer = r));
+  };
+  return { first, answer: (v: unknown) => answer(v) };
 }
 const qty = (dlg: HTMLElement, name: string) => within(dlg).getByLabelText(`Quantity to return: ${name}`);
 
@@ -102,7 +121,7 @@ describe("ReturnsScreen", () => {
     await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
     await waitFor(() => expect(checkout.returnBodies).toHaveLength(1));
     expect(checkout.returnBodies[0]).toMatchObject({ method: "card", reference: "AUTH-78" });
-    expect(JSON.stringify(checkout.returnBodies)).not.toContain("4539");
+    expect(withoutIds(checkout.returnBodies)).not.toContain("4539");
   });
 
   it("asks a supervisor and keeps the same key for the retry", async () => {
@@ -152,6 +171,22 @@ describe("ReturnsScreen", () => {
     await within(dlg).findByTestId("return-refund");
   });
 
+  it("a key that paid another refund is given up: the next attempt has a new one", async () => {
+    checkout.returnErrors = [new ApiError(0, "network_error", "x"), new ApiError(409, "idempotency_conflict", "x")];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Retry" }));
+    expect(await within(dlg).findByText(/This refund was not recorded/)).toBeInTheDocument();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await within(dlg).findByTestId("return-refund");
+    const [a, b, c] = checkout.returnBodies.map((body) => body.idempotency_key);
+    expect(b).toBe(a);
+    expect(c).not.toBe(a);
+  });
+
   it("a remount and the same no-receipt submit reuse the key", async () => {
     checkout.returnErrors = [new ApiError(0, "network_error", "x")];
     const submitNoReceipt = async () => {
@@ -172,6 +207,60 @@ describe("ReturnsScreen", () => {
     await waitFor(() => expect(checkout.returnBodies).toHaveLength(2));
     expect(checkout.returnBodies[1].idempotency_key).toBe(checkout.returnBodies[0].idempotency_key);
     expect(checkout.returnBodies[1]).toEqual(checkout.returnBodies[0]);
+  });
+
+  it("in a later shift an unanswered refund meets its old key and is told; entered again it is a new one", async () => {
+    checkout.returnErrors = [new ApiError(500, "internal_error", "x")]; // no answer either
+    const refund = async () => {
+      const dlg = await openReturns();
+      await lookup(dlg);
+      await userEvent.type(qty(dlg, "Milk"), "1");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+      return dlg;
+    };
+    const first = renderTill();
+    await within(await refund()).findByRole("button", { name: "Retry" });
+    first.unmount();
+    server.shift = { ...SHIFT, id: "sh2" };
+    const handle = checkout.handle.bind(checkout);
+    checkout.handle = async (c) => {
+      const answer = await handle(c);
+      return c.path === "/api/returns" ? { ...(answer as object), replayed_at: "2026-12-21T09:30:00Z" } : answer;
+    };
+    renderTill();
+    const dlg = await refund();
+    expect(await within(dlg).findByText(/Already recorded at .*; nothing new was recorded\. If this is a different one, enter it again\./)).toBeInTheDocument();
+    await userEvent.click(within(dlg).getByRole("button", { name: "Done" }));
+    await refund();
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(3));
+    const [a, b, c] = checkout.returnBodies.map((body) => body.idempotency_key);
+    expect(b).toBe(a);
+    expect(c).not.toBe(a);
+  });
+
+  it("a retry has the same key and body though the first request is answered meanwhile", async () => {
+    const { first, answer } = holdFirst("/api/returns", (body) => checkout.returnBodies.push(body));
+    checkout.returnErrors = [new ApiError(0, "network_error", "x")];
+    const refund = async () => {
+      const dlg = await openReturns();
+      await lookup(dlg);
+      await userEvent.type(qty(dlg, "Milk"), "1");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+      return dlg;
+    };
+    const view = renderTill();
+    await refund();
+    await first;
+    view.unmount(); // signed out and in again
+    renderTill();
+    const dlg = await refund();
+    const retry = await within(dlg).findByRole("button", { name: "Retry" });
+    await act(async () => answer({ id: "ret1", receipt_code: "R0002", refund_minor: 500, method: "cash", replayed_at: null }));
+    await userEvent.click(retry);
+    await within(dlg).findByTestId("return-refund");
+    expect(checkout.returnBodies).toHaveLength(3);
+    expect(checkout.returnBodies[1]).toEqual(checkout.returnBodies[0]);
+    expect(checkout.returnBodies[2]).toEqual(checkout.returnBodies[0]);
   });
 
   it("shows the translated error when the receipt is unknown", async () => {
@@ -254,6 +343,77 @@ describe("NoSaleDialog", () => {
     expect(typeof checkout.noSales[0].idempotency_key).toBe("string");
   });
 
+  it("a refused retry after no answer keeps the key", async () => {
+    const answers = [new ApiError(0, "network_error", "x"), new ApiError(403, "forbidden", "x")];
+    const handle = checkout.handle.bind(checkout);
+    checkout.handle = async (c) => {
+      const e = c.path === "/api/till/no-sale" ? answers.shift() : undefined;
+      if (!e) return handle(c);
+      checkout.noSales.push((c.json ?? {}) as Record<string, unknown>);
+      throw e;
+    };
+    renderTill();
+    await screen.findByRole("textbox", { name: "Scan a barcode" });
+    key("F11");
+    const dlg = await screen.findByRole("dialog", { name: "No sale" });
+    await userEvent.type(within(dlg).getByLabelText("Reason"), "change");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Open drawer" }));
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Retry" }));
+    await userEvent.click(await within(dlg).findByRole("button", { name: "Open drawer" }));
+    await waitFor(() => expect(checkout.noSales).toHaveLength(3));
+    expect(new Set(checkout.noSales.map((n) => n.idempotency_key)).size).toBe(1);
+  });
+
+  it("a retry has the same key though the first request is answered meanwhile", async () => {
+    const { first, answer } = holdFirst("/api/till/no-sale", (body) => checkout.noSales.push(body));
+    const later = checkout.handle;
+    let calls = 0;
+    checkout.handle = async (c) => {
+      if (c.path === "/api/till/no-sale" && ++calls === 2) {
+        checkout.noSales.push((c.json ?? {}) as Record<string, unknown>);
+        throw new ApiError(0, "network_error", "x");
+      }
+      return later(c);
+    };
+    const ask = async () => {
+      await screen.findByRole("textbox", { name: "Scan a barcode" });
+      key("F11");
+      const dlg = await screen.findByRole("dialog", { name: "No sale" });
+      await userEvent.type(within(dlg).getByLabelText("Reason"), "change");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Open drawer" }));
+      return dlg;
+    };
+    const view = renderTill();
+    await ask();
+    await first;
+    view.unmount(); // signed out and in again
+    renderTill();
+    const retry = await within(await ask()).findByRole("button", { name: "Retry" });
+    await act(async () => answer({ ...RECEIPT, kind: "no_sale", replayed_at: null }));
+    await userEvent.click(retry);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(checkout.noSales).toHaveLength(3);
+    expect(new Set(checkout.noSales.map((n) => n.idempotency_key)).size).toBe(1);
+  });
+
+  it("says that a repeated no-sale was already recorded, and still prints its slip", async () => {
+    const handle = checkout.handle.bind(checkout);
+    checkout.handle = async (c) => {
+      const answer = await handle(c);
+      return c.path === "/api/till/no-sale" ? { ...(answer as object), replayed_at: "2026-12-21T09:30:00Z" } : answer;
+    };
+    renderTill();
+    await screen.findByRole("textbox", { name: "Scan a barcode" });
+    key("F11");
+    const dlg = await screen.findByRole("dialog", { name: "No sale" });
+    await userEvent.type(within(dlg).getByLabelText("Reason"), "change");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Open drawer" }));
+    expect(await within(dlg).findByRole("status")).toHaveTextContent(/Already recorded at .*; nothing new was recorded/);
+    expect(print).toHaveBeenCalledTimes(1);
+    await userEvent.click(within(dlg).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("a new no-sale after a success gets a new key", async () => {
     renderTill();
     await screen.findByRole("textbox", { name: "Scan a barcode" });
@@ -313,12 +473,151 @@ describe("ReturnsScreen: gift cards and store credit", () => {
     checkout.soldSale = () => ({ ...sold, payments: [{ id: "pay9", method, is_cash: false, amount_minor: 1000, reference: "•••• 0001" }] });
   };
 
-  it("offers store credit with a receipt only when always allowed, even if the sale used it", async () => {
+  it("a sale paid with store credit offers it whatever the setting, and preselects it", async () => {
+    server.storedValue = { ...server.storedValue, store_credit_refunds: "off" };
     paidBy("store_credit");
     renderTill();
     const dlg = await openReturns();
     await lookup(dlg);
+    expect(methods(dlg)).toEqual(["Cash", "Store credit"]);
+    expect(within(dlg).getByLabelText("Refund method")).toHaveValue("store_credit");
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(1));
+    expect(checkout.returnBodies[0]).toMatchObject({ method: "store_credit" });
+  });
+
+  it("shows how much may go back each way, and preselects the card", async () => {
+    paidBy("gift_card");
+    checkout.limits = { non_credit_max_minor: 1000, methods: [{ method: "gift_card", remaining_minor: 2000 }] };
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(within(dlg).getByLabelText("Refund method")).toHaveValue("gift_card");
+    const list = within(dlg).getByRole("list", { name: "Refund limits" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Gift card: up to $20.00", "Cash: up to $10.00"]);
+    expect(within(dlg).getByText(/make two returns/)).toBeInTheDocument();
+  });
+
+  it("shows no limits when the sale used no gift card, store credit or points", async () => {
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    expect(within(dlg).queryByRole("list", { name: "Refund limits" })).toBeNull();
+    expect(within(dlg).getByLabelText("Refund method")).toHaveValue("cash");
+  });
+
+  it("offers a supervisor's approval for cash above the limit, naming what is approved", async () => {
+    paidBy("gift_card");
+    checkout.limits = { non_credit_max_minor: 0, methods: [{ method: "gift_card", remaining_minor: 1000 }] };
+    checkout.returnErrors = [new ApiError(403, "approval_required", "x", { permission: "refunds.credit_as_cash", ...checkout.limits })];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "cash");
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
+    expect(approval).toHaveTextContent("Refund gift cards, store credit or points in cash or to a bank card");
+    await userEvent.type(within(approval).getByLabelText("Supervisor username"), "boss");
+    await userEvent.type(within(approval).getByLabelText("PIN"), "4321");
+    await userEvent.click(within(approval).getByRole("button", { name: "Approve" }));
+    await within(dlg).findByTestId("return-refund");
+    expect(checkout.returnBodies[1]).toMatchObject({ method: "cash", approval: { username: "boss", pin: "4321" } });
+    expect(checkout.returnBodies[1].idempotency_key).toBe(checkout.returnBodies[0].idempotency_key);
+  });
+
+  it("a card that cannot take the money back is not offered, and the till says to use cash", async () => {
+    paidBy("gift_card");
+    checkout.limits = { non_credit_max_minor: 0, methods: [] };
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
     expect(methods(dlg)).toEqual(["Cash"]);
+    expect(within(dlg).getByText(/^Gift card cannot take a refund/)).toHaveTextContent("a supervisor must approve");
+  });
+
+  it("cash and the bank card share one limit line, and over it the text names both", async () => {
+    const sold = checkout.soldSale();
+    checkout.soldSale = () => ({
+      ...sold,
+      payments: [sold.payments[0], { id: "pay9", method: "gift_card", is_cash: false, amount_minor: 400, reference: "•••• 0001" }],
+    });
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    const list = within(dlg).getByRole("list", { name: "Refund limits" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Gift card: up to $4.00", "Cash + Card: up to $6.00"]);
+    expect(within(dlg).getByText(/Cash or a bank card refund over the limit needs a supervisor/)).toBeInTheDocument();
+  });
+
+  it("a free item on the gift card tells the cashier to choose cash", async () => {
+    paidBy("gift_card");
+    checkout.returnErrors = [new ApiError(422, "nothing_to_refund", "x")];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0001");
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    expect(await within(dlg).findByRole("alert")).toHaveTextContent("Choose cash");
+  });
+
+  const lookups = () => server.calls.filter((c) => c.path.endsWith("/returnable")).length;
+
+  it("reads the limits and quantities again after a refund over the limit", async () => {
+    paidBy("gift_card");
+    checkout.returnErrors = [new ApiError(409, "refund_over_tender", "x")];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0001");
+    // meanwhile another till took one back to the card
+    checkout.remaining = 2;
+    checkout.limits = { non_credit_max_minor: 0, methods: [{ method: "gift_card", remaining_minor: 300 }] };
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    expect(await within(dlg).findByText("Gift card: up to $3.00")).toBeInTheDocument();
+    expect(within(dlg).getByText("2 left")).toBeInTheDocument();
+    expect(qty(dlg, "Milk")).toHaveValue("1"); // what was typed stays
+    expect(within(dlg).getByRole("alert")).toHaveTextContent("two returns");
+    expect(lookups()).toBe(2);
+  });
+
+  it("reads them again after a cancelled approval, keeping the chosen method", async () => {
+    paidBy("gift_card");
+    checkout.returnErrors = [new ApiError(403, "approval_required", "x", { permission: "refunds.credit_as_cash" })];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.selectOptions(within(dlg).getByLabelText("Refund method"), "cash");
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    checkout.limits = { non_credit_max_minor: 0, methods: [{ method: "gift_card", remaining_minor: 300 }] };
+    await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+    const approval = await screen.findByRole("dialog", { name: "Supervisor approval" });
+    await userEvent.click(within(approval).getByRole("button", { name: "Cancel" }));
+    expect(await within(dlg).findByText("Gift card: up to $3.00")).toBeInTheDocument();
+    expect(within(dlg).getByLabelText("Refund method")).toHaveValue("cash");
+    expect(within(dlg).getByRole("button", { name: "Refund" })).toBeEnabled();
+    expect(lookups()).toBe(2);
+  });
+
+  it("a card blocked meanwhile, or a refund over the limit, says what to do instead", async () => {
+    paidBy("gift_card");
+    checkout.returnErrors = [
+      new ApiError(409, "stored_value_blocked", "x"),
+      new ApiError(409, "refund_over_tender", "x", { method: "gift_card", available_minor: 500 }),
+    ];
+    renderTill();
+    const dlg = await openReturns();
+    await lookup(dlg);
+    await userEvent.type(qty(dlg, "Milk"), "1");
+    for (const [i, text] of ["Choose cash instead", "two returns"].entries()) {
+      await userEvent.type(within(dlg).getByLabelText("Gift card code"), "GIFTCARD0001");
+      await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
+      await waitFor(() => expect(checkout.returnBodies).toHaveLength(i + 1));
+      expect(await within(dlg).findByRole("alert")).toHaveTextContent(text);
+    }
   });
 
   it("offers store credit when the setting allows it, and not when it is off", async () => {
@@ -436,5 +735,26 @@ describe("ReturnsScreen: gift cards and store credit", () => {
     await userEvent.click(within(dlg).getByRole("button", { name: "Refund" }));
     await within(dlg).findByTestId("return-refund");
     expect(new Set(keys()).size).toBe(1);
+  });
+
+  it("another return in between does not push out the key of an unanswered one", async () => {
+    checkout.returnErrors = [
+      new ApiError(0, "network_error", "x"), new ApiError(429, "lookup_throttled", "x"), new ApiError(422, "card_not_in_sale", "x"),
+    ];
+    const dlg = await refundToCard();
+    const send = async (code: string, button = "Refund") => {
+      if (button === "Refund") await userEvent.type(within(dlg).getByLabelText("Gift card code"), code);
+      await userEvent.click(await within(dlg).findByRole("button", { name: button }));
+    };
+    await send("GIFTCARD0001");
+    await send("GIFTCARD0001", "Retry");
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(2));
+    await send("GIFTCARD0009");
+    await waitFor(() => expect(checkout.returnBodies).toHaveLength(3));
+    await send("GIFTCARD0001");
+    await within(dlg).findByTestId("return-refund");
+    const [a, b, other, c] = keys();
+    expect([b, c]).toEqual([a, a]);
+    expect(other).not.toBe(a);
   });
 });

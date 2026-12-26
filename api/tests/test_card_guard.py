@@ -87,5 +87,6 @@ def test_stock_adjustment_reason_refuses_card_numbers(db, clock, client_as, text
         "movement_type": "count_correction",
         "quantity_delta": 1,
         "reason": text,
+        "idempotency_key": str(uuid4()),
     }
     err(manager.post("/api/stock/adjustments", json=body), 422, "card_number")

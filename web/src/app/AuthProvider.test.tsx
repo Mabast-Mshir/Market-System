@@ -10,7 +10,7 @@ import { apiFetch } from "../api/client";
 import { createQueryClient } from "../api/queryClient";
 import { AuthProvider } from "./AuthProvider";
 import { useAuth } from "./auth";
-import { dropManualSaleKey, manualSaleKey, parkManualSale, pendingManualSale } from "../features/manual-sales/manualSaleKey";
+import { clearManualSales, manualSaleState, sendManualSale } from "../features/manual-sales/manualSaleKey";
 
 const meBody = {
   id: "u1", username: "admin", display_name: "Admin", role: "owner", permissions: ["users.manage"],
@@ -35,6 +35,11 @@ function Probe() {
       <button onClick={() => logout()}>logout</button>
     </div>
   );
+}
+
+function Reach() {
+  const { unreachable } = useAuth();
+  return unreachable ? <p>unreachable<button onClick={unreachable.retry}>again</button></p> : <Probe />;
 }
 
 function setup(children: ReactNode = <Probe />) {
@@ -63,6 +68,50 @@ describe("AuthProvider", () => {
     setup();
     expect(await screen.findByText("anonymous")).toBeInTheDocument();
     expect(screen.getByText("cannot-manage")).toBeInTheDocument();
+  });
+
+  it("no answer is not signed out: it says so, tries again by itself, and goes on", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answer: () => Promise<Response> = async () => {
+      throw new TypeError("offline");
+    };
+    const calls = vi.fn(() => answer());
+    vi.stubGlobal("fetch", calls);
+    setup(<Reach />);
+    expect(await screen.findByText("unreachable")).toBeInTheDocument();
+    answer = async () => json(502, "bad gateway");
+    await vi.advanceTimersByTimeAsync(2100);
+    await waitFor(() => expect(calls).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("unreachable")).toBeInTheDocument();
+    answer = async () => json(200, { ...meBody, store: { ...meBody.store, default_locale: "en" } });
+    window.dispatchEvent(new Event("online"));
+    expect(await screen.findByText("hello Admin")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it("gives up on a request that hangs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const timeout = AbortSignal.timeout;
+    Object.assign(AbortSignal, { timeout: undefined }); // node's own does not follow the fake timers
+    vi.stubGlobal("fetch", vi.fn((_: string, init: RequestInit) => new Promise((_ok, fail) => init.signal?.addEventListener("abort", () => fail(new DOMException("x", "AbortError"))))));
+    setup(<Reach />);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await screen.findByText("unreachable")).toBeInTheDocument();
+    Object.assign(AbortSignal, { timeout });
+    vi.useRealTimers();
+  });
+
+  it("a 401 after that leads to the sign-in page, and the button tries at once", async () => {
+    let signedOut = false;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (signedOut) return json(401, { error: { code: "not_authenticated", message: "no", details: null } });
+      throw new TypeError("offline");
+    }));
+    setup(<Reach />);
+    await screen.findByText("unreachable");
+    signedOut = true;
+    await userEvent.click(screen.getByRole("button", { name: "again" }));
+    expect(await screen.findByText("anonymous")).toBeInTheDocument();
   });
 
   it("sets lang/dir from the resolved language: ckb store has no translation, so ltr/en", async () => {
@@ -133,17 +182,19 @@ describe("AuthProvider", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith("/api/auth/me")) return json(200, meBody);
+      if (url.endsWith("/api/sales/manual")) return json(504, undefined);
       return json(204, undefined);
     });
     setup();
     await screen.findByText("hello Admin");
-    const key = manualSaleKey();
-    parkManualSale({ idempotency_key: key } as never);
+    const sale = { occurred_at: "2026-12-20T09:30:00Z", lines: [], tenders: [], note: "slip" };
+    await sendManualSale("s1", sale);
+    const { parked } = manualSaleState("s1");
+    expect(parked?.sale).toEqual(sale);
     await userEvent.click(screen.getByRole("button", { name: "logout" }));
     await screen.findByText("anonymous");
     // dropping it would let the same slip, typed again, be recorded twice
-    expect(pendingManualSale()).not.toBeNull();
-    expect(manualSaleKey()).toBe(key);
-    dropManualSaleKey();
+    expect(manualSaleState("s1").parked).toEqual(parked);
+    clearManualSales();
   });
 });

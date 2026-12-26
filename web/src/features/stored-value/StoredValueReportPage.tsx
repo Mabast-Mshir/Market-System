@@ -19,7 +19,7 @@ const MOVEMENTS = [
 export function StoredValueReportPage() {
   const { t, i18n } = useTranslation();
   const store = useAuth().me!.store;
-  const today = () => businessDayAt(new Date(), store.timezone, store.business_day_cutoff ?? "04:00");
+  const today = () => businessDayAt(new Date(), store.timezone, store.business_day_cutoff);
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const report = useQuery({

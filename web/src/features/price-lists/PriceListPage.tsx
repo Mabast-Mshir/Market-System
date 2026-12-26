@@ -8,19 +8,15 @@ import { useAuth } from "../../app/auth";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { CsvErrorTable } from "../../components/CsvErrorTable";
 import { CsvUpload } from "../../components/CsvUpload";
+import { alreadyRecorded } from "../../lib/alreadyRecorded";
 import { apiErrorText } from "../../lib/errors";
 import { formatDateTime, formatMoney } from "../../lib/format";
-import { clearPriceListKey, isPriceListUnknown, markPriceListUnknown, priceListKey } from "./priceListKey";
+import { isUnknownOutcome } from "../../lib/outcome";
+import { useFormKeys } from "../../lib/requestKeys";
+import { priceListKeys } from "./priceListKey";
 
 type Check = components["schemas"]["PriceListCheck"];
 type Result = components["schemas"]["PriceListResult"];
-
-/** The server answered that it did not schedule this request's list. */
-const REFUSED = ["price_list_changed", "price_list_invalid", "idempotency_conflict"];
-
-/** No answer, or one that may come after the server committed. */
-const isUnknownOutcome = (e: unknown) =>
-  e instanceof ApiError && (e.status === 0 || e.status >= 500 || e.code === "invalid_response");
 
 /** A list can hold 20,000 rows; the screen shows the first of them. */
 const SHOWN = 200;
@@ -36,6 +32,8 @@ export function PriceListPage() {
   const { t, i18n } = useTranslation();
   const { me, can } = useAuth();
   const store = me!.store;
+  const keys = useFormKeys(priceListKeys);
+  const sigOf = (content: string) => JSON.stringify([store.id, content]);
   const qc = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   /** The server's newer verdict when apply finds the file invalid after a clean check. */
@@ -47,29 +45,27 @@ export function PriceListPage() {
 
   const check = useMutation({
     mutationFn: async (f: File) => {
-      setMaybe(isPriceListUnknown(await f.text()));
+      setMaybe(priceListKeys.isUnknown(sigOf(await f.text())));
       return apiFetch<Check>("/api/price-lists/check", { method: "POST", body: form(f) });
     },
     onSuccess: () => setStale(null),
   });
   const apply = useMutation({
     mutationFn: async ({ f, rows }: { f: File; rows: number }): Promise<Result | null> => {
-      const content = await f.text();
-      const batchId = priceListKey(content);
+      const sig = sigOf(await f.text());
+      const batchId = keys.send(sig);
       try {
         const body = form(f, { batch_id: batchId, expected_rows: String(rows) });
         const stored = await apiFetch<Result>("/api/price-lists/apply", { method: "POST", body });
-        clearPriceListKey();
+        keys.recorded(sig);
         setMaybe(false);
         return stored;
       } catch (e) {
-        if (e instanceof ApiError && REFUSED.includes(e.code)) {
-          clearPriceListKey();
-          setMaybe(false);
-        } else if (isUnknownOutcome(e)) {
-          markPriceListUnknown(content, batchId);
-          setMaybe(true);
-        }
+        if (isUnknownOutcome(e)) keys.unanswered(sig);
+        // An earlier attempt was stored, with other rows to change: its outcome is known now.
+        else if (e instanceof ApiError && e.code === "idempotency_conflict") keys.recorded(sig);
+        else keys.refused(sig);
+        setMaybe(priceListKeys.isUnknown(sig));
         if (e instanceof ApiError && e.code === "price_list_changed") {
           setChanged(true);
           check.mutate(f);
@@ -182,7 +178,9 @@ export function PriceListPage() {
 
       {result && (
         <div className="section">
-          <p role="status">{t("priceLists.scheduled", { count: result.scheduled })}</p>
+          <p role="status">
+            {result.replayed_at ? alreadyRecorded(result.replayed_at, store.timezone) : t("priceLists.scheduled", { count: result.scheduled })}
+          </p>
           <p>{t("priceLists.batch")} <bdi dir="ltr">{result.batch_id}</bdi></p>
           {cancel.data ? (
             <p role="status">{t("priceLists.cancelled", { count: cancel.data.cancelled })}</p>

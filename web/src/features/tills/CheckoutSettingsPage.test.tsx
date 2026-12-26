@@ -44,6 +44,9 @@ const settings = () => ({
   markdown_max_bp: 9000,
   markdown_label_size: "58x40",
   shelf_label_sheet: "a4_3x8",
+  expiry_alert_days: 3,
+  reorder_sales_days: 28,
+  reorder_cover_days: 7,
   receipt_header: { legal_name: "Shop" },
   scale_layouts: [{ pattern: "21IIIIIVVVVVC", value_kind: "weight_g", value_scale: 1 }],
 });
@@ -102,6 +105,25 @@ describe("CheckoutSettingsPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await screen.findByText(/Enter amounts like/)).toBeInTheDocument();
     expect(puts()).toHaveLength(0);
+  });
+
+  it("saves the days of expiry warnings and order suggestions, within the server's limits", async () => {
+    renderAt("/settings/checkout", routes, PERMS);
+    const type = async (label: string, text: string) => {
+      const field = await screen.findByLabelText(label);
+      await userEvent.clear(field);
+      await userEvent.type(field, text);
+    };
+    await type("Warn before expiry (days)", "0");
+    await type("Days of sales to look at", "5");
+    await type("Days an order should last", "10");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Enter 7 to 90 days")).toBeInTheDocument();
+    expect(puts()).toHaveLength(0);
+    await type("Days of sales to look at", "14");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0][1]!.json).toEqual({ expiry_alert_days: 0, reorder_sales_days: 14, reorder_cover_days: 10 });
   });
 
   it("scale layout preview decodes sample", async () => {

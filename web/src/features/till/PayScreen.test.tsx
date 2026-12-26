@@ -8,6 +8,7 @@ import { FakeCheckout, POINTS_TENDER, TENDERS } from "./checkoutTestUtils";
 import { resetPaymentKey } from "./paymentKey";
 import { FakeBasket } from "./sellTestUtils";
 import { FakeServer, renderTill, SHIFT } from "./testUtils";
+import { withoutIds } from "../../test/withoutIds";
 
 vi.mock("../../api/client", async (orig) => ({ ...(await orig<object>()), apiFetch: vi.fn() }));
 import { apiFetch } from "../../api/client";
@@ -231,6 +232,30 @@ describe("PayScreen", () => {
     expect(new Set(checkout.completes.map((c) => c.idempotency_key)).size).toBe(1);
   });
 
+  it("a basket that was paid in another way says so, prints its receipt and is gone", async () => {
+    // The answer to the first payment was lost, and the cashier typed another one.
+    checkout.completeErrors = [new ApiError(409, "idempotency_conflict", "x", { sale_id: "sale-9", receipt_code: "T1-000009" })];
+    renderTill();
+    const dlg = await openPay();
+    await addTender(dlg, "Cash", "5.00");
+    basket.finish(); // for the server the sale is done
+    await userEvent.click(within(dlg).getByRole("button", { name: "Complete sale" }));
+    const told = await screen.findByRole("alert");
+    expect(told).toHaveTextContent("T1-000009");
+    expect(told).toHaveTextContent("Do not take the money again");
+    expect(screen.queryByRole("button", { name: "Complete sale" })).toBeNull();
+    await waitFor(() => expect(checkout.receiptCalls).toEqual(["POST /api/sales/sale-9/receipt"]));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Payment" })).getByRole("button", { name: "Done" }));
+    // Not offered again, and the next basket has a key of its own.
+    expect(screen.getByRole("button", { name: /^Pay/ })).toBeDisabled();
+    window.dispatchEvent(new Event("afterprint"));
+    const next = await openPay();
+    await addTender(next, "Cash", "5.00");
+    await userEvent.click(within(next).getByRole("button", { name: "Complete sale" }));
+    await screen.findByTestId("pay-change");
+    expect(checkout.completes[1].idempotency_key).not.toBe(checkout.completes[0].idempotency_key);
+  });
+
   it("card-number-looking reference blocked locally", async () => {
     renderTill();
     const dlg = await openPay();
@@ -249,7 +274,7 @@ describe("PayScreen", () => {
     expect(within(dlg).queryByRole("alert")).toBeNull();
     await userEvent.click(within(dlg).getByRole("button", { name: "Add payment" }));
     expect(within(dlg).getByRole("list", { name: "Payments" })).toHaveTextContent("AUTH-77");
-    expect(JSON.stringify(mocked.mock.calls)).not.toContain("4539");
+    expect(withoutIds(mocked.mock.calls)).not.toContain("4539");
   });
 
   it("a recorded tender that needs a reference cannot be added without one", async () => {
